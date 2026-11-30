@@ -91,7 +91,7 @@ object ListenRoomUi {
                 MusicLog.add("room: not started · $err")
                 Snack.show(err)
             } else {
-                MusicLog.add("room: started, code ${Together.code.orEmpty()}")
+                MusicLog.add("room: started, code ${(Together.code.value ?: "")}")
                 panel.value = true
             }
         }
@@ -128,7 +128,7 @@ fun ListenRoomLayer(visible: Boolean) {
             // "Priya joined", "X is loading…", "In sync ✓" (the same notices as Watch together)
             WtRoomNotices { if (ListenRoom.canControl() && MusicPlayer.now.value.playing) MusicPlayer.toggle() }
             // optional voice bubbles: Call lowers a friend's video on data saver, never turns it off
-            Call.CallBubbles(Modifier.fillMaxSize(), true) {}
+            CallBubbles(Modifier.fillMaxSize(), true) {}
             if (chat) WtChatPanel { chat = false }
         }
     }
@@ -181,7 +181,7 @@ private fun ListenRoomDialog(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val everyone by ListenRoom.everyone.collectAsStateWithLifecycle()
     val queue by ListenRoom.queue.collectAsStateWithLifecycle()
-    val code = Together.code.orEmpty()
+    val code = (Together.code.value ?: "")
     val host = Together.isHost
     AlertDialog(
         onDismissRequest = onClose,
@@ -202,7 +202,7 @@ private fun ListenRoomDialog(onClose: () -> Unit) {
                         color = Color.White, fontSize = 12.sp)
                 }
                 // Share link / invite friends / 🔔 ring: the same invite as Watch together
-                TogetherInvite(code, MusicPlayer.now.value.track?.title ?: "Music") { Together.code }
+                TogetherInvite(code, MusicPlayer.now.value.track?.title ?: "Music") { Together.code.value }
                 if (host) {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
