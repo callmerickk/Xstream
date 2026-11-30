@@ -290,6 +290,18 @@ object Together {
         stamped("${base(c)}/members/$me", memberJson(), "seen")
         start(c)
         tlog("joined room $c${if (isHost) " (as its host, back again)" else ""}")
+        // Music prompt 6 (listenTogether): a music room opens Music (not the video player) and starts the sync there.
+        if (Feature.listenTogether && ListenTogether.isMusic(st)) {
+            val ctx = Public.vm?.appContext
+            if (ctx != null) {
+                ListenSync.init(ctx); MusicPlayer.openNow.value = true
+                runCatching { ctx.startActivity(android.content.Intent(ctx, MusicActivity::class.java).apply {
+                    action = android.content.Intent.ACTION_VIEW; putExtra("musicHome", true)
+                    flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP }) }
+                ActLog.add("TOGETHER", "joined music room $c, opening Music")
+                return null to null
+            }
+        }
         // 0.9.8 (wt2): a title-page room with no video yet: in the room, the player opens when the host's video starts.
         if (Feature.wt2 && st.url.isBlank()) {
             titleHost = st.host.ifBlank { null }; waitingTitle = true
