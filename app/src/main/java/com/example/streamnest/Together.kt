@@ -190,9 +190,9 @@ object Together {
         else if (st.sat > 0) st.pos + (serverNow() - st.sat).coerceIn(0, 120_000)
         else st.pos + (System.currentTimeMillis() - st.receivedAt + 300)
 
-    private fun base(c: String) = "${CloudConfig.DB_URL}/rooms/$c"
+    internal fun base(c: String) = "${CloudConfig.DB_URL}/rooms/$c"
 
-    private suspend fun call(method: String, path: String, body: String? = null): String? = withContext(Dispatchers.IO) {
+    internal suspend fun call(method: String, path: String, body: String? = null): String? = withContext(Dispatchers.IO) {
         val t = Cloud.token() ?: return@withContext null
         runCatching {
             val b = Request.Builder().url("$path.json?auth=$t")
@@ -253,7 +253,9 @@ object Together {
     suspend fun create(state: RoomState, fromTitle: Boolean = false): String? {
         if (Cloud.user.value == null) return "Sign in first (Settings › Account & Cloud Sync)."
         // 0.9.8 (wt2): a room made on the title page has no video yet (url = ""); the host picks a stream afterwards.
-        if (!(Feature.wt2 && fromTitle) && !state.url.startsWith("http")) return "Downloaded videos can't be shared — play it from a source."
+        // Listen together: a music room's song is "ytm://<id>", not a web address.
+        val musicRoom = Feature.listenTogether && state.type == "music" && ListenTogether.idOf(state.url) != null
+        if (!(Feature.wt2 && fromTitle) && !musicRoom && !state.url.startsWith("http")) return "Downloaded videos can't be shared — play it from a source."
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         repeat(5) {
             val c = (1..4).map { alphabet.random() }.joinToString("")
@@ -317,6 +319,7 @@ object Together {
             if (!isHost) ended.tryEmit(msg)
             leave(); return
         }
+        if (Feature.listenTogether) ListenRoom.onTree(c, o)   // Listen together: queue + "everyone controls"
         runCatching {
             o["state"]?.let { e ->
                 val st = Api.json.decodeFromJsonElement(RoomState.serializer(), e)
@@ -482,7 +485,7 @@ object Together {
 
     private suspend fun send(p: RoomState) {
         val c = code.value ?: return
-        if (!p.url.startsWith("http")) return
+        if (!p.url.startsWith("http") && !(Feature.listenTogether && ListenTogether.idOf(p.url) != null)) return
         val st = p.copy(rev = maxOf(System.currentTimeMillis(), (remote.value?.rev ?: 0) + 1), by = me, host = remote.value?.host?.ifBlank { null } ?: titleHost ?: me, sat = serverNow())
         remote.value = st.copy(receivedAt = System.currentTimeMillis())
         stamped("${base(c)}/state", Api.json.encodeToJsonElement(RoomState.serializer(), st).jsonObject, "sat")
@@ -584,7 +587,8 @@ object Together {
         io.launch { call("PUT", "${base(c)}/members/$me/hand", at.toString()) }
     }
 
-    private fun leaveQuietly() { poll?.cancel(); ticker?.cancel(); beat?.cancel(); poll = null; ticker = null; beat = null; live.value = false; waitingFor.value = null; bufNow = false }
+    private fun leaveQuietly() { poll?.cancel(); ticker?.cancel(); beat?.cancel(); poll = null; ticker = null; beat = null; live.value = false; waitingFor.value = null; bufNow = false
+        if (Feature.listenTogether) ListenRoom.reset() }
 
     fun leave() {
         val c = code.value

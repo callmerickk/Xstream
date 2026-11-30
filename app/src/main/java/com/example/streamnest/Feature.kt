@@ -104,6 +104,8 @@ object Feature {
     val bgCap: Boolean = on("bgCap")
     /** Music prompt 1: Roman lyrics, red seek dot, sharp covers, one-step Back, shuffled Up next, no Samples, rounded mini player. */
     val musicFix1: Boolean = on("musicFix1")
+    /** Music prompt 6: Listen together (music rooms on Watch together, shared queue, host controls / everyone controls). */
+    val listenTogether: Boolean = on("listenTogether")
     /** Music prompt 4: new Music logo (ribbon X + headphones + MUSIC pill), shortcut icon, Xstream-style opening. */
     val musicLogo2: Boolean = on("musicLogo2")
     /** Music prompt 3: YouTube Music style search (recent covers, live suggestions, top result, mic), album and artist pages. */

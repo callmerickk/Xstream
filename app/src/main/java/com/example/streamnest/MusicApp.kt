@@ -263,6 +263,7 @@ fun MusicApp(
             })
         }
         if (fullVideo) FullVideo { fullVideo = false }
+        if (Feature.listenTogether) ListenRoomLayer(visible = nowOpen && !fullVideo)
         menuFor?.let { m -> ItemMenu(m, nav, onDone = { menuFor = null; libVersion++ }) }
     }
 }
@@ -1374,6 +1375,8 @@ private fun ItemMenu(item: YtmItem, nav: MusicNav, onDone: () -> Unit) {
                     }
                     MenuRow(Icons.Default.Radio, "Start mix") { MusicPlayer.startRadio(ctx, item); onDone() }
                     MenuRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") { MusicPlayer.addToQueue(ctx, item); Snack.show("Added to queue"); onDone() }
+                    if (Feature.listenTogether && ListenRoomUi.menuApplies(item))
+                        MenuRow(Icons.Default.Groups, if (ListenRoom.isMusicRoom.value) "Listen together · invite" else "Listen together") { ListenRoomUi.fromMenu(ctx); onDone() }
                     MenuRow(Icons.Default.LibraryAdd, "Save to library") { io { MusicLibraryStore.toggleLiked(ctx, item); Snack.show("Saved to library") } }
                     MenuRow(Icons.Default.Person, "Go to artist") {
                         kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
