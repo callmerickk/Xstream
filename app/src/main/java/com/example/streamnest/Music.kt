@@ -164,6 +164,23 @@ object MusicPlayer {
     private var connecting = false
     private var pending: (() -> Unit)? = null
     private var appCtx: Context? = null
+    /** listenTogether: true while a "Listen together" room is playing. */
+    private fun inRoom() = Feature.listenTogether && ListenRoom.isMusicRoom.value
+    /**
+     * listenTogether: [list] holds the song playing now at [index]. Rebuild the queue around it (songs before and after)
+     * without touching the song itself, so nothing restarts when a friend adds a song or the order changes.
+     */
+    private fun keepPlaying(mc: MediaController, list: List<LiveServer.Track>, index: Int): Boolean {
+        val at = index.coerceIn(0, list.lastIndex)
+        if (mc.mediaItemCount == 0 || mc.currentMediaItem?.mediaId != list[at].id) return false
+        val cur = mc.currentMediaItemIndex
+        if (cur < mc.mediaItemCount - 1) mc.removeMediaItems(cur + 1, mc.mediaItemCount)
+        if (cur > 0) mc.removeMediaItems(0, cur)
+        if (at > 0) mc.addMediaItems(0, list.subList(0, at).map(::item))
+        if (at < list.lastIndex) mc.addMediaItems(mc.mediaItemCount, list.subList(at + 1, list.size).map(::item))
+        MusicLog.add("room: queue rebuilt around \"${list[at].title}\" without a restart (${list.size} songs)")
+        return true
+    }
 
     private fun item(t: LiveServer.Track): MediaItem = MediaItem.Builder().setMediaId(t.id)
         .setUri(when {
@@ -226,7 +243,9 @@ object MusicPlayer {
                 artworkURL = m.mediaMetadata.artworkUri?.toString())
         }
         val prev = now.value.track?.id
-        now.value = Now(t, mc.isPlaying, mc.playbackState == Player.STATE_BUFFERING, mc.currentPosition.coerceAtLeast(0),
+        val buffering = mc.playbackState == Player.STATE_BUFFERING
+        val playing = mc.isPlaying || (inRoom() && buffering && mc.playWhenReady)
+        now.value = Now(t, playing, buffering, mc.currentPosition.coerceAtLeast(0),
             mc.duration.takeIf { it > 0 } ?: (t?.durationMs ?: 0), i, mc.shuffleModeEnabled, mc.repeatMode,
             if (t?.id == prev) now.value.error else null)
         if (t != null && t.id != prev) {
@@ -240,6 +259,7 @@ object MusicPlayer {
         if (list.isEmpty()) return
         queue.value = list
         withController(ctx) { mc ->
+            if (inRoom() && keepPlaying(mc, list, index)) { publish(); return@withController }
             mc.setMediaItems(list.map(::item), index.coerceIn(0, list.lastIndex), 0)
             mc.prepare(); mc.play()
             publish()
@@ -248,6 +268,7 @@ object MusicPlayer {
 
     /** Add radio results behind the current item without interrupting playback. */
     fun appendRadio(ctx: Context, tracks: List<LiveServer.Track>) = withController(ctx) { mc ->
+        if (inRoom()) { MusicLog.add("room: radio songs not added (the room has its own queue)"); return@withController }
         val seen = (queue.value.map { it.id } + listOfNotNull(mc.currentMediaItem?.mediaId)).toMutableSet()
         val add = tracks.filter { seen.add(it.id) }
         if (add.isEmpty()) return@withController
@@ -257,6 +278,7 @@ object MusicPlayer {
 
     /** Replace future radio items; the song already playing and its position remain intact. */
     fun replaceRadio(ctx: Context, tracks: List<LiveServer.Track>) = withController(ctx) { mc ->
+        if (inRoom()) return@withController
         val at = mc.currentMediaItemIndex.coerceAtLeast(0)
         if (mc.mediaItemCount > at + 1) mc.removeMediaItems(at + 1, mc.mediaItemCount)
         val cur = queue.value.getOrNull(at) ?: now.value.track
@@ -292,7 +314,14 @@ object MusicPlayer {
             counterparts.putAll(n.counterparts)
             radioChips.value = n.chips; radioChip.value = n.chips.firstOrNull()?.first
             n.title?.let { radioLabel.value = it }
-            replaceRadio(ctx, n.queue.filter { it.id != i.id }.map { ytTrack(it) })
+            if (Feature.musicFix1) {
+                val mix = RadioMix.build(i.id, n)
+                mix.extra?.let { counterparts.putAll(it.counterparts) }
+                MusicLog.add("radio: ${mix.songs.size} songs, shuffled from #4, flavour: ${mix.flavour}")
+                replaceRadio(ctx, mix.songs.map { ytTrack(it) })
+            } else {
+                replaceRadio(ctx, n.queue.filter { it.id != i.id }.map { ytTrack(it) })
+            }
         }
     }
 
@@ -301,6 +330,7 @@ object MusicPlayer {
     val radioChip = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** A chip tapped: the songs after this one become that version of the radio. */
     fun pickChip(ctx: Context, label: String) {
+        if (inRoom()) { Snack.show("Mixes are off in a shared room"); return }
         val v = radioChips.value.firstOrNull { it.first == label }?.second ?: return
         MusicLog.add("radio chip: $label")
         val cur = now.value.track?.id?.removePrefix("yt:") ?: return
@@ -327,21 +357,37 @@ object MusicPlayer {
 
     /** Adds the radio's next songs when the queue is about to end. */
     fun ensureMoreRadio(ctx: Context) {
+        if (inRoom()) return
         val mc = controller ?: return
         if (mc.mediaItemCount - mc.currentMediaItemIndex > 3 || radioJob?.isActive == true) return
         val last = queue.value.lastOrNull()?.id?.removePrefix("yt:") ?: return
         radioJob = scope.launch {
             val n = runCatching { YtMusic.next(last, "RDAMVM$last") }.getOrNull() ?: run { MusicLog.add("radio: more songs failed (no answer)"); return@launch }
-            MusicLog.add("radio: ${n.queue.size} more songs added")
+            // this list starts with the last queued song (position 1), so keep 3 and shuffle from #4
+            val more = if (Feature.musicFix1) RadioMix.shuffleFrom(n.queue, 3) else n.queue
+            MusicLog.add(
+                if (Feature.musicFix1) "radio: ${more.size} more songs, shuffled from #4, flavour: none"
+                else "radio: ${n.queue.size} more songs added"
+            )
             counterparts.putAll(n.counterparts)
-            appendRadio(ctx, n.queue.map { ytTrack(it) })
+            appendRadio(ctx, more.map { ytTrack(it) })
         }
     }
 
-    fun addNext(ctx: Context, i: YtmItem) { MusicLog.add("play next: \"${i.title}\""); playNext(ctx, ytTrack(i)) }
-    fun addToQueue(ctx: Context, i: YtmItem) = withController(ctx) { mc ->
-        MusicLog.add("added to queue: \"${i.title}\"")
-        val t = ytTrack(i); mc.addMediaItem(item(t)); queue.value = queue.value + t
+    fun addNext(ctx: Context, i: YtmItem) {
+        if (inRoom()) { addToQueue(ctx, i); return }
+        MusicLog.add("play next: \"${i.title}\""); playNext(ctx, ytTrack(i))
+    }
+    fun addToQueue(ctx: Context, i: YtmItem) {
+        if (inRoom()) {
+            MusicLog.add("room: \"${i.title}\" goes to the shared queue")
+            scope.launch { ListenRoom.addTrack(ytTrack(i)) }
+            return
+        }
+        withController(ctx) { mc ->
+            MusicLog.add("added to queue: \"${i.title}\"")
+            val t = ytTrack(i); mc.addMediaItem(item(t)); queue.value = queue.value + t
+        }
     }
     fun removeAt(i: Int) { MusicLog.add("removed queue item ${i + 1}"); controller?.let { if (i in 0 until it.mediaItemCount && i != it.currentMediaItemIndex) { it.removeMediaItem(i); queue.value = queue.value.toMutableList().apply { if (i < size) removeAt(i) } } } }
     fun dismissQueue() { MusicLog.add("up next cleared"); controller?.let { mc -> val at = mc.currentMediaItemIndex; if (mc.mediaItemCount > at + 1) mc.removeMediaItems(at + 1, mc.mediaItemCount); queue.value = queue.value.take(at + 1) } }
@@ -389,8 +435,12 @@ object MusicPlayer {
     fun previous() { MusicLog.add("tap: previous"); controller?.let { if (it.currentPosition > 4_000) it.seekTo(0) else it.seekToPreviousMediaItem() }; publish() }
     fun seekTo(ms: Long) { MusicLog.add("tap: seek ${MusicLog.t(controller?.currentPosition ?: 0)} → ${MusicLog.t(ms)}"); controller?.seekTo(ms); publish() }
     fun jumpTo(i: Int) { MusicLog.add("tap: queue item ${i + 1}"); controller?.let { it.seekTo(i, 0); it.play() }; publish() }
-    fun shuffle() { MusicLog.add("tap: shuffle"); controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }; publish() }
+    fun shuffle() {
+        if (inRoom()) { Snack.show("Shuffle is off in a shared room"); return }
+        MusicLog.add("tap: shuffle"); controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }; publish()
+    }
     fun cycleRepeat() {
+        if (inRoom()) { Snack.show("Repeat is off in a shared room"); return }
         MusicLog.add("tap: repeat")
         controller?.let { it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF } }
         publish()

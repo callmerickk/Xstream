@@ -25,6 +25,8 @@ object Feature {
     val detailTiming: Boolean = on("detailTiming")
     /** 0.9.1: invite-only access (Access.kt) and "Update required" from versions.json minPhone. */
     val accessGate: Boolean = on("accessGate")
+    /** Prompt 7: access per device (not per account), Grant / Revoke in Developer's Corner. Needs accessGate too. */
+    val accessDevices: Boolean = on("accessDevices")
     /** 0.9.1: links that started fast are remembered 4 h (LinkMemory.kt); Continue watching re-looked-up when idle on Wi-Fi. */
     val linkMemory: Boolean = on("linkMemory")
     /** 0.9.1: Music (its own launcher entry, background playback, widget). Also needs HAS_MUSIC and the brand manifest. */
@@ -94,6 +96,25 @@ object Feature {
      *  mute, "You" bubble, data saver, chat panel with emojis, movable react button, raise hand, joined / sync lines,
      *  rooms started from the title page, no info card in a room. */
     val wt2: Boolean = on("wt2")
+    /** 0.9.10 */
+    val askAhead: Boolean = on("askAhead") && cloudPrep
+    val firstGood: Boolean = on("firstGood")
+    val burstPlan: Boolean = on("burstPlan")
+    val prepRescue: Boolean = on("prepRescue")
+    val bgCap: Boolean = on("bgCap")
+    /** Music prompt 1: Roman lyrics, red seek dot, sharp covers, one-step Back, shuffled Up next, no Samples, rounded mini player. */
+    val musicFix1: Boolean = on("musicFix1")
+    /** Music prompt 6: Listen together (music rooms on Watch together, shared queue, host controls / everyone controls). */
+    val listenTogether: Boolean = on("listenTogether")
+    /** Music prompt 4: new Music logo (ribbon X + headphones + MUSIC pill), shortcut icon, Xstream-style opening. */
+    val musicLogo2: Boolean = on("musicLogo2")
+    /** Music prompt 3: YouTube Music style search (recent covers, live suggestions, top result, mic), album and artist pages. */
+    val musicSearch2: Boolean = on("musicSearch2")
+    /** Music prompt 2: orbit pill bar, profile page with stats, profile switcher, YouTube Music sign-in, Home top right = Search + Downloads. */
+    val musicOrbit: Boolean = on("musicOrbit")
+    /** Music prompt 5: premium Home (hero card, section titles with a reason line), Music look setting per profile (5 colour looks,
+     *  Glass, Follow the song), Now playing glow / backdrop / canvas clip, lit lyrics, tinted pill. */
+    val musicLook2: Boolean = on("musicLook2")
 
     // 0.9.6: the slim build. These four are NOT named switches: they follow BuildConfig.SLIM_LIBS (Xstream phone only),
     // the same value that leaves the native libraries out of the APK (app/build.gradle.kts), so a switch can never be on

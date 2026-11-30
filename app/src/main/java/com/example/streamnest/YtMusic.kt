@@ -76,7 +76,8 @@ object YtMusic {
             .header("Origin", "https://music.youtube.com").header("Referer", "https://music.youtube.com/")
             .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
             .header("X-Goog-Visitor-Id", visitor.orEmpty())
-            .post(request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            .post(request.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .also { if (Feature.musicOrbit) YtmAuth.apply(it, MusicAccount.activeCookie()) }.build()
         YtDirect.http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) null else r.body?.string()?.let { json.parseToJsonElement(it).obj() }
         }
@@ -99,6 +100,7 @@ object YtMusic {
 
     private fun hd(url: String?, wide: Boolean = false): String? {
         if (url.isNullOrBlank()) return null
+        if (Feature.musicFix1) return ytHd(url, wide)
         // Video frames: the 1280×720 picture (was a broken link: the old code kept "?sqp" in the path).
         if (url.contains("ytimg.com/vi/")) { val id = url.substringAfter("/vi/").substringBefore('/'); return "https://i.ytimg.com/vi/$id/hq720.jpg" }
         if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com"))
@@ -106,7 +108,26 @@ object YtMusic {
         return url
     }
 
+    // musicFix1: only the item's own picture (never artist avatars or badges), and the largest one in it.
+    private val ownThumbKeys = listOf("thumbnail", "thumbnailRenderer", "musicThumbnailRenderer", "croppedSquareThumbnailRenderer")
+    private fun ownThumbArray(el: JsonElement?, depth: Int = 0): JsonArray? {
+        val o = el as? JsonObject ?: return null
+        o.arr("thumbnails")?.takeIf { it.isNotEmpty() }?.let { return it }
+        if (depth >= 4) return null
+        for (k in ownThumbKeys) ownThumbArray(o[k], depth + 1)?.let { return it }
+        return null
+    }
+    private fun largestUrl(arr: JsonArray): String? {
+        val all = arr.mapNotNull { it.obj() }.filter { !it.str("url").isNullOrBlank() }
+        fun area(t: JsonObject) = ((t["width"] as? JsonPrimitive)?.longOrNull ?: 0L) * ((t["height"] as? JsonPrimitive)?.longOrNull ?: 0L)
+        val best = all.filter { area(it) > 0 }.maxByOrNull { area(it) } ?: all.lastOrNull()
+        return best?.str("url")
+    }
     private fun thumb(o: JsonObject, wide: Boolean = false): String? {
+        if (Feature.musicFix1) {
+            val arr = ownThumbKeys.firstNotNullOfOrNull { k -> ownThumbArray(o[k], 1) }
+            return hd(arr?.let { largestUrl(it) }, wide)
+        }
         var result: String? = null
         walk(o) { x -> x.arr("thumbnails")?.forEach { t -> t.obj()?.str("url")?.let { result = it } } }
         return hd(result, wide)
@@ -234,7 +255,8 @@ object YtMusic {
         return token
     }
 
-    private suspend fun cached(key: String, block: suspend () -> YtmPage): YtmPage {
+    private suspend fun cached(key0: String, block: suspend () -> YtmPage): YtmPage {
+        val key = (if (Feature.musicOrbit) YtmAuth.cacheScope() + "|" else "") + key0   // one copy per signed-in account
         cache[key]?.takeIf { System.currentTimeMillis() - it.at < TTL }?.let { MusicLog.add("page ${key.take(80)} (kept copy)"); return it.page }
         val t0 = System.currentTimeMillis()
         val page = block()
@@ -272,6 +294,19 @@ object YtMusic {
         val r = endpoint("music/get_search_suggestions", buildJsonObject { put("input", q) }) ?: return@withContext emptyList()
         strings(r).filter { it.isNotBlank() }.distinct().take(8)
     }
+    /** musicSearch2: the text suggestions as whole lines (the search words of each, not its bold / plain pieces). */
+    suspend fun suggestionTexts(q: String): List<String> = withContext(Dispatchers.IO) {
+        val r = endpoint("music/get_search_suggestions", buildJsonObject { put("input", q) }) ?: return@withContext emptyList()
+        val out = LinkedHashSet<String>()
+        walk(r) { o ->
+            o.obj("searchSuggestionRenderer")?.let { s ->
+                val text = s.obj("navigationEndpoint")?.obj("searchEndpoint")?.str("query") ?: s.obj("suggestion")?.let(::textOf)
+                text?.trim()?.takeIf { it.isNotEmpty() }?.let { out += it }
+            }
+        }
+        if (out.isEmpty()) MusicLog.add("suggestions for \"${q.take(40)}\": no text rows in the answer")
+        out.toList().take(10)
+    }
     private val filters = mapOf("all" to null, "songs" to "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D",
         "videos" to "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D", "albums" to "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D",
         "artists" to "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D", "playlists" to "EgWKAQIoAWoKEAkQBRAKEAMQBA%3D%3D")
@@ -280,6 +315,40 @@ object YtMusic {
             put("query", q); filters[filter.lowercase()]?.let { put("params", it) }
         }) } ?: return@cached YtmPage(emptyList())
         YtmPage(extractShelves(r), extractItems(r), continuation(r), q)
+    }
+    /**
+     * musicSearch2: a search the way YouTube Music does it. [params] = the code of a chip (null = All). The answer's own
+     * chips (label → code) come back in `chips`, and the "Top result" card (a song, album, artist...) in `header`.
+     */
+    suspend fun searchFull(q: String, params: String? = null): YtmPage = cached("searchfull:" + (params ?: "all") + ":" + q.lowercase()) {
+        val r = withContext(Dispatchers.IO) { endpoint("search", buildJsonObject {
+            put("query", q); if (params != null) put("params", params)
+        }) } ?: return@cached YtmPage(emptyList())
+        val chipList = mutableListOf<Pair<String, String>>()
+        walk(r) { o ->
+            o.obj("chipCloudChipRenderer")?.let { c ->
+                val label = c.obj("text")?.let(::textOf) ?: return@let
+                val code = c.obj("navigationEndpoint")?.obj("searchEndpoint")?.str("params") ?: return@let
+                chipList += label to code
+            }
+        }
+        var top: YtmItem? = null
+        walk(r) { o ->
+            if (top == null) o.obj("musicCardShelfRenderer")?.let { c ->
+                // The card's own target is in its title; its song list (below the title) must not be mistaken for it.
+                val nav = c.obj("title")?.arr("runs")?.firstNotNullOfOrNull { it.obj()?.obj("navigationEndpoint") }
+                if (nav != null) {
+                    val own = buildJsonObject {
+                        c["title"]?.let { put("title", it) }; c["subtitle"]?.let { put("subtitle", it) }
+                        c["thumbnail"]?.let { put("thumbnail", it) }; put("navigationEndpoint", nav)
+                    }
+                    top = item(own)
+                }
+            }
+        }
+        MusicLog.add("search \"${q.take(40)}\" ${if (params == null) "all" else "chip"}: ${chipList.size} chips, top result " +
+            (top?.let { "\"${it.title.take(40)}\" (${it.kind.name.lowercase()})" } ?: "none"))
+        YtmPage(extractShelves(r), extractItems(r), continuation(r), q, chipList.distinctBy { it.first }, top)
     }
     suspend fun browse(browseId: String): YtmPage = cached("browse:" + browseId) {
         val r = withContext(Dispatchers.IO) { endpoint("browse", context(browseId)) } ?: return@cached YtmPage(emptyList())
@@ -330,6 +399,27 @@ object YtMusic {
         }
         YtmNext(queue.values.toList(), continuation(r), lyrics, related, qchips.distinctBy { it.first }, counterparts, title)
     }
+    /**
+     * musicSearch2: live suggestions for [q]: the text lines (whole search words) and the rich results (song, video,
+     * album, artist with cover, read by the same item() as every other list). The layout of this answer is not
+     * documented, so anything it can't read is skipped and the counts go to the log.
+     */
+    suspend fun suggestionsMixed(q: String): Pair<List<String>, List<YtmItem>> = withContext(Dispatchers.IO) {
+        val r = endpoint("music/get_search_suggestions", buildJsonObject { put("input", q) })
+            ?: return@withContext (emptyList<String>() to emptyList<YtmItem>())
+        val texts = LinkedHashSet<String>()
+        val rich = LinkedHashMap<String, YtmItem>()
+        walk(r) { o ->
+            o.obj("searchSuggestionRenderer")?.let { s ->
+                val text = s.obj("navigationEndpoint")?.obj("searchEndpoint")?.str("query") ?: s.obj("suggestion")?.let(::textOf)
+                text?.trim()?.takeIf { it.isNotEmpty() }?.let { texts += it }
+            }
+            o.obj("musicResponsiveListItemRenderer")?.let { x -> item(x)?.let { rich.putIfAbsent(it.kind.name + ":" + it.id, it) } }
+        }
+        MusicLog.add("suggestions for \"${q.take(40)}\": ${texts.size} text, ${rich.size} with cover" +
+            if (texts.isEmpty() && rich.isEmpty()) " · nothing could be read from the answer" else "")
+        texts.toList().take(8) to rich.values.toList().take(5)
+    }
     suspend fun lyrics(browseId: String): String = withContext(Dispatchers.IO) {
         val r = endpoint("browse", context(browseId)) ?: return@withContext ""
         strings(r).filter { it.isNotBlank() }.distinct().joinToString("\n")
@@ -344,7 +434,8 @@ object YtMusic {
 
 
 /** Any YouTube / YouTube Music picture at its sharp size (the first song of a radio used the small one). */
-fun ytHd(url: String?, wide: Boolean = false): String? {
+fun ytHd(url: String?, wide: Boolean = false, px: Int = 1080): String? {
+    if (Feature.musicFix1) return MusicImages.hd(url, wide, px)
     if (url.isNullOrBlank()) return url
     if (url.contains("ytimg.com/vi/")) { val id = url.substringAfter("/vi/").substringBefore('/'); return "https://i.ytimg.com/vi/$id/hq720.jpg" }
     if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com")) return url.substringBefore("=") + if (wide) "=w1280-h720" else "=w1080-h1080-l90-rj"
