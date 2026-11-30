@@ -18,6 +18,11 @@ private val UserReleases get() = listOf(
         "Episodes you pick by hand start faster, and the next ones are prepared while you browse",
         "Videos start faster on a good connection",
         "Less mobile data used by background saving",
+        "Music: new logo and opening, orbit pill with your song inside, profiles with listening stats",
+        "Music: sign in with YouTube Music, search like YouTube Music, album and artist pages",
+        "Music: lyrics in Roman letters, sharp covers, a new Up next order every time",
+        "Music: Music look (5 colours, Glass, Follow the song), For you now mix, Listen together",
+        "Access is now approved per phone, with your name on the request",
     )),
     Release("0.9.9", "25 Nov 2026", "Watch together stays in sync", listOf(
         "Watch together stays in sync and in the same language for everyone",
