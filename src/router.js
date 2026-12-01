@@ -103,8 +103,15 @@ function parseAvoid(value) {
 }
 
 function shortError(err) {
-  const text = String(err?.body || err?.output || err?.message || 'unknown error').replace(/\s+/g, ' ').trim();
-  return text.slice(0, 300);
+  const parts = [];
+  if (err?.status) parts.push(`HTTP ${err.status}`);
+  if (err?.name && err.name !== 'Error') parts.push(err.name);
+  const main = err?.body || err?.output || err?.message || (typeof err === 'string' ? err : '');
+  if (main) parts.push(String(main));
+  if (err?.cause) parts.push(`cause: ${err.cause?.code || ''} ${err.cause?.message || String(err.cause)}`);
+  if (!parts.length) { try { parts.push(JSON.stringify(err) || String(err)); } catch { parts.push(String(err)); } }
+  const text = parts.join(' | ').replace(/\s+/g, ' ').trim() || 'unknown error';
+  return text.slice(0, 400);
 }
 
 /** Post a job result: prior checkpoints + this continuation, then next stage. */
