@@ -161,6 +161,38 @@ export function extractStaged(text) {
       content: nl < 0 ? '' : body.slice(nl + 1),
     });
   }
+  if (!out.length) return extractUnfenced(source);
+  return out;
+}
+
+/** Fallback for models that drop the ``` fences: a block starts at a line that
+ *  is exactly `// file: <path>` / `// edit: <path>` and runs until the next
+ *  marker line, a SUMMARY:/OPEN:/REVIEW NOTES: line, or the end. */
+function extractUnfenced(source) {
+  const out = [];
+  const lines = source.split('\n');
+  let cur = null;
+  const flush = () => {
+    if (cur) {
+      while (cur.lines.length && !cur.lines[cur.lines.length - 1].trim()) cur.lines.pop();
+      out.push({ path: cur.path, kind: cur.kind, content: `${cur.lines.join('\n')}\n` });
+    }
+    cur = null;
+  };
+  for (const line of lines) {
+    const t = line.trim();
+    const f = FILE_MARKER.exec(t);
+    const e = f ? null : EDIT_MARKER.exec(t);
+    if (f || e) {
+      flush();
+      const rel = (f || e)[1].trim();
+      cur = rel ? { path: rel, kind: f ? 'file' : 'edit', lines: [] } : null;
+      continue;
+    }
+    if (/^(SUMMARY|OPEN|REVIEW NOTES):/.test(t)) { flush(); continue; }
+    if (cur) cur.lines.push(line);
+  }
+  flush();
   return out;
 }
 
