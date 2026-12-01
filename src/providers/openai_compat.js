@@ -1,0 +1,272 @@
+// Generic OpenAI-compatible chat adapter (streaming) plus model discovery.
+
+const TIMEOUT_MS = 180_000;
+
+/** Map an adapter error to the router's vocabulary: check | rate | limit | auth | other. */
+export function classifyError(err, extra = '') {
+  const text = `${extra} ${err?.body ?? ''} ${err?.message ?? ''} ${err?.output ?? ''}`;
+  const status = Number(err?.status || 0);
+
+  if (/captcha|security check|verify (that )?you are|are you a (?:robot|human)|human verification|unusual activity/i.test(text)) {
+    return 'check';
+  }
+  // Short-lived throttling: the account is fine, this model needs a break.
+  if (status === 429 || /rate.?limit|too many requests|temporarily rate|upstream/i.test(text)) {
+    return 'rate';
+  }
+  // Exhausted quota/credits: the account itself rests.
+  if (status === 402 || /quota|credit|insufficient|exceed.*(daily|monthly)/i.test(text)) {
+    return 'limit';
+  }
+  if (status === 401 || status === 403 || /unauthor|invalid api key|missing api key|api key (?:is )?(?:invalid|expired)/i.test(text)) {
+    return 'auth';
+  }
+  return 'other';
+}
+
+async function getJson(url, { secret, signal, timeout = 30_000 } = {}) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new Error('timeout')), timeout);
+  const onAbort = () => ac.abort(new Error('aborted'));
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const res = await fetch(url, {
+      headers: {
+        accept: 'application/json',
+        ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+      },
+      signal: ac.signal,
+    });
+    const body = await res.text();
+    if (!res.ok) {
+      const err = new Error(`HTTP ${res.status} on GET ${url}`);
+      err.status = res.status;
+      err.body = body.slice(0, 1000);
+      throw err;
+    }
+    try {
+      return JSON.parse(body);
+    } catch {
+      const err = new Error(`non-JSON response from ${url}`);
+      err.body = body.slice(0, 500);
+      throw err;
+    }
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener?.('abort', onAbort);
+  }
+}
+
+export async function listModels(base, { secret, signal } = {}) {
+  const json = await getJson(`${String(base).replace(/\/+$/, '')}/models`, { secret, signal });
+  return (json?.data || [])
+    .map((entry) => entry?.id)
+    .filter((id) => typeof id === 'string' && id.length > 0);
+}
+
+/**
+ * POST /chat/completions with stream:true. Calls onProgress(fullTextSoFar) as
+ * chunks arrive; returns the complete text of this attempt.
+ */
+export async function streamChat({
+  base, model, key, prompt, system = '', extraHeaders = {}, signal, onProgress, timeout = TIMEOUT_MS,
+}) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new Error('provider timeout')), timeout);
+  const onAbort = () => ac.abort(new Error('aborted'));
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const url = `${String(base).replace(/\/+$/, '')}/chat/completions`;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(key ? { authorization: `Bearer ${key}` } : {}),
+        ...extraHeaders,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: String(system || '') },
+          { role: 'user', content: String(prompt || '') },
+        ],
+        max_tokens: 4000,
+        stream: true,
+      }),
+      signal: ac.signal,
+    });
+
+    if (!res.ok) {
+      const body = await res.text();
+      const err = new Error(`HTTP ${res.status} from ${url}`);
+      err.status = res.status;
+      err.body = body.slice(0, 2000);
+      throw err;
+    }
+
+    const contentType = String(res.headers.get('content-type') || '');
+    if (!contentType.includes('event-stream')) {
+      // This provider ignored stream:true (or a stub answered directly).
+      const body = await res.text();
+      let json;
+      try {
+        json = JSON.parse(body);
+      } catch {
+        const err = new Error('non-JSON completion body');
+        err.status = res.status;
+        err.body = body.slice(0, 500);
+        throw err;
+      }
+      const content = json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text;
+      if (typeof content !== 'string' || !content.trim()) {
+        const err = new Error('empty completion');
+        err.body = body.slice(0, 500);
+        throw err;
+      }
+      onProgress?.(content);
+      return { text: content, model: json?.model || model };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    let buffer = '';
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        let json;
+        try {
+          json = JSON.parse(payload);
+        } catch {
+          continue;
+        }
+        if (json?.error) {
+          const err = new Error(json.error.message || 'provider stream error');
+          err.body = JSON.stringify(json.error).slice(0, 500);
+          throw err;
+        }
+        const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text;
+        if (typeof delta === 'string' && delta) {
+          text += delta;
+          onProgress?.(text);
+        }
+      }
+    }
+
+    if (!text.trim()) throw Object.assign(new Error('empty completion'), { body: 'stream produced no text' });
+    return { text, model };
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener?.('abort', onAbort);
+  }
+}
+
+/**
+ * makeOpenAI({ id, label, short, base, model, extraHeaders })
+ * `base` and `model` may be values or async ({ account, secret, signal }) => value.
+ * The router's chosen model (from the models table) wins over the default.
+ */
+export function makeOpenAI({
+  id, label, short, base, model, extraHeaders = {}, fallbackSecret = null, discover = null, phase = 1, router = false,
+}) {
+  return {
+    id,
+    kind: 'api',
+    label,
+    short,
+    needsSecret: true,
+    wired: true,
+    channels: ['api'],
+    phase,
+    router,
+
+    async run({ prompt, system = '', account, secret, signal, model: chosenModel, onProgress }) {
+      const baseUrl = typeof base === 'function' ? await base({ account, secret, signal }) : base;
+      const key = secret || (fallbackSecret ? await fallbackSecret() : null);
+      if (!key) {
+        const err = new Error('no API key available for this account');
+        err.status = 401;
+        throw err;
+      }
+      const modelId = chosenModel
+        || (typeof model === 'function' ? await model({ account, secret: key, signal }) : model);
+      return streamChat({
+        base: baseUrl,
+        model: modelId,
+        key,
+        prompt,
+        system,
+        extraHeaders,
+        signal,
+        onProgress,
+      });
+    },
+
+    classify(err) {
+      return classifyError(err);
+    },
+
+    discover,
+  };
+}
+
+// --- FreeModel --------------------------------------------------------------
+const freemodelCache = new Map();
+const FREEMODEL_BASE = 'https://freemodel.in/v1';
+
+export async function freemodelModel({ account, secret, signal }) {
+  const key = account?.id ?? 'default';
+  const hit = freemodelCache.get(key);
+  if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.id;
+
+  const ids = await listModels(FREEMODEL_BASE, { secret, signal });
+  if (!ids.length) throw new Error('freemodel: /models returned no model ids');
+  const free = ids.filter((id) => /:free$/i.test(id));
+  const pool = free.length ? free : ids;
+  const id = pool.find((x) => /haiku/i.test(x)) || pool[0];
+  freemodelCache.set(key, { id, at: Date.now() });
+  return id;
+}
+
+export async function freemodelDiscover({ secret, signal }) {
+  return listModels(FREEMODEL_BASE, { secret, signal });
+}
+
+// --- OpenRouter -------------------------------------------------------------
+const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+const openrouterCache = { at: 0, ids: [] };
+
+export async function openrouterIds({ signal } = {}) {
+  if (openrouterCache.ids.length && Date.now() - openrouterCache.at < 6 * 60 * 60 * 1000) {
+    return openrouterCache.ids;
+  }
+  const ids = (await listModels(OPENROUTER_BASE, { signal })).filter((id) => id.endsWith(':free'));
+  if (!ids.length) throw new Error('openrouter: no :free models listed');
+  openrouterCache.ids = ids;
+  openrouterCache.at = Date.now();
+  return ids;
+}
+
+export async function openrouterModel({ signal } = {}) {
+  const ids = await openrouterIds({ signal });
+  return ids.find((id) => /qwen/i.test(id)) || ids.find((id) => /deepseek/i.test(id)) || ids[0];
+}
+
+export async function openrouterDiscover({ signal }) {
+  return openrouterIds({ signal });
+}

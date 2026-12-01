@@ -1,0 +1,26 @@
+{
+  "comment": "Editable defaults. tier: worker|reviewer|supervisor|oracle. brain 1..100, higher = smarter. Missing models discovered from /models are added as worker/30.",
+  "models": [
+    { "provider": "freellmapi", "model": "auto", "tier": "worker", "brain": 35 },
+    { "provider": "freemodel", "model": "free-small", "tier": "worker", "brain": 25 },
+    { "provider": "openrouter", "model": "meta-llama/llama-3.2-3b-instruct:free", "tier": "worker", "brain": 22 },
+    { "provider": "openrouter", "model": "qwen/qwen-2.5-72b-instruct:free", "tier": "reviewer", "brain": 60 },
+    { "provider": "openrouter", "model": "deepseek/deepseek-r1:free", "tier": "reviewer", "brain": 65 },
+    { "provider": "freemodel", "model": "claude-3-5-haiku", "tier": "reviewer", "brain": 55 },
+    { "provider": "freebuff", "model": "freebuff", "tier": "worker", "brain": 45 },
+    { "provider": "freebuff", "model": "freebuff-pro", "tier": "reviewer", "brain": 60 },
+    { "provider": "gemini", "model": "gemini-2.5-flash", "tier": "worker", "brain": 40 },
+    { "provider": "gemini", "model": "gemini-2.5-pro", "tier": "supervisor", "brain": 88 },
+    { "provider": "chatgpt", "model": "gpt-5-mini", "tier": "reviewer", "brain": 60 },
+    { "provider": "chatgpt", "model": "gpt-5-codex", "tier": "supervisor", "brain": 92 },
+    { "provider": "claude", "model": "claude-haiku-4-5", "tier": "reviewer", "brain": 65 },
+    { "provider": "claude", "model": "claude-sonnet-4-5", "tier": "supervisor", "brain": 90 },
+    { "provider": "mistral", "model": "mistral-small-latest", "tier": "worker", "brain": 38 },
+    { "provider": "mistral", "model": "mistral-large-latest", "tier": "supervisor", "brain": 78 },
+    { "provider": "arena", "model": "arena-gpt", "tier": "reviewer", "brain": 65 },
+    { "provider": "arena", "model": "arena-sonnet", "tier": "supervisor", "brain": 86 },
+    { "provider": "duck", "model": "duck-gpt-4o-mini", "tier": "worker", "brain": 35 },
+    { "provider": "kaggle", "model": "auto", "tier": "worker", "brain": 30 },
+    { "provider": "v0", "model": "v0-oracle", "tier": "oracle", "brain": 98 }
+  ]
+}

@@ -1,0 +1,287 @@
+// Pipeline: write -> review -> supervise (80/20), plus plan -> subtasks and
+// assemble for the acting manager. One task owns its stage jobs.
+
+import { all, get, run, logEvent } from './db.js';
+import { recordPlate } from './plate.js';
+import { stageTask } from './staging.js';
+
+export const STAGE_SYSTEM = {
+  write: 'You are a senior software engineer. Produce complete, working output. No placeholders.',
+  review: 'You are a strict reviewer. Find real bugs, missing parts and unsafe assumptions. Return the full corrected version. No placeholders.',
+  supervise: 'You are the final supervisor. Return the full, final, working version. No placeholders.',
+  plan: 'You are the acting manager. Decompose the request into at most 8 independent subtasks. Return ONLY a JSON array of objects with "title" and "instructions". No prose, no code fences.',
+  assemble: 'You are the acting manager. Merge the sub-results into one coherent final answer. Keep every detail that matters. Return the FULL final version, then a line `SUMMARY:` with max 5 short bullets.',
+};
+
+function updateTask(id, fields) {
+  const keys = Object.keys(fields);
+  if (!keys.length) return;
+  const sets = keys.map((key) => `${key} = ?`).join(', ');
+  run(`UPDATE tasks SET ${sets}, updated_at = ? WHERE id = ?`, ...keys.map((key) => fields[key]), Date.now(), Number(id));
+}
+
+function insertJob({ taskId, parentId = null, stage, title, prompt, avoid = [], sub = 0 }) {
+  const now = Date.now();
+  const res = run(
+    `INSERT INTO jobs (task_id, parent_id, stage, title, prompt, status, avoid_providers, sub, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
+    Number(taskId),
+    parentId === null ? null : Number(parentId),
+    String(stage),
+    String(title).slice(0, 200),
+    String(prompt),
+    JSON.stringify(avoid.filter(Boolean)),
+    Number(sub) || 0,
+    now,
+    now,
+  );
+  return Number(res.lastInsertRowid);
+}
+
+function existingStage(taskId, stage, sub = 0) {
+  return get(
+    'SELECT * FROM jobs WHERE task_id = ? AND stage = ? AND sub = ? ORDER BY id DESC LIMIT 1',
+    Number(taskId), String(stage), Number(sub) || 0,
+  );
+}
+
+/** Insert a task and its first job (plan or write). */
+export function createTask(title, instructions, plan = false, files = []) {
+  const now = Date.now();
+  const cleanTitle = String(title || '').trim().slice(0, 200) || 'untitled';
+  const cleanInstructions = String(instructions || '');
+  const fileList = Array.isArray(files) ? files.filter((item) => typeof item === 'string').slice(0, 12) : [];
+  const res = run(
+    `INSERT INTO tasks (title, instructions, status, plan, subtasks, files, created_at, updated_at)
+     VALUES (?, ?, 'working', ?, 0, ?, ?, ?)`,
+    cleanTitle, cleanInstructions, plan ? 1 : 0, JSON.stringify(fileList), now, now,
+  );
+  const taskId = Number(res.lastInsertRowid);
+
+  const jobId = plan
+    ? insertJob({
+        taskId,
+        stage: 'plan',
+        title: cleanTitle,
+        prompt: `${cleanInstructions}\n\nReturn ONLY a JSON array of at most 8 objects: [{"title": "...", "instructions": "..."}]. No prose, no code fences.`,
+      })
+    : insertJob({ taskId, stage: 'write', title: cleanTitle, prompt: cleanInstructions });
+
+  logEvent('info', `task #${taskId} queued (${plan ? 'plan' : 'write'} job #${jobId})`);
+  return { taskId, jobId };
+}
+
+function extractSection(text, name) {
+  const re = new RegExp(`(?:^|\\n)\\s*${name}\\s*:\\s*([\\s\\S]*)$`, 'i');
+  const match = String(text || '').match(re);
+  return match ? match[1].trim() : '';
+}
+
+function parsePlan(text) {
+  let body = String(text || '').trim();
+  const fenced = body.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) body = fenced[1].trim();
+  const start = body.indexOf('[');
+  const end = body.lastIndexOf(']');
+  if (start >= 0 && end > start) body = body.slice(start, end + 1);
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const items = parsed
+    .filter((item) => item && typeof item === 'object' && item.instructions)
+    .slice(0, 8)
+    .map((item, index) => ({
+      title: String(item.title || `subtask ${index + 1}`).slice(0, 120),
+      instructions: String(item.instructions).slice(0, 4000),
+    }));
+  return items.length ? items : null;
+}
+
+function contributorsFor(taskId) {
+  const fromJobs = all(
+    `SELECT DISTINCT a.alias AS alias
+       FROM jobs j JOIN accounts a ON a.id = j.account_id
+      WHERE j.task_id = ? AND j.status = 'done'`,
+    taskId,
+  ).map((row) => row.alias);
+  const fromCheckpoints = all(
+    `SELECT DISTINCT c.alias AS alias
+       FROM checkpoints c JOIN jobs j ON j.id = c.job_id
+      WHERE j.task_id = ? AND c.alias IS NOT NULL`,
+    taskId,
+  ).map((row) => row.alias);
+  return [...new Set([...fromJobs, ...fromCheckpoints].filter(Boolean))];
+}
+
+function finalizeTask(task, final) {
+  const finalText = String(final || '');
+  const summary = (extractSection(finalText, 'SUMMARY') || finalText.slice(0, 400)).slice(0, 800);
+  const contributors = contributorsFor(task.id);
+  updateTask(task.id, {
+    status: 'ready',
+    final: finalText,
+    summary,
+    contributors: JSON.stringify(contributors),
+  });
+  const plate = recordPlate({ taskId: task.id, final: finalText, summary });
+  // `// file: <path>` blocks never go live here: they wait in data/staging.
+  const staged = stageTask(task.id, finalText);
+  logEvent(
+    'info',
+    `task #${task.id} ready${task.plan ? ' (planned)' : ''} (${finalText.length} chars, ${contributors.length} accounts, ${plate.files.length} files${staged.staged ? `, ${staged.staged} staged` : ''})`,
+  );
+}
+
+function handlePlan(task, job) {
+  const items = parsePlan(job.result);
+  if (!items) {
+    updateTask(task.id, { status: 'failed', summary: 'plan stage did not return a JSON subtask list' });
+    logEvent('error', `task #${task.id} failed: unparseable plan`);
+    return;
+  }
+  updateTask(task.id, { subtasks: items.length });
+  items.forEach((item, index) => {
+    const prompt = `${item.instructions}\n\n--- SUBTASK ${index + 1} OF ${items.length} (context) ---\n${task.instructions}`;
+    const jobId = insertJob({
+      taskId: task.id,
+      stage: 'write',
+      title: item.title,
+      prompt,
+      sub: index + 1,
+    });
+    logEvent('info', `task #${task.id}: subtask ${index + 1}/${items.length} "${item.title}" -> write job #${jobId}`);
+  });
+}
+
+function handleWrite(task, job) {
+  const sub = Number(job.sub || 0);
+  if (existingStage(task.id, 'review', sub)) return;
+  const prompt = `${job.prompt}\n\n--- WORK TO REVIEW ---\n${job.result}\n\nFind bugs and missing parts. Return the FULL corrected version, then a line \`REVIEW NOTES:\` with max 5 bullets.`;
+  const id = insertJob({
+    taskId: task.id,
+    parentId: job.id,
+    stage: 'review',
+    title: job.title,
+    prompt,
+    avoid: [job.provider],
+    sub,
+  });
+  logEvent('info', `task #${task.id}${sub ? ` sub ${sub}` : ''}: review job #${id} queued (avoiding ${job.provider || 'nobody'})`);
+}
+
+function handleReview(task, job) {
+  const sub = Number(job.sub || 0);
+  if (existingStage(task.id, 'supervise', sub)) return;
+  const writeJob = job.parent_id ? get('SELECT * FROM jobs WHERE id = ?', Number(job.parent_id)) : null;
+  const avoid = [...new Set([job.provider, writeJob?.provider].filter(Boolean))];
+  const base = writeJob?.prompt || task.instructions;
+  const prompt = `${base}\n\n--- CORRECTED WORK ---\n${job.result}\n\nFinal check. Return the FULL final version, then a line \`SUMMARY:\` with max 5 short bullets of what was done and any open risk.`;
+  const id = insertJob({
+    taskId: task.id,
+    parentId: writeJob ? writeJob.id : job.id,
+    stage: 'supervise',
+    title: job.title,
+    prompt,
+    avoid,
+    sub,
+  });
+  logEvent('info', `task #${task.id}${sub ? ` sub ${sub}` : ''}: supervise job #${id} queued (avoiding ${avoid.join(', ') || 'nobody'})`);
+}
+
+function handleSupervise(task, job) {
+  if (!task.plan) {
+    finalizeTask(task, job.result);
+    return;
+  }
+  if (existingStage(task.id, 'assemble', 0)) return;
+
+  const total = Number(task.subtasks || 0);
+  const done = all(
+    "SELECT * FROM jobs WHERE task_id = ? AND stage = 'supervise' AND status = 'done' ORDER BY sub ASC, id ASC",
+    task.id,
+  );
+  const pending = get(
+    "SELECT 1 AS x FROM jobs WHERE task_id = ? AND stage = 'supervise' AND status IN ('queued', 'running')",
+    task.id,
+  );
+  if (pending || done.length < total) {
+    logEvent('info', `task #${task.id}: ${done.length}/${total} subtasks supervised, waiting`);
+    return;
+  }
+
+  const prompt = `${task.instructions}\n\n--- SUBTASK RESULTS ---\n${done
+    .map((entry) => `### ${entry.title}\n${entry.result}`)
+    .join('\n\n')}\n\nMerge these into one final answer. Keep every detail that matters. Return the FULL final version, then a line \`SUMMARY:\` with max 5 short bullets.`;
+  const id = insertJob({
+    taskId: task.id,
+    stage: 'assemble',
+    title: task.title,
+    prompt,
+  });
+  logEvent('info', `task #${task.id}: assemble job #${id} queued`);
+}
+
+/** Router calls this when a stage job finishes. Idempotent per stage/sub. */
+export async function onStageDone(job) {
+  const taskId = Number(job.task_id || 0);
+  if (!taskId) return;
+  const task = get('SELECT * FROM tasks WHERE id = ?', taskId);
+  if (!task) return;
+
+  if (job.stage === 'plan') return handlePlan(task, job);
+  if (job.stage === 'write') return handleWrite(task, job);
+  if (job.stage === 'review') return handleReview(task, job);
+  if (job.stage === 'supervise') return handleSupervise(task, job);
+  if (job.stage === 'assemble') {
+    finalizeTask(task, job.result);
+  }
+}
+
+/** Router calls this when a stage job hits MAX_ATTEMPTS. */
+export async function failTaskForJob(job) {
+  const taskId = Number(job?.task_id || 0);
+  if (!taskId) return;
+  const task = get('SELECT * FROM tasks WHERE id = ?', taskId);
+  if (!task || task.status !== 'working') return;
+  const reason = `${job.stage || 'stage'} failed: ${String(job.error || 'unknown error').slice(0, 200)}`;
+  updateTask(taskId, { status: 'failed', summary: reason });
+  logEvent('error', `task #${taskId} failed (${reason})`);
+}
+
+/** Re-run a task from its first stage (plan or write), optionally with a note. */
+export function retryTask(taskId, note = '') {
+  const task = get('SELECT * FROM tasks WHERE id = ?', Number(taskId));
+  if (!task) return null;
+  const first = get(
+    "SELECT * FROM jobs WHERE task_id = ? AND stage IN ('plan', 'write') ORDER BY id ASC LIMIT 1",
+    task.id,
+  );
+  if (!first) return null;
+
+  run('DELETE FROM checkpoints WHERE job_id IN (SELECT id FROM jobs WHERE task_id = ?)', task.id);
+  run('DELETE FROM jobs WHERE task_id = ? AND id <> ?', task.id, first.id);
+
+  const extra = String(note || '').trim();
+  const revision = extra ? `\n\nRevision note from manager: ${extra}` : '';
+  const prompt = first.stage === 'plan'
+    ? `${task.instructions}${revision}\n\nReturn ONLY a JSON array of at most 8 objects: [{"title": "...", "instructions": "..."}]. No prose, no code fences.`
+    : `${task.instructions}${revision}`;
+
+  run(
+    `UPDATE jobs
+        SET status = 'queued', prompt = ?, result = NULL, error = NULL, attempts = 0,
+            provider = NULL, account_id = NULL, model = NULL, ckpt_start = 0,
+            avoid_providers = '[]', sub = 0, updated_at = ?
+      WHERE id = ?`,
+    prompt, Date.now(), first.id,
+  );
+  updateTask(task.id, {
+    status: 'working', summary: null, final: null, contributors: null, subtasks: 0,
+  });
+  logEvent('info', `task #${task.id} retry requested`);
+  return first.id;
+}

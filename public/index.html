@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>xcoder hub</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #121722; --panel2: #171d2a; --line: #232c3c;
+    --text: #e6ebf2; --muted: #8b98ab; --accent: #59a8ff;
+    --ready: #2fbf71; --busy: #f0b429; --cooling: #7b8cff; --check: #ff8c42; --bad: #ef5b5b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding-bottom: 40px; }
+  h1, h2, h3 { margin: 0 0 12px; font-weight: 650; letter-spacing: -0.01em; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; } h3 { font-size: 17px; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow: auto; white-space: pre-wrap; word-break: break-word; max-height: 55vh; }
+  button { font: inherit; font-size: 13px; border-radius: 9px; padding: 8px 14px; cursor: pointer; border: 1px solid transparent; background: var(--accent); color: #04121f; font-weight: 600; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--text); font-weight: 500; }
+  button.danger { background: transparent; border-color: #4a2226; color: var(--bad); }
+  button.small { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
+  input, select, textarea { font: inherit; font-size: 14px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; width: 100%; }
+  textarea { resize: vertical; min-height: 60px; }
+  label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .04em; }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); } .small { font-size: 12.5px; } .tiny { font-size: 11.5px; }
+  .err { color: var(--bad); font-size: 13px; min-height: 18px; margin: 6px 0 0; }
+  .center { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 24px; width: 100%; max-width: 380px; }
+  .login h1 span { color: var(--accent); }
+  .login input { margin-bottom: 12px; } .login button { width: 100%; }
+  .top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px 20px; border-bottom: 1px solid var(--line); background: #0e131c; position: sticky; top: 0; z-index: 5; }
+  .brand { font-weight: 700; letter-spacing: -0.02em; font-size: 17px; } .brand span { color: var(--accent); }
+  .counts { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+  main { padding: 18px; display: grid; gap: 18px; max-width: 1180px; margin: 0 auto; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow: hidden; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .panel-head h2 { margin: 0; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 720px; }
+  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; }
+  td.num { text-align: right; } td.actions { white-space: nowrap; }
+  td.actions button { margin: 2px 2px 2px 0; }
+  .err-cell { color: #c98c8c; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 9px; font-size: 11.5px; font-weight: 600; border: 1px solid; }
+  .pill.ready { color: var(--ready); border-color: #1d4d33; background: #10241a; }
+  .pill.busy { color: var(--busy); border-color: #4d3f14; background: #241f0f; }
+  .pill.cooling { color: var(--cooling); border-color: #2c3363; background: #141830; }
+  .pill.check, .pill.needs_check { color: var(--check); border-color: #55331a; background: #241708; }
+  .pill.disabled, .pill.bad { color: var(--bad); border-color: #4a2226; background: #240f11; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .chip { font-size: 11.5px; padding: 2px 8px; border-radius: 7px; border: 1px solid var(--line); color: var(--muted); }
+  .chip.done { color: var(--ready); border-color: #1d4d33; } .chip.running { color: var(--busy); border-color: #4d3f14; }
+  .chip.failed { color: var(--bad); border-color: #4a2226; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #3a475c; }
+  .dot.ok { background: var(--ready); } .dot.bad { background: var(--bad); }
+  .task { border: 1px solid var(--line); border-radius: 11px; padding: 11px 12px; margin-bottom: 9px; cursor: pointer; background: var(--panel2); }
+  .task:hover { border-color: #33425c; }
+  .task-top { display: flex; gap: 9px; align-items: baseline; flex-wrap: wrap; }
+  .task-id { color: var(--accent); font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .task-top strong { font-weight: 600; } .task-top .muted { margin-left: auto; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .row input { flex: 1 1 180px; } .row textarea { flex: 1 1 320px; }
+  .event { border-bottom: 1px solid var(--line); padding: 7px 0; font-size: 13px; }
+  .event:last-child { border-bottom: 0; }
+  .lvl { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; }
+  .lvl.info { color: var(--accent); } .lvl.warn { color: var(--busy); } .lvl.error { color: var(--bad); }
+  .modal { position: fixed; inset: 0; background: rgba(3, 6, 12, .72); display: grid; place-items: center; padding: 16px; z-index: 20; }
+  .modal-card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px; width: 100%; max-width: 640px; max-height: 86vh; overflow: auto; }
+  .field { margin-bottom: 12px; }
+  .row-inline { display: flex; gap: 8px; align-items: center; }
+  .row-inline input { flex: 1; }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; font-size: 13px; margin: 10px 0; }
+  .kv .muted { font-size: 12px; }
+  @media (max-width: 560px) { main { padding: 12px; gap: 12px; } .panel { padding: 12px; } .top { padding: 12px; } .kv { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div id="login" class="center hidden">
+  <form id="loginForm" class="card login">
+    <h1>xcoder <span>hub</span></h1>
+    <p class="muted small" style="margin-top:-6px">Password required</p>
+    <input id="password" type="password" autocomplete="current-password" placeholder="dashboard password" />
+    <button type="submit">Unlock</button>
+    <p id="loginError" class="err"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="brand">xcoder <span>hub</span></div>
+    <div id="counts" class="counts"></div>
+    <button id="testAll" class="ghost small">Test all</button>
+    <button id="refresh" class="ghost small">Refresh</button>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="panel-head"><h2>Accounts</h2><button id="addAccount">Add account</button></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Alias</th><th>Provider</th><th>Channel</th><th>Status</th><th>Uses today</th><th>Last error</th><th></th></tr></thead>
+          <tbody id="accountsBody"></tbody>
+        </table>
+      </div>
+      <p id="accountHint" class="muted small" style="margin:10px 0 0"></p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Models</h2>
+        <span class="muted small" id="tierSummary"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Provider</th><th>Model</th><th>Tier</th><th>Brain</th><th>Health</th><th>Last test</th><th></th></tr></thead>
+          <tbody id="modelsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Tasks</h2></div>
+      <form id="taskForm" class="row">
+        <input id="taskTitle" placeholder="task title" autocomplete="off" />
+        <textarea id="taskInstructions" rows="2" placeholder="instructions (sent to the write stage)"></textarea>
+        <label class="row-inline" style="text-transform:none;letter-spacing:0;color:var(--text);font-size:13px;align-items:center;gap:6px;margin:0">
+          <input id="taskPlan" type="checkbox" style="width:auto" /> plan first
+        </label>
+        <button type="submit">New task</button>
+      </form>
+      <div id="tasks"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Plate</h2><span class="muted small">uncollected work the manager picks up</span></div>
+      <div id="plate"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Staged updates</h2>
+        <span class="muted small">read-only · apply with MCP <code>apply_update</code></span>
+      </div>
+      <div id="staged"></div>
+      <div class="row" style="margin:10px 0 0">
+        <button id="rollbackBtn" class="danger small">Rollback last update</button>
+        <span class="muted small" id="rollbackHint"></span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Playbook</h2>
+        <span class="muted small" id="playbookVersion"></span>
+      </div>
+      <textarea id="playbookText" rows="10" spellcheck="false" placeholder="manager rules, prepended to every job"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="savePlaybook">Save playbook</button>
+        <span class="muted small" id="playbookHint"></span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Events</h2></div>
+      <div id="events"></div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+const modal = $('#modal');
+const modalCard = $('#modalCard');
+const state = { data: null, providers: [], playbookLoaded: false };
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function randomAlias(short) {
+  let tail = '';
+  for (let i = 0; i < 4; i += 1) tail += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
+  return `${short}-${tail}`;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) { showLogin(); throw new Error('unauthorized'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function showLogin() { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); }
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); }
+function openModal(html) { modalCard.innerHTML = html; modal.classList.remove('hidden'); }
+function closeModal() { modal.classList.add('hidden'); modalCard.innerHTML = ''; }
+
+const when = (ms) => new Date(Number(ms || 0)).toLocaleString([], { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+function badge(a) {
+  if (a.status === 'cooling') {
+    const left = Math.max(0, Number(a.cooldown_until || 0) - Date.now());
+    const mins = Math.round(left / 60000);
+    const label = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+    return `<span class="pill cooling">cooling ${label}</span>`;
+  }
+  if (a.status === 'needs_check') return '<span class="pill check">needs check</span>';
+  if (a.status === 'ready') return '<span class="pill ready">ready</span>';
+  if (a.status === 'busy') return '<span class="pill busy">busy</span>';
+  if (a.status === 'disabled') return '<span class="pill disabled">disabled</span>';
+  return `<span class="pill">${esc(a.status)}</span>`;
+}
+
+function renderAccounts(accounts) {
+  const body = $('#accountsBody');
+  if (!accounts.length) {
+    body.innerHTML = '<tr><td colspan="7" class="muted small">No accounts yet. Add one to start routing.</td></tr>';
+    return;
+  }
+  body.innerHTML = accounts.map((a) => {
+    const key = a.secret_mask ? `<div class="muted tiny">${esc(a.secret_mask)}</div>` : '';
+    const solved = a.status === 'needs_check'
+      ? `<button class="small" data-act="solved" data-id="${a.id}">Solved ✓</button>` : '';
+    return `<tr>
+      <td><code>${esc(a.alias)}</code><div class="muted tiny">${esc(a.kind)}${key}</div></td>
+      <td>${esc(a.provider)}</td>
+      <td>${esc(a.channel || a.kind)}</td>
+      <td>${badge(a)}</td>
+      <td class="num">${Number(a.uses_today || 0)}</td>
+      <td class="err-cell" title="${esc(a.last_error || '')}">${esc((a.last_error || '').slice(0, 90))}</td>
+      <td class="actions">
+        <button class="ghost small" data-act="test" data-id="${a.id}">Test</button>
+        ${solved}
+        <button class="ghost small" data-act="toggle" data-id="${a.id}">${a.status === 'disabled' ? 'Enable' : 'Disable'}</button>
+        <button class="danger small" data-act="delete" data-id="${a.id}">Delete</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function renderModels(models) {
+  const body = $('#modelsBody');
+  if (!models.length) {
+    body.innerHTML = '<tr><td colspan="7" class="muted small">No models yet.</td></tr>';
+    return;
+  }
+  body.innerHTML = models.map((m) => {
+    const dot = m.healthy ? 'ok' : (Number(m.last_test) ? 'bad' : '');
+    const health = m.healthy ? 'healthy' : (Number(m.last_test) ? 'unhealthy' : 'untested');
+    const tiers = ['worker', 'reviewer', 'supervisor', 'oracle'];
+    return `<tr data-model="${m.id}">
+      <td>${esc(m.provider)}</td>
+      <td><code>${esc(m.model)}</code></td>
+      <td><select data-role="tier" style="width:120px">${tiers.map((t) => `<option value="${t}"${t === m.tier ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
+      <td><input data-role="brain" type="number" min="1" max="100" value="${Number(m.brain)}" style="width:80px" /></td>
+      <td><span class="dot ${dot}"></span>${health}</td>
+      <td class="muted small">${m.last_ms ? `${m.last_ms} ms` : '—'}${m.last_error ? `<div class="tiny err">${esc(String(m.last_error).slice(0, 60))}</div>` : ''}</td>
+      <td><button class="ghost small" data-act="save-model" data-id="${m.id}">Save</button></td>
+    </tr>`;
+  }).join('');
+}
+
+function renderTasks(tasks) {
+  if (!tasks.length) { $('#tasks').innerHTML = '<p class="muted small">No tasks yet.</p>'; return; }
+  $('#tasks').innerHTML = tasks.map((task) => {
+    const chips = task.jobs.map((j) => {
+      const alias = j.alias ? ` · ${esc(j.alias)}` : '';
+      const sub = Number(j.sub || 0) ? `#${j.sub} ` : '';
+      return `<span class="chip ${esc(j.status)}">${sub}${esc(j.stage)} ${esc(j.status)}${alias}</span>`;
+    }).join('');
+    const plan = Number(task.plan || 0) ? `<span class="chip">plan${task.subtasks ? ` · ${task.subtasks} subtasks` : ''}</span>` : '';
+    return `<div class="task" data-task="${task.id}">
+      <div class="task-top">
+        <span class="task-id">#${task.id}</span>
+        <strong>${esc(task.title)}</strong>
+        <span class="muted small">${when(task.updated_at)}</span>
+      </div>
+      <div class="chips">${plan}${chips || '<span class="muted small">queued…</span>'}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderPlate(rows) {
+  if (!rows.length) { $('#plate').innerHTML = '<p class="muted small">The plate is empty.</p>'; return; }
+  $('#plate').innerHTML = rows.map((r) => {
+    const files = (r.files || []).length
+      ? `<div class="chips">${r.files.map((f) => `<span class="chip done">${esc(f)}</span>`).join('')}</div>` : '';
+    const open = (r.open_questions || []).length
+      ? `<div class="muted small" style="margin-top:6px">open: ${esc(r.open_questions.join(' | '))}</div>` : '';
+    return `<div class="task" style="cursor:default">
+      <div class="task-top">
+        <span class="task-id">#${r.task_id}</span>
+        <span class="muted small">${when(r.at)}</span>
+        <span class="chip ${r.collected ? '' : 'running'}">${r.collected ? 'collected' : 'new'}</span>
+      </div>
+      <div style="margin-top:4px">${esc(r.summary || '')}</div>
+      ${files}${open}
+    </div>`;
+  }).join('');
+}
+
+function renderStaged(rows) {
+  if (!rows.length) {
+    $('#staged').innerHTML = '<p class="muted small">Nothing staged. A finished task that returns files with <code>// file: path</code> first lines lands here for review.</p>';
+    return;
+  }
+  $('#staged').innerHTML = rows.map((row) => {
+    const files = (row.files || []).map((file) => `<span class="chip ${file.existed ? '' : 'done'}">${esc(file.path)}${file.existed ? '' : ' · new'}</span>`).join('');
+    return `<div class="task" data-staged="${row.id}">
+      <div class="task-top">
+        <span class="task-id">#${row.id}</span>
+        <strong>${esc(row.title || '(untitled)')}</strong>
+        <span class="muted small">${when(row.at)}</span>
+      </div>
+      <div class="chips">${files || '<span class="muted small">no files</span>'}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderEvents(events) {
+  if (!events.length) { $('#events').innerHTML = '<p class="muted small">No events yet.</p>'; return; }
+  $('#events').innerHTML = events.map((e) => `<div class="event">
+    <span class="muted small">${when(e.at)}</span>
+    <span class="lvl ${esc(e.level)}">${esc(e.level)}</span>
+    ${esc(e.msg)}
+  </div>`).join('');
+}
+
+function render() {
+  const data = state.data;
+  if (!data) return;
+  const counts = data.accounts.reduce((acc, a) => { acc[a.status] = (acc[a.status] || 0) + 1; return acc; }, {});
+  const pills = ['ready', 'busy', 'cooling', 'needs_check', 'disabled']
+    .filter((key) => counts[key])
+    .map((key) => `<span class="pill ${key === 'needs_check' ? 'check' : key}">${counts[key]} ${key.replace('_', ' ')}</span>`);
+  $('#counts').innerHTML = pills.join(' ') || '<span class="muted small">no accounts</span>';
+
+  renderAccounts(data.accounts);
+  renderModels(data.models || []);
+  renderTasks(data.tasks);
+  renderPlate(data.plate || []);
+  renderStaged(data.staged || []);
+  renderEvents(data.events);
+
+  const tiers = data.tiers || {};
+  $('#tierSummary').textContent = ['worker', 'reviewer', 'supervisor', 'oracle']
+    .map((tier) => {
+      const row = tiers[tier] || { healthy: 0, total: 0 };
+      return `${tier} ${row.healthy}/${row.total}`;
+    }).join(' · ');
+
+  if (data.playbook) {
+    $('#playbookVersion').textContent = `v${data.playbook.version} · ${data.playbook.chars} chars`;
+  }
+
+  const run = data.runtime || {};
+  const bits = [];
+  if (!run.mcp_ready) bits.push('MCP token missing');
+  if (!run.ntfy_ready) bits.push('ntfy topic missing');
+  if (run.testing) bits.push('model tests running…');
+  $('#accountHint').textContent = bits.join(' · ');
+}
+
+async function loadPlaybookText() {
+  try {
+    const data = await api('/api/playbook');
+    $('#playbookText').value = data.text || '';
+    $('#playbookVersion').textContent = `v${data.version} · ${String(data.text || '').length} chars`;
+    state.playbookLoaded = true;
+  } catch (err) {
+    if (err.message !== 'unauthorized') console.error(err);
+  }
+}
+
+async function load() {
+  try {
+    const data = await api('/api/state');
+    state.data = data;
+    state.providers = data.providers || [];
+    showApp();
+    render();
+    if (!state.playbookLoaded) await loadPlaybookText();
+  } catch (err) {
+    if (err.message !== 'unauthorized') console.error(err);
+  }
+}
+
+async function openTask(id) {
+  try {
+    const data = await api(`/api/tasks/${id}`);
+    const jobs = data.jobs.map((j) => `<div class="event">
+      <strong>${esc(j.stage)}${Number(j.sub || 0) ? ` #${j.sub}` : ''}</strong> ${esc(j.status)}
+      ${j.alias ? `· <code>${esc(j.alias)}</code>` : ''}
+      ${j.model ? `· ${esc(j.model)}` : ''}
+      ${j.attempts ? `· ${j.attempts} attempts` : ''}
+      ${j.error ? `<div class="err">${esc(j.error)}</div>` : ''}
+    </div>`).join('');
+    const contributors = (data.task.contributors || []).join(', ') || '—';
+    openModal(`<h3>Task #${data.task.id} · ${esc(data.task.status)}</h3>
+      <p class="muted small">${esc(data.task.title)}${Number(data.task.plan || 0) ? ` · planned (${data.task.subtasks} subtasks)` : ''}</p>
+      <div class="kv">
+        <span class="muted">Summary</span><span>${esc(data.task.summary || '(none)')}</span>
+        <span class="muted">Contributors</span><span>${esc(contributors)}</span>
+      </div>
+      ${jobs}
+      <h3 style="margin-top:18px">Final</h3>
+      <pre class="mono">${esc(data.final || '(not ready yet)')}</pre>
+      <div class="modal-actions">
+        <button class="ghost" data-retry="${data.task.id}">Retry from start</button>
+        <button data-close>Close</button>
+      </div>`);
+  } catch (err) {
+    openModal(`<h3>Could not load task</h3><p class="err">${esc(err.message)}</p><div class="modal-actions"><button data-close>Close</button></div>`);
+  }
+}
+
+async function openStaged(id) {
+  try {
+    const data = await api(`/api/staging/${id}`);
+    const blocks = data.files.map((file) => `<h3 style="margin-top:16px">${esc(file.path)} <span class="muted small">${file.bytes} bytes${file.existed ? '' : ' · new file'}</span></h3>
+      <pre class="mono">${esc(file.diff)}</pre>`).join('');
+    openModal(`<h3>Staged update · task #${data.id}</h3>
+      <p class="muted small">Nothing here changes live files. Approve with MCP <code>apply_update {id:${data.id}}</code>.</p>
+      ${blocks}
+      <div class="modal-actions"><button data-close>Close</button></div>`);
+  } catch (err) {
+    openModal(`<h3>Could not load staged update</h3><p class="err">${esc(err.message)}</p><div class="modal-actions"><button data-close>Close</button></div>`);
+  }
+}
+
+function openAddAccount() {
+  const providers = state.providers || [];
+  if (!providers.length) return;
+  openModal(`<h3>Add account</h3>
+    <div class="field"><label>Provider</label>
+      <select id="fProvider">${providers.map((p) => `<option value="${esc(p.id)}">${esc(p.label)} · ${p.channels.join('/')}${p.phase > 1 ? ' · phase 2' : ''}</option>`).join('')}</select>
+    </div>
+    <div class="field hidden" id="fChannelWrap"><label>Channel</label>
+      <select id="fChannel"></select>
+    </div>
+    <div class="field"><label>Alias (random, editable)</label>
+      <div class="row-inline"><input id="fAlias" autocomplete="off" /><button type="button" class="ghost small" id="fRandom">random</button></div>
+    </div>
+    <div class="field hidden" id="fBaseWrap"><label>OpenAI-compatible base URL</label>
+      <input id="fBase" placeholder="https://xxxx.ngrok-free.app/v1" />
+    </div>
+    <div class="field" id="fSecretWrap"><label>API key</label>
+      <input id="fSecret" type="password" autocomplete="off" placeholder="saved encrypted (AES-256-GCM)" />
+    </div>
+    <p class="muted small" id="fHint"></p>
+    <p class="err" id="fError"></p>
+    <div class="modal-actions">
+      <button type="button" class="ghost" data-close>Cancel</button>
+      <button type="button" id="fSave">Save</button>
+    </div>`);
+
+  const select = $('#fProvider');
+  const current = () => providers.find((p) => p.id === select.value) || providers[0];
+
+  const syncChannel = () => {
+    const p = current();
+    const channelSelect = $('#fChannel');
+    channelSelect.innerHTML = p.channels.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    $('#fChannelWrap').classList.toggle('hidden', p.channels.length < 2);
+  };
+
+  const sync = () => {
+    const p = current();
+    syncChannel();
+    const channel = $('#fChannel').value || p.channels[0];
+    $('#fAlias').value = randomAlias(p.short);
+    const isApi = channel === 'api';
+    $('#fSecretWrap').classList.toggle('hidden', !isApi);
+    $('#fBaseWrap').classList.toggle('hidden', !(isApi && p.id === 'kaggle'));
+    $('#fHint').textContent = channel === 'cli'
+      ? `CLI accounts are logged in over SSH: ~/xcoder/bin/add-cli-account.sh ${p.id}`
+      : channel === 'remote'
+        ? 'Will be used once the PC worker for this account is running (Phase 2).'
+        : '';
+  };
+
+  select.addEventListener('change', sync);
+  $('#fChannel').addEventListener('change', sync);
+  $('#fRandom').addEventListener('click', () => { $('#fAlias').value = randomAlias(current().short); });
+  sync();
+
+  $('#fSave').addEventListener('click', async () => {
+    const p = current();
+    const channel = $('#fChannel').value || p.channels[0];
+    $('#fError').textContent = '';
+    try {
+      const out = await api('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: p.id,
+          channel,
+          alias: $('#fAlias').value.trim(),
+          secret: $('#fSecret') ? $('#fSecret').value : '',
+          base: $('#fBase') ? $('#fBase').value : '',
+        }),
+      });
+      if (out.created) {
+        closeModal();
+        await load();
+      } else {
+        $('#fHint').innerHTML = `<code>${esc(out.command)}</code><br>${esc(out.note || '')}`;
+      }
+    } catch (err) {
+      $('#fError').textContent = err.message;
+    }
+  });
+}
+
+// --- events -----------------------------------------------------------------
+$('#loginForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('#loginError').textContent = '';
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: $('#password').value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'login failed');
+    $('#password').value = '';
+    state.playbookLoaded = false;
+    await load();
+  } catch (err) {
+    $('#loginError').textContent = err.message;
+  }
+});
+
+$('#refresh').addEventListener('click', load);
+$('#addAccount').addEventListener('click', openAddAccount);
+
+$('#rollbackBtn').addEventListener('click', async () => {
+  if (!window.confirm('Restore every file from the latest backup set and restart the hub?')) return;
+  $('#rollbackHint').textContent = 'rolling back…';
+  try {
+    const out = await api('/api/staging/rollback', { method: 'POST', body: '{}' });
+    $('#rollbackHint').textContent = out.text || 'done';
+  } catch (err) {
+    $('#rollbackHint').textContent = err.message;
+  }
+});
+
+$('#testAll').addEventListener('click', async () => {
+  const label = $('#testAll').textContent;
+  $('#testAll').disabled = true;
+  $('#testAll').textContent = 'testing…';
+  try {
+    const out = await api('/api/test-all', { method: 'POST', body: '{}' });
+    $('#testAll').textContent = out.running ? 'running…' : 'started';
+    setTimeout(load, 1500);
+  } catch (err) {
+    openModal(`<h3>Test all failed</h3><p class="err">${esc(err.message)}</p><div class="modal-actions"><button data-close>Close</button></div>`);
+  } finally {
+    setTimeout(() => { $('#testAll').disabled = false; $('#testAll').textContent = label; }, 4000);
+  }
+});
+
+$('#savePlaybook').addEventListener('click', async () => {
+  $('#playbookHint').textContent = '';
+  try {
+    const out = await api('/api/playbook', { method: 'POST', body: JSON.stringify({ text: $('#playbookText').value }) });
+    $('#playbookHint').textContent = `saved v${out.version}`;
+    await load();
+  } catch (err) {
+    $('#playbookHint').textContent = err.message;
+  }
+});
+
+$('#taskForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const title = $('#taskTitle').value.trim();
+  const instructions = $('#taskInstructions').value.trim();
+  if (!title || !instructions) return;
+  try {
+    const out = await api('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ title, instructions, plan: $('#taskPlan').checked }),
+    });
+    $('#taskTitle').value = '';
+    $('#taskInstructions').value = '';
+    $('#taskPlan').checked = false;
+    await load();
+    openModal(`<h3>Task #${out.taskId} queued</h3>
+      <p class="muted small">first job #${out.jobId}</p>
+      <div class="modal-actions"><button data-close>Close</button></div>`);
+  } catch (err) {
+    openModal(`<h3>Could not queue task</h3><p class="err">${esc(err.message)}</p><div class="modal-actions"><button data-close>Close</button></div>`);
+  }
+});
+
+document.addEventListener('click', async (event) => {
+  if (event.target.closest('[data-close]')) { closeModal(); return; }
+
+  const retry = event.target.closest('[data-retry]');
+  if (retry) {
+    closeModal();
+    try {
+      await api(`/api/tasks/${retry.dataset.retry}/retry`, { method: 'POST', body: '{}' });
+      await load();
+    } catch (err) {
+      openModal(`<h3>Retry failed</h3><p class="err">${esc(err.message)}</p><div class="modal-actions"><button data-close>Close</button></div>`);
+    }
+    return;
+  }
+
+  const staged = event.target.closest('[data-staged]');
+  if (staged) { await openStaged(Number(staged.dataset.staged)); return; }
+
+  const task = event.target.closest('.task[data-task]');
+  if (task) { await openTask(Number(task.dataset.task)); return; }
+
+  const btn = event.target.closest('[data-act]');
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  const act = btn.dataset.act;
+
+  if (act === 'save-model') {
+    const row = btn.closest('tr');
+    const tier = row.querySelector('[data-role="tier"]').value;
+    const brain = Number(row.querySelector('[data-role="brain"]').value);
+    try {
+      await api(`/api/models/${id}`, { method: 'POST', body: JSON.stringify({ tier, brain }) });
+      await load();
+    } catch (err) {
+      openModal(`<h3>Model update failed</h3><p class="err">${esc(err.message)}</p><div class="modal-actions"><button data-close>Close</button></div>`);
+    }
+    return;
+  }
+
+  if (act === 'test') {
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'testing…';
+    try {
+      const out = await api(`/api/accounts/${id}/test`, { method: 'POST', body: '{}' });
+      const body = out.ok
+        ? `OK · ${out.model || 'unknown model'}\n\n${out.text || ''}`
+        : `FAILED · ${out.kind || 'other'}\n\n${out.error || ''}`;
+      openModal(`<h3>Account test</h3><pre class="mono">${esc(body)}</pre>
+        <div class="modal-actions"><button data-close>Close</button></div>`);
+    } catch (err) {
+      openModal(`<h3>Account test failed</h3><p class="err">${esc(err.message)}</p><div class="modal-actions"><button data-close>Close</button></div>`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+    return;
+  }
+
+  if (act === 'solved') { await api(`/api/accounts/${id}/solved`, { method: 'POST', body: '{}' }); await load(); return; }
+  if (act === 'toggle') { await api(`/api/accounts/${id}/toggle`, { method: 'POST', body: '{}' }); await load(); return; }
+  if (act === 'delete') {
+    const row = btn.closest('tr');
+    const alias = row ? row.querySelector('code')?.textContent : `#${id}`;
+    if (!window.confirm(`Delete account ${alias}? Its stored key is destroyed.`)) return;
+    await api(`/api/accounts/${id}`, { method: 'DELETE' });
+    await load();
+  }
+});
+
+modal.addEventListener('click', (event) => { if (event.target === modal) closeModal(); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModal(); });
+
+load();
+setInterval(() => {
+  if (!modal.classList.contains('hidden')) return;
+  const active = document.activeElement;
+  if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return;
+  load();
+}, 5000);
+</script>
+</body>
+</html>

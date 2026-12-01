@@ -1,0 +1,19 @@
+[Unit]
+Description=xcoder hub (AI job router, dashboard, MCP server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/xcoder
+EnvironmentFile=/home/ubuntu/xcoder/.env
+ExecStart=/usr/bin/node /home/ubuntu/xcoder/src/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target

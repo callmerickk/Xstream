@@ -1,0 +1,19 @@
+[Unit]
+Description=FreeLLMAPI (local OpenAI-compatible router, loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/freellmapi
+Environment=PORT=3001
+Environment=HOST=127.0.0.1
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

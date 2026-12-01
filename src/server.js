@@ -1,0 +1,595 @@
+// Express app: dashboard API, worker API, MCP endpoint, static dashboard.
+// Binds 127.0.0.1 only; Caddy is the public door.
+
+import express from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import {
+  ROOT, HOMES_DIR, all, get, run, logEvent,
+  randomAlias, listAccounts, getAccount, insertAccount, deleteAccount,
+} from './db.js';
+import { encrypt, decrypt, mask } from './secrets.js';
+import { getProvider, listProviders, channelsOf } from './providers/index.js';
+import { remoteHeartbeat, remoteLastSeen } from './providers/remote.js';
+import { encodeKaggleSecret, parseKaggleSecret } from './providers/kaggle.js';
+import { createTask, retryTask } from './pipeline.js';
+import { startRouter, recoverOnBoot, applyFailure, completeJob, jobSystem } from './router.js';
+import { mountMcp } from './mcp.js';
+import {
+  seedModels, discoverAll, listModels, updateModel, bestModelFor, tierSummary,
+} from './models.js';
+import { testAllInBackground, testScheduler, isTesting } from './testall.js';
+import { listPlate } from './plate.js';
+import { loadPlaybook, savePlaybook, playbookVersion } from './playbook.js';
+import { snapshotProgress } from './checkpoints.js';
+import { promptForJob } from './files.js';
+import { diffsForTask, listStaged, rollbackLast } from './staging.js';
+
+const app = express();
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const PORT = Number(process.env.HUB_PORT || 8787);
+const BIND = '127.0.0.1';
+const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
+
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '1mb' }));
+
+// --- sessions ---------------------------------------------------------------
+const sessions = new Map();
+
+function newSession() {
+  const sid = crypto.randomBytes(32).toString('base64url');
+  sessions.set(sid, Date.now() + SESSION_TTL);
+  return sid;
+}
+
+function cookieValue(req, name) {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() !== name) continue;
+    return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return '';
+}
+
+function authed(req) {
+  const sid = cookieValue(req, 'hub_sid');
+  if (!sid) return false;
+  const expires = sessions.get(sid);
+  if (!expires) return false;
+  if (expires < Date.now()) {
+    sessions.delete(sid);
+    return false;
+  }
+  return true;
+}
+
+function requireAuth(req, res, next) {
+  if (authed(req)) {
+    next();
+    return;
+  }
+  res.status(401).json({ error: 'unauthorized' });
+}
+
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a)).digest();
+  const hb = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+// --- serializers ------------------------------------------------------------
+function accountOut(account) {
+  const { secret_enc: secretEnc, ...rest } = account;
+  let secretMask = null;
+  if (secretEnc) {
+    try {
+      const clear = decrypt(secretEnc);
+      secretMask = account.provider === 'kaggle' ? mask(parseKaggleSecret(clear).key) : mask(clear);
+    } catch {
+      secretMask = '••••';
+    }
+  }
+  return {
+    ...rest,
+    channel: account.channel || account.kind,
+    has_secret: Boolean(secretEnc),
+    secret_mask: secretMask,
+  };
+}
+
+function jobOut(job) {
+  return {
+    id: job.id,
+    stage: job.stage,
+    sub: job.sub,
+    status: job.status,
+    provider: job.provider,
+    model: job.model,
+    alias: job.account_id ? get('SELECT alias FROM accounts WHERE id = ?', job.account_id)?.alias || null : null,
+    attempts: job.attempts,
+    error: job.error,
+    updated_at: job.updated_at,
+  };
+}
+
+function taskOut(task) {
+  const jobs = all('SELECT * FROM jobs WHERE task_id = ? ORDER BY id ASC', task.id);
+  let contributors = [];
+  try {
+    contributors = JSON.parse(task.contributors || '[]');
+  } catch {
+    contributors = [];
+  }
+  return {
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    summary: task.summary,
+    plan: task.plan,
+    subtasks: task.subtasks,
+    contributors,
+    preview: String(task.final || '').slice(0, 400),
+    created_at: task.created_at,
+    updated_at: task.updated_at,
+    jobs: jobs.map(jobOut),
+  };
+}
+
+// --- worker API (token auth, no dashboard session) -------------------------
+function workerAuth(req, res, next) {
+  const want = String(process.env.WORKER_TOKEN || '');
+  const got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!want || !got || !safeEqual(want, got)) {
+    res.status(401).json({ error: 'unauthorized' });
+    return;
+  }
+  next();
+}
+
+function workerJob(jobId) {
+  const job = Number(jobId) ? get('SELECT * FROM jobs WHERE id = ?', Number(jobId)) : null;
+  if (!job) return { job: null };
+  const account = job.account_id ? getAccount(job.account_id) : null;
+  const provider = job.provider ? getProvider(job.provider) : null;
+  return { job, account, provider };
+}
+
+app.post('/api/worker/heartbeat', workerAuth, (req, res) => {
+  const alias = String(req.body?.alias || '');
+  const account = alias ? get('SELECT * FROM accounts WHERE alias = ?', alias) : null;
+  if (!account) {
+    res.status(404).json({ error: 'unknown alias' });
+    return;
+  }
+  remoteHeartbeat(account.alias);
+  res.json({ ok: true, alias: account.alias, at: Date.now() });
+});
+
+app.post('/api/worker/pull', workerAuth, (req, res) => {
+  const provider = String(req.body?.provider || '');
+  const alias = String(req.body?.alias || '');
+  const account = alias ? get('SELECT * FROM accounts WHERE alias = ?', alias) : null;
+  if (!account || account.provider !== provider) {
+    res.status(404).json({ error: 'unknown provider/alias' });
+    return;
+  }
+  remoteHeartbeat(account.alias);
+  if (account.status === 'disabled' || account.status === 'needs_check') {
+    res.status(204).end();
+    return;
+  }
+  const job = get(
+    "SELECT * FROM jobs WHERE status = 'running' AND provider = ? AND account_id = ? ORDER BY created_at ASC, id ASC LIMIT 1",
+    provider, account.id,
+  );
+  if (!job) {
+    res.status(204).end();
+    return;
+  }
+  run('UPDATE jobs SET updated_at = ? WHERE id = ?', Date.now(), job.id);
+  res.json({
+    jobId: job.id,
+    // Same playbook + stage system prompt + fresh file block the local path uses.
+    prompt: promptForJob(job),
+    system: jobSystem(job.stage),
+    model: job.model || null,
+  });
+});
+
+app.post('/api/worker/progress', workerAuth, (req, res) => {
+  const { job, account } = workerJob(req.body?.jobId);
+  if (!job || !account) {
+    res.status(404).json({ error: 'unknown job' });
+    return;
+  }
+  snapshotProgress({
+    jobId: job.id,
+    provider: job.provider,
+    alias: account.alias,
+    text: String(req.body?.text || '').slice(0, 500_000),
+  });
+  run('UPDATE jobs SET updated_at = ? WHERE id = ?', Date.now(), job.id);
+  res.json({ ok: true, jobId: job.id });
+});
+
+app.post('/api/worker/push', workerAuth, async (req, res) => {
+  const { job, account, provider } = workerJob(req.body?.jobId);
+  if (!job) {
+    res.status(404).json({ error: 'unknown job' });
+    return;
+  }
+  if (job.status === 'done') {
+    res.json({ ok: true, already: true });
+    return;
+  }
+  if (!account || !provider) {
+    res.status(409).json({ error: 'job is not assigned to a worker account' });
+    return;
+  }
+  await completeJob({ job, provider, account, text: String(req.body?.text || '') });
+  res.json({ ok: true, jobId: job.id });
+});
+
+app.post('/api/worker/fail', workerAuth, async (req, res) => {
+  const { job, account, provider } = workerJob(req.body?.jobId);
+  if (!job) {
+    res.status(404).json({ error: 'unknown job' });
+    return;
+  }
+  const partial = String(req.body?.partial || '');
+  if (partial && account) {
+    snapshotProgress({ jobId: job.id, provider: job.provider, alias: account.alias, text: partial.slice(0, 500_000) });
+  }
+  const model = job.provider && job.model
+    ? get('SELECT * FROM models WHERE provider = ? AND model = ?', job.provider, job.model)
+    : null;
+  await applyFailure({
+    job,
+    account,
+    provider,
+    model,
+    cls: String(req.body?.reason || 'other'),
+    detail: String(req.body?.detail || req.body?.reason || 'worker reported failure'),
+  });
+  res.json({ ok: true, jobId: job.id });
+});
+
+// --- login -----------------------------------------------------------------
+app.post('/api/login', (req, res) => {
+  const expected = String(process.env.DASH_PASSWORD || '');
+  if (!expected) {
+    res.status(500).json({ error: 'DASH_PASSWORD is not configured' });
+    return;
+  }
+  const given = String(req.body?.password || '');
+  if (!given || !safeEqual(given, expected)) {
+    logEvent('warn', 'dashboard login failed');
+    res.status(401).json({ error: 'wrong password' });
+    return;
+  }
+  const sid = newSession();
+  res.cookie('hub_sid', sid, {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'strict',
+    path: '/',
+    maxAge: SESSION_TTL,
+  });
+  res.json({ ok: true, expires: Date.now() + SESSION_TTL });
+});
+
+// --- dashboard API (session auth) -----------------------------------------
+app.use('/api', requireAuth);
+
+app.get('/api/state', (req, res) => {
+  res.json({
+    now: Date.now(),
+    providers: listProviders(),
+    accounts: listAccounts().map(accountOut),
+    tasks: all('SELECT * FROM tasks ORDER BY id DESC LIMIT 20').map(taskOut),
+    events: all('SELECT * FROM events ORDER BY id DESC LIMIT 50'),
+    models: listModels(),
+    tiers: tierSummary(),
+    plate: listPlate(10),
+    staged: listStaged(),
+    playbook: { version: playbookVersion(), chars: loadPlaybook().length },
+    runtime: {
+      hub: true,
+      testing: isTesting(),
+      mcp_ready: Boolean(process.env.MCP_TOKEN),
+      ntfy_ready: Boolean(process.env.NTFY_TOPIC),
+      freellmapi_key: Boolean(process.env.FREELLMAPI_KEY),
+      remote_seen: Object.fromEntries(
+        listAccounts()
+          .filter((account) => (account.channel || account.kind) === 'remote')
+          .map((account) => [account.alias, remoteLastSeen(account.alias)]),
+      ),
+    },
+  });
+});
+
+app.post('/api/accounts', (req, res) => {
+  const providerId = String(req.body?.provider || '');
+  const provider = getProvider(providerId);
+  if (!provider) {
+    res.status(400).json({ error: 'unknown provider' });
+    return;
+  }
+  const channels = channelsOf(provider);
+  const requested = String(req.body?.channel || '');
+  const channel = channels.includes(requested) ? requested : channels[0];
+
+  // CLI logins need a terminal, so the dashboard shows the command instead.
+  if (channel === 'cli') {
+    res.json({
+      ok: true,
+      created: false,
+      command: `~/xcoder/bin/add-cli-account.sh ${provider.id}`,
+      note: 'Run that over SSH, finish the login in the terminal, then refresh.',
+    });
+    return;
+  }
+
+  const wanted = String(req.body?.alias || '').trim();
+  const alias = wanted || randomAlias(provider.short);
+  if (!/^[a-z0-9]{1,8}-[A-Z0-9]{4}$/.test(alias)) {
+    res.status(400).json({ error: 'alias must look like xx-ABCD' });
+    return;
+  }
+  if (get('SELECT 1 AS x FROM accounts WHERE alias = ?', alias)) {
+    res.status(409).json({ error: 'alias already exists' });
+    return;
+  }
+
+  let secretEnc = null;
+  if (channel === 'api') {
+    const secret = String(req.body?.secret || '');
+    if (secret.length < 8) {
+      res.status(400).json({ error: 'API key looks too short' });
+      return;
+    }
+    try {
+      if (provider.id === 'kaggle') {
+        const base = String(req.body?.base || '').trim();
+        if (!/^https?:\/\//i.test(base)) {
+          res.status(400).json({ error: 'base URL must start with http:// or https://' });
+          return;
+        }
+        secretEnc = encrypt(encodeKaggleSecret(base, secret));
+      } else {
+        secretEnc = encrypt(secret);
+      }
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+      return;
+    }
+  }
+
+  const account = insertAccount({
+    provider: provider.id,
+    alias,
+    kind: provider.kind,
+    channel,
+    secretEnc,
+    homeDir: null,
+  });
+  logEvent('info', `account ${alias} (${provider.id}/${channel}) added`);
+  // New account: discover its models, then health-check whatever is still untested.
+  void discoverAll()
+    .then(() => testAllInBackground({ onlyUnhealthy: true }))
+    .catch((err) => logEvent('warn', `post-add discovery: ${err.message}`));
+
+  res.json({
+    ok: true,
+    created: true,
+    account: accountOut(account),
+    note: channel === 'remote'
+      ? 'Will be used once the PC worker for this account is running (Phase 2).'
+      : null,
+  });
+});
+
+app.post('/api/accounts/:id/test', async (req, res) => {
+  const account = getAccount(req.params.id);
+  if (!account) {
+    res.status(404).json({ error: 'account not found' });
+    return;
+  }
+  const provider = getProvider(account.provider);
+  if (!provider) {
+    res.status(400).json({ error: 'unknown provider' });
+    return;
+  }
+  const channel = account.channel || account.kind;
+  if (channel === 'remote') {
+    res.json({ ok: false, error: 'remote account: needs the PC worker (Phase 2)', kind: 'other' });
+    return;
+  }
+  if (!provider.wired) {
+    res.json({ ok: false, error: 'not wired yet', kind: 'other' });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new Error('test timeout')), 120_000);
+  try {
+    const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
+    const model = bestModelFor(provider.id);
+    const out = await provider.run({
+      prompt: 'Reply with OK',
+      system: 'You are a connectivity test. Reply with OK.',
+      account,
+      secret,
+      model: model?.model,
+      signal: controller.signal,
+      jobId: `test-${account.id}`,
+    });
+    logEvent('info', `test ${account.alias}: ok (${out.model || 'unknown model'})`);
+    res.json({ ok: true, text: String(out.text || '').slice(0, 400), model: out.model || null });
+  } catch (err) {
+    const kind = provider.classify ? provider.classify(err) : 'other';
+    const detail = String(err?.body || err?.output || err?.message || 'error').slice(0, 400);
+    logEvent('warn', `test ${account.alias}: ${kind} (${detail.slice(0, 120)})`);
+    res.json({ ok: false, error: detail, kind });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+app.post('/api/accounts/:id/solved', (req, res) => {
+  const account = getAccount(req.params.id);
+  if (!account) {
+    res.status(404).json({ error: 'account not found' });
+    return;
+  }
+  run("UPDATE accounts SET status = 'ready', check_count = 0, cooldown_until = 0, last_error = NULL WHERE id = ?", account.id);
+  logEvent('info', `account ${account.alias} marked solved`);
+  res.json({ ok: true, account: accountOut(getAccount(account.id)) });
+});
+
+app.post('/api/accounts/:id/toggle', (req, res) => {
+  const account = getAccount(req.params.id);
+  if (!account) {
+    res.status(404).json({ error: 'account not found' });
+    return;
+  }
+  const next = account.status === 'disabled' ? 'ready' : 'disabled';
+  run('UPDATE accounts SET status = ? WHERE id = ?', next, account.id);
+  logEvent('info', `account ${account.alias} -> ${next}`);
+  res.json({ ok: true, account: accountOut(getAccount(account.id)) });
+});
+
+app.delete('/api/accounts/:id', (req, res) => {
+  const account = getAccount(req.params.id);
+  if (!account) {
+    res.status(404).json({ error: 'account not found' });
+    return;
+  }
+  deleteAccount(account.id);
+  logEvent('warn', `account ${account.alias} deleted`);
+  res.json({ ok: true });
+});
+
+// --- models / playbook / plate / tests -------------------------------------
+app.post('/api/models/:id', (req, res) => {
+  const updated = updateModel(req.params.id, {
+    tier: String(req.body?.tier || ''),
+    brain: req.body?.brain === undefined ? undefined : Number(req.body.brain),
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'model not found' });
+    return;
+  }
+  res.json({ ok: true, model: updated });
+});
+
+app.post('/api/test-all', (req, res) => {
+  const started = testAllInBackground({ onlyUnhealthy: false });
+  res.json({ ok: true, started, running: isTesting() });
+});
+
+app.get('/api/playbook', (req, res) => {
+  res.json({ ok: true, version: playbookVersion(), text: loadPlaybook() });
+});
+
+app.post('/api/playbook', (req, res) => {
+  const version = savePlaybook(String(req.body?.text ?? ''));
+  res.json({ ok: true, version });
+});
+
+app.get('/api/plate', (req, res) => {
+  res.json({ ok: true, plate: listPlate(50) });
+});
+
+// --- staged updates (read-only here; only MCP apply_update/rollback write) --
+app.get('/api/staging', (req, res) => {
+  res.json({ ok: true, staged: listStaged() });
+});
+
+app.get('/api/staging/:id', (req, res) => {
+  const files = diffsForTask(Number(req.params.id));
+  if (!files.length) {
+    res.status(404).json({ error: 'nothing staged for this task' });
+    return;
+  }
+  res.json({ ok: true, id: Number(req.params.id), files });
+});
+
+app.post('/api/staging/rollback', (req, res) => {
+  const out = rollbackLast();
+  res.status(out.ok ? 200 : 400).json(out);
+});
+
+// --- tasks -----------------------------------------------------------------
+app.post('/api/tasks', (req, res) => {
+  const title = String(req.body?.title || '').trim();
+  const instructions = String(req.body?.instructions || '').trim();
+  if (!title || !instructions) {
+    res.status(400).json({ error: 'title and instructions are required' });
+    return;
+  }
+  const { taskId, jobId } = createTask(title, instructions, req.body?.plan === true);
+  res.json({ ok: true, taskId, jobId });
+});
+
+app.get('/api/tasks/:id', (req, res) => {
+  const task = get('SELECT * FROM tasks WHERE id = ?', Number(req.params.id));
+  if (!task) {
+    res.status(404).json({ error: 'task not found' });
+    return;
+  }
+  res.json({
+    task: { ...taskOut(task), instructions: task.instructions },
+    final: task.final || '',
+    jobs: all('SELECT * FROM jobs WHERE task_id = ? ORDER BY id ASC', task.id).map((job) => ({
+      ...jobOut(job),
+      prompt: job.prompt,
+      result: job.result,
+    })),
+  });
+});
+
+app.post('/api/tasks/:id/retry', (req, res) => {
+  const jobId = retryTask(Number(req.params.id), String(req.body?.note || ''));
+  if (!jobId) {
+    res.status(404).json({ error: 'task not found' });
+    return;
+  }
+  res.json({ ok: true, taskId: Number(req.params.id), jobId });
+});
+
+// --- MCP + static ----------------------------------------------------------
+mountMcp(app);
+app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
+
+// --- boot ------------------------------------------------------------------
+fs.mkdirSync(HOMES_DIR, { recursive: true });
+seedModels();
+recoverOnBoot();
+const stopRouter = startRouter();
+const stopTests = testScheduler();
+void discoverAll()
+  .then(() => testAllInBackground({ onlyUnhealthy: true }))
+  .catch((err) => logEvent('warn', `startup discovery/tests: ${err.message}`));
+
+const server = app.listen(PORT, BIND, () => {
+  logEvent('info', `hub listening on http://${BIND}:${PORT}`);
+  logEvent('info', `dashboard host: ${process.env.HUB_HOST || '(HUB_HOST not set)'}`);
+  if (!process.env.MCP_TOKEN) logEvent('warn', 'MCP_TOKEN is not set; /mcp/* will 404');
+  if (!process.env.DASH_PASSWORD) logEvent('warn', 'DASH_PASSWORD is not set; the dashboard cannot log in');
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    logEvent('info', `hub stopping (${signal})`);
+    stopTests();
+    stopRouter();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

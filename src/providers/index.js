@@ -1,0 +1,106 @@
+// Provider registry. Every provider allows unlimited accounts and a random alias.
+// `channels` says which account channels are valid for it; freebuff has two.
+
+import {
+  makeOpenAI, freemodelModel, openrouterModel, freemodelDiscover, openrouterDiscover,
+} from './openai_compat.js';
+import freebuff from './freebuff_cli.js';
+import { arena, duck, v0 } from './remote.js';
+import kaggle from './kaggle.js';
+
+function pendingCli(id, label, short) {
+  return {
+    id,
+    kind: 'cli',
+    label,
+    short,
+    needsSecret: false,
+    wired: false, // Phase 2: addable and testable, not runnable yet
+    channels: ['cli'],
+    phase: 2,
+    async run() {
+      throw new Error('not wired yet');
+    },
+    classify() {
+      return 'other';
+    },
+  };
+}
+
+export const PROVIDERS = {
+  freellmapi: makeOpenAI({
+    id: 'freellmapi',
+    label: 'FreeLLMAPI',
+    short: 'fl',
+    base: () => process.env.FREELLMAPI_BASE || 'http://127.0.0.1:3001/v1',
+    // FreeLLMAPI routes by itself; confirm the router model name in its README.
+    model: 'auto',
+    router: true,
+    fallbackSecret: async () => process.env.FREELLMAPI_KEY || null,
+  }),
+
+  freemodel: makeOpenAI({
+    id: 'freemodel',
+    label: 'FreeModel',
+    short: 'fm',
+    base: 'https://freemodel.in/v1',
+    model: freemodelModel,
+    discover: freemodelDiscover,
+  }),
+
+  openrouter: makeOpenAI({
+    id: 'openrouter',
+    label: 'OpenRouter',
+    short: 'or',
+    base: 'https://openrouter.ai/api/v1',
+    model: openrouterModel,
+    discover: openrouterDiscover,
+    extraHeaders: {
+      'HTTP-Referer': 'https://github.com/xcoder-hub',
+      'X-Title': 'xcoder hub',
+    },
+  }),
+
+  freebuff,
+
+  arena,
+  duck,
+  v0,
+
+  gemini: pendingCli('gemini', 'Gemini CLI', 'gm'),
+  chatgpt: pendingCli('chatgpt', 'Codex CLI', 'cg'),
+  mistral: pendingCli('mistral', 'Mistral Vibe CLI', 'ms'),
+  claude: pendingCli('claude', 'Claude Code CLI', 'cl'),
+
+  kaggle,
+};
+
+export const PROVIDER_IDS = Object.keys(PROVIDERS);
+
+export function getProvider(id) {
+  return PROVIDERS[String(id || '')] || null;
+}
+
+export function channelsOf(provider) {
+  if (!provider) return [];
+  return Array.isArray(provider.channels) && provider.channels.length
+    ? provider.channels
+    : [provider.kind];
+}
+
+export function listProviders() {
+  return PROVIDER_IDS.map((id) => {
+    const p = PROVIDERS[id];
+    return {
+      id: p.id,
+      label: p.label,
+      kind: p.kind,
+      short: p.short,
+      channels: channelsOf(p),
+      router: Boolean(p.router),
+      needsSecret: Boolean(p.needsSecret),
+      wired: Boolean(p.wired),
+      phase: p.phase || 1,
+    };
+  });
+}
