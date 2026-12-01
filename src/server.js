@@ -26,6 +26,7 @@ import { loadPlaybook, savePlaybook, playbookVersion } from './playbook.js';
 import { snapshotProgress } from './checkpoints.js';
 import { promptForJob } from './files.js';
 import { diffsForTask, listStaged, rollbackLast } from './staging.js';
+import { mountVault } from './vault.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -285,6 +286,7 @@ app.post('/api/login', (req, res) => {
 
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);
+mountVault(app);
 
 app.get('/api/state', (req, res) => {
   res.json({
