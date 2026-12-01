@@ -117,7 +117,7 @@ export async function streamChat({
             { role: 'system', content: String(system || '') },
             { role: 'user', content: String(prompt || '') },
           ],
-        max_tokens: 4000,
+        max_tokens: 16000,
         stream: true,
       }),
       signal: ac.signal,
@@ -163,6 +163,7 @@ export async function streamChat({
     let text = '';
     let buffer = '';
     let finishReason = null;
+    let reasoningChars = 0;
 
     for (;;) {
       const { done, value } = await reader.read();
@@ -188,6 +189,8 @@ export async function streamChat({
         }
         const choice = json?.choices?.[0];
         if (choice?.finish_reason) finishReason = String(choice.finish_reason);
+        const r = choice?.delta?.reasoning ?? choice?.delta?.reasoning_content;
+        if (typeof r === 'string') reasoningChars += r.length;
         const delta = choice?.delta?.content ?? choice?.message?.content ?? choice?.text;
         if (typeof delta === 'string' && delta) {
           text += delta;
@@ -196,7 +199,11 @@ export async function streamChat({
       }
     }
 
-    if (!text.trim()) throw Object.assign(new Error('empty completion'), { body: 'stream produced no text' });
+    if (!text.trim()) {
+      const why = `stream produced no text (finish=${finishReason || 'none'}, reasoning=${reasoningChars} chars)`;
+      // A model that spent its whole budget thinking is out of room, not broken.
+      throw Object.assign(new Error('empty completion'), { body: why, status: finishReason === 'length' ? 413 : undefined });
+    }
     return { text, model, finishReason };
   } finally {
     clearTimeout(timer);
