@@ -533,7 +533,7 @@ app.post('/api/tasks', (req, res) => {
     res.status(400).json({ error: 'title and instructions are required' });
     return;
   }
-  const { taskId, jobId } = createTask(title, instructions, req.body?.plan === true);
+  const { taskId, jobId } = createTask(title, instructions, req.body?.plan === true, [], req.body?.mode);
   res.json({ ok: true, taskId, jobId });
 });
 

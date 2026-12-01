@@ -10,33 +10,87 @@ import { onStageDone, failTaskForJob, STAGE_SYSTEM } from './pipeline.js';
 import { stageTiers, tierModels, routerModels } from './models.js';
 import { playbookPrompt } from './playbook.js';
 import { promptWithPartial, partialText, lastCheckpointId, makeProgressWriter } from './checkpoints.js';
-import { promptForJob } from './files.js';
+import { promptForJob, hasTaskFiles } from './files.js';
 
 const TICK_MS = 2_000;
-const MAX_RUNNING = 3;
+const MAX_RUNNING = 8;
 const MAX_ATTEMPTS = 6; // fail when attempts > 6
-const WAIT_RING_MS = 10 * 60 * 1000;
+const WAIT_RING_MS = 5 * 60 * 1000; // "no capacity" ring after this long
 const NO_ACCOUNT_RING_WINDOW = 60 * 60 * 1000;
 const REMOTE_STALE_MS = 30 * 60 * 1000;
 const CHECK_WINDOW_MS = 6 * 60 * 60 * 1000;
-const AVOID_MS = 2 * 60 * 1000; // an avoided provider may be reused after this
-const RATE_BASE_MS = 2 * 60 * 1000; // model cooldown after the first 429
+const TRIED_CLEAR_MS = 60 * 1000; // per-job skip set clears after this long with no route
+const RATE_BASE_MS = 2 * 60 * 1000; // cooldown after the first 429
 const RATE_MAX_MS = 30 * 60 * 1000; // cooldown ceiling while it keeps hitting
+const MAX_CONTINUE = 4; // auto-continues on the same account+model
+const CONTINUE_MSG = 'Continue exactly where you stopped. Do not repeat anything. Output only the continuation.';
+// Providers that rate limit per key say so in the error text; those are model-wide.
+const UPSTREAM_RATE = /upstream|temporarily rate-limited|limit_source"?:"?upstream/i;
 
 const active = new Map(); // jobId -> { accountId, provider, model, at }
 const tried = new Map(); // jobId -> Set(providerId)
-const waiting = new Map(); // jobId -> first tick with no available route
+const waiting = new Map(); // jobId -> { first, cleared }
 const checks = new Map(); // accountId -> [unix ms]
+const pairCooling = new Map(); // `${accountId}:${provider}/${model}` -> { until, hits }
 let lastNoAccountRing = 0;
 let lastDay = '';
 let ticking = false;
 let timer = null;
 
-/** Playbook first (manager rules), then the stage instruction. */
-export function jobSystem(stage) {
+const EDIT_RULE = 'For files over 3 KB return ONLY `// edit:` blocks with SEARCH/REPLACE hunks. Return a full `// file:` block only for new files or files under 3 KB.';
+const EDIT_REVIEW_RULE = 'Return the corrected edit blocks (all of them), not prose.';
+
+/** Playbook first (manager rules), then the stage instruction and file rules. */
+export function jobSystem(stage, hasFiles = false) {
   const playbook = playbookPrompt();
   const base = STAGE_SYSTEM[stage] || STAGE_SYSTEM.write;
-  return playbook ? `${playbook}\n\n---\n\n${base}` : base;
+  const parts = [];
+  if (playbook) parts.push(playbook, '---');
+  parts.push(base);
+  if (hasFiles) {
+    parts.push(EDIT_RULE);
+    if (stage === 'review' || stage === 'supervise' || stage === 'assemble') parts.push(EDIT_REVIEW_RULE);
+  }
+  return parts.join('\n\n');
+}
+
+function fenceCount(text) {
+  return (String(text ?? '').match(/```/g) || []).length;
+}
+
+/** finish_reason 'length' or an odd fence count means the answer was cut. */
+function isIncomplete(text, finishReason) {
+  return finishReason === 'length' || fenceCount(text) % 2 === 1;
+}
+
+/** Does this job ask for file blocks (so an open fence must never be 'done')? */
+function wantsFileBlocks(job) {
+  if (job?.task_id && hasTaskFiles(job.task_id)) return true;
+  return /\/\/\s*(?:file|edit):/i.test(String(job?.prompt || ''));
+}
+
+function pairKey(accountId, providerId, modelId) {
+  return `${accountId}:${providerId}/${modelId}`;
+}
+
+function pairCoolingFor(accountId, providerId, modelId) {
+  const key = pairKey(accountId, providerId, modelId);
+  const hit = pairCooling.get(key);
+  if (!hit) return false;
+  if (hit.until <= Date.now()) {
+    pairCooling.delete(key);
+    return false;
+  }
+  return true;
+}
+
+/** Remove a duplicated overlap (up to 200 chars) where a continuation joins. */
+function stripOverlap(base, addition) {
+  const max = Math.min(200, base.length, addition.length);
+  for (let n = max; n > 0; n -= 1) {
+    if (base.endsWith(addition.slice(0, n))) return addition.slice(n);
+  }
+  return addition;
 }
 
 function parseAvoid(value) {
@@ -64,9 +118,26 @@ export async function completeJob({ job, provider, account, text }) {
   const prior = boundary > 0 ? partialText(job.id, boundary) : '';
   const out = `${prior}${attempt}`.trim();
 
+  // A file-block answer with an open fence is never done: keep it as partial.
+  if (wantsFileBlocks(job) && fenceCount(out) % 2 === 1) {
+    const model = job.provider && job.model
+      ? get('SELECT * FROM models WHERE provider = ? AND model = ?', job.provider, job.model)
+      : null;
+    await applyFailure({
+      job,
+      account,
+      provider,
+      model,
+      cls: 'truncated',
+      detail: 'answer ends inside a fenced block (odd number of ``` fences)',
+    });
+    return;
+  }
+
   run("UPDATE jobs SET status = 'done', result = ?, error = NULL, updated_at = ? WHERE id = ?", out, Date.now(), job.id);
   if (account) {
     run("UPDATE accounts SET status = 'ready', uses_today = uses_today + 1, last_error = NULL WHERE id = ?", account.id);
+    if (job.provider && job.model) pairCooling.delete(pairKey(account.id, job.provider, job.model));
   }
   // A clean answer clears the model's rate-limit streak.
   if (job.model && job.provider) {
@@ -90,7 +161,7 @@ export async function completeJob({ job, provider, account, text }) {
 
 /** Shared failure path for local runs and remote worker reports. */
 export async function applyFailure({ job, account, provider, model = null, cls, detail }) {
-  let reason = ['rate', 'limit', 'check', 'auth', 'other'].includes(cls) ? cls : 'other';
+  let reason = ['rate', 'limit', 'check', 'auth', 'truncated', 'other'].includes(cls) ? cls : 'other';
   const now = Date.now();
   // Without a known model there is nowhere to park a rate limit; the account
   // is the only safe thing to rest.
@@ -98,18 +169,35 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
   const message = `${reason}: ${shortError(detail)}`.slice(0, 400);
 
   if (reason === 'rate') {
-    const hits = Number(model.rate_hits || 0) + 1;
+    if (!account || UPSTREAM_RATE.test(String(detail ?? ''))) {
+      // The provider itself is throttling this model: cool the model for everyone.
+      const hits = Number(model.rate_hits || 0) + 1;
+      const ms = Math.min(RATE_BASE_MS * 2 ** (hits - 1), RATE_MAX_MS);
+      run(
+        'UPDATE models SET cooldown_until = ?, rate_hits = ?, last_error = ? WHERE id = ?',
+        now + ms, hits, message.slice(0, 300), model.id,
+      );
+      if (account) run("UPDATE accounts SET status = 'ready' WHERE id = ?", account.id);
+      // Not a failed attempt and not a skipped provider: another model may work.
+      run("UPDATE jobs SET status = 'queued', updated_at = ? WHERE id = ?", now, job.id);
+      logEvent(
+        'warn',
+        `job #${job.id}: upstream rate limit on ${model.provider}/${model.model} -> model cooling ${Math.round(ms / 60000)}m, account ${account ? account.alias : provider?.id || '?'} stays ready`,
+      );
+      return;
+    }
+
+    // Per-key rate limit: only this account+model pair rests. Another account of
+    // the same provider can keep using the same model.
+    const key = pairKey(account.id, model.provider, model.model);
+    const hits = (pairCooling.get(key)?.hits || 0) + 1;
     const ms = Math.min(RATE_BASE_MS * 2 ** (hits - 1), RATE_MAX_MS);
-    run(
-      'UPDATE models SET cooldown_until = ?, rate_hits = ?, last_error = ? WHERE id = ?',
-      now + ms, hits, message.slice(0, 300), model.id,
-    );
-    if (account) run("UPDATE accounts SET status = 'ready' WHERE id = ?", account.id);
-    // Not a failed attempt and not a skipped provider: another model may work.
+    pairCooling.set(key, { until: now + ms, hits });
+    run("UPDATE accounts SET status = 'ready' WHERE id = ?", account.id);
     run("UPDATE jobs SET status = 'queued', updated_at = ? WHERE id = ?", now, job.id);
     logEvent(
       'warn',
-      `job #${job.id}: rate limited on ${model.provider}/${model.model} -> model cooling ${Math.round(ms / 60000)}m, account ${account ? account.alias : provider?.id || '?'} stays ready`,
+      `job #${job.id}: rate limited on ${model.provider}/${model.model} for ${account.alias} -> pair cooling ${Math.round(ms / 60000)}m, other accounts may still use it`,
     );
     return;
   }
@@ -179,7 +267,7 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
       if (!tried.has(job.id)) tried.set(job.id, new Set());
       tried.get(job.id).add(provider.id);
     }
-    logEvent('warn', `job #${job.id}: ${provider?.id || 'provider'} failed (other) -> next route`);
+    logEvent('warn', `job #${job.id}: ${provider?.id || 'provider'} failed (${reason}) -> next route`);
   }
 
   if (fresh.attempts > MAX_ATTEMPTS) {
@@ -194,7 +282,7 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
   run("UPDATE jobs SET status = 'queued', updated_at = ? WHERE id = ?", Date.now(), job.id);
 }
 
-function pickAccount(provider) {
+function pickAccount(provider, model = null) {
   const now = Date.now();
   const channels = Array.isArray(provider.channels) && provider.channels.length ? provider.channels : [provider.kind];
   const rows = all('SELECT * FROM accounts WHERE provider = ?', provider.id).slice().sort((a, b) => {
@@ -216,27 +304,31 @@ function pickAccount(provider) {
     const channel = account.channel || account.kind;
     if (!channels.includes(channel)) continue;
     if (channel === 'remote' && !remoteAlive(account.alias)) continue;
+    if (model && pairCoolingFor(account.id, provider.id, model.model)) continue;
     if (get("SELECT 1 AS x FROM jobs WHERE status = 'running' AND account_id = ?", account.id)) continue;
     return account;
   }
   return null;
 }
 
-function avoidActive(job, avoid, providerId) {
-  // After 2 minutes with no other route a stage may reuse an avoided provider.
-  return avoid.has(providerId) && Date.now() - Number(job.created_at || 0) < AVOID_MS;
-}
-
 function modelCooling(model) {
   return Number(model.cooldown_until || 0) > Date.now();
 }
 
-function routeFor(job, model, avoid, skip) {
+/** Prompt size in estimated tokens (chars / 3.5) plus the reply reserve. */
+function promptTokens(chars) {
+  return Math.ceil(Number(chars || 0) / 3.5) + 2000;
+}
+
+function routeFor(model, avoid, skip, promptChars) {
   const provider = getProvider(model.provider);
   if (!provider || !provider.wired) return null;
-  if (avoidActive(job, avoid, provider.id) || skip.has(provider.id)) return null;
+  if (Number(model.enabled) === 0) return null;
+  if (avoid.has(provider.id) || skip.has(provider.id)) return null;
   if (modelCooling(model)) return null;
-  const account = pickAccount(provider);
+  const ctx = Number(model.ctx || 0) || 16000;
+  if (promptTokens(promptChars) > ctx) return null;
+  const account = pickAccount(provider, model);
   if (!account) return null;
   const channel = account.channel || account.kind;
   if (channel !== 'remote' && !model.healthy) return null;
@@ -246,40 +338,97 @@ function routeFor(job, model, avoid, skip) {
 function choose(job) {
   const avoid = new Set(parseAvoid(job.avoid_providers));
   const skip = tried.get(job.id) || new Set();
+  let promptChars = String(job.prompt || '').length;
+  try {
+    promptChars = promptForJob(job).length;
+  } catch { /* fall back to the raw prompt length */ }
 
-  for (const tier of stageTiers(job.stage)) {
-    for (const model of tierModels(tier)) {
-      const route = routeFor(job, model, avoid, skip);
+  // `avoid_providers` is a preference, not a ban: try without it before giving up.
+  for (const avoidSet of [avoid, new Set()]) {
+    for (const tier of stageTiers(job.stage)) {
+      for (const model of tierModels(tier)) {
+        const route = routeFor(model, avoidSet, skip, promptChars);
+        if (route) return route;
+      }
+    }
+    // Router models (a provider that routes by itself, e.g. FreeLLMAPI `auto`)
+    // serve every stage, but only after the real tier matches.
+    for (const model of routerModels()) {
+      const route = routeFor(model, avoidSet, skip, promptChars);
       if (route) return route;
     }
-  }
-  // Router models (a provider that routes by itself, e.g. FreeLLMAPI `auto`)
-  // serve every stage, but only after the real tier matches.
-  for (const model of routerModels()) {
-    const route = routeFor(job, model, avoid, skip);
-    if (route) return route;
   }
   return null;
 }
 
 async function execute(job, provider, account, model) {
-  const writer = makeProgressWriter({ jobId: job.id, provider: provider.id, alias: account.alias });
+  // Files are read fresh for every stage, after the instructions.
+  const prompt = promptWithPartial({ ...job, prompt: promptForJob(job) });
+  const system = jobSystem(job.stage, Boolean(job.task_id) && hasTaskFiles(job.task_id));
+  const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
+  let text = '';
+  let finishReason = null;
+  let parts = 0;
+
   try {
-    const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
-    const out = await provider.run({
-      // Files are read fresh for every stage, after the instructions.
-      prompt: promptWithPartial({ ...job, prompt: promptForJob(job) }),
-      system: jobSystem(job.stage),
-      account,
-      secret,
-      model: model.model,
-      jobId: job.id,
-      onProgress: (fullText) => writer.push(fullText),
-    });
-    writer.flush();
-    await completeJob({ job, provider, account, text: out?.text });
+    for (;;) {
+      const writer = makeProgressWriter({ jobId: job.id, provider: provider.id, alias: account.alias });
+      const messages = parts === 0 ? null : [
+        { role: 'system', content: system },
+        { role: 'user', content: prompt },
+        { role: 'assistant', content: text },
+        { role: 'user', content: CONTINUE_MSG },
+      ];
+      // Providers without message support still get a readable continuation prompt.
+      const attemptPrompt = parts === 0
+        ? prompt
+        : `${prompt}\n\n--- TEXT SO FAR ---\n${text}\n--- END TEXT SO FAR ---\n${CONTINUE_MSG}`;
+
+      let out;
+      try {
+        out = await provider.run({
+          prompt: attemptPrompt,
+          messages,
+          system,
+          account,
+          secret,
+          model: model.model,
+          jobId: job.id,
+          onProgress: (fullText) => writer.push(fullText),
+        });
+      } finally {
+        // Checkpoint after every part, so a cut never loses what arrived.
+        writer.flush();
+        writer.stop();
+      }
+
+      const part = String(out?.text || '');
+      text = parts === 0 ? part : text + stripOverlap(text, part);
+      finishReason = out?.finishReason ?? null;
+      parts += 1;
+
+      if (!isIncomplete(text, finishReason)) break;
+      if (parts > MAX_CONTINUE) break;
+      logEvent(
+        'warn',
+        `job #${job.id}: incomplete answer (${finishReason || 'odd fences'}) -> continue ${parts}/${MAX_CONTINUE} on ${provider.id}/${model.model}`,
+      );
+    }
+
+    if (isIncomplete(text, finishReason)) {
+      await applyFailure({
+        job,
+        account,
+        provider,
+        model,
+        cls: 'truncated',
+        detail: `still incomplete after ${parts} parts (${finishReason || 'odd number of fences'})`,
+      });
+      return;
+    }
+
+    await completeJob({ job, provider, account, text });
   } catch (err) {
-    writer.flush();
     await applyFailure({
       job,
       account,
@@ -289,7 +438,6 @@ async function execute(job, provider, account, model) {
       detail: shortError(err),
     });
   } finally {
-    writer.stop();
     active.delete(job.id);
   }
 }
@@ -320,19 +468,23 @@ function launch(job, { provider, account, model, channel }) {
 
 function noteWaiting(job) {
   const now = Date.now();
-  if (!waiting.has(job.id)) waiting.set(job.id, now);
-  const since = waiting.get(job.id);
-  if (now - since < WAIT_RING_MS) return;
+  const entry = waiting.get(job.id);
+  if (!entry) waiting.set(job.id, { first: now, cleared: now });
+  const wait = waiting.get(job.id);
 
-  // After a long wait, give every provider another chance; attempts still cap it.
-  const set = tried.get(job.id);
-  if (set && set.size) set.clear();
+  // One minute with no route: let the skipped providers be tried again.
+  if (now - wait.cleared >= TRIED_CLEAR_MS) {
+    const set = tried.get(job.id);
+    if (set && set.size) set.clear();
+    wait.cleared = now;
+  }
 
+  if (now - wait.first < WAIT_RING_MS) return;
   if (now - lastNoAccountRing > NO_ACCOUNT_RING_WINDOW) {
     lastNoAccountRing = now;
     void ring(
       'xcoder: no capacity',
-      `all accounts busy/limited (job #${job.id} waiting ${Math.round((now - since) / 60000)}m)`,
+      `all accounts busy/limited (job #${job.id} waiting ${Math.round((now - wait.first) / 60000)}m)`,
       false,
     );
   }
@@ -446,10 +598,10 @@ export async function askOracle(question) {
   const prompt = String(question || '').slice(0, 1500);
   if (!prompt.trim()) return '';
   for (const model of tierModels('oracle')) {
-    if (!model.healthy || modelCooling(model)) continue;
+    if (!model.healthy || Number(model.enabled) === 0 || modelCooling(model)) continue;
     const provider = getProvider(model.provider);
     if (!provider || !provider.wired) continue;
-    const account = pickAccount(provider);
+    const account = pickAccount(provider, model);
     if (!account) continue;
     const channel = account.channel || account.kind;
     if (channel === 'remote') continue; // no local execution path for a one-shot oracle

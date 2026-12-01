@@ -60,11 +60,30 @@ async function getJson(url, { secret, signal, timeout = 30_000 } = {}) {
   }
 }
 
-export async function listModels(base, { secret, signal } = {}) {
+/**
+ * /models entries with their context window when the API reports one.
+ * OpenRouter: context_length on the entry or top_provider.context_length.
+ */
+export async function listModelEntries(base, { secret, signal } = {}) {
   const json = await getJson(`${String(base).replace(/\/+$/, '')}/models`, { secret, signal });
   return (json?.data || [])
-    .map((entry) => entry?.id)
-    .filter((id) => typeof id === 'string' && id.length > 0);
+    .map((entry) => {
+      const id = entry?.id;
+      if (typeof id !== 'string' || !id) return null;
+      const ctx = Number(
+        entry?.context_length
+        ?? entry?.contextLength
+        ?? entry?.top_provider?.context_length
+        ?? entry?.max_context_length
+        ?? 0,
+      );
+      return { id, ctx: Number.isFinite(ctx) && ctx > 0 ? Math.round(ctx) : 0 };
+    })
+    .filter(Boolean);
+}
+
+export async function listModels(base, { secret, signal } = {}) {
+  return (await listModelEntries(base, { secret, signal })).map((entry) => entry.id);
 }
 
 /**
@@ -72,7 +91,7 @@ export async function listModels(base, { secret, signal } = {}) {
  * chunks arrive; returns the complete text of this attempt.
  */
 export async function streamChat({
-  base, model, key, prompt, system = '', extraHeaders = {}, signal, onProgress, timeout = TIMEOUT_MS,
+  base, model, key, prompt, system = '', messages = null, extraHeaders = {}, signal, onProgress, timeout = TIMEOUT_MS,
 }) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error('provider timeout')), timeout);
@@ -92,10 +111,12 @@ export async function streamChat({
       },
       body: JSON.stringify({
         model,
-        messages: [
-          { role: 'system', content: String(system || '') },
-          { role: 'user', content: String(prompt || '') },
-        ],
+        messages: Array.isArray(messages) && messages.length
+          ? messages
+          : [
+            { role: 'system', content: String(system || '') },
+            { role: 'user', content: String(prompt || '') },
+          ],
         max_tokens: 4000,
         stream: true,
       }),
@@ -130,13 +151,18 @@ export async function streamChat({
         throw err;
       }
       onProgress?.(content);
-      return { text: content, model: json?.model || model };
+      return {
+        text: content,
+        model: json?.model || model,
+        finishReason: json?.choices?.[0]?.finish_reason ?? null,
+      };
     }
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let text = '';
     let buffer = '';
+    let finishReason = null;
 
     for (;;) {
       const { done, value } = await reader.read();
@@ -160,7 +186,9 @@ export async function streamChat({
           err.body = JSON.stringify(json.error).slice(0, 500);
           throw err;
         }
-        const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text;
+        const choice = json?.choices?.[0];
+        if (choice?.finish_reason) finishReason = String(choice.finish_reason);
+        const delta = choice?.delta?.content ?? choice?.message?.content ?? choice?.text;
         if (typeof delta === 'string' && delta) {
           text += delta;
           onProgress?.(text);
@@ -169,7 +197,7 @@ export async function streamChat({
     }
 
     if (!text.trim()) throw Object.assign(new Error('empty completion'), { body: 'stream produced no text' });
-    return { text, model };
+    return { text, model, finishReason };
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener?.('abort', onAbort);
@@ -195,7 +223,7 @@ export function makeOpenAI({
     phase,
     router,
 
-    async run({ prompt, system = '', account, secret, signal, model: chosenModel, onProgress }) {
+    async run({ prompt, system = '', messages = null, account, secret, signal, model: chosenModel, onProgress }) {
       const baseUrl = typeof base === 'function' ? await base({ account, secret, signal }) : base;
       const key = secret || (fallbackSecret ? await fallbackSecret() : null);
       if (!key) {
@@ -211,6 +239,7 @@ export function makeOpenAI({
         key,
         prompt,
         system,
+        messages,
         extraHeaders,
         signal,
         onProgress,
@@ -244,22 +273,27 @@ export async function freemodelModel({ account, secret, signal }) {
 }
 
 export async function freemodelDiscover({ secret, signal }) {
-  return listModels(FREEMODEL_BASE, { secret, signal });
+  return listModelEntries(FREEMODEL_BASE, { secret, signal });
 }
 
 // --- OpenRouter -------------------------------------------------------------
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-const openrouterCache = { at: 0, ids: [] };
+const openrouterCache = { at: 0, entries: [] };
+
+export async function openrouterEntries({ signal } = {}) {
+  if (openrouterCache.entries.length && Date.now() - openrouterCache.at < 6 * 60 * 60 * 1000) {
+    return openrouterCache.entries;
+  }
+  const entries = (await listModelEntries(OPENROUTER_BASE, { signal }))
+    .filter((entry) => entry.id.endsWith(':free'));
+  if (!entries.length) throw new Error('openrouter: no :free models listed');
+  openrouterCache.entries = entries;
+  openrouterCache.at = Date.now();
+  return entries;
+}
 
 export async function openrouterIds({ signal } = {}) {
-  if (openrouterCache.ids.length && Date.now() - openrouterCache.at < 6 * 60 * 60 * 1000) {
-    return openrouterCache.ids;
-  }
-  const ids = (await listModels(OPENROUTER_BASE, { signal })).filter((id) => id.endsWith(':free'));
-  if (!ids.length) throw new Error('openrouter: no :free models listed');
-  openrouterCache.ids = ids;
-  openrouterCache.at = Date.now();
-  return ids;
+  return (await openrouterEntries({ signal })).map((entry) => entry.id);
 }
 
 export async function openrouterModel({ signal } = {}) {
@@ -268,5 +302,5 @@ export async function openrouterModel({ signal } = {}) {
 }
 
 export async function openrouterDiscover({ signal }) {
-  return openrouterIds({ signal });
+  return openrouterEntries({ signal });
 }

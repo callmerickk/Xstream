@@ -10,14 +10,24 @@ const SEED_PATH = path.join(ROOT, 'src', 'models.seed.json');
 
 export const TIERS = ['worker', 'reviewer', 'supervisor', 'oracle'];
 
-// Stage -> tier preference. Oracle is never used automatically.
+// Context defaults in tokens. Router providers route by themselves and are
+// usually fed bigger prompts, so they get the larger default.
+export const DEFAULT_CTX = 16000;
+export const ROUTER_CTX = 32000;
+
+/** Stage -> tier preference. Every stage falls back to all tiers except oracle.
+ *  Oracle is never used automatically. */
 const STAGE_TIERS = {
-  write: ['worker', 'reviewer'],
-  review: ['reviewer', 'supervisor'],
-  supervise: ['supervisor', 'reviewer'],
-  plan: ['supervisor', 'reviewer'],
-  assemble: ['supervisor', 'reviewer'],
+  write: ['worker', 'reviewer', 'supervisor'],
+  review: ['reviewer', 'supervisor', 'worker'],
+  supervise: ['supervisor', 'reviewer', 'worker'],
+  plan: ['supervisor', 'reviewer', 'worker'],
+  assemble: ['supervisor', 'reviewer', 'worker'],
 };
+
+export function defaultCtx(providerId) {
+  return PROVIDERS[String(providerId || '')]?.router ? ROUTER_CTX : DEFAULT_CTX;
+}
 
 export function stageTiers(stage) {
   return STAGE_TIERS[String(stage)] || STAGE_TIERS.write;
@@ -39,10 +49,11 @@ export function seedModels() {
     const exists = get('SELECT id FROM models WHERE provider = ? AND model = ?', entry.provider, entry.model);
     if (exists) continue;
     run(
-      `INSERT INTO models (provider, model, tier, brain, healthy, last_test, last_ms, last_error)
-       VALUES (?, ?, ?, ?, 0, 0, NULL, NULL)`,
+      `INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms, last_error)
+       VALUES (?, ?, ?, ?, ?, 1, 0, 0, NULL, NULL)`,
       String(entry.provider), String(entry.model), String(entry.tier),
       Math.max(1, Math.min(100, Number(entry.brain) || 30)),
+      Number(entry.ctx) > 0 ? Math.round(Number(entry.ctx)) : defaultCtx(entry.provider),
     );
     added += 1;
   }
@@ -50,16 +61,21 @@ export function seedModels() {
   return added;
 }
 
-/** Models discovered on a provider's /models endpoint become worker/30. */
-export function addDiscoveredModels(providerId, modelIds) {
+/**
+ * Models discovered on a provider's /models endpoint become worker/30.
+ * Entries may be plain ids or { id, ctx } (ctx from the API's context_length).
+ */
+export function addDiscoveredModels(providerId, entries) {
   let added = 0;
-  for (const modelId of modelIds) {
-    const id = String(modelId || '').trim();
+  for (const raw of entries || []) {
+    const entry = typeof raw === 'string' ? { id: raw } : raw || {};
+    const id = String(entry.id || '').trim();
     if (!id) continue;
     if (get('SELECT id FROM models WHERE provider = ? AND model = ?', providerId, id)) continue;
     run(
-      "INSERT INTO models (provider, model, tier, brain, healthy, last_test, last_ms, last_error) VALUES (?, ?, 'worker', 30, 0, 0, NULL, NULL)",
+      "INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms, last_error) VALUES (?, ?, 'worker', 30, ?, 1, 0, 0, NULL, NULL)",
       providerId, id,
+      Number(entry.ctx) > 0 ? Math.round(Number(entry.ctx)) : defaultCtx(providerId),
     );
     added += 1;
   }
@@ -130,6 +146,31 @@ export function updateModel(id, { tier, brain }) {
   run('UPDATE models SET tier = ?, brain = ? WHERE id = ?', nextTier, nextBrain, model.id);
   logEvent('info', `model ${model.provider}/${model.model} -> ${nextTier} brain ${nextBrain}`);
   return get('SELECT * FROM models WHERE id = ?', model.id);
+}
+
+/** Update one model row by provider+model (MCP set_model / dashboard edits). */
+export function setModelByProvider(provider, model, { tier, brain, ctx, enabled } = {}) {
+  const row = get(
+    'SELECT * FROM models WHERE provider = ? AND model = ?',
+    String(provider || ''), String(model || ''),
+  );
+  if (!row) return null;
+  const nextTier = TIERS.includes(tier) ? tier : row.tier;
+  const nextBrain = brain === undefined || brain === null || brain === ''
+    ? row.brain
+    : Math.max(1, Math.min(100, Number(brain) || row.brain));
+  const nextCtx = ctx === undefined || ctx === null || ctx === ''
+    ? Number(row.ctx || 0) || defaultCtx(row.provider)
+    : Math.max(1000, Math.round(Number(ctx) || 0));
+  const nextEnabled = enabled === undefined || enabled === null || enabled === ''
+    ? (row.enabled === 0 ? 0 : 1)
+    : (enabled === true || Number(enabled) !== 0 ? 1 : 0);
+  run(
+    'UPDATE models SET tier = ?, brain = ?, ctx = ?, enabled = ? WHERE id = ?',
+    nextTier, nextBrain, nextCtx, nextEnabled, row.id,
+  );
+  logEvent('info', `model ${row.provider}/${row.model} -> ${nextTier} brain ${nextBrain} ctx ${nextCtx}${nextEnabled ? '' : ' (disabled)'}`);
+  return get('SELECT * FROM models WHERE id = ?', row.id);
 }
 
 /** Model-level health note for a stage, used by the dashboard. */

@@ -132,8 +132,15 @@ export function unifiedDiff(rel, oldText, newText, cap = DIFF_CAP) {
 
 const FENCE_RE = /```[^\n]*\n([\s\S]*?)```/g;
 const FILE_MARKER = /^(?:\/\/|#)\s*file:\s*(.+)$/;
+const EDIT_MARKER = /^(?:\/\/|#)\s*edit:\s*(.+)$/;
+const SEARCH_OPEN = '<<<<<<< SEARCH';
+const SEARCH_MID = '=======';
+const SEARCH_CLOSE = '>>>>>>> REPLACE';
 
-/** Every fenced block whose first line is `// file: <path>` or `# file: <path>`. */
+/**
+ * Every fenced block whose first line is `// file: <path>` (full file) or
+ * `// edit: <path>` (SEARCH/REPLACE hunks). Order is preserved.
+ */
 export function extractStaged(text) {
   const out = [];
   const source = String(text || '');
@@ -143,13 +150,100 @@ export function extractStaged(text) {
     const body = match[1];
     const nl = body.indexOf('\n');
     const firstLine = (nl < 0 ? body : body.slice(0, nl)).trim();
-    const marker = FILE_MARKER.exec(firstLine);
-    if (!marker) continue;
-    const rel = marker[1].trim();
+    const fileMatch = FILE_MARKER.exec(firstLine);
+    const editMatch = fileMatch ? null : EDIT_MARKER.exec(firstLine);
+    if (!fileMatch && !editMatch) continue;
+    const rel = (fileMatch || editMatch)[1].trim();
     if (!rel) continue;
-    out.push({ path: rel, content: nl < 0 ? '' : body.slice(nl + 1) });
+    out.push({
+      path: rel,
+      kind: fileMatch ? 'file' : 'edit',
+      content: nl < 0 ? '' : body.slice(nl + 1),
+    });
   }
   return out;
+}
+
+// --- edit blocks ------------------------------------------------------------
+
+function parseHunks(body) {
+  const lines = String(body || '').split('\n');
+  const hunks = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].trim() !== SEARCH_OPEN) {
+      i += 1;
+      continue;
+    }
+    i += 1;
+    const search = [];
+    while (i < lines.length && lines[i].trim() !== SEARCH_MID) {
+      search.push(lines[i]);
+      i += 1;
+    }
+    if (i >= lines.length) return [];
+    i += 1;
+    const replace = [];
+    while (i < lines.length && lines[i].trim() !== SEARCH_CLOSE) {
+      replace.push(lines[i]);
+      i += 1;
+    }
+    if (i >= lines.length) return [];
+    i += 1;
+    hunks.push({ search: search.join('\n'), replace: replace.join('\n') });
+  }
+  return hunks;
+}
+
+/**
+ * Find one occurrence of `search` in `text`: exact first, then with every line
+ * compared whitespace-trimmed. Returns { start, end } or { error }.
+ */
+function findOnce(text, search) {
+  if (!search) return { error: 'empty SEARCH block' };
+  const count = text.split(search).length - 1;
+  if (count === 1) {
+    const start = text.indexOf(search);
+    return { start, end: start + search.length };
+  }
+  if (count > 1) return { error: `SEARCH matches ${count} times (needs exactly one)` };
+
+  const lines = text.split('\n');
+  const want = search.split('\n').map((line) => line.trim());
+  const offsets = [];
+  let at = 0;
+  for (const line of lines) {
+    offsets.push(at);
+    at += line.length + 1;
+  }
+  const hits = [];
+  for (let i = 0; i + want.length <= lines.length; i += 1) {
+    let ok = true;
+    for (let j = 0; j < want.length; j += 1) {
+      if (lines[i + j].trim() !== want[j]) { ok = false; break; }
+    }
+    if (ok) hits.push(i);
+  }
+  if (hits.length === 1) {
+    const first = hits[0];
+    const last = first + want.length - 1;
+    return { start: offsets[first], end: offsets[last] + lines[last].length };
+  }
+  if (hits.length > 1) return { error: `SEARCH matches ${hits.length} times (needs exactly one)` };
+  return { error: 'SEARCH not found in the current file' };
+}
+
+/** Apply every SEARCH/REPLACE hunk of one `// edit:` block to `base`. */
+export function applyEditBlocks(base, body) {
+  const hunks = parseHunks(body);
+  if (!hunks.length) return { error: 'no SEARCH/REPLACE hunks found' };
+  let text = String(base);
+  for (const hunk of hunks) {
+    const hit = findOnce(text, hunk.search);
+    if (hit.error) return { error: hit.error };
+    text = text.slice(0, hit.start) + hunk.replace + text.slice(hit.end);
+  }
+  return { text };
 }
 
 export function readManifest(taskId) {
@@ -163,25 +257,52 @@ export function readManifest(taskId) {
   }
 }
 
-/** Stage a finished task's file blocks. Same path rules as the worker files. */
+/**
+ * Stage a finished task's blocks. `// edit:` hunks are applied to the live file
+ * (or to a full `// file:` block from the same answer); the full result is what
+ * gets staged. Same path rules as the worker files.
+ */
 export function stageTask(taskId, finalText) {
   const entries = extractStaged(finalText);
   const refused = [];
   const wanted = new Map();
+
   for (const entry of entries) {
     const target = projectPath(entry.path);
     if (target.error) {
       refused.push({ path: String(entry.path).slice(0, 120), reason: target.error });
       continue;
     }
-    wanted.set(target.rel, { rel: target.rel, abs: target.abs, content: entry.content });
+    if (entry.kind === 'edit') {
+      const base = wanted.has(target.rel) ? wanted.get(target.rel).content : liveText(target.rel);
+      if (base === null) {
+        refused.push({ path: target.rel, reason: 'edit target does not exist' });
+        continue;
+      }
+      const applied = applyEditBlocks(base, entry.content);
+      if (applied.error) {
+        refused.push({ path: target.rel, reason: applied.error });
+        continue;
+      }
+      wanted.set(target.rel, { rel: target.rel, abs: target.abs, content: applied.text });
+    } else {
+      wanted.set(target.rel, { rel: target.rel, abs: target.abs, content: entry.content });
+    }
   }
-  if (!wanted.size) return { staged: 0, refused, manifest: [] };
 
   const id = Number(taskId);
   const dir = path.join(STAGING_DIR, String(id));
+  if (!wanted.size && !refused.length) return { staged: 0, refused, manifest: [] };
+
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
+  if (refused.length) {
+    fs.writeFileSync(path.join(dir, 'REFUSED.json'), `${JSON.stringify(refused, null, 2)}\n`, 'utf8');
+  }
+  if (!wanted.size) {
+    logEvent('warn', `task #${id}: ${refused.length} file(s) refused, nothing staged`);
+    return { staged: 0, refused, manifest: [] };
+  }
 
   const manifest = [];
   for (const item of wanted.values()) {
@@ -204,6 +325,23 @@ export function stageTask(taskId, finalText) {
     `task #${id}: staged ${manifest.length} file(s) for review${refused.length ? `, refused ${refused.length}` : ''}`,
   );
   return { staged: manifest.length, refused, manifest };
+}
+
+function readRefused(taskId) {
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(path.join(STAGING_DIR, String(Number(taskId)), 'REFUSED.json'), 'utf8'),
+    );
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function refusedText(taskId) {
+  const refused = readRefused(taskId);
+  if (!refused.length) return '';
+  return `refused: ${refused.map((entry) => `${entry.path} (${entry.reason})`).join('; ')}`;
 }
 
 function appliedMarker(taskId) {
@@ -253,7 +391,10 @@ function liveText(rel) {
 export function stagedDiff(taskId, rel = null, maxChars = 3000, offset = 0) {
   const id = Number(taskId);
   const manifest = readManifest(id);
-  if (!manifest.length) return { text: `nothing staged for task #${id}`, total: 0 };
+  const refusal = refusedText(id);
+  if (!manifest.length) {
+    return { text: refusal || `nothing staged for task #${id}`, total: 0 };
+  }
 
   let wanted = manifest;
   if (rel) {
@@ -274,7 +415,7 @@ export function stagedDiff(taskId, rel = null, maxChars = 3000, offset = 0) {
     }
     blocks.push(unifiedDiff(entry.path, liveText(entry.path), next, DIFF_CAP));
   }
-  const full = blocks.join('\n\n');
+  const full = [refusal, blocks.join('\n\n')].filter(Boolean).join('\n\n');
   const limit = Math.min(Math.max(Number(maxChars) || 3000, 200), MAX_DIFF_CHARS);
   const start = Math.max(Number(offset) || 0, 0);
   const slice = full.slice(start, start + limit);
@@ -314,9 +455,9 @@ function checkSyntax(paths) {
       if (!['.js', '.mjs', '.cjs'].includes(ext)) continue;
       const copy = path.join(tmp, `${crypto.createHash('sha1').update(rel).digest('hex')}${ext === '.cjs' ? '.cjs' : '.mjs'}`);
       fs.copyFileSync(abs, copy);
-      const run = spawnSync(process.execPath, ['--check', copy], { encoding: 'utf8', timeout: 20_000 });
-      if (run.status !== 0) {
-        const detail = String(run.stderr || run.stdout || 'syntax error').trim().split('\n').slice(0, 2).join(' ');
+      const check = spawnSync(process.execPath, ['--check', copy], { encoding: 'utf8', timeout: 20_000 });
+      if (check.status !== 0) {
+        const detail = String(check.stderr || check.stdout || 'syntax error').trim().split('\n').slice(0, 2).join(' ');
         return `${rel}: ${detail.slice(0, 300)}`;
       }
     }

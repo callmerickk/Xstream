@@ -223,7 +223,7 @@ async function main() {
   // --- (a) stream cut -> checkpoint -> continue, and (b) tier routing -------
   const t1 = await api('/api/tasks', {
     method: 'POST',
-    body: JSON.stringify({ title: 'cut check', instructions: 'CUTMARK write a demo' }),
+    body: JSON.stringify({ title: 'cut check', instructions: 'CUTMARK write a demo', mode: 'full' }),
   });
   await waitReady(t1.taskId, 'task 1 ready');
   const detail1 = await api(`/api/tasks/${t1.taskId}`);
@@ -262,7 +262,7 @@ async function main() {
   await api(`/api/models/${cutModel.id}`, { method: 'POST', body: JSON.stringify({ brain: 1 }) });
   run("UPDATE models SET healthy = 0 WHERE model = 'cut-model'");
 
-  const submit = await mcp('submit_task', { title: 'planned work', instructions: 'build two things', plan: true });
+  const submit = await mcp('submit_task', { title: 'planned work', instructions: 'build two things', plan: true, mode: 'full' });
   const t2id = Number(/#(\d+)/.exec(submit)?.[1]);
   check('(c) MCP submit_task plan accepted', Boolean(t2id), submit);
 
@@ -310,7 +310,7 @@ async function main() {
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
   }).then((res) => res.json());
   const names = list.result.tools.map((tool) => tool.name).sort();
-  check('MCP lists 14 tools', names.length === 14, names.join(','));
+  check('MCP lists 20 tools', names.length === 20, names.join(','));
   check('playbook tools present', names.includes('get_playbook') && names.includes('set_playbook'));
   check('staged-update tools present',
     ['staged_diff', 'apply_update', 'rollback'].every((name) => names.includes(name)));
@@ -352,8 +352,10 @@ async function main() {
   check('(e) a rate limit is not a failed attempt', rateWrite.attempts === 0, `attempts=${rateWrite.attempts}`);
 
   // --- (f) router model serves a stage with no tier match -------------------
-  const tierRows = all('SELECT id, tier FROM models');
+  const tierRows = all('SELECT id, tier, healthy FROM models');
   run("UPDATE models SET tier = 'oracle' WHERE tier IN ('reviewer', 'supervisor')");
+  // With every stage tier unable to answer, only the self-routing `auto` is left.
+  run("UPDATE models SET healthy = 0 WHERE model <> 'auto'");
   const now = Date.now();
   run(
     "INSERT INTO tasks (title, instructions, status, plan, subtasks, created_at, updated_at) VALUES ('router check','ROUTERMARK build it','working',0,0,?,?)",
@@ -369,12 +371,15 @@ async function main() {
   check('(f) freellmapi auto serves a stage with no tier match',
     routerJob?.provider === 'freellmapi' && routerJob?.model === 'auto' && routerJob?.status === 'done',
     `${routerJob?.provider}/${routerJob?.model}`);
-  for (const row of tierRows) run('UPDATE models SET tier = ? WHERE id = ?', row.tier, row.id);
+  for (const row of tierRows) {
+    run('UPDATE models SET tier = ?, healthy = ? WHERE id = ?', row.tier, row.healthy, row.id);
+  }
 
   // --- (g) file context -----------------------------------------------------
   const filesSubmit = await mcp('submit_task', {
     title: 'files check',
     instructions: 'FILESMARK explain the notifier',
+    mode: 'full',
     files: ['src/notify.js', '.env', '../.env'],
   });
   const filesId = Number(/#(\d+)/.exec(filesSubmit)?.[1]);
@@ -399,6 +404,166 @@ async function main() {
     filePrompts.some((row) => /ntfy/i.test(row.prompt)));
   check('(g) refused paths never reach the prompt',
     !filePrompts.some((row) => row.prompt.includes('### .env')));
+
+  // --- Phase 1D -------------------------------------------------------------
+  // Keep the remote supervisor out of the way: these checks need the local
+  // stages to answer, and a disabled model row is never routed to.
+  run("UPDATE models SET enabled = 0 WHERE provider = 'arena'");
+  // (1d-a) finish_reason 'length' -> auto-continue on the same account+model.
+  // Disabled rows stay out of routing even when a background health check runs.
+  run("UPDATE models SET enabled = 0 WHERE model IN ('bad-model','cut-model')");
+  run(
+    "INSERT INTO models (provider, model, tier, brain, ctx, healthy, last_test) VALUES ('freellmapi','len-model','worker',90,32000,1,?)",
+    Date.now(),
+  );
+  const lenTask = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'len check', instructions: 'LENMARK write the long file' }),
+  });
+  await waitReady(lenTask.taskId, 'len task ready');
+  const lenDetail = await api(`/api/tasks/${lenTask.taskId}`);
+  const lenWrite = lenDetail.jobs.find((j) => j.stage === 'write');
+  check('(1d-a) cut answer auto-continued on the same account+model',
+    lenWrite.model === 'len-model' && lenWrite.attempts === 0, `${lenWrite.provider}/${lenWrite.model} a=${lenWrite.attempts}`);
+  check('(1d-a) continued answer carries every part',
+    String(lenWrite.result).includes('export const c = 3;') && String(lenWrite.result).includes('export const a = 1;'));
+  const lenCalls = readStubLog().filter((row) => row.model === 'len-model' && /LENMARK/.test(row.prompt));
+  check('(1d-a) two continuation requests were sent',
+    lenCalls.filter((row) => row.cont).length === 2, `${lenCalls.filter((row) => row.cont).length} continues`);
+  const lenStaged = `data/staging/${lenTask.taskId}/src/long.js`;
+  check('(1d-a) the completed file is staged whole',
+    fs.existsSync(lenStaged)
+    && ['a = 1', 'b = 2', 'c = 3'].every((bit) => fs.readFileSync(lenStaged, 'utf8').includes(bit)),
+    lenStaged);
+
+  // (1d-b) edit blocks: applied to the live file, or refused with a reason
+  const editTask = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'edit check', instructions: 'EDITMARK keep the notifier as is' }),
+  });
+  await waitReady(editTask.taskId, 'edit task ready');
+  const editStaged = `data/staging/${editTask.taskId}/src/notify.js`;
+  const editText = fs.existsSync(editStaged) ? fs.readFileSync(editStaged, 'utf8') : '';
+  check('(1d-b) edit hunk applied to the live file and staged whole',
+    editText.includes('// edited by test') && editText.includes('export async function ring(')
+    && !editText.includes('<<<<<<< SEARCH'), `${editText.length} chars`);
+
+  const badEdit = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'bad edit', instructions: 'EDITBAD rewrite the notifier' }),
+  });
+  await waitReady(badEdit.taskId, 'bad edit task ready');
+  const badEditDiff = await mcp('staged_diff', { id: badEdit.taskId });
+  check('(1d-b) an unmatched SEARCH is refused with a reason',
+    /refused/i.test(badEditDiff) && /SEARCH not found/i.test(badEditDiff)
+    && !fs.existsSync(`data/staging/${badEdit.taskId}/src/notify.js`), badEditDiff.slice(0, 120));
+
+  // (1d-c) avoid is a preference: with only the writer's provider available the
+  // review must start within a tick instead of waiting two minutes.
+  const healthyRows = all('SELECT id, healthy FROM models');
+  run("UPDATE models SET healthy = 0 WHERE provider <> 'freellmapi'");
+  const avoidStarted = Date.now();
+  const avoidTask = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'avoid check', instructions: 'AVOIDMARK keep it small' }),
+  });
+  await waitReady(avoidTask.taskId, 'avoid task ready', 60000);
+  const avoidDetail = await api(`/api/tasks/${avoidTask.taskId}`);
+  const avoidReview = avoidDetail.jobs.find((j) => j.stage === 'review');
+  const avoidMs = Date.now() - avoidStarted;
+  check('(1d-c) an avoided provider is reused within one tick',
+    Boolean(avoidReview) && avoidReview.provider === 'freellmapi' && avoidMs < 45000,
+    `${avoidMs}ms ${avoidReview?.provider}/${avoidReview?.model}`);
+  for (const row of healthyRows) run('UPDATE models SET healthy = ? WHERE id = ?', row.healthy, row.id);
+  run("UPDATE models SET enabled = 0 WHERE model IN ('bad-model','cut-model')");
+
+  // (1d-d) context fit: a 4k-ctx model cannot take a 40k-char prompt
+  run(
+    "INSERT INTO models (provider, model, tier, brain, ctx, healthy, last_test) VALUES ('freellmapi','ctx-small','worker',99,4000,1,?)",
+    Date.now(),
+  );
+  run(
+    "INSERT INTO models (provider, model, tier, brain, ctx, healthy, last_test) VALUES ('freellmapi','ctx-big','worker',98,32000,1,?)",
+    Date.now(),
+  );
+  const longPrompt = `CTXMARK ${'x'.repeat(40000)}`;
+  const ctxTask = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'ctx check', instructions: longPrompt }),
+  });
+  await waitReady(ctxTask.taskId, 'ctx task ready', 150000);
+  const ctxDetail = await api(`/api/tasks/${ctxTask.taskId}`);
+  const ctxWrite = ctxDetail.jobs.find((j) => j.stage === 'write');
+  const smallModel = get("SELECT * FROM models WHERE model = 'ctx-small'");
+  check('(1d-d) ctx is stored on the model row',
+    Number(smallModel.ctx) === 4000, String(smallModel.ctx));
+  check('(1d-d) a 4k-ctx model is skipped for a 40k-char prompt',
+    ctxWrite.model !== 'ctx-small' && ctxWrite.model === 'ctx-big', `${ctxWrite.provider}/${ctxWrite.model}`);
+  run("UPDATE models SET enabled = 0 WHERE model IN ('ctx-small','ctx-big')");
+
+  // (1d-e) fast mode = write -> review, and the summary lands on the task
+  const fastTask = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'fast check', instructions: 'FASTMARK make it quick' }),
+  });
+  await waitReady(fastTask.taskId, 'fast task ready');
+  const fastDetail = await api(`/api/tasks/${fastTask.taskId}`);
+  const fastStages = fastDetail.jobs.map((job) => job.stage);
+  check('(1d-e) fast mode is two stages',
+    JSON.stringify(fastStages) === '["write","review"]', fastStages.join(','));
+  check('(1d-e) fast mode summary present',
+    /fast ok/.test(String(fastDetail.task.summary)), String(fastDetail.task.summary).slice(0, 60));
+
+  // (1d-f) a per-key rate limit cools only that account+model pair
+  const fl2 = await api('/api/accounts', {
+    method: 'POST',
+    body: JSON.stringify({ provider: 'freellmapi', secret: 'stub-key-777777' }),
+  });
+  run(
+    "INSERT INTO models (provider, model, tier, brain, ctx, healthy, last_test) VALUES ('freellmapi','pair-model','worker',97,32000,1,?)",
+    Date.now(),
+  );
+  const pairTask = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'pair rate', instructions: 'PAIRMARK make a widget' }),
+  });
+  await waitReady(pairTask.taskId, 'pair task ready', 150000);
+  const pairDetail = await api(`/api/tasks/${pairTask.taskId}`);
+  const pairWrite = pairDetail.jobs.find((j) => j.stage === 'write');
+  const pairRow = get("SELECT * FROM models WHERE model = 'pair-model'");
+  check('(1d-f) per-key rate limit leaves the model usable',
+    pairWrite.model === 'pair-model' && Number(pairRow.cooldown_until || 0) === 0,
+    `${pairWrite.model} cool=${pairRow.cooldown_until}`);
+  check('(1d-f) the other account of the same provider finished the job',
+    pairWrite.status === 'done' && pairWrite.attempts === 0 && pairWrite.alias !== fl2.account.alias,
+    `${pairWrite.alias} a=${pairWrite.attempts}`);
+  check('(1d-f) both accounts stayed ready',
+    all("SELECT * FROM accounts WHERE provider = 'freellmapi'").every((account) => account.status === 'ready'),
+    all("SELECT * FROM accounts WHERE provider = 'freellmapi'").map((a) => `${a.alias}:${a.status}`).join(','));
+
+  // (1d-g) new manager tools answer in compact text
+  const evText = await mcp('events', { limit: 5 });
+  check('(1d-g) events replies one line per event',
+    evText.length > 0 && evText.length <= 1500 && /\d\d:\d\d/.test(evText), `${evText.length} chars`);
+  const mlText = await mcp('models_list', { tier: 'worker' });
+  check('(1d-g) models_list shows tier, brain, ctx and health',
+    mlText.includes('ctx ') && mlText.includes(' · ') && mlText.length <= 1500, `${mlText.length} chars`);
+  const smText = await mcp('set_model', { provider: 'freellmapi', model: 'pair-model', brain: 42, ctx: 8000, enabled: false });
+  const pairAfter = get("SELECT * FROM models WHERE model = 'pair-model'");
+  check('(1d-g) set_model updates one row',
+    Number(pairAfter.brain) === 42 && Number(pairAfter.ctx) === 8000 && Number(pairAfter.enabled) === 0, smText);
+  await mcp('set_model', { provider: 'freellmapi', model: 'pair-model', enabled: true });
+  const jpText = await mcp('job_peek', { task_id: pairTask.taskId });
+  check('(1d-g) job_peek lists the jobs',
+    jpText.includes('write') && jpText.length <= 1000, `${jpText.length} chars`);
+  const toggleText = await mcp('account_toggle', { alias: arenaAlias, enabled: false });
+  check('(1d-g) account_toggle disables an account',
+    /disabled/.test(toggleText)
+    && get('SELECT status FROM accounts WHERE alias = ?', arenaAlias).status === 'disabled', toggleText);
+  const resetText = await mcp('account_reset', { alias: arenaAlias });
+  check('(1d-g) account_reset puts it back to ready',
+    /ready/.test(resetText)
+    && get('SELECT status FROM accounts WHERE alias = ?', arenaAlias).status === 'ready', resetText);
 
   // --- (h) staged updates ---------------------------------------------------
   const badSubmit = await mcp('submit_task', { title: 'bad stage', instructions: 'BADSTAGE write src/bad.js' });

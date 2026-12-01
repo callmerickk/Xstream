@@ -6,8 +6,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
-import { all, get, logEvent } from './db.js';
+import { all, get, run, logEvent } from './db.js';
 import { createTask, retryTask } from './pipeline.js';
+import { listModels, setModelByProvider } from './models.js';
 import { listProviders } from './providers/index.js';
 import { loadPlaybook, playbookVersion, savePlaybook } from './playbook.js';
 import { takePlate } from './plate.js';
@@ -89,21 +90,23 @@ function addTool(server, name, config, handler) {
 export function registerTools(server) {
   addTool(server, 'submit_task', {
     title: 'Submit task',
-    description: 'Queue a task (write -> review -> supervise). plan:true makes the acting manager split it first. files: up to 12 project-relative paths to send with every stage.',
+    description: 'Queue a task. mode fast (default) = write -> review; full = write -> review -> supervise. plan:true makes the acting manager split it first (subtasks use the same mode). files: up to 12 project-relative paths to send with every stage.',
     inputSchema: {
       title: z.string().min(1).max(200),
       instructions: z.string().min(1).max(20000),
       plan: z.boolean().optional(),
+      mode: z.enum(['fast', 'full']).optional(),
       files: z.array(z.string().max(300)).max(12).optional(),
     },
-  }, async ({ title, instructions, plan, files }) => {
+  }, async ({ title, instructions, plan, mode, files }) => {
     const picked = resolveFiles(files);
-    const { taskId } = createTask(title, instructions, plan === true, picked.files.map((file) => file.path));
+    const cleanMode = mode === 'full' ? 'full' : 'fast';
+    const { taskId } = createTask(title, instructions, plan === true, picked.files.map((file) => file.path), cleanMode);
     const skipped = picked.refused.length
       ? ` · skipped ${picked.refused.slice(0, 4).map((entry) => entry.path).join(', ')}`
       : '';
     const kept = picked.files.length ? ` · ${picked.files.length} files` : '';
-    return reply(`task #${taskId} queued${plan === true ? ' (plan)' : ''}${kept}${skipped}`);
+    return reply(`task #${taskId} queued (${cleanMode}${plan === true ? ', plan' : ''})${kept}${skipped}`);
   });
 
   addTool(server, 'task_status', {
@@ -249,6 +252,129 @@ export function registerTools(server) {
   }, async () => {
     const plate = takePlate(1500);
     return reply(plate.text || 'nothing new on the plate');
+  });
+
+  // --- Phase 1D: manager visibility and control -----------------------------
+  addTool(server, 'events', {
+    title: 'Events',
+    description: 'Recent hub events, one line each (newest last), max 1500 chars.',
+    inputSchema: {
+      limit: z.coerce.number().int().positive().optional(),
+      level: z.enum(['info', 'warn', 'error']).optional(),
+    },
+  }, async ({ limit, level }) => {
+    const count = Math.min(Math.max(Number(limit) || 30, 1), 100);
+    const rows = level
+      ? all('SELECT * FROM events WHERE level = ? ORDER BY id DESC LIMIT ?', level, count)
+      : all('SELECT * FROM events ORDER BY id DESC LIMIT ?', count);
+    if (!rows.length) return reply('no events');
+    const lines = rows.reverse().map((row) => `${hhmm(row.at)} ${row.level} ${String(row.msg).slice(0, 150)}`);
+    return reply(lines.join('\n'));
+  });
+
+  addTool(server, 'models_list', {
+    title: 'List models',
+    description: 'Models as `provider/model · tier · brain · ctx · health · cooldown` lines (max 1500 chars, offset paging).',
+    inputSchema: {
+      tier: z.string().max(20).optional(),
+      healthy: z.union([z.boolean(), z.coerce.number(), z.string()]).optional(),
+      offset: z.coerce.number().int().min(0).optional(),
+    },
+  }, async ({ tier, healthy, offset }) => {
+    let rows = listModels();
+    if (tier) rows = rows.filter((row) => row.tier === tier);
+    if (healthy !== undefined) {
+      const want = healthy === true || healthy === '1' || healthy === 1;
+      rows = rows.filter((row) => (Number(row.healthy) === 1) === want);
+    }
+    if (!rows.length) return reply('no models match');
+
+    const start = Math.max(Number(offset) || 0, 0);
+    const lines = [];
+    let total = 0;
+    let index = start;
+    for (; index < rows.length; index += 1) {
+      const row = rows[index];
+      const left = Number(row.cooldown_until || 0) - Date.now();
+      const state = Number(row.enabled) === 0
+        ? 'off'
+        : left > 0 ? `cool ${Math.round(left / 60000)}m` : 'ready';
+      const line = `${row.provider}/${row.model} · ${row.tier} · b${row.brain} · ctx ${Number(row.ctx || 0) || 16000} · ${row.healthy ? 'ok' : (Number(row.last_test) ? 'bad' : 'untested')} · ${state}`;
+      if (total + line.length + 1 > 1400) break;
+      lines.push(line);
+      total += line.length + 1;
+    }
+    if (index < rows.length) lines.push(`[more: offset=${index}]`);
+    return reply(lines.join('\n'));
+  });
+
+  addTool(server, 'set_model', {
+    title: 'Set model',
+    description: 'Update one model row: tier, brain (1..100), ctx (tokens) and/or enabled. Router skips disabled models.',
+    inputSchema: {
+      provider: z.string().min(1).max(60),
+      model: z.string().min(1).max(200),
+      tier: z.string().max(20).optional(),
+      brain: z.coerce.number().int().optional(),
+      ctx: z.coerce.number().int().optional(),
+      enabled: z.union([z.boolean(), z.coerce.number()]).optional(),
+    },
+  }, async ({ provider, model, tier, brain, ctx, enabled }) => {
+    const updated = setModelByProvider(provider, model, { tier, brain, ctx, enabled });
+    if (!updated) return reply(`model not found: ${provider}/${model}`);
+    return reply(
+      `${updated.provider}/${updated.model} · ${updated.tier} · b${updated.brain} · ctx ${updated.ctx} · ${Number(updated.enabled) === 0 ? 'off' : 'on'}`,
+    );
+  });
+
+  addTool(server, 'account_toggle', {
+    title: 'Enable/disable account',
+    description: 'Enable or disable an account by alias. Disabled accounts are never routed to.',
+    inputSchema: {
+      alias: z.string().min(1).max(40),
+      enabled: z.union([z.boolean(), z.coerce.number()]),
+    },
+  }, async ({ alias, enabled }) => {
+    const account = get('SELECT * FROM accounts WHERE alias = ?', String(alias));
+    if (!account) return reply(`account not found: ${alias}`);
+    const on = enabled === true || Number(enabled) !== 0;
+    run('UPDATE accounts SET status = ? WHERE id = ?', on ? 'ready' : 'disabled', account.id);
+    logEvent('info', `account ${account.alias} -> ${on ? 'ready' : 'disabled'} (manager)`);
+    return reply(`${account.alias} -> ${on ? 'ready' : 'disabled'}`);
+  });
+
+  addTool(server, 'account_reset', {
+    title: 'Reset account',
+    description: 'Put an account back to ready: clears its cooldown and last error.',
+    inputSchema: { alias: z.string().min(1).max(40) },
+  }, async ({ alias }) => {
+    const account = get('SELECT * FROM accounts WHERE alias = ?', String(alias));
+    if (!account) return reply(`account not found: ${alias}`);
+    run(
+      "UPDATE accounts SET status = 'ready', cooldown_until = 0, last_error = NULL, check_count = 0 WHERE id = ?",
+      account.id,
+    );
+    logEvent('info', `account ${account.alias} reset (manager)`);
+    return reply(`${account.alias} -> ready (cooldown and last error cleared)`);
+  });
+
+  addTool(server, 'job_peek', {
+    title: 'Peek at a task\'s jobs',
+    description: 'One line per job of a task: stage, provider/alias, status, attempts, last error (max 1000 chars).',
+    inputSchema: { task_id: z.coerce.number().int().positive() },
+  }, async ({ task_id: taskId }) => {
+    const task = get('SELECT * FROM tasks WHERE id = ?', Number(taskId));
+    if (!task) return reply(`task #${taskId} not found`);
+    const jobs = all('SELECT * FROM jobs WHERE task_id = ? ORDER BY id ASC', task.id);
+    if (!jobs.length) return reply(`task #${task.id} has no jobs`);
+    const lines = jobs.map((job) => {
+      const alias = aliasOf(job.account_id);
+      const sub = Number(job.sub || 0) ? `#${job.sub} ` : '';
+      const who = `${job.provider || '-'}${alias ? `/${alias}` : ''}`;
+      const err = job.error ? ` · ${String(job.error).replace(/\s+/g, ' ').slice(0, 90)}` : '';
+      return `${sub}${job.stage} · ${who} · ${job.status} · a${Number(job.attempts || 0)}${err}`;
+    });
+    return { content: [{ type: 'text', text: `#${task.id} ${task.status} (${task.mode || 'fast'})\n${clip(lines.join('\n'), 1000)}` }] };
   });
 }
 

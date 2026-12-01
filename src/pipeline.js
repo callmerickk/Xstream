@@ -13,6 +13,14 @@ export const STAGE_SYSTEM = {
   assemble: 'You are the acting manager. Merge the sub-results into one coherent final answer. Keep every detail that matters. Return the FULL final version, then a line `SUMMARY:` with max 5 short bullets.',
 };
 
+// Fast mode stops after the review, so that stage must report the summary itself.
+const FAST_REVIEW_TAIL = 'Find bugs and missing parts. Return the FULL corrected version, then a line `SUMMARY:` with max 5 short bullets and `OPEN:` lines for anything still open.';
+const FULL_REVIEW_TAIL = 'Find bugs and missing parts. Return the FULL corrected version, then a line `REVIEW NOTES:` with max 5 bullets.';
+
+export function taskMode(task) {
+  return String(task?.mode || 'fast') === 'full' ? 'full' : 'fast';
+}
+
 function updateTask(id, fields) {
   const keys = Object.keys(fields);
   if (!keys.length) return;
@@ -45,16 +53,17 @@ function existingStage(taskId, stage, sub = 0) {
   );
 }
 
-/** Insert a task and its first job (plan or write). */
-export function createTask(title, instructions, plan = false, files = []) {
+/** Insert a task and its first job (plan or write). mode: 'fast' (default) or 'full'. */
+export function createTask(title, instructions, plan = false, files = [], mode = 'fast') {
   const now = Date.now();
   const cleanTitle = String(title || '').trim().slice(0, 200) || 'untitled';
   const cleanInstructions = String(instructions || '');
+  const cleanMode = String(mode) === 'full' ? 'full' : 'fast';
   const fileList = Array.isArray(files) ? files.filter((item) => typeof item === 'string').slice(0, 12) : [];
   const res = run(
-    `INSERT INTO tasks (title, instructions, status, plan, subtasks, files, created_at, updated_at)
-     VALUES (?, ?, 'working', ?, 0, ?, ?, ?)`,
-    cleanTitle, cleanInstructions, plan ? 1 : 0, JSON.stringify(fileList), now, now,
+    `INSERT INTO tasks (title, instructions, status, plan, subtasks, files, mode, created_at, updated_at)
+     VALUES (?, ?, 'working', ?, 0, ?, ?, ?, ?)`,
+    cleanTitle, cleanInstructions, plan ? 1 : 0, JSON.stringify(fileList), cleanMode, now, now,
   );
   const taskId = Number(res.lastInsertRowid);
 
@@ -67,7 +76,7 @@ export function createTask(title, instructions, plan = false, files = []) {
       })
     : insertJob({ taskId, stage: 'write', title: cleanTitle, prompt: cleanInstructions });
 
-  logEvent('info', `task #${taskId} queued (${plan ? 'plan' : 'write'} job #${jobId})`);
+  logEvent('info', `task #${taskId} queued (${plan ? 'plan' : 'write'} job #${jobId}, ${cleanMode} mode)`);
   return { taskId, jobId };
 }
 
@@ -160,7 +169,8 @@ function handlePlan(task, job) {
 function handleWrite(task, job) {
   const sub = Number(job.sub || 0);
   if (existingStage(task.id, 'review', sub)) return;
-  const prompt = `${job.prompt}\n\n--- WORK TO REVIEW ---\n${job.result}\n\nFind bugs and missing parts. Return the FULL corrected version, then a line \`REVIEW NOTES:\` with max 5 bullets.`;
+  const tail = taskMode(task) === 'fast' ? FAST_REVIEW_TAIL : FULL_REVIEW_TAIL;
+  const prompt = `${job.prompt}\n\n--- WORK TO REVIEW ---\n${job.result}\n\n${tail}`;
   const id = insertJob({
     taskId: task.id,
     parentId: job.id,
@@ -175,6 +185,12 @@ function handleWrite(task, job) {
 
 function handleReview(task, job) {
   const sub = Number(job.sub || 0);
+  // Fast mode: the review is the last stage. Planned tasks still assemble.
+  if (taskMode(task) === 'fast') {
+    if (task.plan) maybeAssemble(task, 'review');
+    else finalizeTask(task, job.result);
+    return;
+  }
   if (existingStage(task.id, 'supervise', sub)) return;
   const writeJob = job.parent_id ? get('SELECT * FROM jobs WHERE id = ?', Number(job.parent_id)) : null;
   const avoid = [...new Set([job.provider, writeJob?.provider].filter(Boolean))];
@@ -197,19 +213,24 @@ function handleSupervise(task, job) {
     finalizeTask(task, job.result);
     return;
   }
+  maybeAssemble(task, 'supervise');
+}
+
+/** Queue the assemble job once every subtask finished its last stage. */
+function maybeAssemble(task, stage) {
   if (existingStage(task.id, 'assemble', 0)) return;
 
   const total = Number(task.subtasks || 0);
   const done = all(
-    "SELECT * FROM jobs WHERE task_id = ? AND stage = 'supervise' AND status = 'done' ORDER BY sub ASC, id ASC",
-    task.id,
+    `SELECT * FROM jobs WHERE task_id = ? AND stage = ? AND status = 'done' ORDER BY sub ASC, id ASC`,
+    task.id, String(stage),
   );
   const pending = get(
-    "SELECT 1 AS x FROM jobs WHERE task_id = ? AND stage = 'supervise' AND status IN ('queued', 'running')",
-    task.id,
+    "SELECT 1 AS x FROM jobs WHERE task_id = ? AND stage = ? AND status IN ('queued', 'running')",
+    task.id, String(stage),
   );
   if (pending || done.length < total) {
-    logEvent('info', `task #${task.id}: ${done.length}/${total} subtasks supervised, waiting`);
+    logEvent('info', `task #${task.id}: ${done.length}/${total} subtasks ${stage}, waiting`);
     return;
   }
 

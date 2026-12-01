@@ -31,7 +31,7 @@ export default {
   channels: ['api'],
   phase: 1,
 
-  async run({ prompt, system = '', secret, signal, model, onProgress }) {
+  async run({ prompt, system = '', messages = null, secret, signal, model, onProgress }) {
     const { base, key } = parseKaggleSecret(secret);
     if (!base) throw new Error('kaggle account has no base URL');
     return streamChat({
@@ -40,6 +40,7 @@ export default {
       key,
       prompt,
       system,
+      messages,
       signal,
       onProgress,
     });

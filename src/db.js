@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   subtasks INTEGER DEFAULT 0,
   contributors TEXT,
   files TEXT DEFAULT '[]',
+  mode TEXT DEFAULT 'fast',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -98,6 +99,8 @@ CREATE TABLE IF NOT EXISTS models (
   model TEXT NOT NULL,
   tier TEXT NOT NULL,
   brain INTEGER NOT NULL,
+  ctx INTEGER DEFAULT 16000,
+  enabled INTEGER DEFAULT 1,
   healthy INTEGER DEFAULT 0,
   cooldown_until INTEGER DEFAULT 0,
   rate_hits INTEGER DEFAULT 0,
@@ -160,6 +163,11 @@ ensureColumn('plate', 'collected', 'INTEGER DEFAULT 0');
 ensureColumn('tasks', 'files', "TEXT DEFAULT '[]'");
 ensureColumn('models', 'cooldown_until', 'INTEGER DEFAULT 0');
 ensureColumn('models', 'rate_hits', 'INTEGER DEFAULT 0');
+
+// Phase 1D migrations.
+ensureColumn('models', 'ctx', 'INTEGER DEFAULT 16000');
+ensureColumn('models', 'enabled', 'INTEGER DEFAULT 1');
+ensureColumn('tasks', 'mode', "TEXT DEFAULT 'fast'");
 
 db.exec("UPDATE accounts SET channel = kind WHERE channel IS NULL OR channel = ''");
 

@@ -124,7 +124,16 @@ export function filesBlock(files) {
   return out.join('\n');
 }
 
-function taskFiles(taskId) {
+export function taskFiles(taskId) {
+  return readTaskFiles(taskId);
+}
+
+/** True when this task's stages get a project files block. */
+export function hasTaskFiles(taskId) {
+  return readTaskFiles(taskId).length > 0;
+}
+
+function readTaskFiles(taskId) {
   const row = get('SELECT files FROM tasks WHERE id = ?', Number(taskId));
   if (!row) return [];
   try {
@@ -143,7 +152,7 @@ export function promptForJob(job) {
   const base = String(job?.prompt || '');
   const taskId = Number(job?.task_id || 0);
   if (!taskId) return base;
-  const wanted = taskFiles(taskId);
+  const wanted = readTaskFiles(taskId);
   if (!wanted.length) return base;
   const { files, refused } = resolveFiles(wanted);
   if (refused.length) {
