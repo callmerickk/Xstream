@@ -62,7 +62,32 @@ export function seedModels() {
 }
 
 /**
- * Models discovered on a provider's /models endpoint become worker/30.
+ * Guess a brain score from a model id.
+ * Parses the first "<number>b" parameter count (e.g. '1.7b', '26b', '550b',
+ * '397B-A17B' -> 397) and nudges it by size hints in the name.
+ * Used only for newly discovered rows; existing rows are never touched.
+ */
+export function guessBrain(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  const match = id.match(/(\d+(?:\.\d+)?)\s*b/);
+  let brain = 30;
+  if (match) {
+    const params = Number(match[1]);
+    if (params < 3) brain = 12;
+    else if (params < 10) brain = 25;
+    else if (params < 40) brain = 40;
+    else if (params < 100) brain = 55;
+    else if (params < 300) brain = 65;
+    else brain = 72;
+  }
+  // Small/fast variants lean down, premium variants lean up.
+  if (/(nano|mini|lite|lightning|flash)/.test(id)) brain = Math.max(10, brain - 8);
+  if (/(ultra|pro|opus|sonnet|large)/.test(id)) brain = Math.min(80, brain + 6);
+  return brain;
+}
+
+/**
+ * Models discovered on a provider's /models endpoint get a guessed brain/tier.
  * Entries may be plain ids or { id, ctx } (ctx from the API's context_length).
  */
 export function addDiscoveredModels(providerId, entries) {
@@ -72,9 +97,12 @@ export function addDiscoveredModels(providerId, entries) {
     const id = String(entry.id || '').trim();
     if (!id) continue;
     if (get('SELECT id FROM models WHERE provider = ? AND model = ?', providerId, id)) continue;
+    const brain = guessBrain(id);
+    // Never auto-assign supervisor to a discovered model.
+    const tier = brain >= 65 ? 'reviewer' : 'worker';
     run(
-      "INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms, last_error) VALUES (?, ?, 'worker', 30, ?, 1, 0, 0, NULL, NULL)",
-      providerId, id,
+      'INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms, last_error) VALUES (?, ?, ?, ?, ?, 1, 0, 0, NULL, NULL)',
+      providerId, id, tier, brain,
       Number(entry.ctx) > 0 ? Math.round(Number(entry.ctx)) : defaultCtx(providerId),
     );
     added += 1;
