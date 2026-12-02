@@ -1,17 +1,29 @@
 [
-  { "id": "arena", "name": "Arena", "url": "https://arena.ai/",
+  {
+    "id": "arena",
+    "name": "Arena",
+    "url": "https://arena.ai/",
     "input": "textarea, div[contenteditable='true']",
     "send": "button[type=submit], button[aria-label*='Send' i]",
     "answer": "[data-message-author-role='assistant'], .prose, [class*='message']",
-    "busy": "button[aria-label*='Stop' i]" },
-  { "id": "duck", "name": "Duck.ai", "url": "https://duck.ai/",
+    "busy": "button[aria-label*='Stop' i]"
+  },
+  {
+    "id": "duck",
+    "name": "Duck.ai",
+    "url": "https://duck.ai/",
+    "input": "textarea, div[contenteditable='true']",
+    "send": "button[type=submit], button[aria-label*='Send' i]",
+    "answer": "",
+    "busy": "button[aria-label*='Stop' i], button[title*='Stop' i]"
+  },
+  {
+    "id": "freebuff",
+    "name": "Freebuff",
+    "url": "https://freebuff.com/",
     "input": "textarea, div[contenteditable='true']",
     "send": "button[type=submit], button[aria-label*='Send' i]",
     "answer": "[data-message-author-role='assistant'], .prose, [class*='message']",
-    "busy": "button[aria-label*='Stop' i]" },
-  { "id": "freebuff", "name": "Freebuff", "url": "https://freebuff.com/",
-    "input": "textarea, div[contenteditable='true']",
-    "send": "button[type=submit], button[aria-label*='Send' i]",
-    "answer": "[data-message-author-role='assistant'], .prose, [class*='message']",
-    "busy": "button[aria-label*='Stop' i]" }
+    "busy": "button[aria-label*='Stop' i]"
+  }
 ]

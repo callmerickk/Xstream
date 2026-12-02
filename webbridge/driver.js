@@ -23,6 +23,25 @@ async function lastOf(page, list) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// UI lines that sit after an answer on chat sites; cut the answer there.
+const TAIL = /^(reply|ask (anything|a question)|message|type a message|send|tools|fast|2nd opinion|regenerate|copy|share|all chats are|ai can make mistakes|new chat)\b/i;
+
+/** Generic reader: page text that appears after the last copy of the prompt. */
+async function answerAfterPrompt(page, prompt) {
+  const text = await page.evaluate(() => (document.querySelector('main') || document.body)?.innerText || '').catch(() => '');
+  const key = prompt.trim().split('\n').find((l) => l.trim())?.trim().slice(0, 120);
+  if (!key) return '';
+  const i = text.lastIndexOf(key);
+  if (i < 0) return '';
+  const lines = text.slice(i + key.length).split('\n').map((l) => l.trimEnd());
+  const out = [];
+  for (const line of lines) {
+    if (TAIL.test(line.trim())) break;
+    out.push(line);
+  }
+  return out.join('\n').trim();
+}
+
 export class SiteDriver {
   constructor({ site, profileDir }) {
     this.site = site;
@@ -69,7 +88,7 @@ export class SiteDriver {
     await this.detectCheck();
     const page = this.page;
 
-    const before = await lastOf(page, this.site.answer);
+    const before = this.site.answer ? await lastOf(page, this.site.answer) : null;
     const beforeText = before ? (await before.innerText().catch(() => '')).trim() : '';
 
     const input = await first(page, this.site.input, true);
@@ -93,9 +112,16 @@ export class SiteDriver {
     let stableSince = Date.now();
     while (Date.now() - start < 5 * 60 * 1000) {
       await this.detectCheck();
-      const el = await lastOf(page, this.site.answer);
-      let text = el ? (await el.innerText().catch(() => '')).trim() : '';
-      if (text === beforeText || text === prompt.trim()) text = '';
+      let text = '';
+      if (this.site.answer) {
+        const el = await lastOf(page, this.site.answer);
+        text = el ? (await el.innerText().catch(() => '')).trim() : '';
+        if (text === beforeText || text === prompt.trim()) text = '';
+      }
+      if (!text) text = await answerAfterPrompt(page, prompt);
+      // Drop a leading model-name line such as "GPT-6 Luna" when the answer has more lines.
+      const lines = text.split('\n');
+      if (lines.length > 1 && lines[0].length < 40 && !/[.!?:]$/.test(lines[0].trim())) text = lines.slice(1).join('\n').trim();
       if (text !== last) {
         last = text;
         stableSince = Date.now();
