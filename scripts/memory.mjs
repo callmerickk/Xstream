@@ -1,0 +1,58 @@
+// Private chat memory, run on every deploy (from run-once.mjs).
+// 1. Keeps an RSA key pair in data/ and logs the public key, so encrypted packs can be sent here.
+// 2. Unpacks memory/pack.json (encrypted, safe in a public repo) into mem/ (never in git).
+// 3. Exports finished "MEM ..." task answers into mem/out/ as files later tasks can read.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { ROOT, DATA_DIR, all, logEvent } from '../src/db.js';
+
+const PRIV = path.join(DATA_DIR, 'memory-rsa.pem');
+const MEM = path.join(ROOT, 'mem');
+const PACK = path.join(ROOT, 'memory', 'pack.json');
+fs.mkdirSync(path.join(MEM, 'out'), { recursive: true });
+
+if (!fs.existsSync(PRIV)) {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  fs.writeFileSync(PRIV, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+}
+const priv = crypto.createPrivateKey(fs.readFileSync(PRIV));
+const pub = crypto.createPublicKey(priv).export({ type: 'spki', format: 'der' }).toString('base64');
+
+if (fs.existsSync(PACK)) {
+  const raw = fs.readFileSync(PACK, 'utf8');
+  const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 12);
+  const marker = path.join(MEM, `.unpacked-${hash}`);
+  if (!fs.existsSync(marker)) {
+    try {
+      const p = JSON.parse(raw);
+      const key = crypto.privateDecrypt({ key: priv, oaepHash: 'sha256' }, Buffer.from(p.ek, 'base64'));
+      const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(p.iv, 'base64'));
+      d.setAuthTag(Buffer.from(p.tag, 'base64'));
+      const files = JSON.parse(zlib.gunzipSync(Buffer.concat([d.update(Buffer.from(p.data, 'base64')), d.final()])).toString('utf8'));
+      let n = 0;
+      for (const [rel, text] of Object.entries(files)) {
+        const abs = path.resolve(MEM, rel);
+        if (!abs.startsWith(MEM + path.sep)) continue;
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, text); n++;
+      }
+      fs.writeFileSync(marker, String(Date.now()));
+      logEvent('info', `memory: unpacked ${n} files into mem/`);
+    } catch (e) {
+      logEvent('warn', `memory: pack not for this key (${e.message}) pubkey: ${pub}`);
+    }
+  }
+} else {
+  logEvent('info', `memory pubkey: ${pub}`);
+}
+
+// Export finished MEM tasks so later tasks can read them as files.
+let out = 0;
+for (const t of all("SELECT id, title, final FROM tasks WHERE title LIKE 'MEM %' AND final IS NOT NULL AND final != ''")) {
+  const name = t.title.slice(4).replace(/[^\w.-]+/g, '_').slice(0, 80) + '.md';
+  const file = path.join(MEM, 'out', name);
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== t.final) { fs.writeFileSync(file, t.final); out++; }
+}
+if (out) logEvent('info', `memory: exported ${out} task answers to mem/out/`);
