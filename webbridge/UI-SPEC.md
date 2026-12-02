@@ -66,3 +66,7 @@ Add new items here whenever the UI changes.
 - These lines are dropped: "Generating response", "Jump to latest response", "Stop generating", "Thinking", and model-label lines.
 - `<pre>` blocks are turned back into ``` fences with their language, so code stays code.
 - When a site shows a security check, the user is told to solve it on the Browser page. Checks are never solved or bypassed automatically.
+
+## Planned for Xcoder AI (build these)
+- **Connectors:** with every message, the bridge tells the site which tools exist (GitHub, web search, Xcoder hub, server files, MCP servers). The AI replies with a small fenced `tool` JSON request; the bridge runs it and sends the result back automatically, looping until a final answer. Each tool call costs one extra site message.
+- **Plugins:** a saved bundle of instructions plus a set of enabled tools, switched on per chat or project with a toggle (like a Project with tools).
