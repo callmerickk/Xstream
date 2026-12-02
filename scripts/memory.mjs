@@ -60,3 +60,10 @@ for (const [title, text] of latest) {
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) { fs.writeFileSync(file, text); out++; }
 }
 if (out) logEvent('info', `memory: exported ${out} answers to mem/out/`);
+
+// Report chunks that have no answer yet, so the manager can resubmit only those.
+try {
+  const have = new Set(fs.readdirSync(path.join(MEM, 'out')));
+  const missing = fs.readdirSync(path.join(MEM, 'chunks')).filter((f) => !have.has(f)).map((f) => f.slice(0, 3));
+  logEvent('info', `memory: ${have.size} answers, missing ${missing.length}${missing.length ? ': ' + missing.join(',') : ''}`);
+} catch {}
