@@ -15,7 +15,8 @@
     "input": "textarea, div[contenteditable='true']",
     "send": "button[type=submit], button[aria-label*='Send' i]",
     "answer": "",
-    "busy": "button[aria-label*='Stop' i], button[title*='Stop' i]"
+    "busy": "button[aria-label*='Stop' i], button[title*='Stop' i]",
+    "maxChars": 15500
   },
   {
     "id": "freebuff",
