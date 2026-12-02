@@ -74,3 +74,6 @@ try {
   const missing = fs.readdirSync(path.join(MEM, 'chunks')).filter((f) => !have.has(f)).map((f) => f.slice(0, 3));
   logEvent('info', `memory: ${have.size} answers, missing ${missing.length}${missing.length ? ': ' + missing.join(',') : ''}`);
 } catch {}
+
+// Let workers read the live playbook (data/ is not readable by tasks).
+try { fs.copyFileSync(path.join(DATA_DIR, 'playbook.md'), path.join(MEM, 'playbook-current.md')); } catch {}

@@ -102,19 +102,19 @@ function addTool(server, name, config, handler) {
 export function registerTools(server) {
   addTool(server, 'submit_task', {
     title: 'Submit task',
-    description: 'Queue a task. mode fast (default) = write -> review; full = write -> review -> supervise. plan:true makes the acting manager split it first (subtasks use the same mode). files: up to 12 project-relative paths to send with every stage.',
+    description: 'Queue a task. mode fast (default) = write -> review; full = write -> review -> supervise; ask = one answer, no review, nothing staged. plan:true makes the acting manager split it first (subtasks use the same mode). files: up to 12 project-relative paths to send with every stage.',
     inputSchema: {
       title: z.string().min(1).max(200),
       instructions: z.string().min(1).max(20000),
       plan: z.boolean().optional(),
-      mode: z.enum(['fast', 'full']).optional(),
+      mode: z.enum(['fast', 'full', 'ask']).optional(),
       assistant: z.boolean().optional(),
       run_tests: z.boolean().optional(),
       files: z.array(z.string().max(300)).max(12).optional(),
     },
   }, async ({ title, instructions, plan, mode, files, assistant, run_tests: runTests }) => {
     const picked = resolveFiles(files);
-    const cleanMode = mode === 'full' ? 'full' : 'fast';
+    const cleanMode = ['full', 'ask'].includes(mode) ? mode : 'fast';
     const { taskId } = createTask(title, instructions, plan === true, picked.files.map((file) => file.path), cleanMode, {
       assistant,
       run_tests: runTests === true,
@@ -272,6 +272,43 @@ export function registerTools(server) {
   });
 
   // --- Phase 1D: manager visibility and control -----------------------------
+  // --- Memory bank (idea from RooFlow): small always-current files ---------
+  const BANK = path.join(ROOT, 'mem', 'bank');
+  const BANK_FILES = ['active', 'decisions', 'progress'];
+  const bankFile = (n) => path.join(BANK, `${n}.md`);
+  const bankRead = (n) => { try { return fs.readFileSync(bankFile(n), 'utf8'); } catch { return ''; } };
+  addTool(server, 'bank_read', {
+    title: 'Read memory bank',
+    description: 'Always-current notes: active (what we work on now), decisions (rules, choices), progress (done/pending). No file = all three. Read this first in a new chat.',
+    inputSchema: { file: z.enum(['active', 'decisions', 'progress']).optional() },
+  }, async ({ file }) => {
+    const names = file ? [file] : BANK_FILES;
+    return { content: [{ type: 'text', text: names.map((n) => `## ${n}\n${bankRead(n).trim() || '(empty)'}`).join('\n\n').slice(0, 12000) }] };
+  });
+  addTool(server, 'bank_update', {
+    title: 'Update memory bank',
+    description: 'append (adds a dated block) or replace a bank file. Max 20000 chars; decisions/progress drop their oldest lines when over. "save today"/"UMB" = update all three.',
+    inputSchema: { file: z.enum(['active', 'decisions', 'progress']), text: z.string().min(1).max(20000), mode: z.enum(['append', 'replace']) },
+  }, async ({ file, text, mode }) => {
+    fs.mkdirSync(BANK, { recursive: true });
+    let body = mode === 'append' ? `${bankRead(file).trim()}\n\n[${new Date().toISOString().slice(0, 16).replace('T', ' ')}]\n${text.trim()}\n` : `${text.trim()}\n`;
+    if (body.length > 20000 && file !== 'active') { const lines = body.split('\n'); while (lines.join('\n').length > 20000) lines.shift(); body = lines.join('\n'); }
+    fs.writeFileSync(bankFile(file), body.trimStart());
+    return reply(`${file}.md ${mode === 'append' ? 'appended' : 'replaced'} (${body.length} chars)`);
+  });
+  addTool(server, 'playbook_from_file', {
+    title: 'Playbook from file',
+    description: 'Set the playbook from a file inside mem/ (e.g. mem/playbook-compact.md).',
+    inputSchema: { path: z.string().max(300) },
+  }, async ({ path: rel }) => {
+    const memDir = path.join(ROOT, 'mem');
+    const abs = path.resolve(ROOT, String(rel));
+    if (!abs.startsWith(memDir + path.sep) || !fs.existsSync(abs)) return reply('file must exist inside mem/');
+    const text = fs.readFileSync(abs, 'utf8');
+    const version = savePlaybook(text);
+    return reply(`playbook saved v${version} from ${rel} (${text.length} chars)`);
+  });
+
   addTool(server, 'memory_read', {
     title: 'Read chat memory',
     description: 'Private chat memory map. No name = INDEX.md (one line per topic with part numbers). name = a part like "033" for that part\'s full topic notes. offset/max_chars page through long text.',

@@ -25,7 +25,8 @@ const FAST_REVIEW_TAIL = 'Find bugs and missing parts. Return the FULL corrected
 const FULL_REVIEW_TAIL = 'Find bugs and missing parts. Return the FULL corrected version, then a line `REVIEW NOTES:` with max 5 bullets.';
 
 export function taskMode(task) {
-  return String(task?.mode || 'fast') === 'full' ? 'full' : 'fast';
+  const m = String(task?.mode || 'fast');
+  return m === 'full' || m === 'ask' ? m : 'fast';
 }
 
 function updateTask(id, fields) {
@@ -69,7 +70,7 @@ export function createTask(title, instructions, plan = false, files = [], mode =
   const now = Date.now();
   const cleanTitle = String(title || '').trim().slice(0, 200) || 'untitled';
   const cleanInstructions = String(instructions || '');
-  const cleanMode = String(mode) === 'full' ? 'full' : 'fast';
+  const cleanMode = ['full', 'ask'].includes(String(mode)) ? String(mode) : 'fast';
   const fileList = Array.isArray(files) ? files.filter((item) => typeof item === 'string').slice(0, 12) : [];
   const items = Array.isArray(options.items)
     ? options.items
@@ -178,7 +179,7 @@ function notifyFailed(task, reason) {
   void postWebhook({ id: task.id, status: 'failed', verified: false, summary: clean });
 }
 
-function finalizeTask(task, final, { verified = false, testTail = '' } = {}) {
+function finalizeTask(task, final, { verified = false, testTail = '', noStage = false } = {}) {
   const finalText = String(final || '');
   const summary = (extractSection(finalText, 'SUMMARY') || finalText.slice(0, 400)).slice(0, 800);
   const contributors = contributorsFor(task.id);
@@ -191,7 +192,7 @@ function finalizeTask(task, final, { verified = false, testTail = '' } = {}) {
   });
   const plate = recordPlate({ taskId: task.id, final: finalText, summary, verified, testTail });
   // `// file: <path>` blocks never go live here: they wait in data/staging.
-  const staged = stageTask(task.id, finalText);
+  const staged = noStage ? { staged: 0 } : stageTask(task.id, finalText);
   logEvent(
     'info',
     `task #${task.id} ready${task.plan ? ' (planned)' : ''} (${finalText.length} chars, ${contributors.length} accounts, ${plate.files.length} files${staged.staged ? `, ${staged.staged} staged` : ''}${Number(task.assistant) ? `, verified ${verified ? 'yes' : 'no'}` : ''})`,
@@ -265,6 +266,8 @@ function handlePlan(task, job) {
 
 function handleWrite(task, job) {
   const sub = Number(job.sub || 0);
+  // Ask mode: one write stage, no review, never staged (questions, research, summaries).
+  if (taskMode(task) === 'ask' && !Number(task.plan)) { finalizeTask(task, job.result, { noStage: true }); return; }
   if (existingStage(task.id, 'review', sub)) return;
   const tail = taskMode(task) === 'fast' ? FAST_REVIEW_TAIL : FULL_REVIEW_TAIL;
   const prompt = `${job.prompt}\n\n--- WORK TO REVIEW ---\n${job.result}\n\n${tail}`;
