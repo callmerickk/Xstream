@@ -11,6 +11,13 @@ try {
 const { runOnceSteps } = await import('../src/once.js');
 try { await runOnceSteps(); } catch (e) { console.error('once:', e?.message || e); }
 try { await import('./memory.mjs'); } catch (e) { console.error('memory:', e?.message || e); }
+// Show the server's GitHub key so it can be given write access (git sync after apply_update).
+try {
+  const os = await import('node:os');
+  const pubk = fs.readFileSync(`${os.homedir()}/.ssh/hub_deploy.pub`, 'utf8').trim();
+  const { logEvent } = await import('../src/db.js');
+  logEvent('info', `deploy key: ${pubk}`);
+} catch {}
 // Pick up new webbridge code on every deploy (it is a separate service).
 try {
   const { execFileSync } = await import('node:child_process');

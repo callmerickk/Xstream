@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFile } from 'node:child_process';
 import { DATA_DIR, get, logEvent } from './db.js';
 import { PROJECT_ROOT, projectPath } from './files.js';
 
@@ -570,7 +570,8 @@ export function applyStaged(taskId) {
   fs.writeFileSync(appliedMarker(id), `${stamp}\n`, 'utf8');
   logEvent('info', `task #${id}: applied ${written.length} file(s) (backup ${stamp})`);
   scheduleRestart(`apply_update task #${id}`);
-  return { ok: true, text: `applied ${written.length} files, restarting`, applied: written };
+  syncToGit(id, written);
+  return { ok: true, text: `applied ${written.length} files, restarting (mirroring to git)`, applied: written };
 }
 
 /** Restore the newest backup set (one rollback per set). */
@@ -599,4 +600,17 @@ export function rollbackLast() {
   logEvent('warn', `rollback: restored ${manifest.length} file(s) from backup ${sets[0]}`);
   scheduleRestart('rollback');
   return { ok: true, text: `rolled back ${manifest.length} files, restarting`, restored: manifest.map((e) => e.path) };
+}
+
+/** Push applied files back to the hub-release branch (needs a write deploy key). */
+function syncToGit(id, written) {
+  try {
+    const files = (written || []).map((w) => (typeof w === 'string' ? w : w.path || w.rel)).filter(Boolean);
+    if (!files.length) return;
+    const script = path.join(PROJECT_ROOT, 'scripts', 'sync-push.sh');
+    execFile('bash', [script, String(id), ...files], { timeout: 120000 }, (err, out, errOut) => {
+      if (err) logEvent('warn', `git sync for task #${id} failed: ${String(errOut || err.message).trim().slice(-200)}`);
+      else logEvent('info', `git sync for task #${id}: ${String(out).trim()}`);
+    });
+  } catch (e) { logEvent('warn', `git sync error: ${e.message}`); }
 }
