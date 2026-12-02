@@ -4,8 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>webbridge</title>
+<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
+<meta name="theme-color" content="#171717">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <style>
-:root{--bg:#262624;--side:#1f1e1d;--panel:#30302e;--line:#3d3d3a;--text:#faf9f5;--muted:#a6a39a;--accent:#d97757;--user:#3a3a37}
+:root{--bg:#171717;--side:#0e0e0e;--panel:#232322;--line:#2e2e2c;--text:#f4f3ee;--muted:#9a978f;--accent:#d97757;--user:#2a2a28}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
@@ -39,6 +45,12 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .imgs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.imgs img{max-width:280px;max-height:280px;border-radius:10px;border:1px solid var(--line)}
 .note{font:14px system-ui;background:#3a2a22;border:1px solid #6b3f2c;border-radius:10px;padding:10px 12px;margin:10px 0;display:flex;gap:10px;align-items:center;justify-content:space-between}
 .note button{background:var(--accent);color:#1f1e1d;padding:6px 12px;border-radius:8px;font-weight:600}
+.acts{display:flex;gap:4px;margin-top:6px}.acts button{width:34px;height:34px;border-radius:8px;color:var(--muted);font:16px system-ui}.acts button:hover{background:#262625;color:var(--text)}
+.a ul,.a ol{padding-left:1.3em;margin:.4em 0}.a li{margin:.25em 0}.a hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+.code header .btns{display:flex;gap:10px}
+#pv{position:fixed;inset:0;background:#000c;display:none;z-index:20;flex-direction:column}
+#pv header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#111;color:var(--text);font:14px system-ui}
+#pv iframe{flex:1;border:0;background:#fff}
 #composer{padding:10px 16px 18px}
 .box{max-width:760px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:10px 12px}
 #tray{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}#tray:empty{display:none}
@@ -80,6 +92,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   </div></div>
 </main>
 <div id="menu"></div>
+<div id="pv"><header><b>Live preview</b><span><button id="pvnew">Open in new tab</button> &nbsp; <button id="pvx">✕ Close</button></span></header><iframe id="pvf" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe></div>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -96,15 +109,26 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     const out = [];
     String(text || '').split(/```/).forEach((part, i) => {
       if (i % 2) {
-        const nl = part.indexOf('\n'); const lang = nl > 0 ? part.slice(0, nl).trim() : '';
-        out.push(`<div class="code"><header><span>${esc(lang || 'code')}</span><button data-copy>Copy</button></header><pre><code>${esc(nl >= 0 ? part.slice(nl + 1) : part)}</code></pre></div>`);
-      } else part.split(/\n{2,}/).forEach((blk) => {
-        if (!blk.trim()) return;
-        const h = blk.match(/^(#{1,3}) (.*)/);
-        if (h) out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
-        else if (/^\s*([-*]|\d+\.) /.test(blk)) out.push('<ul>' + blk.split('\n').map((l) => `<li>${inline(l.replace(/^\s*([-*]|\d+\.) /, ''))}</li>`).join('') + '</ul>');
-        else out.push(`<p>${inline(blk).replace(/\n/g, '<br>')}</p>`);
+        const nl = part.indexOf('\n'); const lang = (nl > 0 ? part.slice(0, nl).trim() : '').toLowerCase();
+        const code = nl >= 0 ? part.slice(nl + 1) : part;
+        const canPreview = /^(html|htm|svg)$/.test(lang) || /<html|<!doctype html|<body/i.test(code);
+        out.push(`<div class="code"><header><span>${esc(lang || 'code')}</span><span class="btns">${canPreview ? '<button data-preview>▶ Preview</button>' : ''}<button data-copy>Copy</button></span></header><pre><code>${esc(code)}</code></pre></div>`);
+        return;
+      }
+      let list = null; const flush = () => { if (list) { out.push(`<${list.t}>${list.items.map((x) => `<li>${inline(x)}</li>`).join('')}</${list.t}>`); list = null; } };
+      let para = [];
+      const endPara = () => { if (para.length) { out.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; } };
+      part.split('\n').forEach((line) => {
+        const t = line.trim();
+        let m;
+        if (!t) { endPara(); flush(); return; }
+        if ((m = t.match(/^(#{1,4})\s+(.*)/))) { endPara(); flush(); const n = Math.min(3, m[1].length); out.push(`<h${n}>${inline(m[2])}</h${n}>`); return; }
+        if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { endPara(); flush(); out.push('<hr>'); return; }
+        if ((m = t.match(/^([-*•])\s+(.*)/))) { endPara(); if (!list || list.t !== 'ul') { flush(); list = { t: 'ul', items: [] }; } list.items.push(m[2]); return; }
+        if ((m = t.match(/^\d+[.)]\s+(.*)/))) { endPara(); if (!list || list.t !== 'ol') { flush(); list = { t: 'ol', items: [] }; } list.items.push(m[1]); return; }
+        flush(); para.push(t);
       });
+      endPara(); flush();
     });
     return out.join('');
   }
@@ -149,6 +173,23 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     }
     (msg.notes || []).forEach((t) => { const n = document.createElement('div'); n.className = 'mini'; n.textContent = t; el.append(n); });
     if (msg.error) el.append(note(msg));
+    if (!msg.pending && !msg.streaming && msg.content) el.append(actions(msg));
+  }
+  function actions(msg) {
+    const row = document.createElement('div'); row.className = 'acts';
+    const add = (icon, title, fn) => { const b = document.createElement('button'); b.textContent = icon; b.title = title; b.onclick = fn; row.append(b); };
+    add('⧉', 'Copy', (e) => { navigator.clipboard?.writeText(msg.content); e.target.textContent = '✓'; setTimeout(() => (e.target.textContent = '⧉'), 1200); });
+    add('⇪', 'Share', () => (navigator.share ? navigator.share({ text: msg.content }).catch(() => {}) : navigator.clipboard?.writeText(msg.content)));
+    add('▷', 'Read aloud', (e) => {
+      if (speechSynthesis.speaking) { speechSynthesis.cancel(); e.target.textContent = '▷'; return; }
+      const u = new SpeechSynthesisUtterance(msg.content.replace(/```[\s\S]*?```/g, ' code block ')); u.onend = () => (e.target.textContent = '▷');
+      speechSynthesis.speak(u); e.target.textContent = '■';
+    });
+    add('↻', 'Retry', () => {
+      const i = current.messages.indexOf(msg); if (i < 1 || ctrl) return;
+      const user = current.messages[i - 1]; current.messages.splice(i - 1); tray = user.attachments || []; drawTray(); send(user.content);
+    });
+    return row;
   }
   function note(msg) {
     const n = document.createElement('div'); n.className = 'note';
@@ -158,11 +199,23 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     n.append(r); return n;
   }
   document.addEventListener('click', (e) => {
+    if (e.target.matches('[data-preview]')) { openPreview(e.target.closest('.code').querySelector('code').textContent); return; }
     if (e.target.matches('[data-copy]')) {
       navigator.clipboard?.writeText(e.target.closest('.code').querySelector('code').textContent);
       e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200);
     }
   });
+
+  // ---------- live preview ----------
+  let pvUrl = null;
+  function openPreview(code) {
+    $('pvf').srcdoc = code;
+    if (pvUrl) URL.revokeObjectURL(pvUrl);
+    pvUrl = URL.createObjectURL(new Blob([code], { type: 'text/html' }));
+    $('pv').style.display = 'flex';
+  }
+  $('pvx').onclick = () => { $('pv').style.display = 'none'; $('pvf').srcdoc = ''; };
+  $('pvnew').onclick = () => pvUrl && window.open(pvUrl, '_blank');
 
   // ---------- attachments ----------
   function chip(a, onRemove) {
@@ -292,7 +345,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     const sent = [text, ...textParts].filter(Boolean).join('\n\n');
     current.messages.push({ role: 'user', content: text, attachments: atts, sent });
     const acc = accounts.find((x) => x.id === sel.account);
-    const reply = { role: 'assistant', content: '', pending: true, model: (acc ? acc.name : sel.account) + (sel.model ? ' · ' + sel.model : ''), images: [], notes: [] };
+    const reply = { role: 'assistant', content: '', pending: true, streaming: true, model: (acc ? acc.name : sel.account) + (sel.model ? ' · ' + sel.model : ''), images: [], notes: [] };
     current.messages.push(reply); render(); save();
     const el = $('msgs').lastElementChild; const anim = typer(el, reply);
     ctrl = new AbortController(); $('send').textContent = '■'; $('send').title = 'Stop';
@@ -323,7 +376,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     } finally {
       reply.pending = false;
       await Promise.race([anim.done(), new Promise((r) => setTimeout(r, 4000))]);
-      anim.stop(); ctrl = null; $('send').textContent = '↑'; $('send').title = 'Send'; save(); renderSide();
+      reply.streaming = false; anim.stop(); ctrl = null; $('send').textContent = '↑'; $('send').title = 'Send'; save(); renderSide();
     }
   }
   function grow() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(220, t.scrollHeight) + 'px'; }
@@ -331,7 +384,9 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && innerWidth > 760) { e.preventDefault(); if (!ctrl) send(); } });
   $('send').onclick = () => (ctrl ? ctrl.abort() : send());
   $('new').onclick = () => { current = null; render(); $('side').classList.remove('open'); $('input').focus(); };
-  $('burger').onclick = () => $('side').classList.toggle('open');
+  $('burger').onclick = (e) => { e.stopPropagation(); $('side').classList.toggle('open'); };
+  $('main').addEventListener('click', () => $('side').classList.remove('open'));
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   load(); render();
 })();
 </script>

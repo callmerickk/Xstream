@@ -24,6 +24,7 @@ async function lastOf(page, list) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // UI lines that sit after an answer on chat sites; cut the answer there.
+const NOISE = /^(generating response|jump to latest response|stop generating|thinking\.*)$/i;
 const TAIL = /^(reply|ask (anything|a question)|message|type a message|send|tools|fast|2nd opinion|regenerate|copy|share|all chats are|ai can make mistakes|new chat)\b/i;
 
 /** Generic reader: page text that appears after the last copy of the prompt. */
@@ -37,6 +38,7 @@ async function answerAfterPrompt(page, prompt) {
   const out = [];
   for (const line of lines) {
     if (TAIL.test(line.trim())) break;
+    if (NOISE.test(line.trim())) continue;
     out.push(line);
   }
   return out.join('\n').trim();
