@@ -20,6 +20,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .newchat{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;color:var(--accent);font-weight:600}
 .newchat:hover,.chat:hover{background:#2b2a28}
 #chats{overflow:auto;flex:1}
+.sec{font:12px system-ui;color:var(--muted);margin:12px 10px 4px;text-transform:none}
+.art{display:flex;align-items:center;gap:12px;border:1px solid var(--line);background:#1f1f1e;border-radius:14px;padding:12px 14px;margin:10px 0;font:14px system-ui}
+.art .ic{width:40px;height:40px;border-radius:10px;background:#2b2b29;display:flex;align-items:center;justify-content:center;font-size:20px}
+.art .meta{flex:1;min-width:0}.art .meta b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.art .meta span{color:var(--muted);font-size:12px}
+.art button{border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .chat{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:8px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat.on{background:#2f2e2c;color:var(--text)}
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -34,7 +39,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .a{margin:18px 0;font-family:Georgia,"Times New Roman",serif;font-size:16px;word-wrap:break-word}
 .a p{margin:.5em 0}.a h1,.a h2,.a h3{font-family:system-ui,sans-serif;margin:.8em 0 .3em}
 .a code{font-family:ui-monospace,Consolas,monospace;font-size:13.5px;background:#1f1e1d;padding:1px 5px;border-radius:5px}
-.code{background:#1a1a19;border:1px solid var(--line);border-radius:10px;margin:10px 0;overflow:hidden}
+.code{background:#111110;border:1px solid var(--line);border-radius:14px;margin:12px 0;overflow:hidden}
 .code header{display:flex;justify-content:space-between;padding:6px 10px;font:12px system-ui;color:var(--muted);border-bottom:1px solid var(--line)}
 .code pre{margin:0;padding:12px;overflow:auto}.code pre code{background:none;padding:0}
 .mini{font:12px system-ui;color:var(--muted);margin:4px 0}
@@ -47,7 +52,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .note button{background:var(--accent);color:#1f1e1d;padding:6px 12px;border-radius:8px;font-weight:600}
 .acts{display:flex;gap:4px;margin-top:6px}.acts button{width:34px;height:34px;border-radius:8px;color:var(--muted);font:16px system-ui}.acts button:hover{background:#262625;color:var(--text)}
 .a ul,.a ol{padding-left:1.3em;margin:.4em 0}.a li{margin:.25em 0}.a hr{border:0;border-top:1px solid var(--line);margin:1em 0}
-.code header .btns{display:flex;gap:10px}
+.code header .btns{display:flex;gap:6px}.code header button{padding:2px 6px;border-radius:6px;font-size:15px}.code header button:hover{background:#262625}
 #pv{position:fixed;inset:0;background:#000c;display:none;z-index:20;flex-direction:column}
 #pv header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#111;color:var(--text);font:14px system-ui}
 #pv iframe{flex:1;border:0;background:#fff}
@@ -66,7 +71,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
 #send{flex:none;margin-left:auto;width:34px;height:34px;border-radius:10px;background:var(--accent);color:#1f1e1d;font-weight:700;font-size:18px}
 #menu{position:fixed;display:none;background:#2b2a28;border:1px solid var(--line);border-radius:12px;padding:6px;min-width:230px;max-height:60vh;overflow:auto;z-index:9;box-shadow:0 8px 30px #0008}
 #menu button{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:8px}#menu button:hover{background:#353432}
-#menu .add{color:var(--accent)}
+#menu .add{color:var(--accent)}#menu .del{color:#e5695a}
 @media (max-width:760px){#side{position:fixed;inset:0 auto 0 0;z-index:8;transform:translateX(-100%);transition:.2s}#side.open{transform:none}#top{display:flex}}
 </style>
 </head>
@@ -112,7 +117,12 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
         const nl = part.indexOf('\n'); const lang = (nl > 0 ? part.slice(0, nl).trim() : '').toLowerCase();
         const code = nl >= 0 ? part.slice(nl + 1) : part;
         const canPreview = /^(html|htm|svg)$/.test(lang) || /<html|<!doctype html|<body/i.test(code);
-        out.push(`<div class="code"><header><span>${esc(lang || 'code')}</span><span class="btns">${canPreview ? '<button data-preview>▶ Preview</button>' : ''}<button data-copy>Copy</button></span></header><pre><code>${esc(code)}</code></pre></div>`);
+        const id = 'c' + Math.random().toString(36).slice(2, 8);
+        if (canPreview) {
+          const title = (code.match(/<title>([^<]{1,80})<\/title>/i) || [])[1] || 'Website';
+          out.push(`<div class="art" data-for="${id}"><div class="ic">🌐</div><div class="meta"><b>${esc(title)}</b><span>Artifact · ${esc(lang || 'html')} · ${code.split('\n').length} lines</span></div><button data-preview>▶ Preview</button><button data-dl title="Download">⤓</button></div>`);
+        }
+        out.push(`<div class="code" id="${id}"><header><span>${esc(lang || 'code')}</span><span class="btns">${canPreview ? '<button data-preview title="Live preview">▶</button>' : ''}<button data-copy title="Copy code">⧉</button></span></header><pre><code>${esc(code)}</code></pre></div>`);
         return;
       }
       let list = null; const flush = () => { if (list) { out.push(`<${list.t}>${list.items.map((x) => `<li>${inline(x)}</li>`).join('')}</${list.t}>`); list = null; } };
@@ -137,12 +147,31 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   const save = () => store.set('wb.chats', chats.slice(0, 100).map((c) => ({ ...c,
     messages: c.messages.map((m) => ({ ...m, attachments: (m.attachments || []).map(({ dataUrl, ...a }) => a) })) })));
   function renderSide() {
-    $('chats').innerHTML = '';
-    chats.forEach((c) => {
-      const b = document.createElement('button'); b.className = 'chat' + (c === current ? ' on' : '');
-      b.textContent = c.title || 'New chat'; b.onclick = () => { current = c; render(); $('side').classList.remove('open'); };
-      $('chats').append(b);
-    });
+    const box = $('chats'); box.innerHTML = '';
+    const group = (label, list) => {
+      if (!list.length) return;
+      const h = document.createElement('div'); h.className = 'sec'; h.textContent = label; box.append(h);
+      list.forEach((c) => {
+        const b = document.createElement('button'); b.className = 'chat' + (c === current ? ' on' : '');
+        b.textContent = (c.pinned ? '📌 ' : '') + (c.title || 'New chat');
+        b.onclick = () => { if (b.dataset.held) { delete b.dataset.held; return; } current = c; render(); $('side').classList.remove('open'); };
+        let t = 0;
+        const hold = () => { b.dataset.held = '1'; chatMenu(b, c); };
+        b.addEventListener('pointerdown', () => { t = setTimeout(hold, 500); });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, () => clearTimeout(t)));
+        b.addEventListener('contextmenu', (e) => { e.preventDefault(); clearTimeout(t); hold(); });
+        box.append(b);
+      });
+    };
+    group('Pinned', chats.filter((c) => c.pinned));
+    group('Recents', chats.filter((c) => !c.pinned));
+  }
+  function chatMenu(anchor, c) {
+    showMenu(anchor, [
+      { label: c.pinned ? '📌 Unpin' : '📌 Pin', go: () => { c.pinned = !c.pinned; save(); renderSide(); } },
+      { label: '✎ Rename', go: () => { const t = prompt('Rename chat', c.title || ''); if (t != null && t.trim()) { c.title = t.trim().slice(0, 80); save(); renderSide(); } } },
+      { label: '🗑 Delete', cls: 'del', go: () => { if (!confirm('Delete this chat?')) return; chats = chats.filter((x) => x !== c); if (current === c) current = null; save(); render(); } },
+    ]);
   }
   function render() {
     renderSide(); const m = $('msgs'); m.innerHTML = '';
@@ -199,10 +228,12 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     n.append(r); return n;
   }
   document.addEventListener('click', (e) => {
-    if (e.target.matches('[data-preview]')) { openPreview(e.target.closest('.code').querySelector('code').textContent); return; }
+    const codeOf = (t) => { const card = t.closest('.art'); const box = card ? document.getElementById(card.dataset.for) : t.closest('.code'); return box ? box.querySelector('code').textContent : ''; };
+    if (e.target.matches('[data-preview]')) { openPreview(codeOf(e.target)); return; }
+    if (e.target.matches('[data-dl]')) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([codeOf(e.target)], { type: 'text/html' })); a.download = 'site.html'; a.click(); return; }
     if (e.target.matches('[data-copy]')) {
-      navigator.clipboard?.writeText(e.target.closest('.code').querySelector('code').textContent);
-      e.target.textContent = 'Copied'; setTimeout(() => (e.target.textContent = 'Copy'), 1200);
+      navigator.clipboard?.writeText(codeOf(e.target));
+      e.target.textContent = '✓'; setTimeout(() => (e.target.textContent = '⧉'), 1200);
     }
   });
 
@@ -259,7 +290,8 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     items.forEach((it) => { const b = document.createElement('button'); b.textContent = it.label; if (it.cls) b.className = it.cls; b.onclick = () => { menu.style.display = 'none'; it.go(); }; menu.append(b); });
     const rect = anchor.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(rect.left, innerWidth - 250)) + 'px';
-    menu.style.top = Math.max(8, rect.top - 8 - Math.min(innerHeight * 0.6, items.length * 38)) + 'px';
+    const h = Math.min(innerHeight * 0.6, items.length * 38 + 12);
+    menu.style.top = (rect.top < innerHeight / 2 ? Math.min(innerHeight - h - 8, rect.bottom + 4) : Math.max(8, rect.top - 8 - h)) + 'px';
     menu.style.display = 'block';
   }
   document.addEventListener('mousedown', (e) => { if (!$('menu').contains(e.target)) $('menu').style.display = 'none'; });

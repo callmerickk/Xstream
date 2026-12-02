@@ -29,16 +29,36 @@ const TAIL = /^(reply|ask (anything|a question)|message|type a message|send|tool
 
 /** Generic reader: page text that appears after the last copy of the prompt. */
 async function answerAfterPrompt(page, prompt) {
-  const text = await page.evaluate(() => (document.querySelector('main') || document.body)?.innerText || '').catch(() => '');
+  // Read the page as text, but keep code blocks as ``` fences (innerText alone loses them).
+  const text = await page.evaluate(() => {
+    const root = (document.querySelector('main') || document.body);
+    if (!root) return '';
+    const clone = root.cloneNode(true);
+    clone.querySelectorAll('pre').forEach((pre) => {
+      const code = pre.querySelector('code') || pre;
+      const cls = (code.className || '') + ' ' + (pre.className || '');
+      const lang = (cls.match(/language-([\w+#-]+)/) || [])[1] || pre.getAttribute('data-language') || '';
+      const marker = document.createElement('div');
+      marker.textContent = '\n```' + lang + '\n' + code.textContent.replace(/\n$/, '') + '\n```\n';
+      marker.style.whiteSpace = 'pre';
+      pre.replaceWith(marker);
+    });
+    // innerText needs the clone in the document to honour layout; attach it off-screen.
+    clone.style.position = 'absolute'; clone.style.left = '-99999px'; clone.style.width = '1000px';
+    document.body.appendChild(clone);
+    const t = clone.innerText; clone.remove(); return t;
+  }).catch(() => '');
   const key = prompt.trim().split('\n').filter((l) => l.trim()).pop()?.trim().slice(-120);
   if (!key) return '';
   const i = text.lastIndexOf(key);
   if (i < 0) return '';
   const lines = text.slice(i + key.length).split('\n').map((l) => l.trimEnd());
   const out = [];
+  let inCode = false;
   for (const line of lines) {
-    if (TAIL.test(line.trim())) break;
-    if (NOISE.test(line.trim())) continue;
+    if (line.trim().startsWith('```')) inCode = !inCode;
+    if (!inCode && TAIL.test(line.trim())) break;
+    if (!inCode && NOISE.test(line.trim())) continue;
     out.push(line);
   }
   return out.join('\n').trim();
