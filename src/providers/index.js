@@ -2,7 +2,7 @@
 // `channels` says which account channels are valid for it; freebuff has two.
 
 import {
-  makeOpenAI, freemodelModel, openrouterModel, freemodelDiscover, openrouterDiscover,
+  makeOpenAI, freemodelModel, openrouterModel, freemodelDiscover, openrouterDiscover, listModelEntries,
 } from './openai_compat.js';
 import freebuff from './freebuff_cli.js';
 import { arena, duck, v0 } from './remote.js';
@@ -59,6 +59,15 @@ export const PROVIDERS = {
       'HTTP-Referer': 'https://github.com/xcoder-hub',
       'X-Title': 'xcoder hub',
     },
+  }),
+
+  gemini: makeOpenAI({
+    id: 'gemini',
+    label: 'Google AI Studio',
+    short: 'gm',
+    base: () => process.env.GEMINI_BASE || 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: () => process.env.GEMINI_MODEL || 'gemini-3-flash',
+    discover: async ({ secret }) => (await listModelEntries('https://generativelanguage.googleapis.com/v1beta/openai', { secret })).map((e) => ({ id: String(e.id).replace(/^models\//, ''), ctx: e.ctx })),
   }),
 
   freebuff,
