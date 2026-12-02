@@ -27,6 +27,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .a{margin:18px 0;font-family:Georgia,"Times New Roman",serif;font-size:16px;word-wrap:break-word}
 .a p{margin:.5em 0}.a h1,.a h2,.a h3{font-family:system-ui,sans-serif;margin:.8em 0 .3em}
 .a code{font-family:ui-monospace,Consolas,monospace;font-size:13.5px;background:#1f1e1d;padding:1px 5px;border-radius:5px}
+#sitemodel{font:13px system-ui;color:var(--muted);padding:5px 10px;border:1px solid var(--line);border-radius:999px;margin-left:6px}
+.imgs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.imgs a img{max-width:280px;max-height:280px;border-radius:10px;border:1px solid var(--line)}
+.mini{font:12px system-ui;color:var(--muted);margin:4px 0}
 .code{background:#1a1a19;border:1px solid var(--line);border-radius:10px;margin:10px 0;overflow:hidden}
 .code header{display:flex;justify-content:space-between;padding:6px 10px;font:12px system-ui;color:var(--muted);border-bottom:1px solid var(--line)}
 .code pre{margin:0;padding:12px;overflow:auto}.code pre code{background:none;padding:0}
@@ -57,7 +60,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   <div id="thread"><div class="wrap" id="msgs"></div></div>
   <div id="composer"><div class="box">
     <textarea id="input" rows="1" placeholder="How can I help you today?"></textarea>
-    <div class="row"><button id="model">Choose a model ▾</button><button id="send" title="Send">↑</button></div>
+    <div class="row"><span><button id="model">Choose a model ▾</button><button id="sitemodel">Model: site default ▾</button></span><button id="send" title="Send">↑</button></div>
   </div></div>
 </main>
 <div id="menu"></div>
@@ -98,7 +101,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     $('chats').innerHTML = '';
     chats.forEach((c) => {
       const b = document.createElement('button'); b.className = 'chat' + (c === current ? ' on' : '');
-      b.textContent = c.title || 'New chat'; b.onclick = () => { current = c; render(); $('side').classList.remove('open'); };
+      b.textContent = c.title || 'New chat'; b.onclick = () => { current = c; render(); modelLabel(); $('side').classList.remove('open'); };
       $('chats').append(b);
     });
   }
@@ -113,8 +116,19 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   function bubble(msg) {
     const d = document.createElement('div');
     if (msg.role === 'user') { d.className = 'u'; const t = document.createElement('div'); t.textContent = msg.content; d.append(t); }
-    else { d.className = 'a'; d.innerHTML = md(msg.content || ''); if (msg.error) d.append(note(msg)); }
+    else { d.className = 'a'; paint(d, msg); }
     return d;
+  }
+  function paint(el, msg) {
+    el.innerHTML = (msg.model ? `<div class="mini">${esc(msg.model)}</div>` : '') + md(msg.content || '');
+    if (msg.images?.length) {
+      const box = document.createElement('div'); box.className = 'imgs';
+      msg.images.forEach((src, i) => { const a = document.createElement('a'); a.href = src; a.download = `image-${i + 1}.png`; a.target = '_blank';
+        const im = document.createElement('img'); im.src = src; a.append(im); box.append(a); });
+      el.append(box);
+    }
+    (msg.notes || []).forEach((t) => { const n = document.createElement('div'); n.className = 'mini'; n.textContent = t; el.append(n); });
+    if (msg.error) el.append(note(msg));
   }
   function note(msg) {
     const n = document.createElement('div'); n.className = 'note';
@@ -155,18 +169,45 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   };
   document.addEventListener('mousedown', (e) => { if (!$('menu').contains(e.target) && e.target !== $('model')) $('menu').style.display = 'none'; });
 
+  function showMenu(anchor, items) {
+    const menu = $('menu'); menu.innerHTML = '';
+    items.forEach((it) => { const b = document.createElement('button'); b.textContent = it.label; if (it.cls) b.className = it.cls; b.onclick = () => { menu.style.display = 'none'; it.go(); }; menu.append(b); });
+    const rect = anchor.getBoundingClientRect();
+    menu.style.left = Math.min(rect.left, innerWidth - 250) + 'px';
+    menu.style.top = Math.max(8, rect.top - 8 - Math.min(320, items.length * 38)) + 'px';
+    menu.style.display = 'block';
+  }
+  let siteModel = null; // chosen model for the next new chat
+  function modelLabel() { $('sitemodel').textContent = 'Model: ' + ((current && current.model) || siteModel || 'site default') + ' ▾'; }
+  $('sitemodel').onclick = async () => {
+    const btn = $('sitemodel');
+    if (!account) return alert('Choose an account first.');
+    btn.textContent = 'Loading models…';
+    let models = [];
+    try { models = (await (await fetch('/api/models?account=' + encodeURIComponent(account))).json()).models || []; } catch {}
+    modelLabel();
+    const pick = (name) => {
+      siteModel = name;
+      if (current && current.messages.length) { current = null; render(); } // sites lock the model per chat: start a new one
+      modelLabel();
+    };
+    const items = [{ label: 'Site default', go: () => pick(null) }].concat(models.map((m) => ({ label: m, go: () => pick(m) })));
+    if (!models.length) items.push({ label: 'No model list found on this site', go: () => {} });
+    showMenu(btn, items);
+  };
+
   async function send(text) {
     text = (text ?? $('input').value).trim(); if (!text) return;
     if (!account) { alert('Add an account first (model menu → + Add account).'); return; }
-    if (!current) { current = { title: text.slice(0, 40), messages: [] }; chats.unshift(current); }
+    if (!current) { current = { title: text.slice(0, 40), messages: [], account, model: siteModel }; chats.unshift(current); }
     $('input').value = ''; grow();
     current.messages.push({ role: 'user', content: text });
-    const reply = { role: 'assistant', content: '' }; current.messages.push(reply); render(); save();
+    const reply = { role: 'assistant', content: '', model: current.model || null, images: [], notes: [] }; current.messages.push(reply); render(); save();
     const el = $('msgs').lastElementChild; el.classList.add('caret');
     ctrl = new AbortController(); $('send').textContent = '■'; $('send').title = 'Stop';
     try {
       const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account, messages: current.messages.slice(0, -1) }), signal: ctrl.signal });
+        body: JSON.stringify({ account: current.account || account, messages: current.messages.slice(0, -1), model: current.chatUrl ? null : current.model, chatUrl: current.chatUrl || null, newChat: !current.chatUrl }), signal: ctrl.signal });
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status), { reason: 'other' });
       const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
       for (;;) {
@@ -178,12 +219,15 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
           if (ev.type === 'delta') reply.content += ev.text;
           else if (ev.type === 'replace' || ev.type === 'done') reply.content = ev.text;
           else if (ev.type === 'error') { reply.error = ev.reason; reply.detail = ev.detail; }
-          el.innerHTML = md(reply.content); if (reply.error) el.append(note(reply));
+          else if (ev.type === 'image') reply.images.push(ev.src);
+          else if (ev.type === 'meta') current.chatUrl = ev.chatUrl;
+          else if (ev.type === 'note') reply.notes.push(ev.text);
+          paint(el, reply);
           $('thread').scrollTop = $('thread').scrollHeight;
         }
       }
     } catch (e) {
-      if (e.name !== 'AbortError') { reply.error = e.reason || 'other'; reply.detail = e.message; el.innerHTML = md(reply.content); el.append(note(reply)); }
+      if (e.name !== 'AbortError') { reply.error = e.reason || 'other'; reply.detail = e.message; paint(el, reply); }
     } finally {
       el.classList.remove('caret'); ctrl = null; $('send').textContent = '↑'; $('send').title = 'Send'; save(); renderSide();
     }
@@ -192,7 +236,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   $('input').addEventListener('input', grow);
   $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!ctrl) send(); } });
   $('send').onclick = () => (ctrl ? ctrl.abort() : send());
-  $('new').onclick = () => { current = null; render(); $('side').classList.remove('open'); $('input').focus(); };
+  $('new').onclick = () => { current = null; render(); modelLabel(); $('side').classList.remove('open'); $('input').focus(); };
   $('burger').onclick = () => $('side').classList.toggle('open');
   loadAccounts(); render();
 })();

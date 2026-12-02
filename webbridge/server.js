@@ -35,7 +35,7 @@ function driverFor(accountId) {
 }
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '20mb' }));
 app.use(express.static(join(__dirname, 'public')));
 
 app.get('/sites.json', (_req, res) => res.json(sites.map(({ id, name }) => ({ id, name }))));
@@ -70,8 +70,15 @@ app.post('/api/accounts', async (req, res) => {
   }
 });
 
+app.get('/api/models', async (req, res) => {
+  const d = driverFor(String(req.query.account || ''));
+  if (!d) return res.status(404).json({ error: 'account not found' });
+  try { res.json({ models: await d.listModels() }); }
+  catch (e) { res.status(500).json({ error: String(e?.message || e).slice(0, 200) }); }
+});
+
 app.post('/api/chat', async (req, res) => {
-  const { account, messages } = req.body || {};
+  const { account, messages, model, chatUrl, newChat } = req.body || {};
   const d = account && driverFor(account);
   if (!d) return res.status(404).json({ error: 'account not found' });
   if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: 'messages required' });
@@ -95,6 +102,11 @@ app.post('/api/chat', async (req, res) => {
       if (full.startsWith(sent)) send({ type: 'delta', text: full.slice(sent.length) });
       else send({ type: 'replace', text: full });
       sent = full;
+    }, {
+      model: model || null, chatUrl: chatUrl || null, newChat: !!newChat,
+      onImages: (imgs) => imgs.forEach((src) => send({ type: 'image', src })),
+      onChatUrl: (url) => send({ type: 'meta', chatUrl: url }),
+      onNote: (text) => send({ type: 'note', text }),
     });
     send({ type: 'done', text: final });
   } catch (e) {

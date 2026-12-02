@@ -42,6 +42,46 @@ async function answerAfterPrompt(page, prompt) {
   return out.join('\n').trim();
 }
 
+
+const MODEL_RX = /\b(gpt|o\d|claude|llama|mistral|gemini|grok|qwen|deepseek|luna|sonnet|haiku|opus|mixtral|phi|kimi|glm)\b/i;
+
+/** Click the site's model picker (a visible button whose text looks like a model name). */
+async function openModelPicker(page) {
+  const btns = await page.$$('button, [role="button"], [role="combobox"]');
+  for (const b of btns) {
+    const t = ((await b.innerText().catch(() => '')) || (await b.getAttribute('aria-label')) || '').trim();
+    if (t && t.length < 60 && MODEL_RX.test(t) && (await b.isVisible().catch(() => false))) { await b.click(); await sleep(800); return true; }
+  }
+  return false;
+}
+
+async function visibleOptions(page) {
+  const els = await page.$$('[role="option"], [role="menuitem"], [role="menuitemradio"], [role="radio"], li, label, button');
+  const out = [];
+  for (const el of els) {
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const t = (await el.innerText().catch(() => '')).trim().split('\n')[0].trim();
+    if (t && t.length < 60 && MODEL_RX.test(t) && !out.some((o) => o.name === t)) out.push({ name: t, el });
+  }
+  return out;
+}
+
+/** New images that appeared in the page since `beforeSrcs`, as data URLs (works for blob: too). */
+async function newImages(page, beforeSrcs) {
+  return page.evaluate(async (before) => {
+    const seen = new Set(before);
+    const imgs = [...document.querySelectorAll('main img, img')].filter((i) => i.naturalWidth >= 128 && i.src && !seen.has(i.src));
+    const out = [];
+    for (const img of imgs.slice(-6)) {
+      try {
+        const blob = await (await fetch(img.src)).blob();
+        out.push(await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }));
+      } catch { out.push(img.src); }
+    }
+    return out;
+  }, beforeSrcs).catch(() => []);
+}
+
 export class SiteDriver {
   constructor({ site, profileDir }) {
     this.site = site;
@@ -76,17 +116,60 @@ export class SiteDriver {
     if (/verify you are human|security check|captcha/i.test(text.slice(0, 4000))) throw new Error('check');
   }
 
-  ask(prompt, onText) {
-    // One ask at a time; a failed ask must not block the next one.
-    const run = this.queue.then(() => this._ask(prompt, onText));
+
+  /** Models offered by the site (from its own picker on a fresh chat). */
+  async listModels() {
+    return this._queued(async () => {
+      await this.open();
+      await this.page.goto(this.site.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await sleep(1500);
+      await this.detectCheck();
+      if (!(await openModelPicker(this.page))) return [];
+      const names = (await visibleOptions(this.page)).map((o) => o.name);
+      await this.page.keyboard.press('Escape').catch(() => {});
+      return names;
+    });
+  }
+
+  async _selectModel(name) {
+    if (!(await openModelPicker(this.page))) return false;
+    const opt = (await visibleOptions(this.page)).find((o) => o.name === name);
+    if (!opt) { await this.page.keyboard.press('Escape').catch(() => {}); return false; }
+    await opt.el.click();
+    await sleep(800);
+    // Some sites need an explicit confirm button after picking.
+    const confirm = await first(this.page, "button:has-text('Start'), button:has-text('Confirm'), button:has-text('Done')", true);
+    if (confirm) await confirm.click().catch(() => {});
+    return true;
+  }
+
+  _queued(fn) {
+    const run = this.queue.then(fn);
     this.queue = run.catch(() => {});
     return run;
   }
 
-  async _ask(prompt, onText) {
+  ask(prompt, onText, opts = {}) {
+    // One ask at a time; a failed ask must not block the next one.
+    return this._queued(() => this._ask(prompt, onText, opts));
+  }
+
+  async _ask(prompt, onText, opts) {
     await this.open();
-    await this.detectCheck();
     const page = this.page;
+    // Fresh chat when a model is chosen (sites lock the model once a chat starts),
+    // otherwise continue the site chat that belongs to this conversation.
+    if (opts.newChat || opts.model) {
+      await page.goto(this.site.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await sleep(1500);
+      await this.detectCheck();
+      if (opts.model && !(await this._selectModel(opts.model))) opts.onNote?.(`could not select ${opts.model}, using the site default`);
+    } else if (opts.chatUrl && page.url() !== opts.chatUrl) {
+      await page.goto(opts.chatUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await sleep(1200);
+    }
+    await this.detectCheck();
+    const beforeImgs = await page.evaluate(() => [...document.querySelectorAll('img')].map((i) => i.src)).catch(() => []);
 
     const before = this.site.answer ? await lastOf(page, this.site.answer) : null;
     const beforeText = before ? (await before.innerText().catch(() => '')).trim() : '';
@@ -128,7 +211,11 @@ export class SiteDriver {
         if (text) onText(text);
       } else if (last && Date.now() - stableSince >= 4000) {
         const busy = await first(page, this.site.busy, true);
-        if (!busy) return last;
+        if (!busy) {
+          opts.onImages?.(await newImages(page, beforeImgs));
+          opts.onChatUrl?.(page.url());
+          return last;
+        }
       }
       await sleep(700);
     }
