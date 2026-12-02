@@ -20,32 +20,41 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 #top{display:none;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
 #thread{flex:1;overflow:auto;padding:24px 16px}
 .wrap{max-width:760px;margin:0 auto}
-#hello{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
-#hello h2{font:400 32px Georgia,serif;margin:0}#hello h2 span{color:var(--accent)}
-.u{display:flex;justify-content:flex-end;margin:18px 0}
-.u div{background:var(--user);padding:10px 14px;border-radius:16px;max-width:85%;white-space:pre-wrap;word-wrap:break-word}
+#hello{min-height:50vh;display:flex;align-items:center;justify-content:center}
+#hello h2{font:400 30px Georgia,serif;margin:0;text-align:center}#hello h2 span{color:var(--accent)}
+.u{display:flex;flex-direction:column;align-items:flex-end;margin:18px 0;gap:6px}
+.u .txt{background:var(--user);padding:10px 14px;border-radius:16px;max-width:85%;white-space:pre-wrap;word-wrap:break-word}
+.u .atts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .a{margin:18px 0;font-family:Georgia,"Times New Roman",serif;font-size:16px;word-wrap:break-word}
 .a p{margin:.5em 0}.a h1,.a h2,.a h3{font-family:system-ui,sans-serif;margin:.8em 0 .3em}
 .a code{font-family:ui-monospace,Consolas,monospace;font-size:13.5px;background:#1f1e1d;padding:1px 5px;border-radius:5px}
-#sitemodel{font:13px system-ui;color:var(--muted);padding:5px 10px;border:1px solid var(--line);border-radius:999px;margin-left:6px}
-.imgs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.imgs a img{max-width:280px;max-height:280px;border-radius:10px;border:1px solid var(--line)}
-.mini{font:12px system-ui;color:var(--muted);margin:4px 0}
 .code{background:#1a1a19;border:1px solid var(--line);border-radius:10px;margin:10px 0;overflow:hidden}
 .code header{display:flex;justify-content:space-between;padding:6px 10px;font:12px system-ui;color:var(--muted);border-bottom:1px solid var(--line)}
 .code pre{margin:0;padding:12px;overflow:auto}.code pre code{background:none;padding:0}
-.caret::after{content:"▍";color:var(--accent);animation:b 1s steps(2) infinite}@keyframes b{50%{opacity:0}}
+.mini{font:12px system-ui;color:var(--muted);margin:4px 0}
+.thinking{display:inline-flex;align-items:center;gap:8px;font:14px system-ui}
+.thinking .star{color:var(--accent);display:inline-block;animation:spin 2.4s linear infinite}
+.thinking .shine{background:linear-gradient(90deg,#8a877f 0%,#fff 50%,#8a877f 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 1.6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes shine{from{background-position:200% 0}to{background-position:-200% 0}}
+.imgs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.imgs img{max-width:280px;max-height:280px;border-radius:10px;border:1px solid var(--line)}
 .note{font:14px system-ui;background:#3a2a22;border:1px solid #6b3f2c;border-radius:10px;padding:10px 12px;margin:10px 0;display:flex;gap:10px;align-items:center;justify-content:space-between}
 .note button{background:var(--accent);color:#1f1e1d;padding:6px 12px;border-radius:8px;font-weight:600}
 #composer{padding:10px 16px 18px}
 .box{max-width:760px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:10px 12px}
+#tray{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}#tray:empty{display:none}
+.att{position:relative;flex:none;width:96px;height:96px;border-radius:12px;border:1px solid var(--line);background:#262624;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;padding:8px;font:11px system-ui;color:var(--muted)}
+.att img,.att video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.att .x{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;background:#000a;color:#fff;font-size:13px;z-index:2}
+.att .doc{color:var(--text);font-size:11px;line-height:1.3;overflow:hidden;max-height:52px}
+.att .tag{position:relative;align-self:flex-start;border:1px solid var(--line);background:#262624;border-radius:6px;padding:1px 5px;font-size:10px}
 textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:inherit;resize:none;max-height:220px;min-height:26px}
-.row{display:flex;align-items:center;justify-content:space-between;margin-top:6px}
-#model{font:13px system-ui;color:var(--muted);padding:5px 10px;border:1px solid var(--line);border-radius:999px}
-#send{width:34px;height:34px;border-radius:10px;background:var(--accent);color:#1f1e1d;font-weight:700;font-size:18px}
-#send:disabled{opacity:.4}
-#menu{position:fixed;display:none;background:#2b2a28;border:1px solid var(--line);border-radius:12px;padding:6px;min-width:230px;z-index:9;box-shadow:0 8px 30px #0008}
+.row{display:flex;align-items:center;gap:6px;margin-top:6px}
+.pill{font:13px system-ui;color:var(--muted);padding:5px 10px;border:1px solid var(--line);border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:36vw}
+#plus{flex:none;width:32px;height:32px;border-radius:50%;border:1px solid var(--line);font-size:18px;color:var(--muted)}
+#send{flex:none;margin-left:auto;width:34px;height:34px;border-radius:10px;background:var(--accent);color:#1f1e1d;font-weight:700;font-size:18px}
+#menu{position:fixed;display:none;background:#2b2a28;border:1px solid var(--line);border-radius:12px;padding:6px;min-width:230px;max-height:60vh;overflow:auto;z-index:9;box-shadow:0 8px 30px #0008}
 #menu button{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:8px}#menu button:hover{background:#353432}
-#menu .add{color:var(--accent);border-top:1px solid var(--line);margin-top:4px}
+#menu .add{color:var(--accent)}
 @media (max-width:760px){#side{position:fixed;inset:0 auto 0 0;z-index:8;transform:translateX(-100%);transition:.2s}#side.open{transform:none}#top{display:flex}}
 </style>
 </head>
@@ -59,8 +68,15 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   <div id="top"><button id="burger">☰</button><b>webbridge</b></div>
   <div id="thread"><div class="wrap" id="msgs"></div></div>
   <div id="composer"><div class="box">
+    <div id="tray"></div>
     <textarea id="input" rows="1" placeholder="How can I help you today?"></textarea>
-    <div class="row"><button id="model">Choose a site ▾</button><button id="send" title="Send">↑</button></div>
+    <div class="row">
+      <button id="plus" title="Add files">＋</button>
+      <button id="site" class="pill">Choose a site ▾</button>
+      <button id="modelpill" class="pill">Default model ▾</button>
+      <button id="send" title="Send">↑</button>
+    </div>
+    <input id="file" type="file" multiple accept="image/*,video/*,.txt,.md,.json,.js,.py,.kt,.html,.css,.csv" hidden>
   </div></div>
 </main>
 <div id="menu"></div>
@@ -69,34 +85,33 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   const $ = (id) => document.getElementById(id);
   const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
                   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+  const BIG = 1500; // pasted text longer than this becomes a "Pasted content" card
   let chats = store.get('wb.chats', []);
-  let current = null, account = store.get('wb.account', null), accounts = [], ctrl = null;
+  let current = null, accounts = [], sites = [], ctrl = null, tray = [];
+  let sel = store.get('wb.sel', { account: null, model: null });
 
-  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  function inline(s) {
-    return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
   function md(text) {
-    const out = []; const parts = text.split(/```/);
-    parts.forEach((part, i) => {
+    const out = [];
+    String(text || '').split(/```/).forEach((part, i) => {
       if (i % 2) {
         const nl = part.indexOf('\n'); const lang = nl > 0 ? part.slice(0, nl).trim() : '';
-        const code = nl >= 0 ? part.slice(nl + 1) : part;
-        out.push(`<div class="code"><header><span>${esc(lang || 'code')}</span><button data-copy>Copy</button></header><pre><code>${esc(code)}</code></pre></div>`);
-      } else {
-        part.split(/\n{2,}/).forEach((blk) => {
-          if (!blk.trim()) return;
-          const h = blk.match(/^(#{1,3}) (.*)/);
-          if (h) out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
-          else if (/^\s*([-*]|\d+\.) /.test(blk)) out.push('<ul>' + blk.split('\n').map((l) => `<li>${inline(l.replace(/^\s*([-*]|\d+\.) /, ''))}</li>`).join('') + '</ul>');
-          else out.push(`<p>${inline(blk).replace(/\n/g, '<br>')}</p>`);
-        });
-      }
+        out.push(`<div class="code"><header><span>${esc(lang || 'code')}</span><button data-copy>Copy</button></header><pre><code>${esc(nl >= 0 ? part.slice(nl + 1) : part)}</code></pre></div>`);
+      } else part.split(/\n{2,}/).forEach((blk) => {
+        if (!blk.trim()) return;
+        const h = blk.match(/^(#{1,3}) (.*)/);
+        if (h) out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
+        else if (/^\s*([-*]|\d+\.) /.test(blk)) out.push('<ul>' + blk.split('\n').map((l) => `<li>${inline(l.replace(/^\s*([-*]|\d+\.) /, ''))}</li>`).join('') + '</ul>');
+        else out.push(`<p>${inline(blk).replace(/\n/g, '<br>')}</p>`);
+      });
     });
     return out.join('');
   }
 
-  function save() { store.set('wb.chats', chats.slice(0, 100)); }
+  // ---------- chats ----------
+  const save = () => store.set('wb.chats', chats.slice(0, 100).map((c) => ({ ...c,
+    messages: c.messages.map((m) => ({ ...m, attachments: (m.attachments || []).map(({ dataUrl, ...a }) => a) })) })));
   function renderSide() {
     $('chats').innerHTML = '';
     chats.forEach((c) => {
@@ -107,24 +122,29 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   }
   function render() {
     renderSide(); const m = $('msgs'); m.innerHTML = '';
-    if (!current || !current.messages.length) {
-      m.innerHTML = '<div id="hello"><h2><span>✳</span> How can I help you today?</h2></div>'; return;
-    }
+    if (!current || !current.messages.length) { m.innerHTML = '<div id="hello"><h2><span>✳</span> How can I help you today?</h2></div>'; return; }
     current.messages.forEach((msg) => m.append(bubble(msg)));
     $('thread').scrollTop = $('thread').scrollHeight;
   }
   function bubble(msg) {
     const d = document.createElement('div');
-    if (msg.role === 'user') { d.className = 'u'; const t = document.createElement('div'); t.textContent = msg.content; d.append(t); }
-    else { d.className = 'a'; paint(d, msg); }
+    if (msg.role === 'user') {
+      d.className = 'u';
+      if (msg.attachments?.length) { const t = document.createElement('div'); t.className = 'atts'; msg.attachments.forEach((a) => t.append(chip(a))); d.append(t); }
+      if (msg.content) { const t = document.createElement('div'); t.className = 'txt'; t.textContent = msg.content; d.append(t); }
+    } else { d.className = 'a'; paint(d, msg, msg.content); }
     return d;
   }
-  function paint(el, msg) {
-    el.innerHTML = (msg.model ? `<div class="mini">${esc(msg.model)}</div>` : '') + md(msg.content || '');
+  function paint(el, msg, shown) {
+    const head = msg.model ? `<div class="mini">${esc(msg.model)}</div>` : '';
+    if (!shown && msg.pending && !msg.error) {
+      el.innerHTML = `${head}<div class="thinking"><span class="star">✳</span><span class="shine">Thinking…</span></div>`;
+      return;
+    }
+    el.innerHTML = head + md(shown);
     if (msg.images?.length) {
       const box = document.createElement('div'); box.className = 'imgs';
-      msg.images.forEach((src, i) => { const a = document.createElement('a'); a.href = src; a.download = `image-${i + 1}.png`; a.target = '_blank';
-        const im = document.createElement('img'); im.src = src; a.append(im); box.append(a); });
+      msg.images.forEach((src, i) => { const a = document.createElement('a'); a.href = src; a.download = `image-${i + 1}.png`; a.target = '_blank'; const im = document.createElement('img'); im.src = src; a.append(im); box.append(a); });
       el.append(box);
     }
     (msg.notes || []).forEach((t) => { const n = document.createElement('div'); n.className = 'mini'; n.textContent = t; el.append(n); });
@@ -132,9 +152,9 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   }
   function note(msg) {
     const n = document.createElement('div'); n.className = 'note';
-    n.innerHTML = `<span>${msg.error === 'check' ? 'This site wants a security check — solve it in the browser window, then press Retry.' : esc('Problem: ' + (msg.detail || msg.error))}</span>`;
+    n.innerHTML = `<span>${msg.error === 'check' ? 'This site wants a security check — solve it on the Browser page, then press Retry.' : esc('Problem: ' + (msg.detail || msg.error))}</span>`;
     const r = document.createElement('button'); r.textContent = 'Retry';
-    r.onclick = () => { current.messages.pop(); const last = current.messages[current.messages.length - 1]; current.messages.pop(); send(last.content); };
+    r.onclick = () => { current.messages.pop(); const last = current.messages.pop(); tray = last.attachments || []; drawTray(); send(last.content); };
     n.append(r); return n;
   }
   document.addEventListener('click', (e) => {
@@ -144,42 +164,91 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     }
   });
 
-  let sites = [], sel = store.get('wb.sel', { account: null, model: null });
-  async function loadAccounts() {
+  // ---------- attachments ----------
+  function chip(a, onRemove) {
+    const c = document.createElement('div'); c.className = 'att';
+    if (a.kind === 'image' && a.dataUrl) { const im = document.createElement('img'); im.src = a.dataUrl; c.append(im); }
+    else if (a.kind === 'video' && a.dataUrl) { const v = document.createElement('video'); v.src = a.dataUrl; v.muted = true; c.append(v); }
+    else { const t = document.createElement('div'); t.className = 'doc'; t.textContent = a.preview || a.name; c.append(t); }
+    const tag = document.createElement('span'); tag.className = 'tag';
+    tag.textContent = a.kind === 'paste' ? 'PASTED' : (String(a.name).split('.').pop() || a.kind).toUpperCase().slice(0, 6); c.append(tag);
+    if (onRemove) { const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.onclick = onRemove; c.append(x); }
+    return c;
+  }
+  function drawTray() { $('tray').innerHTML = ''; tray.forEach((a, i) => $('tray').append(chip(a, () => { tray.splice(i, 1); drawTray(); }))); }
+  const readUrl = (f) => new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+  async function addFiles(files) {
+    for (const f of files) {
+      if (f.size > 25 * 1024 * 1024) { alert(f.name + ' is larger than 25 MB'); continue; }
+      const kind = f.type.startsWith('image/') ? 'image' : f.type.startsWith('video/') ? 'video' : 'file';
+      const a = { name: f.name || `${kind}.${f.type.split('/')[1] || 'bin'}`, kind, type: f.type, dataUrl: await readUrl(f) };
+      if (kind === 'file' && f.size < 400000) { a.text = await f.text(); a.preview = a.text.slice(0, 120); }
+      tray.push(a);
+    }
+    drawTray();
+  }
+  $('plus').onclick = () => $('file').click();
+  $('file').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
+  $('input').addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); addFiles(files); return; }
+    const text = e.clipboardData?.getData('text') || '';
+    if (text.length > BIG) {
+      e.preventDefault();
+      tray.push({ name: 'Pasted content.txt', kind: 'paste', type: 'text/plain', text, preview: text.slice(0, 120) });
+      drawTray();
+    }
+  });
+
+  // ---------- site / account / model ----------
+  function showMenu(anchor, items) {
+    const menu = $('menu'); menu.innerHTML = '';
+    items.forEach((it) => { const b = document.createElement('button'); b.textContent = it.label; if (it.cls) b.className = it.cls; b.onclick = () => { menu.style.display = 'none'; it.go(); }; menu.append(b); });
+    const rect = anchor.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(rect.left, innerWidth - 250)) + 'px';
+    menu.style.top = Math.max(8, rect.top - 8 - Math.min(innerHeight * 0.6, items.length * 38)) + 'px';
+    menu.style.display = 'block';
+  }
+  document.addEventListener('mousedown', (e) => { if (!$('menu').contains(e.target)) $('menu').style.display = 'none'; });
+  async function load() {
     try { accounts = await (await fetch('/api/accounts')).json(); } catch { accounts = []; }
     try { sites = await (await fetch('/sites.json')).json(); } catch { sites = []; }
     if (sel.account && !accounts.find((a) => a.id === sel.account)) sel = { account: null, model: null };
-    account = sel.account; label();
+    labels();
   }
-  function label() {
+  function labels() {
     const a = accounts.find((x) => x.id === sel.account);
-    $('model').textContent = a ? `${a.name}${sel.model ? ' · ' + sel.model : ''} ▾` : 'Choose a site ▾';
+    $('site').textContent = (a ? a.name : 'Choose a site') + ' ▾';
+    $('modelpill').textContent = (sel.model || 'Default model') + ' ▾';
+    $('modelpill').style.display = a ? '' : 'none';
   }
-  function choose(acc, model) { sel = { account: acc, model: model || null }; account = acc; store.set('wb.sel', sel); label(); }
-  $('model').onclick = async () => {
-    const btn = $('model'); await loadAccounts();
-    showMenu(btn, sites.map((st) => ({ label: st.name + ' ›', go: () => siteMenu(st) })));
+  function choose(acc, model) { sel = { account: acc, model: model ?? null }; store.set('wb.sel', sel); labels(); }
+  $('site').onclick = async () => {
+    const btn = $('site'); await load();
+    showMenu(btn, sites.map((st) => ({ label: st.name + ' ›', go: () => {
+      const accs = accounts.filter((a) => a.site === st.id);
+      const items = accs.map((a) => ({ label: (a.id === sel.account ? '✓ ' : '   ') + a.name, go: () => choose(a.id, a.id === sel.account ? sel.model : null) }));
+      items.push({ label: '+ Add account', cls: 'add', go: () => addAccount(st.id) });
+      if (accs.length) items.push({ label: 'Import login (cookies)…', cls: 'add', go: () => importLogin(accs) });
+      showMenu(btn, items);
+    } })));
   };
-  function siteMenu(st) {
-    const btn = $('model'); const accs = accounts.filter((a) => a.site === st.id);
-    const items = accs.map((a) => ({ label: (a.id === sel.account ? '✓ ' : '  ') + a.name + ' ›', go: () => modelMenu(a) }));
-    items.push({ label: '+ Add account', cls: 'add', go: () => addAccount(st.id) });
-    if (accs.length) items.push({ label: 'Import login (cookies)…', cls: 'add', go: () => importLogin(accs) });
-    showMenu(btn, items);
-  }
-  async function modelMenu(a) {
-    const btn = $('model'); btn.textContent = 'Loading models…';
+  $('modelpill').onclick = async () => {
+    const btn = $('modelpill'); if (!sel.account) return;
+    btn.textContent = 'Loading models…';
     let models = [];
-    try { models = (await (await fetch('/api/models?account=' + encodeURIComponent(a.id))).json()).models || []; } catch {}
-    label();
-    const items = [{ label: 'Site default', go: () => choose(a.id, null) }].concat(models.map((m) => ({ label: m, go: () => choose(a.id, m) })));
+    try { models = (await (await fetch('/api/models?account=' + encodeURIComponent(sel.account))).json()).models || []; } catch {}
+    labels();
+    const items = [{ label: (sel.model ? '   ' : '✓ ') + 'Default model', go: () => choose(sel.account, null) }]
+      .concat(models.map((m) => ({ label: (m === sel.model ? '✓ ' : '   ') + m, go: () => choose(sel.account, m) })));
+    if (!models.length) items.push({ label: 'This site shows no model list', go: () => {} });
     showMenu(btn, items);
-  }
+  };
   async function addAccount(site) {
     const r = await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site }) });
     const j = await r.json(); if (!r.ok) return alert(j.detail || j.error || 'Could not add');
-    alert(j.name + ' opened in the server browser (Browser page). Log in there, or use "Import login".');
-    await loadAccounts(); choose(j.id, null);
+    alert(j.name + ' opened on the Browser page. Log in there, or use "Import login".');
+    await load(); choose(j.id, null);
   }
   async function importLogin(accs) {
     const id = accs.length === 1 ? accs[0].id : prompt('Which account? ' + accs.map((a) => a.id).join(', '), accs[0].id);
@@ -190,31 +259,48 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     const r = await fetch(`/api/accounts/${encodeURIComponent(id)}/cookies`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cookies }) });
     const j = await r.json(); alert(r.ok ? `Imported ${j.imported} cookies into ${id}. Check the Browser page.` : (j.error || 'Import failed'));
   }
-  document.addEventListener('mousedown', (e) => { if (!$('menu').contains(e.target) && e.target !== $('model')) $('menu').style.display = 'none'; });
 
-  function showMenu(anchor, items) {
-    const menu = $('menu'); menu.innerHTML = '';
-    items.forEach((it) => { const b = document.createElement('button'); b.textContent = it.label; if (it.cls) b.className = it.cls; b.onclick = () => { menu.style.display = 'none'; it.go(); }; menu.append(b); });
-    const rect = anchor.getBoundingClientRect();
-    menu.style.left = Math.min(rect.left, innerWidth - 250) + 'px';
-    menu.style.top = Math.max(8, rect.top - 8 - Math.min(320, items.length * 38)) + 'px';
-    menu.style.display = 'block';
+  // ---------- smooth typing ----------
+  function typer(el, msg) {
+    let shown = 0, raf = 0, last = null;
+    const tick = () => {
+      const target = msg.content.length;
+      if (shown < target) shown = Math.min(target, shown + Math.max(2, Math.ceil((target - shown) / 18)));
+      const key = `${shown}|${msg.pending}|${msg.images.length}|${msg.notes.length}|${msg.error || ''}`;
+      if (key !== last) { last = key; paint(el, msg, msg.content.slice(0, shown)); $('thread').scrollTop = $('thread').scrollHeight; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return {
+      done: () => new Promise((r) => { const w = () => (shown >= msg.content.length ? r() : setTimeout(w, 50)); w(); }),
+      stop() { cancelAnimationFrame(raf); paint(el, msg, msg.content); },
+    };
   }
+
+  // ---------- send ----------
   async function send(text) {
-    text = (text ?? $('input').value).trim(); if (!text) return;
+    text = (text ?? $('input').value).trim();
+    if (!text && !tray.length) return;
     if (!sel.account) { alert('Choose a site and account first (button under the box).'); return; }
-    if (!current) { current = { title: text.slice(0, 40), messages: [] }; chats.unshift(current); }
+    if (!current) { current = { title: (text || tray[0]?.name || 'New chat').slice(0, 40), messages: [] }; chats.unshift(current); }
     const key = sel.account + '|' + (sel.model || '');
     const fresh = !current.chatUrl || current.lastKey !== key; // switched site/account/model → new site chat, history carried
+    const atts = tray; tray = []; drawTray();
     $('input').value = ''; grow();
-    current.messages.push({ role: 'user', content: text });
+    // Pasted text and text files go into the message; images/videos/other files are uploaded to the site.
+    const textParts = atts.filter((a) => a.text != null).map((a) => `--- ${a.name} ---\n${a.text}`);
+    const sent = [text, ...textParts].filter(Boolean).join('\n\n');
+    current.messages.push({ role: 'user', content: text, attachments: atts, sent });
     const acc = accounts.find((x) => x.id === sel.account);
-    const reply = { role: 'assistant', content: '', model: (acc ? acc.name : sel.account) + (sel.model ? ' · ' + sel.model : ''), images: [], notes: [] }; current.messages.push(reply); render(); save();
-    const el = $('msgs').lastElementChild; el.classList.add('caret');
+    const reply = { role: 'assistant', content: '', pending: true, model: (acc ? acc.name : sel.account) + (sel.model ? ' · ' + sel.model : ''), images: [], notes: [] };
+    current.messages.push(reply); render(); save();
+    const el = $('msgs').lastElementChild; const anim = typer(el, reply);
     ctrl = new AbortController(); $('send').textContent = '■'; $('send').title = 'Stop';
     try {
+      const history = current.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.sent || m.content }));
+      const uploads = atts.filter((a) => a.text == null && a.dataUrl).map((a) => ({ name: a.name, dataUrl: a.dataUrl }));
       const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: sel.account, messages: current.messages.slice(0, -1), model: fresh ? sel.model : null, chatUrl: fresh ? null : current.chatUrl, newChat: fresh }), signal: ctrl.signal });
+        body: JSON.stringify({ account: sel.account, messages: history, model: fresh ? sel.model : null, chatUrl: fresh ? null : current.chatUrl, newChat: fresh, attachments: uploads }), signal: ctrl.signal });
       current.lastKey = key;
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status), { reason: 'other' });
       const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
@@ -224,29 +310,29 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
         while ((i = buf.indexOf('\n')) >= 0) {
           const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line.trim()) continue;
           const ev = JSON.parse(line);
-          if (ev.type === 'delta') reply.content += ev.text;
-          else if (ev.type === 'replace' || ev.type === 'done') reply.content = ev.text;
-          else if (ev.type === 'error') { reply.error = ev.reason; reply.detail = ev.detail; }
+          if (ev.type === 'delta') { reply.pending = false; reply.content += ev.text; }
+          else if (ev.type === 'replace' || ev.type === 'done') { reply.pending = false; reply.content = ev.text; }
+          else if (ev.type === 'error') { reply.pending = false; reply.error = ev.reason; reply.detail = ev.detail; }
           else if (ev.type === 'image') reply.images.push(ev.src);
           else if (ev.type === 'meta') current.chatUrl = ev.chatUrl;
           else if (ev.type === 'note') reply.notes.push(ev.text);
-          paint(el, reply);
-          $('thread').scrollTop = $('thread').scrollHeight;
         }
       }
     } catch (e) {
-      if (e.name !== 'AbortError') { reply.error = e.reason || 'other'; reply.detail = e.message; paint(el, reply); }
+      if (e.name !== 'AbortError') { reply.error = e.reason || 'other'; reply.detail = e.message; }
     } finally {
-      el.classList.remove('caret'); ctrl = null; $('send').textContent = '↑'; $('send').title = 'Send'; save(); renderSide();
+      reply.pending = false;
+      await Promise.race([anim.done(), new Promise((r) => setTimeout(r, 4000))]);
+      anim.stop(); ctrl = null; $('send').textContent = '↑'; $('send').title = 'Send'; save(); renderSide();
     }
   }
   function grow() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(220, t.scrollHeight) + 'px'; }
   $('input').addEventListener('input', grow);
-  $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!ctrl) send(); } });
+  $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && innerWidth > 760) { e.preventDefault(); if (!ctrl) send(); } });
   $('send').onclick = () => (ctrl ? ctrl.abort() : send());
   $('new').onclick = () => { current = null; render(); $('side').classList.remove('open'); $('input').focus(); };
   $('burger').onclick = () => $('side').classList.toggle('open');
-  loadAccounts(); render();
+  load(); render();
 })();
 </script>
 </body>

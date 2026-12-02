@@ -1,7 +1,8 @@
 // webbridge: chat websites (arena.ai, duck.ai, freebuff.com ...) as one local Claude-style chat.
 import express from 'express';
 import { readFile, mkdir, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SiteDriver } from './driver.js';
@@ -35,7 +36,7 @@ function driverFor(accountId) {
 }
 
 const app = express();
-app.use(express.json({ limit: '20mb' }));
+app.use(express.json({ limit: '60mb' }));
 app.use(express.static(join(__dirname, 'public')));
 
 app.get('/sites.json', (_req, res) => res.json(sites.map(({ id, name }) => ({ id, name }))));
@@ -85,7 +86,7 @@ app.get('/api/models', async (req, res) => {
 });
 
 app.post('/api/chat', async (req, res) => {
-  const { account, messages, model, chatUrl, newChat } = req.body || {};
+  const { account, messages, model, chatUrl, newChat, attachments } = req.body || {};
   const d = account && driverFor(account);
   if (!d) return res.status(404).json({ error: 'account not found' });
   if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: 'messages required' });
@@ -103,6 +104,17 @@ app.post('/api/chat', async (req, res) => {
   }
   console.log(`[chat] ${account} "${prompt.slice(0, 80).replace(/\s+/g, ' ')}${prompt.length > 80 ? '…' : ''}"`);
 
+  // Attachments arrive as data URLs; write them to temp files for the site's upload box.
+  const files = [];
+  if (Array.isArray(attachments) && attachments.length) {
+    const dir = mkdtempSync(join(tmpdir(), 'wb-'));
+    attachments.slice(0, 10).forEach((a, i) => {
+      const m = /^data:[^;]+;base64,(.*)$/.exec(String(a.dataUrl || ''));
+      if (!m) return;
+      const name = String(a.name || `file-${i + 1}`).replace(/[^\w.-]+/g, '_').slice(0, 80);
+      const f = join(dir, name); writeFileSync(f, Buffer.from(m[1], 'base64')); files.push(f);
+    });
+  }
   res.setHeader('Content-Type', 'application/x-ndjson');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -117,7 +129,7 @@ app.post('/api/chat', async (req, res) => {
       else send({ type: 'replace', text: full });
       sent = full;
     }, {
-      model: model || null, chatUrl: chatUrl || null, newChat: !!newChat,
+      model: model || null, chatUrl: chatUrl || null, newChat: !!newChat, files,
       onImages: (imgs) => imgs.forEach((src) => send({ type: 'image', src })),
       onChatUrl: (url) => send({ type: 'meta', chatUrl: url }),
       onNote: (text) => send({ type: 'note', text }),

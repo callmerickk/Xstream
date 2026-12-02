@@ -29,7 +29,7 @@ const TAIL = /^(reply|ask (anything|a question)|message|type a message|send|tool
 /** Generic reader: page text that appears after the last copy of the prompt. */
 async function answerAfterPrompt(page, prompt) {
   const text = await page.evaluate(() => (document.querySelector('main') || document.body)?.innerText || '').catch(() => '');
-  const key = prompt.trim().split('\n').find((l) => l.trim())?.trim().slice(0, 120);
+  const key = prompt.trim().split('\n').filter((l) => l.trim()).pop()?.trim().slice(-120);
   if (!key) return '';
   const i = text.lastIndexOf(key);
   if (i < 0) return '';
@@ -174,6 +174,11 @@ export class SiteDriver {
     const before = this.site.answer ? await lastOf(page, this.site.answer) : null;
     const beforeText = before ? (await before.innerText().catch(() => '')).trim() : '';
 
+    if (opts.files?.length) {
+      const fileInput = await page.$('input[type=file]');
+      if (fileInput) { await fileInput.setInputFiles(opts.files).catch(() => opts.onNote?.('could not attach files on this site')); await sleep(1500); }
+      else opts.onNote?.('this site has no file upload; files were not sent');
+    }
     const input = await first(page, this.site.input, true);
     if (!input) throw new Error('chat box not found (are you logged in?)');
     const editable = await input.evaluate((el) => el.isContentEditable);
@@ -202,9 +207,11 @@ export class SiteDriver {
         if (text === beforeText || text === prompt.trim()) text = '';
       }
       if (!text) text = await answerAfterPrompt(page, prompt);
-      // Drop a leading model-name line such as "GPT-6 Luna" when the answer has more lines.
-      const lines = text.split('\n');
-      if (lines.length > 1 && lines[0].length < 40 && !/[.!?:]$/.test(lines[0].trim())) text = lines.slice(1).join('\n').trim();
+      // Drop leading label lines such as "Duck.ai said" or a model name like "GPT-6 Luna".
+      let lines = text.split('\n');
+      while (lines.length > 1 && (/\bsaid$/i.test(lines[0].trim()) || !lines[0].trim()
+        || (lines[0].trim().length < 40 && !/[.!?:,]$/.test(lines[0].trim()) && MODEL_RX.test(lines[0])))) lines = lines.slice(1);
+      text = lines.join('\n').trim();
       if (text !== last) {
         last = text;
         stableSince = Date.now();
