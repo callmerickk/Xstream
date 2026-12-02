@@ -43,7 +43,7 @@ export const PROVIDERS = {
     id: 'freemodel',
     label: 'FreeModel',
     short: 'fm',
-    base: 'https://freemodel.in/v1',
+    base: () => process.env.FREEMODEL_BASE || 'https://freemodel.in/v1',
     model: freemodelModel,
     discover: freemodelDiscover,
   }),
@@ -52,7 +52,7 @@ export const PROVIDERS = {
     id: 'openrouter',
     label: 'OpenRouter',
     short: 'or',
-    base: 'https://openrouter.ai/api/v1',
+    base: () => process.env.OPENROUTER_BASE || 'https://openrouter.ai/api/v1',
     model: openrouterModel,
     discover: openrouterDiscover,
     extraHeaders: {

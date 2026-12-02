@@ -16,6 +16,8 @@ const B = 'http://127.0.0.1:8799';
 const MCP = `${B}/mcp/testtoken123`;
 const ROOT = process.cwd();
 const SECRET = crypto.randomBytes(32).toString('hex');
+// The driver also imports src/secrets.js (for encrypted test accounts).
+process.env.HUB_SECRET = SECRET;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -41,6 +43,13 @@ function spawnHub() {
       MCP_TOKEN: 'testtoken123',
       WORKER_TOKEN: 'workertoken123',
       FREELLMAPI_BASE: 'http://127.0.0.1:3001/v1',
+      FREEMODEL_BASE: 'http://127.0.0.1:3001/v1',
+      OPENROUTER_BASE: 'http://127.0.0.1:3001/v1',
+      NTFY_SERVER: 'http://127.0.0.1:3001/ntfy',
+      NTFY_TOPIC: 'testtopic',
+      NOTIFY_WEBHOOK: 'http://127.0.0.1:3001/webhook',
+      NOTIFY_LOG: '/tmp/notify.jsonl',
+      HUB_MAX_RUNNING: '40',
       PROJECT_ROOT: ROOT,
     },
     stdio: ['ignore', out, out],
@@ -87,6 +96,15 @@ async function waitFor(label, fn, timeoutMs = 120000) {
 
 async function waitHub(timeoutMs = 30000) {
   await waitFor('hub', async () => (await fetch(`${B}/`)).status === 200, timeoutMs);
+}
+
+function readNotifyLog() {
+  try {
+    return fs.readFileSync(process.env.NOTIFY_LOG || '/tmp/notify.jsonl', 'utf8')
+      .trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
 }
 
 function readStubLog() {
@@ -203,7 +221,7 @@ async function main() {
             text = 'Staged file follows.\n```js\n// file: src/x.js\nexport const stagedValue = 42;\n```\nSUMMARY:\n- staged src/x.js';
           } else if (prompt.includes('Return ONLY a JSON array')) {
             text = JSON.stringify([{ title: 'one', instructions: 'do one' }, { title: 'two', instructions: 'do two' }]);
-          } else if (prompt.includes('--- SUBTASK RESULTS ---')) {
+          } else if (prompt.includes('--- BATCH ITEMS / SUBTASK RESULTS ---')) {
             text = 'ASSEMBLED FINAL\n```js out/demo.js\nconsole.log("demo")\n```\nOPEN: confirm the demo output\nSUMMARY:\n- assembled two subtasks\n- risk: none';
           } else {
             text = 'SUPERB\nSUMMARY:\n- supervised ok';
@@ -310,7 +328,10 @@ async function main() {
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
   }).then((res) => res.json());
   const names = list.result.tools.map((tool) => tool.name).sort();
-  check('MCP lists 20 tools', names.length === 20, names.join(','));
+  check('MCP lists 25 tools', names.length === 25, names.join(','));
+  check('batch + bulk + limit tools present',
+    ['submit_batch', 'batch_status', 'batch_wait_hint', 'accounts_bulk_add', 'set_provider_limit']
+      .every((name) => names.includes(name)));
   check('playbook tools present', names.includes('get_playbook') && names.includes('set_playbook'));
   check('staged-update tools present',
     ['staged_diff', 'apply_update', 'rollback'].every((name) => names.includes(name)));
@@ -628,6 +649,296 @@ async function main() {
   check('(h) rollback restores the latest backup set',
     rolled.includes('rolled back 1 files') && !fs.existsSync('src/x.js'), rolled);
   await waitFor('hub exit after rollback', async () => hub.exitCode !== null, 15000);
+
+  // --- Phase 1E -------------------------------------------------------------
+  hub = spawnHub();
+  await waitHub();
+  // Sessions live in memory: log in again after the restart.
+  const relogin = await fetch(`${B}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'testpass123' }),
+  });
+  sid = /hub_sid=([^;]+)/.exec(relogin.headers.get('set-cookie') || '')?.[1] || sid;
+  const scale = await import('../src/scale.js');
+  const { insertAccount } = await import('../src/db.js');
+  const { encrypt } = await import('../src/secrets.js');
+  const { encodeKaggleSecret } = await import('../src/providers/kaggle.js');
+  const STUB_BASE = 'http://127.0.0.1:3001/v1';
+  let aliasSeq = 0;
+
+  const addAccounts = (providerId, count) => {
+    for (let i = 0; i < count; i += 1) {
+      aliasSeq += 1;
+      const key = `e2e-${providerId}-${aliasSeq}-${Math.random().toString(36).slice(2, 10)}`;
+      insertAccount({
+        provider: providerId,
+        alias: `e${providerId.slice(0, 3)}-${aliasSeq}`,
+        kind: 'api',
+        channel: 'api',
+        secretEnc: providerId === 'kaggle'
+          ? encrypt(encodeKaggleSecret(STUB_BASE, key))
+          : encrypt(key),
+        keyHash: crypto.createHash('sha256').update(key).digest('hex'),
+      });
+    }
+  };
+
+  const waitTaskDone = (id, timeoutMs = 150000) => waitFor(`task ${id}`, async () => {
+    const row = get('SELECT status FROM tasks WHERE id = ?', id);
+    return row && (row.status === 'ready' || row.status === 'failed') ? row : null;
+  }, timeoutMs);
+
+  // (1e-reserve) 10 accounts -> 8 active, 2 reserve; limits promote one at a time.
+  run("DELETE FROM accounts WHERE provider = 'openrouter'");
+  addAccounts('openrouter', 10);
+  scale.rebalanceReserves('openrouter');
+  const reserveRows = all("SELECT * FROM accounts WHERE provider = 'openrouter'");
+  check('(1e-reserve) 10 accounts -> 8 active, 2 reserve',
+    reserveRows.filter((a) => !Number(a.reserve)).length === 8
+    && reserveRows.filter((a) => Number(a.reserve)).length === 2,
+    `${reserveRows.filter((a) => !Number(a.reserve)).length}/${reserveRows.filter((a) => Number(a.reserve)).length}`);
+  const reserveActives = reserveRows.filter((a) => !Number(a.reserve));
+  let promotedCount = 0;
+  for (let i = 0; i < 8; i += 1) {
+    run("UPDATE accounts SET status = 'cooling', cooldown_until = ? WHERE id = ?", Date.now() + 3_600_000, reserveActives[i].id);
+    const promoted = scale.promoteReserve('openrouter');
+    if (promoted) promotedCount += 1;
+    if (i === 0) {
+      check('(1e-reserve) one reserve promoted when an active hits a limit',
+        Boolean(promoted) && all("SELECT * FROM accounts WHERE provider = 'openrouter' AND reserve = 1").length === 1);
+    }
+  }
+  check('(1e-reserve) reserves are promoted one at a time until none are left',
+    promotedCount === 2, `${promotedCount} promoted`);
+  run("DELETE FROM accounts WHERE provider = 'openrouter'");
+
+  // (1e-a) 100 stub accounts across 3 providers: caps + one job per account.
+  run('DELETE FROM models');
+  const routeModels = [
+    ['freellmapi', 'w-fl', 'worker', 90], ['freellmapi', 'r-fl', 'reviewer', 80],
+    ['kaggle', 'w-kg', 'worker', 90], ['kaggle', 'r-kg', 'reviewer', 80],
+    ['freemodel', 'w-fm', 'worker', 90], ['freemodel', 'r-fm', 'reviewer', 80],
+  ];
+  for (const [provider, model, tier, brain] of routeModels) {
+    run(
+      "INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test) VALUES (?,?,?,?,32000,1,1,?)",
+      provider, model, tier, brain, Date.now(),
+    );
+  }
+  addAccounts('freellmapi', 34);
+  addAccounts('kaggle', 33);
+  addAccounts('freemodel', 33);
+  const totalAccounts = Number(get('SELECT COUNT(*) AS c FROM accounts').c);
+  check('(1e-a) 100 stub accounts added across 3 providers', totalAccounts >= 100, `${totalAccounts}`);
+
+  const concurrentIds = [];
+  for (let i = 0; i < 20; i += 1) {
+    const task = await api('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ title: `swarm ${i}`, instructions: `SLOWMARK ping ${i}` }),
+    });
+    concurrentIds.push(task.taskId);
+  }
+  let sawRunning = false;
+  let capBreach = '';
+  let doubleAccount = '';
+  const sampleUntil = Date.now() + 6000;
+  while (Date.now() < sampleUntil) {
+    const running = all("SELECT provider, account_id, COUNT(*) AS c FROM jobs WHERE status = 'running' GROUP BY provider, account_id");
+    if (running.length) sawRunning = true;
+    for (const row of running) {
+      if (Number(row.c) > 1) doubleAccount = `${row.account_id} x${row.c}`;
+      if (row.provider) {
+        const cap = scale.providerOptions(row.provider).maxParallel;
+        const total = Number(all("SELECT COUNT(*) AS c FROM jobs WHERE status = 'running' AND provider = ?", row.provider)[0].c);
+        if (total > cap) capBreach = `${row.provider} ${total}>${cap}`;
+      }
+    }
+    await sleep(250);
+  }
+  check('(1e-a) router ran jobs concurrently', sawRunning);
+  check('(1e-a) every provider stayed under its cap (api 6)', !capBreach, capBreach);
+  check('(1e-a) no two jobs ran on one account', !doubleAccount, doubleAccount);
+  await waitFor('1e queue drain', async () => Number(get("SELECT COUNT(*) AS c FROM tasks WHERE status = 'working'").c) === 0, 180000);
+  check('(1e-a) all 20 swarm tasks finished',
+    concurrentIds.every((id) => get('SELECT status FROM tasks WHERE id = ?', id).status === 'ready'));
+
+  // (1e-b) bulk add skips a duplicate key and stores only its hash.
+  const bulkKeys = ['bulk-key-aaaa1111', 'bulk-key-bbbb2222', 'bulk-key-aaaa1111'];
+  const bulk1 = await mcp('accounts_bulk_add', { provider: 'freellmapi', keys: bulkKeys });
+  check('(1e-b) bulk add creates one account per distinct key', /added 2, skipped 1/.test(bulk1), bulk1);
+  const bulk2 = await mcp('accounts_bulk_add', { provider: 'freellmapi', keys: bulkKeys });
+  check('(1e-b) a second run skips all duplicates', /added 0, skipped 3/.test(bulk2), bulk2);
+  const bulkHash = crypto.createHash('sha256').update('bulk-key-aaaa1111').digest('hex');
+  const bulkRow = get('SELECT * FROM accounts WHERE key_hash = ?', bulkHash);
+  check('(1e-b) only the sha256 hash is stored, never the key',
+    Boolean(bulkRow) && !JSON.stringify(bulkRow).includes('bulk-key-aaaa1111'));
+  check('(1e-b) dashboard has a Bulk add entry point', shell.includes('Bulk add'));
+  await waitFor('post-bulk tests', async () => !(await api('/api/state')).runtime.testing, 60000);
+
+  // (1e-c) test_all: at most 30 requests per run, one per model.
+  for (let i = 0; i < 40; i += 1) {
+    const provider = ['freellmapi', 'kaggle', 'freemodel'][i % 3];
+    run(
+      "INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test) VALUES (?,?,'worker',30,16000,1,0,0)",
+      provider, `cap-${i}`,
+    );
+  }
+  await waitFor('idle before capped test-all', async () => !(await api('/api/state')).runtime.testing, 60000);
+  const beforeTestAll = readStubLog().length;
+  await api('/api/test-all', { method: 'POST', body: '{}' });
+  await waitFor('capped test-all', async () => !(await api('/api/state')).runtime.testing, 120000);
+  const testCalls = readStubLog().slice(beforeTestAll);
+  const perModel = {};
+  for (const row of testCalls) perModel[row.model] = (perModel[row.model] || 0) + 1;
+  check('(1e-c) test_all caps at 30 requests', testCalls.length > 0 && testCalls.length <= 30, `${testCalls.length}`);
+  check('(1e-c) no model is tested twice in one run',
+    Object.values(perModel).every((count) => count <= 1), JSON.stringify(perModel).slice(0, 120));
+  check('(1e-c) runs rotate through the model list',
+    Number(scale && (await import('../src/db.js')).setting('testall_cursor', '0')) > 0);
+
+  // (1e-d) swarm batch: 5 parallel items -> assemble -> verify fails once -> fix -> ready.
+  const batchReply = await mcp('submit_batch', {
+    title: 'swarm batch',
+    items: [1, 2, 3, 4, 5].map((n) => ({ title: `item ${n}`, instructions: `BATCHMARK SLOWMARK item ${n} build part ${n}` })),
+    run_tests: false,
+  });
+  const batchId = Number(/batch #(\d+)/.exec(batchReply)?.[1]);
+  check('(1e-d) submit_batch replies with batch #, items and eta',
+    Boolean(batchId) && /5 items/.test(batchReply) && /eta ~\d+ min/.test(batchReply), batchReply);
+
+  let maxParallelWrites = 0;
+  const deadline = Date.now() + 150000;
+  while (Date.now() < deadline) {
+    maxParallelWrites = Math.max(
+      maxParallelWrites,
+      Number(get("SELECT COUNT(*) AS c FROM jobs WHERE task_id = ? AND stage = 'write' AND status = 'running'", batchId).c),
+    );
+    const status = get('SELECT status FROM tasks WHERE id = ?', batchId)?.status;
+    if (status === 'ready' || status === 'failed') break;
+    await sleep(120);
+  }
+  const batchTask = get('SELECT * FROM tasks WHERE id = ?', batchId);
+  const batchJobs = all('SELECT * FROM jobs WHERE task_id = ? ORDER BY id ASC', batchId);
+  const batchWrites = batchJobs.filter((job) => job.stage === 'write');
+  const batchFixes = batchJobs.filter((job) => job.stage === 'fix');
+  const batchAssemble = batchJobs.find((job) => job.stage === 'assemble');
+  check('(1e-d) all 5 items ran as parallel subtasks',
+    batchWrites.length === 5 && batchWrites.every((job) => job.status === 'done') && maxParallelWrites >= 3,
+    `writes=${batchWrites.length} max=${maxParallelWrites}`);
+  check('(1e-d) one assemble merged the batch', Boolean(batchAssemble) && batchAssemble.status === 'done');
+  check('(1e-d) verify failed once and one fix round followed', batchFixes.length === 1, `${batchFixes.length} fixes`);
+  check('(1e-d) task is ready and verified',
+    batchTask?.status === 'ready' && Number(batchTask?.verified) === 1, `${batchTask?.status}/v${batchTask?.verified}`);
+  check('(1e-d) plate entry is verified', Number(get('SELECT verified FROM plate WHERE task_id = ?', batchId)?.verified) === 1);
+  check('(1e-d) the fixed file is staged',
+    fs.existsSync(`data/staging/${batchId}/out/batch.js`)
+    && fs.readFileSync(`data/staging/${batchId}/out/batch.js`, 'utf8').includes('batchOk'));
+  const rings = readNotifyLog().filter((row) => row.path.startsWith('/ntfy') && row.title === `READY #${batchId}`);
+  check('(1e-d) exactly one READY ring with priority 5',
+    rings.length === 1 && String(rings[0].priority) === '5', `${rings.length} rings`);
+  const hooked = readNotifyLog()
+    .filter((row) => row.path.startsWith('/webhook'))
+    .map((row) => { try { return JSON.parse(row.body); } catch { return null; } })
+    .filter(Boolean)
+    .find((entry) => entry.id === batchId);
+  check('(1e-d) webhook got the short verified JSON',
+    Boolean(hooked) && hooked.status === 'ready' && hooked.verified === true && !('prompt' in hooked));
+
+  // (1e-e) eta from seeded stage medians.
+  const seedNow = Date.now();
+  for (let i = 0; i < 6; i += 1) {
+    run(
+      "INSERT INTO jobs (task_id, stage, title, prompt, status, provider, started_at, created_at, updated_at) VALUES (NULL, ?, 'seed', 'seed', 'done', 'freellmapi', ?, ?, ?)",
+      'write', seedNow - 120000, seedNow - 120000, seedNow,
+    );
+    run(
+      "INSERT INTO jobs (task_id, stage, title, prompt, status, provider, started_at, created_at, updated_at) VALUES (NULL, ?, 'seed', 'seed', 'done', 'freellmapi', ?, ?, ?)",
+      'review', seedNow - 80000, seedNow - 80000, seedNow,
+    );
+    run(
+      "INSERT INTO jobs (task_id, stage, title, prompt, status, provider, started_at, created_at, updated_at) VALUES (NULL, ?, 'seed', 'seed', 'done', 'freellmapi', ?, ?, ?)",
+      'assemble', seedNow - 60000, seedNow - 60000, seedNow,
+    );
+  }
+  const etaReply = await mcp('submit_batch', {
+    title: 'eta check',
+    items: [{ title: 'one', instructions: 'BATCHMARK eta item one' }],
+  });
+  const etaId = Number(/batch #(\d+)/.exec(etaReply)?.[1]);
+  const etaMin = Number(/eta ~(\d+) min/.exec(etaReply)?.[1]);
+  check('(1e-e) eta is present and sensible with seeded stats',
+    Boolean(etaId) && etaMin >= 2 && etaMin <= 60, `eta=${etaMin} min`);
+  const etaStatus = await mcp('batch_status', { id: etaId });
+  check('(1e-e) batch_status is one line with done/total and eta',
+    /\d+\/\d+ done/.test(etaStatus) && /eta ~\d+m|ready/.test(etaStatus) && etaStatus.length <= 150, etaStatus);
+  const waitHint = await mcp('batch_wait_hint', { id: etaId });
+  check('(1e-e) batch_wait_hint gives minutes', /wait ~\d+ min|ready|failed/.test(waitHint), waitHint);
+  await waitTaskDone(etaId);
+
+  // (1e-g) exact cooldowns from provider signals + learned daily resets.
+  run(
+    "INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test) VALUES ('freellmapi','ra-model','worker',100,32000,1,1,?)",
+    Date.now(),
+  );
+  const raTask = await api('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'retry-after', instructions: 'RAMARK build the widget' }),
+  });
+  await waitTaskDone(raTask.taskId, 120000);
+  const raState = await api('/api/state');
+  const raCooling = raState.runtime.pair_cooling.find((entry) => entry.key.includes('ra-model'));
+  const raLeft = raCooling ? raCooling.until - Date.now() : 0;
+  check('(1e-g) Retry-After 90 cools the pair exactly 90 s',
+    raLeft > 80000 && raLeft <= 93000, `${Math.round(raLeft / 1000)}s`);
+
+  const midnight = scale.nextDailyReset('00:00', 'Asia/Kolkata') - 86_400_000;
+  for (let i = 0; i < 3; i += 1) {
+    run(
+      "INSERT INTO limit_hits (provider, account_id, hit_at, recovery_at, reset_at) VALUES ('openrouter', NULL, ?, ?, ?)",
+      midnight - 3_600_000 + i * 60_000, midnight, midnight,
+    );
+  }
+  run("DELETE FROM accounts WHERE provider = 'openrouter'");
+  addAccounts('openrouter', 5);
+  scale.learnLimitPatterns();
+  const learned = scale.providerLimit('openrouter');
+  check('(1e-g) 3 recoveries at 00:00 learn daily@00:00',
+    learned.mode === 'daily' && learned.at === '00:00', `${learned.mode}@${learned.at}`);
+  scale.rebalanceReserves('openrouter');
+  check('(1e-g) a daily-reset provider keeps no reserve',
+    all("SELECT * FROM accounts WHERE provider = 'openrouter'").every((account) => !Number(account.reserve)));
+  const overview = await mcp('accounts_overview', {});
+  check('(1e-g) accounts_overview shows the mode and active count',
+    /openrouter: daily@00:00 · 5 active/.test(overview), overview.split('\n').find((line) => line.startsWith('openrouter')));
+  const limitReply = await mcp('set_provider_limit', { provider: 'openrouter', mode: 'rolling', minutes: 45 });
+  const overview2 = await mcp('accounts_overview', {});
+  check('(1e-g) a manual override wins over the learned value',
+    /rolling/.test(limitReply) && /openrouter: rolling@45m/.test(overview2), limitReply);
+
+  // (1e-f) /api/state pagination and filters.
+  const page1 = await api('/api/state?accounts_page=1&accounts_limit=10');
+  const page2 = await api('/api/state?accounts_page=2&accounts_limit=10');
+  check('(1e-f) accounts are paginated (10 per page)',
+    page1.accounts.length === 10 && page1.paging.accounts.total > 10 && page1.paging.accounts.pages >= 2,
+    `${page1.accounts.length}/${page1.paging.accounts.total}`);
+  check('(1e-f) page 2 returns different rows',
+    page2.accounts.length > 0
+    && page1.accounts.every((row) => !page2.accounts.some((other) => other.id === row.id)));
+  const filtered = await api('/api/state?accounts_provider=freellmapi&accounts_status=ready&accounts_limit=50');
+  check('(1e-f) accounts filter by provider and status',
+    filtered.accounts.every((row) => row.provider === 'freellmapi' && row.status === 'ready'),
+    `${filtered.accounts.length} rows`);
+  const modelsPage = await api('/api/state?models_page=2&models_limit=3');
+  check('(1e-f) models are paginated too',
+    modelsPage.models.length === 3 && modelsPage.paging.models.pages >= 2,
+    `${modelsPage.models.length}/${modelsPage.paging.models.total}`);
+  check('(1e-f) provider counts are on top of the state',
+    Array.isArray(page1.provider_counts)
+    && page1.provider_counts.some((row) => row.id === 'freellmapi' && row.active > 0 && row.limit));
+  check('(1e-f) no key material in paginated state',
+    !JSON.stringify(page1).includes('e2e-freellmapi') && !JSON.stringify(filtered).includes('bulk-key'));
 }
 
 main()

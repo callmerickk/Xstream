@@ -5,11 +5,15 @@ import http from 'node:http';
 import fs from 'node:fs';
 
 const LOG = process.env.STUB_LOG || '/tmp/stub-requests.jsonl';
+const NOTIFY_LOG = process.env.NOTIFY_LOG || '/tmp/notify.jsonl';
 fs.writeFileSync(LOG, '');
+fs.writeFileSync(NOTIFY_LOG, '');
 let cutDone = false;
 let rateHit = false;
 let pairHit = false;
+let raHit = false;
 let lenPart = 0;
+let batchBroken = false;
 
 function sse(res) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
@@ -21,6 +25,16 @@ function sendDelta(res, text, finishReason = null) {
 const LEN_FILE = 'Here is the file:\n```js\n// file: src/long.js\nexport const a = 1;\nexport const b = 2;\nexport const c = 3;\n```\nSUMMARY:\n- long file ready';
 
 function contentFor(prompt) {
+  if (prompt.includes('--- VERIFY ERRORS ---')) {
+    return 'Fixed the broken file:\n```js\n// file: out/batch.js\nexport const batchOk = 1;\n```\nSUMMARY:\n- fixed the verifier failure\nOPEN: none';
+  }
+  if (prompt.includes('SUBTASK RESULTS (swarm)')) {
+    if (!batchBroken) {
+      batchBroken = true;
+      return 'Merged batch.\n```js\n// file: out/batch.js\nconst broken = ;\n```\nSUMMARY:\n- merged the batch\nOPEN: none';
+    }
+    return 'Merged batch.\n```js\n// file: out/batch.js\nexport const batchOk = 1;\n```\nSUMMARY:\n- merged the batch\nOPEN: none';
+  }
   if (prompt.includes('EDITBAD')) {
     return 'Edit:\n```js\n// edit: src/notify.js\n<<<<<<< SEARCH\nthis line does not exist anywhere\n=======\nreplaced\n>>>>>>> REPLACE\n```\nSUMMARY:\n- tried an edit';
   }
@@ -45,7 +59,7 @@ function contentFor(prompt) {
   if (prompt.includes('Return ONLY a JSON array')) {
     return JSON.stringify([{ title: 'one', instructions: 'do one' }, { title: 'two', instructions: 'do two' }]);
   }
-  if (prompt.includes('--- SUBTASK RESULTS ---')) {
+  if (prompt.includes('--- BATCH ITEMS / SUBTASK RESULTS ---')) {
     return 'ASSEMBLED FINAL\n```js out/demo.js\nconsole.log("demo")\n```\nOPEN: confirm the demo output\nSUMMARY:\n- assembled two subtasks\n- risk: none';
   }
   if (prompt.includes('Final check')) return 'SUPERB\nSUMMARY:\n- supervised ok';
@@ -58,6 +72,20 @@ http.createServer((req, res) => {
   let body = '';
   req.on('data', (chunk) => { body += chunk; });
   req.on('end', () => {
+    // Notification sink: ntfy rings and the optional webhook both land here.
+    if (req.method === 'POST' && /^\/(?:ntfy|webhook)/.test(String(req.url || ''))) {
+      fs.appendFileSync(NOTIFY_LOG, `${JSON.stringify({
+        path: req.url,
+        title: req.headers.title || '',
+        priority: req.headers.priority || '',
+        body,
+        at: Date.now(),
+      })}\n`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+      return;
+    }
+
     let json = {};
     try { json = JSON.parse(body); } catch { /* ignore */ }
     const messages = Array.isArray(json?.messages) ? json.messages : [];
@@ -68,6 +96,15 @@ http.createServer((req, res) => {
     const system = messages.find((m) => m.role === 'system')?.content || '';
     const model = String(json?.model || '');
     fs.appendFileSync(LOG, `${JSON.stringify({ model, system: system.slice(0, 200), prompt: user.slice(0, 4000), cont: isContinue, at: Date.now() })}\n`);
+
+    const respond = () => {
+    // Retry-After: 90 -> the account+model pair must cool exactly 90 seconds.
+    if (model === 'ra-model' && allText.includes('RAMARK') && !raHit) {
+      raHit = true;
+      res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '90' });
+      res.end(JSON.stringify({ error: { message: 'rate limit exceeded', type: 'rate_limit' } }));
+      return;
+    }
 
     // One short-lived upstream rate limit: the router must park the model, not
     // the account (this provider says 'upstream' in the error text).
@@ -132,5 +169,10 @@ http.createServer((req, res) => {
     sendDelta(res, content.slice(half), 'stop');
     res.write('data: [DONE]\n\n');
     res.end();
+    };
+
+    // SLOWMARK keeps a job in flight long enough to observe concurrency caps.
+    if (/SLOWMARK/.test(allText)) setTimeout(respond, 700);
+    else respond();
   });
 }).listen(Number(process.env.STUB_PORT || 3001), '127.0.0.1', () => console.log('stub up'));

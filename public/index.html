@@ -102,12 +102,31 @@
 
   <main>
     <section class="panel">
-      <div class="panel-head"><h2>Accounts</h2><button id="addAccount">Add account</button></div>
+      <div class="panel-head">
+        <h2>Accounts</h2>
+        <div class="row-inline">
+          <select id="accProvider" style="width:auto"><option value="">all providers</option></select>
+          <select id="accStatus" style="width:auto">
+            <option value="">any status</option>
+            <option value="ready">ready</option><option value="busy">busy</option>
+            <option value="cooling">cooling</option><option value="needs_check">needs check</option>
+            <option value="disabled">disabled</option>
+          </select>
+          <button id="limitsBtn" class="ghost small">Limits</button>
+          <button id="bulkAdd" class="ghost small">Bulk add</button>
+          <button id="addAccount">Add account</button>
+        </div>
+      </div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Alias</th><th>Provider</th><th>Channel</th><th>Status</th><th>Uses today</th><th>Last error</th><th></th></tr></thead>
           <tbody id="accountsBody"></tbody>
         </table>
+      </div>
+      <div class="row-inline" style="margin-top:10px">
+        <button id="accPrev" class="ghost small">‹ prev</button>
+        <span class="muted small" id="accPageInfo"></span>
+        <button id="accNext" class="ghost small">next ›</button>
       </div>
       <p id="accountHint" class="muted small" style="margin:10px 0 0"></p>
     </section>
@@ -115,13 +134,25 @@
     <section class="panel">
       <div class="panel-head">
         <h2>Models</h2>
-        <span class="muted small" id="tierSummary"></span>
+        <div class="row-inline">
+          <span class="muted small" id="tierSummary"></span>
+          <select id="modProvider" style="width:auto"><option value="">all providers</option></select>
+          <select id="modStatus" style="width:auto">
+            <option value="">any health</option><option value="healthy">healthy</option>
+            <option value="unhealthy">unhealthy</option><option value="off">disabled</option>
+          </select>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Provider</th><th>Model</th><th>Tier</th><th>Brain</th><th>Health</th><th>Last test</th><th></th></tr></thead>
           <tbody id="modelsBody"></tbody>
         </table>
+      </div>
+      <div class="row-inline" style="margin-top:10px">
+        <button id="modPrev" class="ghost small">‹ prev</button>
+        <span class="muted small" id="modPageInfo"></span>
+        <button id="modNext" class="ghost small">next ›</button>
       </div>
     </section>
 
@@ -180,7 +211,17 @@
 const $ = (sel) => document.querySelector(sel);
 const modal = $('#modal');
 const modalCard = $('#modalCard');
-const state = { data: null, providers: [], playbookLoaded: false };
+const state = {
+  data: null,
+  providers: [],
+  playbookLoaded: false,
+  accPage: 1,
+  accProvider: '',
+  accStatus: '',
+  modPage: 1,
+  modProvider: '',
+  modStatus: '',
+};
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function esc(value) {
@@ -238,11 +279,12 @@ function renderAccounts(accounts) {
     const key = a.secret_mask ? `<div class="muted tiny">${esc(a.secret_mask)}</div>` : '';
     const solved = a.status === 'needs_check'
       ? `<button class="small" data-act="solved" data-id="${a.id}">Solved ✓</button>` : '';
+    const role = Number(a.reserve) ? '<span class="chip">reserve</span>' : '';
     return `<tr>
       <td><code>${esc(a.alias)}</code><div class="muted tiny">${esc(a.kind)}${key}</div></td>
       <td>${esc(a.provider)}</td>
       <td>${esc(a.channel || a.kind)}</td>
-      <td>${badge(a)}</td>
+      <td>${badge(a)} ${role}</td>
       <td class="num">${Number(a.uses_today || 0)}</td>
       <td class="err-cell" title="${esc(a.last_error || '')}">${esc((a.last_error || '').slice(0, 90))}</td>
       <td class="actions">
@@ -285,14 +327,16 @@ function renderTasks(tasks) {
       const sub = Number(j.sub || 0) ? `#${j.sub} ` : '';
       return `<span class="chip ${esc(j.status)}">${sub}${esc(j.stage)} ${esc(j.status)}${alias}</span>`;
     }).join('');
-    const plan = Number(task.plan || 0) ? `<span class="chip">plan${task.subtasks ? ` · ${task.subtasks} subtasks` : ''}</span>` : '';
+    const plan = Number(task.plan || 0) ? `<span class="chip">${Number(task.batch) ? 'batch' : 'plan'}${task.subtasks ? ` · ${task.subtasks} subtasks` : ''}</span>` : '';
+    const eta = task.status === 'working' && task.eta_min ? `<span class="chip running">eta ~${Number(task.eta_min)}m</span>` : '';
+    const verified = Number(task.verified) ? '<span class="chip done">verified</span>' : '';
     return `<div class="task" data-task="${task.id}">
       <div class="task-top">
         <span class="task-id">#${task.id}</span>
         <strong>${esc(task.title)}</strong>
         <span class="muted small">${when(task.updated_at)}</span>
       </div>
-      <div class="chips">${plan}${chips || '<span class="muted small">queued…</span>'}</div>
+      <div class="chips">${plan}${eta}${verified}${chips || '<span class="muted small">queued…</span>'}</div>
     </div>`;
   }).join('');
 }
@@ -343,14 +387,41 @@ function renderEvents(events) {
   </div>`).join('');
 }
 
+function pageInfo(paging, providerCount) {
+  if (!paging) return '';
+  const bits = [`page ${paging.page}/${paging.pages} · ${paging.total} total`];
+  if (providerCount) bits.push(`${providerCount.active} active${providerCount.reserve ? ` / ${providerCount.reserve} reserve` : ''}`);
+  return bits.join(' · ');
+}
+
+function fillProviderFilters() {
+  const options = (state.providers || []).map((p) => `<option value="${esc(p.id)}">${esc(p.id)}</option>`).join('');
+  const acc = $('#accProvider');
+  const mod = $('#modProvider');
+  if (acc.options.length <= 1) acc.innerHTML = `<option value="">all providers</option>${options}`;
+  if (mod.options.length <= 1) mod.innerHTML = `<option value="">all providers</option>${options}`;
+  acc.value = state.accProvider;
+  mod.value = state.modProvider;
+}
+
 function render() {
   const data = state.data;
   if (!data) return;
-  const counts = data.accounts.reduce((acc, a) => { acc[a.status] = (acc[a.status] || 0) + 1; return acc; }, {});
-  const pills = ['ready', 'busy', 'cooling', 'needs_check', 'disabled']
-    .filter((key) => counts[key])
-    .map((key) => `<span class="pill ${key === 'needs_check' ? 'check' : key}">${counts[key]} ${key.replace('_', ' ')}</span>`);
-  $('#counts').innerHTML = pills.join(' ') || '<span class="muted small">no accounts</span>';
+  const pc = (data.provider_counts || []).filter((row) => row.total > 0);
+  $('#counts').innerHTML = pc.length
+    ? pc.map((row) => `<span class="pill ${row.cooling ? 'cooling' : 'ready'}" title="${esc(row.limit)} · cap ${row.max_parallel} · ${row.total} accounts">${esc(row.id)} ${row.active}A${row.reserve ? `/${row.reserve}R` : ''}${row.cooling ? ` ${row.cooling}C` : ''}</span>`).join(' ')
+    : '<span class="muted small">no accounts</span>';
+
+  fillProviderFilters();
+  const accPaging = data.paging?.accounts;
+  const modPaging = data.paging?.models;
+  const accRow = pc.find((row) => row.id === state.accProvider);
+  $('#accPageInfo').textContent = pageInfo(accPaging, accRow);
+  $('#modPageInfo').textContent = pageInfo(modPaging);
+  $('#accPrev').disabled = !accPaging || accPaging.page <= 1;
+  $('#accNext').disabled = !accPaging || accPaging.page >= accPaging.pages;
+  $('#modPrev').disabled = !modPaging || modPaging.page <= 1;
+  $('#modNext').disabled = !modPaging || modPaging.page >= modPaging.pages;
 
   renderAccounts(data.accounts);
   renderModels(data.models || []);
@@ -389,9 +460,23 @@ async function loadPlaybookText() {
   }
 }
 
+function stateQuery() {
+  const query = new URLSearchParams({
+    accounts_page: String(state.accPage),
+    accounts_limit: '50',
+    models_page: String(state.modPage),
+    models_limit: '50',
+  });
+  if (state.accProvider) query.set('accounts_provider', state.accProvider);
+  if (state.accStatus) query.set('accounts_status', state.accStatus);
+  if (state.modProvider) query.set('models_provider', state.modProvider);
+  if (state.modStatus) query.set('models_status', state.modStatus);
+  return query.toString();
+}
+
 async function load() {
   try {
-    const data = await api('/api/state');
+    const data = await api(`/api/state?${stateQuery()}`);
     state.data = data;
     state.providers = data.providers || [];
     showApp();
@@ -528,6 +613,74 @@ function openAddAccount() {
   });
 }
 
+function openBulkAdd() {
+  const providers = (state.providers || []).filter((p) => p.channels.includes('api'));
+  if (!providers.length) return;
+  openModal(`<h3>Bulk add accounts</h3>
+    <div class="field"><label>Provider</label>
+      <select id="bProvider">${providers.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('')}</select>
+    </div>
+    <div class="field hidden" id="bBaseWrap"><label>OpenAI-compatible base URL</label>
+      <input id="bBase" placeholder="https://xxxx.ngrok-free.app/v1" />
+    </div>
+    <div class="field"><label>API keys — one per line</label>
+      <textarea id="bKeys" rows="8" spellcheck="false" placeholder="key-one&#10;key-two"></textarea>
+    </div>
+    <p class="muted small">One account per key with a random alias. Duplicate keys are skipped. Keys are stored encrypted; only a sha256 hash is kept for duplicate checks.</p>
+    <p class="err" id="bError"></p>
+    <div class="modal-actions">
+      <button type="button" class="ghost" data-close>Cancel</button>
+      <button type="button" id="bSave">Add accounts</button>
+    </div>`);
+
+  const syncBase = () => {
+    $('#bBaseWrap').classList.toggle('hidden', $('#bProvider').value !== 'kaggle');
+  };
+  $('#bProvider').addEventListener('change', syncBase);
+  syncBase();
+
+  $('#bSave').addEventListener('click', async () => {
+    const keys = $('#bKeys').value.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (!keys.length) { $('#bError').textContent = 'paste at least one key'; return; }
+    $('#bSave').disabled = true;
+    try {
+      const out = await api('/api/accounts/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider: $('#bProvider').value,
+          keys,
+          base: $('#bBase') ? $('#bBase').value : '',
+        }),
+      });
+      closeModal();
+      await load();
+      openModal(`<h3>Bulk add</h3><p>${esc(out.text || `added ${out.added}, skipped ${out.skipped}`)}</p>
+        <div class="modal-actions"><button data-close>Close</button></div>`);
+    } catch (err) {
+      $('#bError').textContent = err.message;
+      $('#bSave').disabled = false;
+    }
+  });
+}
+
+function openLimits() {
+  const providers = state.providers || [];
+  if (!providers.length) return;
+  openModal(`<h3>Provider limits</h3>
+    <p class="muted small">How a provider resets. Manual overrides beat the learned pattern; auto clears the override.</p>
+    ${providers.map((p) => `<div class="field" data-limit="${esc(p.id)}">
+      <label>${esc(p.label)} · ${esc(p.id)} · now ${esc(p.limit || 'auto')}</label>
+      <div class="row-inline">
+        <select data-role="mode" style="width:auto">${['auto', 'daily', 'rolling'].map((mode) => `<option value="${mode}">${mode}</option>`).join('')}</select>
+        <input data-role="at" placeholder="HH:MM" style="width:90px" />
+        <input data-role="minutes" type="number" min="1" placeholder="minutes" style="width:100px" />
+        <button class="small" data-act="save-limit" data-provider="${esc(p.id)}">Save</button>
+      </div>
+      <p class="err" data-role="error"></p>
+    </div>`).join('')}
+    <div class="modal-actions"><button data-close>Close</button></div>`);
+}
+
 // --- events -----------------------------------------------------------------
 $('#loginForm').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -550,6 +703,17 @@ $('#loginForm').addEventListener('submit', async (event) => {
 
 $('#refresh').addEventListener('click', load);
 $('#addAccount').addEventListener('click', openAddAccount);
+$('#bulkAdd').addEventListener('click', openBulkAdd);
+$('#limitsBtn').addEventListener('click', openLimits);
+
+$('#accProvider').addEventListener('change', () => { state.accProvider = $('#accProvider').value; state.accPage = 1; load(); });
+$('#accStatus').addEventListener('change', () => { state.accStatus = $('#accStatus').value; state.accPage = 1; load(); });
+$('#modProvider').addEventListener('change', () => { state.modProvider = $('#modProvider').value; state.modPage = 1; load(); });
+$('#modStatus').addEventListener('change', () => { state.modStatus = $('#modStatus').value; state.modPage = 1; load(); });
+$('#accPrev').addEventListener('click', () => { if (state.accPage > 1) { state.accPage -= 1; load(); } });
+$('#accNext').addEventListener('click', () => { state.accPage += 1; load(); });
+$('#modPrev').addEventListener('click', () => { if (state.modPage > 1) { state.modPage -= 1; load(); } });
+$('#modNext').addEventListener('click', () => { state.modPage += 1; load(); });
 
 $('#rollbackBtn').addEventListener('click', async () => {
   if (!window.confirm('Restore every file from the latest backup set and restart the hub?')) return;
@@ -635,6 +799,25 @@ document.addEventListener('click', async (event) => {
   if (!btn) return;
   const id = Number(btn.dataset.id);
   const act = btn.dataset.act;
+
+  if (act === 'save-limit') {
+    const row = btn.closest('[data-limit]');
+    const mode = row.querySelector('[data-role="mode"]').value;
+    const at = row.querySelector('[data-role="at"]').value.trim();
+    const minutes = Number(row.querySelector('[data-role="minutes"]').value);
+    try {
+      const out = await api(`/api/providers/${btn.dataset.provider}/limit`, {
+        method: 'POST',
+        body: JSON.stringify({ mode, at, minutes }),
+      });
+      row.querySelector('label').textContent = `${btn.dataset.provider} · now ${out.label || mode}`;
+      row.querySelector('[data-role="error"]').textContent = '';
+      await load();
+    } catch (err) {
+      row.querySelector('[data-role="error"]').textContent = err.message;
+    }
+    return;
+  }
 
   if (act === 'save-model') {
     const row = btn.closest('tr');

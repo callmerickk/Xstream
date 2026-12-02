@@ -1,13 +1,16 @@
-// testAll(): one "Reply with the single word OK" per model, max 3 in parallel.
-// Remote workers are health-checked by their heartbeat instead.
+// testAll(): at most one "Reply with the single word OK" per model per run,
+// never more than 30 requests per run, models rotate round-robin across runs and
+// each provider keeps at most 3 requests in flight. Remote workers are
+// health-checked by their heartbeat instead.
 
-import { all, get, run, logEvent } from './db.js';
+import { all, get, run, logEvent, setting, setSetting } from './db.js';
 import { getProvider } from './providers/index.js';
 import { decrypt } from './secrets.js';
 import { markModel } from './models.js';
 
 const TEST_TIMEOUT_MS = 30_000;
-const CONCURRENCY = 3;
+const MAX_REQUESTS = 30;
+const PER_PROVIDER = 3;
 const PROMPT = 'Reply with the single word OK';
 const SYSTEM = 'You are a health check. Reply with the single word OK.';
 
@@ -20,8 +23,8 @@ export function isTesting() {
 function testAccount(provider) {
   return get(
     `SELECT * FROM accounts
-      WHERE provider = ? AND status NOT IN ('disabled', 'needs_check')
-      ORDER BY (status = 'ready') DESC, uses_today ASC, id ASC LIMIT 1`,
+      WHERE provider = ? AND status NOT IN ('disabled', 'needs_check') AND reserve = 0
+      ORDER BY (status = 'ready') DESC, uses_today ASC, last_used ASC, id ASC LIMIT 1`,
     provider.id,
   );
 }
@@ -40,7 +43,12 @@ async function testOne(model) {
     // No local execution path: a PC worker answers for this provider.
     return;
   }
-  const account = testAccount(provider);
+  const account = testAccount(provider) || get(
+    `SELECT * FROM accounts
+      WHERE provider = ? AND status NOT IN ('disabled', 'needs_check')
+      ORDER BY (status = 'ready') DESC, uses_today ASC, id ASC LIMIT 1`,
+    provider.id,
+  );
   if (!account) {
     markModel(model.id, { healthy: false, error: 'no ready account' });
     return;
@@ -71,24 +79,57 @@ async function testOne(model) {
   }
 }
 
+/** Models for this run: a rotating window of at most 30, one row per model. */
+function pickModels(onlyUnhealthy) {
+  const rows = onlyUnhealthy
+    ? all('SELECT * FROM models WHERE healthy = 0 ORDER BY provider ASC, brain DESC, id ASC')
+    : all('SELECT * FROM models ORDER BY provider ASC, brain DESC, id ASC');
+  const unique = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const key = `${row.provider}/${row.model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(row);
+  }
+  if (!unique.length) return [];
+  const cursor = Number(setting('testall_cursor', '0')) || 0;
+  const start = cursor % unique.length;
+  const ordered = unique.slice(start).concat(unique.slice(0, start));
+  const picked = ordered.slice(0, MAX_REQUESTS);
+  setSetting('testall_cursor', String((start + picked.length) % unique.length));
+  return picked;
+}
+
 export async function testAll({ onlyUnhealthy = false } = {}) {
   if (running) return { started: false, reason: 'already running' };
   running = true;
   try {
-    const models = onlyUnhealthy
-      ? all('SELECT * FROM models WHERE healthy = 0 ORDER BY provider ASC, brain DESC, id ASC')
-      : all('SELECT * FROM models ORDER BY provider ASC, brain DESC, id ASC');
+    const models = pickModels(onlyUnhealthy);
 
-    let cursor = 0;
-    const runner = async () => {
-      while (cursor < models.length) {
-        const model = models[cursor];
-        cursor += 1;
-        await testOne(model);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, models.length) }, runner));
-    logEvent('info', `testAll: checked ${models.length} models${onlyUnhealthy ? ' (unhealthy only)' : ''}`);
+    // One worker queue per provider, each with at most 3 requests in flight.
+    const byProvider = new Map();
+    for (const model of models) {
+      if (!byProvider.has(model.provider)) byProvider.set(model.provider, []);
+      byProvider.get(model.provider).push(model);
+    }
+    await Promise.all([...byProvider.values()].map(async (queue) => {
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < queue.length) {
+          const model = queue[cursor];
+          cursor += 1;
+          await testOne(model);
+        }
+      };
+      const workers = Math.min(PER_PROVIDER, queue.length);
+      await Promise.all(Array.from({ length: workers }, worker));
+    }));
+
+    logEvent(
+      'info',
+      `testAll: ${models.length} request(s)${onlyUnhealthy ? ' (unhealthy only)' : ''}, max ${MAX_REQUESTS}/run`,
+    );
     return { started: true, count: models.length };
   } finally {
     running = false;

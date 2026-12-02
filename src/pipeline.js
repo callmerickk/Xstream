@@ -4,13 +4,20 @@
 import { all, get, run, logEvent } from './db.js';
 import { recordPlate } from './plate.js';
 import { stageTask } from './staging.js';
+import { ring, postWebhook } from './notify.js';
+import { etaMinutes, etaRemaining } from './scale.js';
+import { verifyOutput } from './verify.js';
+import { resolveFiles, filesBlock } from './files.js';
+
+const MAX_FIX_ROUNDS = 2;
 
 export const STAGE_SYSTEM = {
   write: 'You are a senior software engineer. Produce complete, working output. No placeholders.',
   review: 'You are a strict reviewer. Find real bugs, missing parts and unsafe assumptions. Return the full corrected version. No placeholders.',
   supervise: 'You are the final supervisor. Return the full, final, working version. No placeholders.',
   plan: 'You are the acting manager. Decompose the request into at most 8 independent subtasks. Return ONLY a JSON array of objects with "title" and "instructions". No prose, no code fences.',
-  assemble: 'You are the acting manager. Merge the sub-results into one coherent final answer. Keep every detail that matters. Return the FULL final version, then a line `SUMMARY:` with max 5 short bullets.',
+  assemble: 'You are the acting manager. Merge the sub-results into one coherent final answer. Keep every detail that matters. Return one combined set of `// file:` / `// edit:` blocks (no duplicate paths), then `SUMMARY:` with max 5 short bullets and `OPEN:` lines for anything still open.',
+  fix: 'You are the acting manager. A verification step found problems in the merged answer. Fix exactly those problems. Return the FULL corrected version with `// file:` / `// edit:` blocks, then `SUMMARY:` and `OPEN:`. No prose outside the blocks.',
 };
 
 // Fast mode stops after the review, so that stage must report the summary itself.
@@ -53,21 +60,52 @@ function existingStage(taskId, stage, sub = 0) {
   );
 }
 
-/** Insert a task and its first job (plan or write). mode: 'fast' (default) or 'full'. */
-export function createTask(title, instructions, plan = false, files = [], mode = 'fast') {
+/**
+ * Insert a task and its first job (plan or write). mode: 'fast' (default) or 'full'.
+ * options: { assistant, run_tests, batch, items } — items skip AI planning and
+ * become subtasks directly (swarm batches).
+ */
+export function createTask(title, instructions, plan = false, files = [], mode = 'fast', options = {}) {
   const now = Date.now();
   const cleanTitle = String(title || '').trim().slice(0, 200) || 'untitled';
   const cleanInstructions = String(instructions || '');
   const cleanMode = String(mode) === 'full' ? 'full' : 'fast';
   const fileList = Array.isArray(files) ? files.filter((item) => typeof item === 'string').slice(0, 12) : [];
+  const items = Array.isArray(options.items)
+    ? options.items
+      .filter((item) => item && item.instructions)
+      .slice(0, 40)
+      .map((item, index) => ({
+        title: String(item.title || `item ${index + 1}`).slice(0, 120),
+        instructions: String(item.instructions).slice(0, 6000),
+        files: Array.isArray(item.files) ? item.files.filter((entry) => typeof entry === 'string').slice(0, 12) : [],
+      }))
+    : null;
+  const planned = Boolean(plan) || Boolean(items?.length);
+  // The assistant stage (assemble -> verify -> fix) is on for planned work.
+  const assistant = planned && (options.assistant === undefined ? true : Boolean(options.assistant));
+  const runTests = Boolean(options.run_tests);
+  const eta = etaMinutes({ mode: cleanMode, assistant });
   const res = run(
-    `INSERT INTO tasks (title, instructions, status, plan, subtasks, files, mode, created_at, updated_at)
-     VALUES (?, ?, 'working', ?, 0, ?, ?, ?, ?)`,
-    cleanTitle, cleanInstructions, plan ? 1 : 0, JSON.stringify(fileList), cleanMode, now, now,
+    `INSERT INTO tasks (title, instructions, status, plan, subtasks, files, mode, assistant, run_tests, batch, verified, eta_min, created_at, updated_at)
+     VALUES (?, ?, 'working', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+    cleanTitle, cleanInstructions, planned ? 1 : 0, items ? items.length : 0, JSON.stringify(fileList), cleanMode,
+    assistant ? 1 : 0, runTests ? 1 : 0, options.batch ? 1 : 0, eta, now, now,
   );
   const taskId = Number(res.lastInsertRowid);
 
-  const jobId = plan
+  if (items) {
+    const ids = items.map((item, index) => {
+      const picked = resolveFiles(item.files);
+      const block = filesBlock(picked.files);
+      const prompt = `${item.instructions}${block ? `\n\n${block}` : ''}\n\n--- SUBTASK ${index + 1} OF ${items.length} (context) ---\n${cleanInstructions}`;
+      return insertJob({ taskId, stage: 'write', title: item.title, prompt, sub: index + 1 });
+    });
+    logEvent('info', `task #${taskId} queued (batch of ${items.length}, ${cleanMode} mode, eta ~${eta}m)`);
+    return { taskId, jobId: ids[0] };
+  }
+
+  const jobId = planned
     ? insertJob({
         taskId,
         stage: 'plan',
@@ -76,7 +114,7 @@ export function createTask(title, instructions, plan = false, files = [], mode =
       })
     : insertJob({ taskId, stage: 'write', title: cleanTitle, prompt: cleanInstructions });
 
-  logEvent('info', `task #${taskId} queued (${plan ? 'plan' : 'write'} job #${jobId}, ${cleanMode} mode)`);
+  logEvent('info', `task #${taskId} queued (${planned ? 'plan' : 'write'} job #${jobId}, ${cleanMode} mode${assistant ? ', assistant' : ''})`);
   return { taskId, jobId };
 }
 
@@ -126,7 +164,21 @@ function contributorsFor(taskId) {
   return [...new Set([...fromJobs, ...fromCheckpoints].filter(Boolean))];
 }
 
-function finalizeTask(task, final) {
+function notifyReady(task, verified, summary) {
+  if (!Number(task.assistant) && !Number(task.batch)) return;
+  const clean = String(summary || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  void ring(`READY #${task.id}`, `#${task.id} verified ${verified ? 'yes' : 'no'} · ${clean}`, true);
+  void postWebhook({ id: task.id, status: 'ready', verified, summary: clean });
+}
+
+function notifyFailed(task, reason) {
+  if (!Number(task.assistant) && !Number(task.batch)) return;
+  const clean = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  void ring(`FAILED #${task.id}`, `#${task.id} failed · ${clean}`, true);
+  void postWebhook({ id: task.id, status: 'failed', verified: false, summary: clean });
+}
+
+function finalizeTask(task, final, { verified = false, testTail = '' } = {}) {
   const finalText = String(final || '');
   const summary = (extractSection(finalText, 'SUMMARY') || finalText.slice(0, 400)).slice(0, 800);
   const contributors = contributorsFor(task.id);
@@ -135,14 +187,59 @@ function finalizeTask(task, final) {
     final: finalText,
     summary,
     contributors: JSON.stringify(contributors),
+    verified: verified ? 1 : 0,
   });
-  const plate = recordPlate({ taskId: task.id, final: finalText, summary });
+  const plate = recordPlate({ taskId: task.id, final: finalText, summary, verified, testTail });
   // `// file: <path>` blocks never go live here: they wait in data/staging.
   const staged = stageTask(task.id, finalText);
   logEvent(
     'info',
-    `task #${task.id} ready${task.plan ? ' (planned)' : ''} (${finalText.length} chars, ${contributors.length} accounts, ${plate.files.length} files${staged.staged ? `, ${staged.staged} staged` : ''})`,
+    `task #${task.id} ready${task.plan ? ' (planned)' : ''} (${finalText.length} chars, ${contributors.length} accounts, ${plate.files.length} files${staged.staged ? `, ${staged.staged} staged` : ''}${Number(task.assistant) ? `, verified ${verified ? 'yes' : 'no'}` : ''})`,
   );
+  notifyReady(task, verified, summary);
+}
+
+/**
+ * Assistant stage: verify the merged answer (node --check / npm test), send
+ * failures back as one fix job (max 2 rounds), then stage and mark ready.
+ */
+async function assistantFinish(task, finalText) {
+  const rounds = Number(all("SELECT COUNT(*) AS c FROM jobs WHERE task_id = ? AND stage = 'fix'", task.id)[0]?.c || 0);
+  let result;
+  try {
+    result = await verifyOutput(task, finalText);
+  } catch (err) {
+    result = { ok: false, errors: `verification crashed: ${err.message}`, tail: '', refused: [] };
+  }
+
+  if (result.ok || rounds >= MAX_FIX_ROUNDS) {
+    if (!result.ok) logEvent('warn', `task #${task.id}: verification still failing after ${rounds} fix round(s)`);
+    finalizeTask(task, finalText, { verified: result.ok, testTail: result.tail || '' });
+    return;
+  }
+
+  const refused = (result.refused || []).map((entry) => `${entry.path} (${entry.reason})`).join('; ');
+  const errors = [result.errors || '', refused ? `refused blocks: ${refused}` : ''].filter(Boolean).join('\n\n');
+  const id = insertJob({
+    taskId: task.id,
+    stage: 'fix',
+    title: task.title,
+    prompt: `${task.instructions}\n\n--- VERIFY ERRORS ---\n${errors.slice(0, 4000)}\n\nFix exactly these problems. Return the FULL corrected version with \`// file:\` / \`// edit:\` blocks, then \`SUMMARY:\` and \`OPEN:\`.`,
+  });
+  logEvent('warn', `task #${task.id}: verification failed -> fix job #${id} queued (round ${rounds + 1}/${MAX_FIX_ROUNDS})`);
+}
+
+/** One parent task, items as parallel subtasks, then the assistant stage. */
+export function createBatch(title, items, options = {}) {
+  const clean = (Array.isArray(items) ? items : []).filter((item) => item && item.instructions);
+  if (!clean.length) return null;
+  const instructions = `Batch: ${clean.map((item, index) => `${index + 1}. ${String(item.title || `item ${index + 1}`)}`).join('; ')}`;
+  return createTask(String(title || 'batch'), instructions, true, [], 'fast', {
+    items: clean,
+    batch: true,
+    assistant: true,
+    run_tests: Boolean(options.run_tests),
+  });
 }
 
 function handlePlan(task, job) {
@@ -234,9 +331,12 @@ function maybeAssemble(task, stage) {
     return;
   }
 
-  const prompt = `${task.instructions}\n\n--- SUBTASK RESULTS ---\n${done
-    .map((entry) => `### ${entry.title}\n${entry.result}`)
-    .join('\n\n')}\n\nMerge these into one final answer. Keep every detail that matters. Return the FULL final version, then a line \`SUMMARY:\` with max 5 short bullets.`;
+  const header = Number(task.batch)
+    ? '--- BATCH ITEMS / SUBTASK RESULTS (swarm) ---'
+    : '--- BATCH ITEMS / SUBTASK RESULTS ---';
+  const prompt = `${task.instructions}\n\n${header}\n${done
+    .map((entry, index) => `### ${index + 1}. ${entry.title}\n${entry.result}`)
+    .join('\n\n')}\n\nMerge these into ONE final answer. Return a single combined set of \`// file:\` / \`// edit:\` blocks (each path once), then \`SUMMARY:\` with max 5 short bullets and \`OPEN:\` lines.`;
   const id = insertJob({
     taskId: task.id,
     stage: 'assemble',
@@ -257,7 +357,9 @@ export async function onStageDone(job) {
   if (job.stage === 'write') return handleWrite(task, job);
   if (job.stage === 'review') return handleReview(task, job);
   if (job.stage === 'supervise') return handleSupervise(task, job);
+  if (job.stage === 'fix') return assistantFinish(task, job.result);
   if (job.stage === 'assemble') {
+    if (Number(task.assistant)) return assistantFinish(task, job.result);
     finalizeTask(task, job.result);
   }
 }
@@ -271,6 +373,31 @@ export async function failTaskForJob(job) {
   const reason = `${job.stage || 'stage'} failed: ${String(job.error || 'unknown error').slice(0, 200)}`;
   updateTask(taskId, { status: 'failed', summary: reason });
   logEvent('error', `task #${taskId} failed (${reason})`);
+  notifyFailed(task, reason);
+}
+
+/** One-line batch progress for MCP and the dashboard. */
+export function batchStatus(taskId) {
+  const task = get('SELECT * FROM tasks WHERE id = ?', Number(taskId));
+  if (!task) return null;
+  const total = Number(task.subtasks || 0);
+  const writes = all("SELECT status FROM jobs WHERE task_id = ? AND stage = 'write'", task.id);
+  const done = writes.filter((job) => job.status === 'done').length;
+  const failed = Number(all("SELECT COUNT(*) AS c FROM jobs WHERE task_id = ? AND status = 'failed'", task.id)[0]?.c || 0);
+  const eta = Number(task.eta_min || 0);
+  const left = task.status === 'working' ? etaRemaining(task) : null;
+  const batches = Number(task.batch) ? `batch #${task.id}` : `task #${task.id}`;
+  return `${batches} ${done}/${total} done${failed ? ` · ${failed} failed` : ''} · ${task.status}`
+    + `${left ? ` · eta ~${left}m` : eta && task.status === 'working' ? ` · eta ~${eta}m` : ''}`;
+}
+
+/** Minutes until the expected finish, so the manager sets one timer. */
+export function batchWaitHint(taskId) {
+  const task = get('SELECT * FROM tasks WHERE id = ?', Number(taskId));
+  if (!task) return null;
+  if (task.status !== 'working') return { minutes: 0, text: `${task.status}: no wait needed` };
+  const minutes = etaRemaining(task) || Number(task.eta_min || 1);
+  return { minutes, text: `wait ~${minutes} min then check batch #${task.id}` };
 }
 
 /** Re-run a task from its first stage (plan or write), optionally with a note. */

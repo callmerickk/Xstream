@@ -125,6 +125,25 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS provider_limits (
+  provider TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'auto',
+  at TEXT,
+  minutes INTEGER,
+  tz TEXT DEFAULT 'Asia/Kolkata',
+  source TEXT DEFAULT 'auto',
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS limit_hits (
+  id INTEGER PRIMARY KEY,
+  provider TEXT NOT NULL,
+  account_id INTEGER,
+  hit_at INTEGER NOT NULL,
+  recovery_at INTEGER,
+  reset_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY,
   at INTEGER NOT NULL,
@@ -140,6 +159,7 @@ CREATE INDEX IF NOT EXISTS idx_events_at ON events(at);
 CREATE INDEX IF NOT EXISTS idx_checkpoints_job ON checkpoints(job_id, seq);
 CREATE INDEX IF NOT EXISTS idx_models_tier ON models(tier, healthy, brain);
 CREATE INDEX IF NOT EXISTS idx_plate_open ON plate(collected, id);
+CREATE INDEX IF NOT EXISTS idx_limit_hits_provider ON limit_hits(provider, hit_at);
 `);
 
 // jobs.task_id links a stage job to its task (the spec schema only links
@@ -168,6 +188,23 @@ ensureColumn('models', 'rate_hits', 'INTEGER DEFAULT 0');
 ensureColumn('models', 'ctx', 'INTEGER DEFAULT 16000');
 ensureColumn('models', 'enabled', 'INTEGER DEFAULT 1');
 ensureColumn('tasks', 'mode', "TEXT DEFAULT 'fast'");
+
+// Phase 1E migrations: hundreds of accounts, assistant stage, swarm batches.
+ensureColumn('accounts', 'last_used', 'INTEGER DEFAULT 0');
+ensureColumn('accounts', 'reserve', 'INTEGER DEFAULT 0');
+ensureColumn('accounts', 'key_hash', 'TEXT');
+ensureColumn('accounts', 'limit_hit_at', 'INTEGER DEFAULT 0');
+ensureColumn('jobs', 'started_at', 'INTEGER DEFAULT 0');
+ensureColumn('tasks', 'assistant', 'INTEGER DEFAULT 0');
+ensureColumn('tasks', 'run_tests', 'INTEGER DEFAULT 0');
+ensureColumn('tasks', 'batch', 'INTEGER DEFAULT 0');
+ensureColumn('tasks', 'verified', 'INTEGER DEFAULT 0');
+ensureColumn('tasks', 'eta_min', 'INTEGER');
+ensureColumn('plate', 'verified', 'INTEGER DEFAULT 0');
+ensureColumn('plate', 'test_tail', 'TEXT');
+
+// Look accounts up by key hash, never by the key itself.
+db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_key_hash ON accounts(provider, key_hash)');
 
 db.exec("UPDATE accounts SET channel = kind WHERE channel IS NULL OR channel = ''");
 
@@ -214,13 +251,13 @@ export function getAccount(id) {
   return get('SELECT * FROM accounts WHERE id = ?', Number(id));
 }
 
-export function insertAccount({ provider, alias, kind, channel = '', secretEnc = null, homeDir = null, status = 'ready' }) {
+export function insertAccount({ provider, alias, kind, channel = '', secretEnc = null, homeDir = null, status = 'ready', keyHash = null }) {
   const now = Date.now();
   const res = run(
     `INSERT INTO accounts
-       (provider, alias, kind, channel, secret_enc, home_dir, status, cooldown_until, check_count, last_error, uses_today, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, 0, ?)`,
-    String(provider), String(alias), String(kind), String(channel || kind), secretEnc, homeDir, String(status), now,
+       (provider, alias, kind, channel, secret_enc, key_hash, home_dir, status, cooldown_until, check_count, last_error, uses_today, last_used, reserve, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, 0, 0, 0, ?)`,
+    String(provider), String(alias), String(kind), String(channel || kind), secretEnc, keyHash, homeDir, String(status), now,
   );
   return getAccount(Number(res.lastInsertRowid));
 }

@@ -23,6 +23,7 @@ const STAGE_TIERS = {
   supervise: ['supervisor', 'reviewer', 'worker'],
   plan: ['supervisor', 'reviewer', 'worker'],
   assemble: ['supervisor', 'reviewer', 'worker'],
+  fix: ['supervisor', 'reviewer', 'worker'],
 };
 
 export function defaultCtx(providerId) {
