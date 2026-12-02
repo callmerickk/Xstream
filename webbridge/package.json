@@ -1,0 +1,10 @@
+{
+  "name": "webbridge",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Chat websites as one local Claude-style chat",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "^4.19.2", "playwright-core": "1.49.1" },
+  "engines": { "node": ">=20" }
+}

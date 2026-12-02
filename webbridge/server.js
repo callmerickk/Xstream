@@ -1,0 +1,110 @@
+// webbridge: chat websites (arena.ai, duck.ai, freebuff.com ...) as one local Claude-style chat.
+import express from 'express';
+import { readFile, mkdir, readdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SiteDriver } from './driver.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.WB_PORT || 4545);
+const HOST = '127.0.0.1';
+const PROFILES = join(__dirname, 'profiles');
+await mkdir(PROFILES, { recursive: true });
+
+const sites = JSON.parse(await readFile(join(__dirname, 'sites.json'), 'utf8'));
+const siteById = Object.fromEntries(sites.map((s) => [s.id, s]));
+const drivers = new Map(); // accountId -> SiteDriver
+
+function parseId(name) {
+  const i = name.lastIndexOf('-');
+  if (i <= 0) return null;
+  const siteId = name.slice(0, i);
+  const n = name.slice(i + 1);
+  return siteById[siteId] && /^\d+$/.test(n) ? { siteId, n: Number(n) } : null;
+}
+
+function driverFor(accountId) {
+  if (drivers.has(accountId)) return drivers.get(accountId);
+  const p = parseId(accountId);
+  const dir = join(PROFILES, accountId);
+  if (!p || !existsSync(dir)) return null;
+  const d = new SiteDriver({ site: siteById[p.siteId], profileDir: dir });
+  drivers.set(accountId, d);
+  return d;
+}
+
+const app = express();
+app.use(express.json({ limit: '2mb' }));
+app.use(express.static(join(__dirname, 'public')));
+
+app.get('/sites.json', (_req, res) => res.json(sites.map(({ id, name }) => ({ id, name }))));
+
+app.get('/api/accounts', async (_req, res) => {
+  const out = [];
+  for (const e of await readdir(PROFILES, { withFileTypes: true })) {
+    const p = e.isDirectory() && parseId(e.name);
+    if (!p) continue;
+    out.push({ id: e.name, site: p.siteId, name: `${siteById[p.siteId].name} · ${e.name}`, status: drivers.get(e.name)?.context ? 'open' : 'closed' });
+  }
+  out.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  res.json(out);
+});
+
+app.post('/api/accounts', async (req, res) => {
+  const site = req.body?.site;
+  if (!siteById[site]) return res.status(400).json({ error: 'unknown site' });
+  let max = 0;
+  for (const e of await readdir(PROFILES, { withFileTypes: true })) {
+    const p = e.isDirectory() && parseId(e.name);
+    if (p && p.siteId === site) max = Math.max(max, p.n);
+  }
+  const id = `${site}-${max + 1}`;
+  await mkdir(join(PROFILES, id), { recursive: true });
+  const d = driverFor(id);
+  try {
+    await d.open(); // the user logs in by hand in this window
+    res.json({ id, site, name: `${siteById[site].name} · ${id}`, status: 'open' });
+  } catch (e) {
+    res.status(500).json({ error: 'could not open the browser', detail: String(e.message || e).slice(0, 200) });
+  }
+});
+
+app.post('/api/chat', async (req, res) => {
+  const { account, messages } = req.body || {};
+  const d = account && driverFor(account);
+  if (!d) return res.status(404).json({ error: 'account not found' });
+  if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: 'messages required' });
+  const users = messages.filter((m) => m.role === 'user');
+  if (!users.length) return res.status(400).json({ error: 'no user message' });
+
+  // The website keeps its own conversation, so normally only the newest message is sent.
+  const prompt = String(users[users.length - 1].content || '');
+  console.log(`[chat] ${account} "${prompt.slice(0, 80).replace(/\s+/g, ' ')}${prompt.length > 80 ? '…' : ''}"`);
+
+  res.setHeader('Content-Type', 'application/x-ndjson');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  const send = (o) => res.write(`${JSON.stringify(o)}\n`);
+
+  let sent = '';
+  try {
+    const final = await d.ask(prompt, (full) => {
+      // Send only the new part when the text grew; resend in full if the site rewrote it.
+      if (full.startsWith(sent)) send({ type: 'delta', text: full.slice(sent.length) });
+      else send({ type: 'replace', text: full });
+      sent = full;
+    });
+    send({ type: 'done', text: final });
+  } catch (e) {
+    const msg = String(e?.message || e);
+    send({ type: 'error', reason: msg === 'check' ? 'check' : msg === 'timeout' ? 'timeout' : 'other', detail: msg.slice(0, 300) });
+  }
+  res.end();
+});
+
+process.on('SIGINT', async () => { for (const d of drivers.values()) await d.close(); process.exit(0); });
+process.on('SIGTERM', async () => { for (const d of drivers.values()) await d.close(); process.exit(0); });
+
+app.listen(PORT, HOST, () => console.log(`webbridge on http://${HOST}:${PORT}`));
