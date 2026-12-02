@@ -50,6 +50,10 @@ export async function runOnceSteps() {
       ring('Server setup done', `${name} finished.`);
     } else {
       logEvent('error', `once: ${name} failed (exit ${code}), see data/logs/once-*.log`);
+      try {
+        const tail = fs.readFileSync(logFile, 'utf8').trim().split('\n').slice(-12);
+        for (const line of tail) logEvent('error', `once log: ${line.slice(0, 220)}`);
+      } catch {}
       ring('Server setup failed', `${name} exit ${code}`, true);
       break; // later steps may depend on this one
     }

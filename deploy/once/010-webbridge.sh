@@ -8,7 +8,7 @@ apt-get update -q
 apt-get install -y -q xvfb x11vnc novnc websockify openbox fonts-noto fonts-noto-color-emoji >/dev/null
 echo "== chromium (playwright build, shared path)"
 mkdir -p /opt/pw-browsers && chown $U:$U /opt/pw-browsers
-sudo -u $U env PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers npx -y playwright@1.49.1 install chromium
+sudo -u $U -H env PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers npx -y playwright@1.49.1 install chromium
 npx -y playwright@1.49.1 install-deps chromium >/dev/null
 echo "== services"
 cat > /etc/systemd/system/wb-xvfb.service <<UNIT
