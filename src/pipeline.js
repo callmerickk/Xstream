@@ -331,6 +331,20 @@ function maybeAssemble(task, stage) {
     return;
   }
 
+  // Text-only batches (no item wrote a file block): join the items as they are.
+  // An AI assemble step here used to invent app code for non-code work.
+  if (Number(task.batch)) {
+    const writes = all("SELECT sub, title, result FROM jobs WHERE task_id = ? AND stage = 'write' AND status = 'done' ORDER BY sub ASC, id ASC", task.id);
+    const latest = new Map(writes.map((w) => [w.sub, w]));
+    const texts = [...latest.values()];
+    if (texts.length && !texts.some((w) => /^\s*\/\/\s*(file|edit):/m.test(String(w.result || '')))) {
+      const joined = texts.map((w) => `## ${w.title}\n\n${String(w.result || '').trim()}`).join('\n\n');
+      logEvent('info', `task #${task.id}: text batch, joined ${texts.length} items without assemble`);
+      finalizeTask(task, joined);
+      return;
+    }
+  }
+
   const header = Number(task.batch)
     ? '--- BATCH ITEMS / SUBTASK RESULTS (swarm) ---'
     : '--- BATCH ITEMS / SUBTASK RESULTS ---';
