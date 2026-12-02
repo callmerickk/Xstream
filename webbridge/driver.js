@@ -198,8 +198,27 @@ export class SiteDriver {
 
     if (opts.files?.length) {
       const fileInput = await page.$('input[type=file]');
-      if (fileInput) { await fileInput.setInputFiles(opts.files).catch(() => opts.onNote?.('could not attach files on this site')); await sleep(1500); }
-      else opts.onNote?.('this site has no file upload; files were not sent');
+      let ok = false;
+      if (fileInput) {
+        // A text file the box does not accept (accept= without text types) counts as refused.
+        const accept = (await fileInput.getAttribute('accept').catch(() => '')) || '';
+        const wantsText = opts.files.some((f) => /\.(txt|md)$/i.test(f));
+        const textOk = !accept || /text|\.txt|\.md|\*/i.test(accept);
+        if (!wantsText || textOk) {
+          ok = await fileInput.setInputFiles(opts.files).then(() => true).catch(() => false);
+          await sleep(2000);
+          if (ok && wantsText) { // the site must show the file name, or it silently refused it
+            const names = opts.files.map((f) => f.split('/').pop());
+            const body = await page.evaluate(() => document.body.innerText).catch(() => '');
+            const inputs = await page.$$eval('input[type=file]', (els) => els.reduce((n, e) => n + (e.files?.length || 0), 0)).catch(() => 0);
+            ok = names.some((n) => body.includes(n) || body.includes(n.replace(/\.\w+$/, ''))) || inputs > 0;
+          }
+        }
+      }
+      if (!ok && opts.fallbackPrompt) {
+        prompt = opts.fallbackPrompt;
+        opts.onNote?.('This site did not accept the text file, so a shortened version of the conversation was sent instead.');
+      } else if (!ok) opts.onNote?.(fileInput ? 'could not attach files on this site' : 'this site has no file upload; files were not sent');
     }
     const input = await first(page, this.site.input, true);
     if (!input) throw new Error('chat box not found (are you logged in?)');

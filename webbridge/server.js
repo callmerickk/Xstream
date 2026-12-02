@@ -98,29 +98,34 @@ app.post('/api/chat', async (req, res) => {
   const last = String(users[users.length - 1].content || '');
   const max = Number(d.site?.maxChars) || 24000; // per-site message limit (duck.ai ~16,000)
   const notes = [];
-  let prompt = last, overflow = null;
-  if (newChat && messages.length > 1) {
-    const head = 'Here is our conversation so far (continue it naturally, do not repeat it):\n\n';
-    const room = max - head.length - last.length - 20;
-    const lines = messages.slice(0, -1).map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content || '')}`);
-    let history = '';
-    for (let i = lines.length - 1; i >= 0; i--) { // newest first, until the limit
-      const add = lines[i].length > 6000 ? lines[i].slice(0, 6000) + ' …' : lines[i];
-      if (history.length + add.length + 2 > room) { notes.push(`Older messages were left out to fit this site's ${max.toLocaleString()}-character limit.`); break; }
-      history = add + (history ? '\n\n' + history : '');
+  let prompt = last, overflow = null, fallbackPrompt = null;
+  const lines = messages.slice(0, -1).map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content || '')}`);
+  if (newChat && lines.length) {
+    const full = `Here is our conversation so far (continue it naturally, do not repeat it):\n\n${lines.join('\n\n')}\n\nUser: ${last}`;
+    if (full.length <= max) prompt = full;
+    else {
+      // Too long to type: send the complete conversation (all text and code) as a file.
+      overflow = `Full conversation so far, oldest first (all messages and code):\n\n${lines.join('\n\n')}\n`;
+      prompt = `Our earlier conversation (every message and all code) is in the attached conversation.txt. Read it fully, then continue from it.\n\nUser: ${last}`;
+      // If the site refuses the file: newest messages that fit.
+      const head = 'Here is the latest part of our conversation (continue it naturally, do not repeat it):\n\n';
+      let history = '';
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (head.length + history.length + lines[i].length + last.length + 30 > max) break;
+        history = lines[i] + (history ? '\n\n' + history : '');
+      }
+      fallbackPrompt = history ? `${head}${history}\n\nUser: ${last}` : last.slice(0, max);
     }
-    prompt = history ? `${head}${history}\n\nUser: ${last}` : last;
-  }
-  if (prompt.length > max) { // still too long: send the text as a file
-    overflow = prompt;
-    prompt = 'My full message is in the attached message.txt. Read all of it and reply to the last request in it.';
-    notes.push(`The message was longer than this site's ${max.toLocaleString()}-character limit, so it was sent as message.txt.`);
+  } else if (last.length > max) { // one message longer than the site allows
+    overflow = last;
+    prompt = 'My full message is in the attached conversation.txt. Read all of it and reply to it.';
+    fallbackPrompt = last.slice(0, max);
   }
   console.log(`[chat] ${account} "${prompt.slice(0, 80).replace(/\s+/g, ' ')}${prompt.length > 80 ? '…' : ''}"`);
 
   // Attachments arrive as data URLs; write them to temp files for the site's upload box.
   const files = [];
-  if (overflow) { const dir0 = mkdtempSync(join(tmpdir(), 'wb-')); const f = join(dir0, 'message.txt'); writeFileSync(f, overflow); files.push(f); }
+  if (overflow) { const dir0 = mkdtempSync(join(tmpdir(), 'wb-')); const f = join(dir0, 'conversation.txt'); writeFileSync(f, overflow); files.push(f); }
   if (Array.isArray(attachments) && attachments.length) {
     const dir = mkdtempSync(join(tmpdir(), 'wb-'));
     attachments.slice(0, 10).forEach((a, i) => {
@@ -145,7 +150,7 @@ app.post('/api/chat', async (req, res) => {
       else send({ type: 'replace', text: full });
       sent = full;
     }, {
-      model: model || null, chatUrl: chatUrl || null, newChat: !!newChat, files,
+      model: model || null, chatUrl: chatUrl || null, newChat: !!newChat, files, fallbackPrompt,
       onImages: (imgs) => imgs.forEach((src) => send({ type: 'image', src })),
       onChatUrl: (url) => send({ type: 'meta', chatUrl: url }),
       onNote: (text) => send({ type: 'note', text }),
