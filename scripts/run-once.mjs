@@ -10,4 +10,9 @@ try {
 } catch {}
 const { runOnceSteps } = await import('../src/once.js');
 try { await runOnceSteps(); } catch (e) { console.error('once:', e?.message || e); }
+// Pick up new webbridge code on every deploy (it is a separate service).
+try {
+  const { execFileSync } = await import('node:child_process');
+  execFileSync('sudo', ['-n', 'systemctl', 'try-restart', 'webbridge'], { stdio: 'ignore' });
+} catch {}
 process.exit(0); // never fail the install because of a setup step
