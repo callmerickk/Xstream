@@ -223,6 +223,23 @@ export class SiteDriver {
     throw new Error('timeout');
   }
 
+  /** Import a login made in a normal browser (cookie-export JSON). Cloudflare's bot-check cookies are skipped on purpose. */
+  async importCookies(list) {
+    await this.open();
+    const skip = /^(cf_clearance|__cf_bm|_cfuvid|cf_chl.*)$/i;
+    const host = new URL(this.site.url).hostname.replace(/^www\./, '');
+    const cookies = (Array.isArray(list) ? list : []).filter((c) => c && c.name && !skip.test(c.name)).map((c) => ({
+      name: String(c.name), value: String(c.value ?? ''),
+      domain: c.domain || '.' + host, path: c.path || '/',
+      expires: Number(c.expirationDate || c.expires) > 0 ? Math.floor(Number(c.expirationDate || c.expires)) : -1,
+      httpOnly: !!c.httpOnly, secure: c.secure !== false,
+      sameSite: ({ no_restriction: 'None', lax: 'Lax', strict: 'Strict', none: 'None' })[String(c.sameSite || '').toLowerCase()] || 'Lax',
+    }));
+    await this.context.addCookies(cookies);
+    await this.page.goto(this.site.url, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    return cookies.length;
+  }
+
   async close() {
     if (this.context) await this.context.close().catch(() => {});
     this.context = null;

@@ -60,7 +60,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   <div id="thread"><div class="wrap" id="msgs"></div></div>
   <div id="composer"><div class="box">
     <textarea id="input" rows="1" placeholder="How can I help you today?"></textarea>
-    <div class="row"><span><button id="model">Choose a model ▾</button><button id="sitemodel">Model: site default ▾</button></span><button id="send" title="Send">↑</button></div>
+    <div class="row"><button id="model">Choose a site ▾</button><button id="send" title="Send">↑</button></div>
   </div></div>
 </main>
 <div id="menu"></div>
@@ -101,7 +101,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     $('chats').innerHTML = '';
     chats.forEach((c) => {
       const b = document.createElement('button'); b.className = 'chat' + (c === current ? ' on' : '');
-      b.textContent = c.title || 'New chat'; b.onclick = () => { current = c; render(); modelLabel(); $('side').classList.remove('open'); };
+      b.textContent = c.title || 'New chat'; b.onclick = () => { current = c; render(); $('side').classList.remove('open'); };
       $('chats').append(b);
     });
   }
@@ -144,29 +144,52 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     }
   });
 
+  let sites = [], sel = store.get('wb.sel', { account: null, model: null });
   async function loadAccounts() {
     try { accounts = await (await fetch('/api/accounts')).json(); } catch { accounts = []; }
-    if (!accounts.find((a) => a.id === account)) account = accounts[0]?.id || null;
-    $('model').textContent = (accounts.find((a) => a.id === account)?.name || 'Choose a model') + ' ▾';
+    try { sites = await (await fetch('/sites.json')).json(); } catch { sites = []; }
+    if (sel.account && !accounts.find((a) => a.id === sel.account)) sel = { account: null, model: null };
+    account = sel.account; label();
   }
+  function label() {
+    const a = accounts.find((x) => x.id === sel.account);
+    $('model').textContent = a ? `${a.name}${sel.model ? ' · ' + sel.model : ''} ▾` : 'Choose a site ▾';
+  }
+  function choose(acc, model) { sel = { account: acc, model: model || null }; account = acc; store.set('wb.sel', sel); label(); }
   $('model').onclick = async () => {
-    const rect = $('model').getBoundingClientRect(); // read before await (event target is gone after)
-    await loadAccounts(); const menu = $('menu'); menu.innerHTML = '';
-    accounts.forEach((a) => { const b = document.createElement('button'); b.textContent = (a.id === account ? '✓ ' : '  ') + a.name;
-      b.onclick = () => { account = a.id; store.set('wb.account', account); menu.style.display = 'none'; loadAccounts(); }; menu.append(b); });
-    const add = document.createElement('button'); add.className = 'add'; add.textContent = '+ Add account';
-    add.onclick = async () => {
-      menu.style.display = 'none';
-      const site = (prompt('Which site? arena, duck or freebuff', 'arena') || '').trim().toLowerCase(); if (!site) return;
-      const r = await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site }) });
-      const j = await r.json(); if (!r.ok) return alert(j.detail || j.error || 'Could not add');
-      alert('A browser window opened for ' + j.name + '. Log in there (on the server: open the view page), then come back.');
-      account = j.id; store.set('wb.account', account); loadAccounts();
-    };
-    menu.append(add);
-    menu.style.left = rect.left + 'px'; menu.style.top = Math.max(8, rect.top - 8 - Math.min(300, (accounts.length + 1) * 38)) + 'px';
-    menu.style.display = 'block';
+    const btn = $('model'); await loadAccounts();
+    showMenu(btn, sites.map((st) => ({ label: st.name + ' ›', go: () => siteMenu(st) })));
   };
+  function siteMenu(st) {
+    const btn = $('model'); const accs = accounts.filter((a) => a.site === st.id);
+    const items = accs.map((a) => ({ label: (a.id === sel.account ? '✓ ' : '  ') + a.name + ' ›', go: () => modelMenu(a) }));
+    items.push({ label: '+ Add account', cls: 'add', go: () => addAccount(st.id) });
+    if (accs.length) items.push({ label: 'Import login (cookies)…', cls: 'add', go: () => importLogin(accs) });
+    showMenu(btn, items);
+  }
+  async function modelMenu(a) {
+    const btn = $('model'); btn.textContent = 'Loading models…';
+    let models = [];
+    try { models = (await (await fetch('/api/models?account=' + encodeURIComponent(a.id))).json()).models || []; } catch {}
+    label();
+    const items = [{ label: 'Site default', go: () => choose(a.id, null) }].concat(models.map((m) => ({ label: m, go: () => choose(a.id, m) })));
+    showMenu(btn, items);
+  }
+  async function addAccount(site) {
+    const r = await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site }) });
+    const j = await r.json(); if (!r.ok) return alert(j.detail || j.error || 'Could not add');
+    alert(j.name + ' opened in the server browser (Browser page). Log in there, or use "Import login".');
+    await loadAccounts(); choose(j.id, null);
+  }
+  async function importLogin(accs) {
+    const id = accs.length === 1 ? accs[0].id : prompt('Which account? ' + accs.map((a) => a.id).join(', '), accs[0].id);
+    if (!id) return;
+    const raw = prompt('Paste the cookies JSON exported from your normal browser (Cookie-Editor → Export → JSON):');
+    if (!raw) return;
+    let cookies; try { cookies = JSON.parse(raw); } catch { return alert('That is not valid JSON.'); }
+    const r = await fetch(`/api/accounts/${encodeURIComponent(id)}/cookies`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cookies }) });
+    const j = await r.json(); alert(r.ok ? `Imported ${j.imported} cookies into ${id}. Check the Browser page.` : (j.error || 'Import failed'));
+  }
   document.addEventListener('mousedown', (e) => { if (!$('menu').contains(e.target) && e.target !== $('model')) $('menu').style.display = 'none'; });
 
   function showMenu(anchor, items) {
@@ -177,37 +200,22 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     menu.style.top = Math.max(8, rect.top - 8 - Math.min(320, items.length * 38)) + 'px';
     menu.style.display = 'block';
   }
-  let siteModel = null; // chosen model for the next new chat
-  function modelLabel() { $('sitemodel').textContent = 'Model: ' + ((current && current.model) || siteModel || 'site default') + ' ▾'; }
-  $('sitemodel').onclick = async () => {
-    const btn = $('sitemodel');
-    if (!account) return alert('Choose an account first.');
-    btn.textContent = 'Loading models…';
-    let models = [];
-    try { models = (await (await fetch('/api/models?account=' + encodeURIComponent(account))).json()).models || []; } catch {}
-    modelLabel();
-    const pick = (name) => {
-      siteModel = name;
-      if (current && current.messages.length) { current = null; render(); } // sites lock the model per chat: start a new one
-      modelLabel();
-    };
-    const items = [{ label: 'Site default', go: () => pick(null) }].concat(models.map((m) => ({ label: m, go: () => pick(m) })));
-    if (!models.length) items.push({ label: 'No model list found on this site', go: () => {} });
-    showMenu(btn, items);
-  };
-
   async function send(text) {
     text = (text ?? $('input').value).trim(); if (!text) return;
-    if (!account) { alert('Add an account first (model menu → + Add account).'); return; }
-    if (!current) { current = { title: text.slice(0, 40), messages: [], account, model: siteModel }; chats.unshift(current); }
+    if (!sel.account) { alert('Choose a site and account first (button under the box).'); return; }
+    if (!current) { current = { title: text.slice(0, 40), messages: [] }; chats.unshift(current); }
+    const key = sel.account + '|' + (sel.model || '');
+    const fresh = !current.chatUrl || current.lastKey !== key; // switched site/account/model → new site chat, history carried
     $('input').value = ''; grow();
     current.messages.push({ role: 'user', content: text });
-    const reply = { role: 'assistant', content: '', model: current.model || null, images: [], notes: [] }; current.messages.push(reply); render(); save();
+    const acc = accounts.find((x) => x.id === sel.account);
+    const reply = { role: 'assistant', content: '', model: (acc ? acc.name : sel.account) + (sel.model ? ' · ' + sel.model : ''), images: [], notes: [] }; current.messages.push(reply); render(); save();
     const el = $('msgs').lastElementChild; el.classList.add('caret');
     ctrl = new AbortController(); $('send').textContent = '■'; $('send').title = 'Stop';
     try {
       const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: current.account || account, messages: current.messages.slice(0, -1), model: current.chatUrl ? null : current.model, chatUrl: current.chatUrl || null, newChat: !current.chatUrl }), signal: ctrl.signal });
+        body: JSON.stringify({ account: sel.account, messages: current.messages.slice(0, -1), model: fresh ? sel.model : null, chatUrl: fresh ? null : current.chatUrl, newChat: fresh }), signal: ctrl.signal });
+      current.lastKey = key;
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status), { reason: 'other' });
       const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
       for (;;) {
@@ -236,7 +244,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   $('input').addEventListener('input', grow);
   $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!ctrl) send(); } });
   $('send').onclick = () => (ctrl ? ctrl.abort() : send());
-  $('new').onclick = () => { current = null; render(); modelLabel(); $('side').classList.remove('open'); $('input').focus(); };
+  $('new').onclick = () => { current = null; render(); $('side').classList.remove('open'); $('input').focus(); };
   $('burger').onclick = () => $('side').classList.toggle('open');
   loadAccounts(); render();
 })();

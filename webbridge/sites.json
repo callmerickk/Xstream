@@ -5,7 +5,7 @@
     "url": "https://arena.ai/",
     "input": "textarea, div[contenteditable='true']",
     "send": "button[type=submit], button[aria-label*='Send' i]",
-    "answer": "[data-message-author-role='assistant'], .prose, [class*='message']",
+    "answer": "",
     "busy": "button[aria-label*='Stop' i]"
   },
   {
@@ -23,7 +23,16 @@
     "url": "https://freebuff.com/",
     "input": "textarea, div[contenteditable='true']",
     "send": "button[type=submit], button[aria-label*='Send' i]",
-    "answer": "[data-message-author-role='assistant'], .prose, [class*='message']",
+    "answer": "",
+    "busy": "button[aria-label*='Stop' i]"
+  },
+  {
+    "id": "freemodel",
+    "name": "FreeModel",
+    "url": "https://freemodel.in/",
+    "input": "textarea, div[contenteditable='true']",
+    "send": "button[type=submit], button[aria-label*='Send' i]",
+    "answer": "",
     "busy": "button[aria-label*='Stop' i]"
   }
 ]

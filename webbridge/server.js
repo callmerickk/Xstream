@@ -70,6 +70,13 @@ app.post('/api/accounts', async (req, res) => {
   }
 });
 
+app.post('/api/accounts/:id/cookies', async (req, res) => {
+  const d = driverFor(req.params.id);
+  if (!d) return res.status(404).json({ error: 'account not found' });
+  try { res.json({ imported: await d.importCookies(req.body?.cookies) }); }
+  catch (e) { res.status(400).json({ error: String(e?.message || e).slice(0, 200) }); }
+});
+
 app.get('/api/models', async (req, res) => {
   const d = driverFor(String(req.query.account || ''));
   if (!d) return res.status(404).json({ error: 'account not found' });
@@ -85,8 +92,15 @@ app.post('/api/chat', async (req, res) => {
   const users = messages.filter((m) => m.role === 'user');
   if (!users.length) return res.status(400).json({ error: 'no user message' });
 
-  // The website keeps its own conversation, so normally only the newest message is sent.
-  const prompt = String(users[users.length - 1].content || '');
+  // Same site chat: the site remembers the conversation, send only the newest message.
+  // New site chat (switched model/account/site): carry the whole conversation forward.
+  const last = String(users[users.length - 1].content || '');
+  let prompt = last;
+  if (newChat && messages.length > 1) {
+    const history = messages.slice(0, -1)
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content || '').slice(0, 6000)}`).join('\n\n');
+    prompt = `Here is our conversation so far (continue it naturally, do not repeat it):\n\n${history.slice(-24000)}\n\nUser: ${last}`;
+  }
   console.log(`[chat] ${account} "${prompt.slice(0, 80).replace(/\s+/g, ' ')}${prompt.length > 80 ? '…' : ''}"`);
 
   res.setHeader('Content-Type', 'application/x-ndjson');
