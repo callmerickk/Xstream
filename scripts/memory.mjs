@@ -45,7 +45,8 @@ if (fs.existsSync(PACK)) {
     }
   }
 } else {
-  logEvent('info', `memory pubkey: ${pub}`);
+  const parts = pub.match(/.{1,120}/g);
+  parts.forEach((x, i) => logEvent('info', `memkey ${i + 1}/${parts.length} ${x}`));
 }
 
 // Export finished MEM tasks so later tasks can read them as files.
