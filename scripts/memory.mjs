@@ -55,11 +55,18 @@ const rows = all(`SELECT j.title, j.result FROM jobs j JOIN tasks t ON t.id = j.
   WHERE t.title LIKE 'MEM %' AND j.stage = 'write' AND j.result IS NOT NULL AND j.result != '' ORDER BY j.id`);
 const latest = new Map(rows.map((r) => [r.title, r.result]));
 for (const [title, text] of latest) {
+  if (!/^\d{3}-/.test(String(title))) continue; // only chat parts
   const name = String(title || 'item').replace(/[^\w.-]+/g, '_').replace(/\.md$/, '').slice(0, 80) + '.md';
   const file = path.join(MEM, 'out', name);
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) { fs.writeFileSync(file, text); out++; }
 }
 if (out) logEvent('info', `memory: exported ${out} answers to mem/out/`);
+
+// The index batch's joined answer becomes mem/INDEX.md.
+try {
+  const idx = all("SELECT final FROM tasks WHERE title LIKE 'MEM INDEX%' AND final IS NOT NULL ORDER BY id DESC LIMIT 1")[0];
+  if (idx) fs.writeFileSync(path.join(MEM, 'INDEX.md'), idx.final);
+} catch {}
 
 // Report chunks that have no answer yet, so the manager can resubmit only those.
 try {

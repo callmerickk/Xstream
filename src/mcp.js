@@ -2,11 +2,13 @@
 // Every reply is compact plain text: the MCP client pays per character.
 
 import crypto from 'node:crypto';
+import path from 'node:path';
+import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
-import { all, get, run, logEvent } from './db.js';
+import { all, get, run, logEvent, ROOT } from './db.js';
 import { createTask, createBatch, retryTask, batchStatus, batchWaitHint } from './pipeline.js';
 import { listModels, setModelByProvider } from './models.js';
 import {
@@ -270,6 +272,43 @@ export function registerTools(server) {
   });
 
   // --- Phase 1D: manager visibility and control -----------------------------
+  addTool(server, 'memory_read', {
+    title: 'Read chat memory',
+    description: 'Private chat memory map. No name = INDEX.md (one line per topic with part numbers). name = a part like "033" for that part\'s full topic notes. offset/max_chars page through long text.',
+    inputSchema: { name: z.string().max(80).optional(), offset: z.coerce.number().int().min(0).optional(), max_chars: z.coerce.number().int().min(200).max(12000).optional() },
+  }, async ({ name, offset, max_chars: maxChars }) => {
+    const memDir = path.join(ROOT, 'mem');
+    let file = path.join(memDir, 'INDEX.md');
+    if (name) {
+      const want = String(name).replace(/[^\w.-]/g, '');
+      const hit = fs.existsSync(path.join(memDir, 'out')) && fs.readdirSync(path.join(memDir, 'out')).find((f) => f.startsWith(want));
+      if (!hit) return reply(`no memory part "${want}"`);
+      file = path.join(memDir, 'out', hit);
+    }
+    if (!fs.existsSync(file)) return reply('memory index not built yet');
+    const text = fs.readFileSync(file, 'utf8');
+    const start = Number(offset) || 0; const size = Number(maxChars) || 6000;
+    const part = text.slice(start, start + size);
+    return reply(part + (start + size < text.length ? `\n[more: offset=${start + size} of ${text.length}]` : ''));
+  });
+
+  addTool(server, 'memory_search', {
+    title: 'Search chat memory',
+    description: 'Case-insensitive search across all memory parts. Returns matching lines with their part, max 40.',
+    inputSchema: { query: z.string().min(2).max(100) },
+  }, async ({ query }) => {
+    const dir = path.join(ROOT, 'mem', 'out');
+    if (!fs.existsSync(dir)) return reply('memory not built yet');
+    const q = String(query).toLowerCase(); const hits = [];
+    for (const f of fs.readdirSync(dir).sort()) {
+      for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+        if (line.toLowerCase().includes(q)) { hits.push(`${f.slice(0, 3)}: ${line.trim().slice(0, 200)}`); if (hits.length >= 40) break; }
+      }
+      if (hits.length >= 40) break;
+    }
+    return reply(hits.length ? hits.join('\n') : 'no matches');
+  });
+
   addTool(server, 'events', {
     title: 'Events',
     description: 'Recent hub events, one line each (newest last), max 1500 chars.',
