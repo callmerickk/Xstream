@@ -11,9 +11,13 @@ import { stageTiers, tierModels, routerModels } from './models.js';
 import { playbookPrompt } from './playbook.js';
 import { promptWithPartial, partialText, lastCheckpointId, makeProgressWriter } from './checkpoints.js';
 import { promptForJob, hasTaskFiles } from './files.js';
+import {
+  hubMaxRunning, providerOptions, accountsByProvider, invalidateAccounts, promoteReserve,
+  recoverAccount, rebalanceAll, recordLimitHit, noteRecovery, limitUntil, providerLimit,
+  isDailyReset, learnLimitPatterns, nextDailyReset,
+} from './scale.js';
 
 const TICK_MS = 2_000;
-const MAX_RUNNING = 8;
 const MAX_ATTEMPTS = 6; // fail when attempts > 6
 const WAIT_RING_MS = 5 * 60 * 1000; // "no capacity" ring after this long
 const NO_ACCOUNT_RING_WINDOW = 60 * 60 * 1000;
@@ -103,15 +107,8 @@ function parseAvoid(value) {
 }
 
 function shortError(err) {
-  const parts = [];
-  if (err?.status) parts.push(`HTTP ${err.status}`);
-  if (err?.name && err.name !== 'Error') parts.push(err.name);
-  const main = err?.body || err?.output || err?.message || (typeof err === 'string' ? err : '');
-  if (main) parts.push(String(main));
-  if (err?.cause) parts.push(`cause: ${err.cause?.code || ''} ${err.cause?.message || String(err.cause)}`);
-  if (!parts.length) { try { parts.push(JSON.stringify(err) || String(err)); } catch { parts.push(String(err)); } }
-  const text = parts.join(' | ').replace(/\s+/g, ' ').trim() || 'unknown error';
-  return text.slice(0, 400);
+  const text = String(err?.body || err?.output || err?.message || 'unknown error').replace(/\s+/g, ' ').trim();
+  return text.slice(0, 300);
 }
 
 /** Post a job result: prior checkpoints + this continuation, then next stage. */
@@ -143,8 +140,13 @@ export async function completeJob({ job, provider, account, text }) {
 
   run("UPDATE jobs SET status = 'done', result = ?, error = NULL, updated_at = ? WHERE id = ?", out, Date.now(), job.id);
   if (account) {
-    run("UPDATE accounts SET status = 'ready', uses_today = uses_today + 1, last_error = NULL WHERE id = ?", account.id);
+    noteRecovery(account);
+    run(
+      "UPDATE accounts SET status = 'ready', uses_today = uses_today + 1, last_used = ?, last_error = NULL WHERE id = ?",
+      Date.now(), account.id,
+    );
     if (job.provider && job.model) pairCooling.delete(pairKey(account.id, job.provider, job.model));
+    invalidateAccounts();
   }
   // A clean answer clears the model's rate-limit streak.
   if (job.model && job.provider) {
@@ -167,7 +169,7 @@ export async function completeJob({ job, provider, account, text }) {
 }
 
 /** Shared failure path for local runs and remote worker reports. */
-export async function applyFailure({ job, account, provider, model = null, cls, detail }) {
+export async function applyFailure({ job, account, provider, model = null, cls, detail, headers = null }) {
   let reason = ['rate', 'limit', 'check', 'auth', 'truncated', 'other'].includes(cls) ? cls : 'other';
   const now = Date.now();
   // Without a known model there is nowhere to park a rate limit; the account
@@ -176,10 +178,13 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
   const message = `${reason}: ${shortError(detail)}`.slice(0, 400);
 
   if (reason === 'rate') {
+    // Exact reset from the provider when it says one (Retry-After, reset headers,
+    // "try again in N minutes"), otherwise the exponential backoff.
+    const exact = limitUntil({ providerId: provider?.id || model?.provider, headers, text: shortError(detail), now });
     if (!account || UPSTREAM_RATE.test(String(detail ?? ''))) {
       // The provider itself is throttling this model: cool the model for everyone.
       const hits = Number(model.rate_hits || 0) + 1;
-      const ms = Math.min(RATE_BASE_MS * 2 ** (hits - 1), RATE_MAX_MS);
+      const ms = exact ? Math.max(1000, exact - now) : Math.min(RATE_BASE_MS * 2 ** (hits - 1), RATE_MAX_MS);
       run(
         'UPDATE models SET cooldown_until = ?, rate_hits = ?, last_error = ? WHERE id = ?',
         now + ms, hits, message.slice(0, 300), model.id,
@@ -189,7 +194,7 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
       run("UPDATE jobs SET status = 'queued', updated_at = ? WHERE id = ?", now, job.id);
       logEvent(
         'warn',
-        `job #${job.id}: upstream rate limit on ${model.provider}/${model.model} -> model cooling ${Math.round(ms / 60000)}m, account ${account ? account.alias : provider?.id || '?'} stays ready`,
+        `job #${job.id}: upstream rate limit on ${model.provider}/${model.model} -> model cooling ${Math.round(ms / 60000)}m${exact ? ' (provider reset)' : ''}, account ${account ? account.alias : provider?.id || '?'} stays ready`,
       );
       return;
     }
@@ -198,13 +203,13 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
     // the same provider can keep using the same model.
     const key = pairKey(account.id, model.provider, model.model);
     const hits = (pairCooling.get(key)?.hits || 0) + 1;
-    const ms = Math.min(RATE_BASE_MS * 2 ** (hits - 1), RATE_MAX_MS);
+    const ms = exact ? Math.max(1000, exact - now) : Math.min(RATE_BASE_MS * 2 ** (hits - 1), RATE_MAX_MS);
     pairCooling.set(key, { until: now + ms, hits });
     run("UPDATE accounts SET status = 'ready' WHERE id = ?", account.id);
     run("UPDATE jobs SET status = 'queued', updated_at = ? WHERE id = ?", now, job.id);
     logEvent(
       'warn',
-      `job #${job.id}: rate limited on ${model.provider}/${model.model} for ${account.alias} -> pair cooling ${Math.round(ms / 60000)}m, other accounts may still use it`,
+      `job #${job.id}: rate limited on ${model.provider}/${model.model} for ${account.alias} -> pair cooling ${Math.round(ms / 60000)}m${exact ? ' (provider reset)' : ''}, other accounts may still use it`,
     );
     return;
   }
@@ -218,13 +223,26 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
 
   if (reason === 'limit') {
     const minutes = provider?.id === 'freebuff' ? 300 : 60;
+    // Exact reset from headers/text, or the provider's fixed/rolling pattern.
+    const exact = limitUntil({ providerId: provider?.id, headers, text: shortError(detail), now });
+    const limit = provider ? providerLimit(provider.id) : null;
+    const until = exact
+      || (limit?.mode === 'daily' && limit.at
+        ? nextDailyReset(limit.at, limit.tz || 'Asia/Kolkata', now)
+        : null)
+      || (limit?.mode === 'rolling' && limit.minutes ? now + limit.minutes * 60_000 : null)
+      || now + minutes * 60 * 1000;
     if (account) {
       run(
         "UPDATE accounts SET status = 'cooling', cooldown_until = ?, last_error = ? WHERE id = ?",
-        now + minutes * 60 * 1000, message, account.id,
+        until, message, account.id,
       );
+      recordLimitHit({ providerId: provider?.id || account.provider, accountId: account.id, hitAt: now, resetAt: until });
+      promoteReserve(provider?.id || account.provider);
+      invalidateAccounts();
     }
-    logEvent('warn', `job #${job.id}: ${account ? account.alias : provider?.id} hit a limit -> cooling ${minutes}m (work kept)`);
+    const left = Math.max(1, Math.round((until - now) / 60_000));
+    logEvent('warn', `job #${job.id}: ${account ? account.alias : provider?.id} hit a limit -> cooling ${left}m${exact ? ' (provider reset)' : ''} (work kept)`);
   } else if (reason === 'check') {
     if (account) {
       const window = (checks.get(account.id) || []).filter((at) => now - at < CHECK_WINDOW_MS);
@@ -260,6 +278,8 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
   } else if (reason === 'auth') {
     if (account) {
       run("UPDATE accounts SET status = 'disabled', last_error = ? WHERE id = ?", message, account.id);
+      promoteReserve(provider?.id || account.provider);
+      invalidateAccounts();
       ringOnce(
         `auth:${account.alias}`, 6 * 60 * 60 * 1000,
         'xcoder: sign-in needed',
@@ -289,30 +309,37 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
   run("UPDATE jobs SET status = 'queued', updated_at = ? WHERE id = ?", Date.now(), job.id);
 }
 
-function pickAccount(provider, model = null) {
+/**
+ * Fair pick: active (non-reserve) accounts only, lowest uses_today first, then
+ * least recently used. `busy` is the set of account ids with a running job.
+ */
+function pickAccount(provider, model = null, busy = new Set()) {
   const now = Date.now();
   const channels = Array.isArray(provider.channels) && provider.channels.length ? provider.channels : [provider.kind];
-  const rows = all('SELECT * FROM accounts WHERE provider = ?', provider.id).slice().sort((a, b) => {
+  const rows = accountsByProvider(provider.id).slice().sort((a, b) => {
     const remoteA = (a.channel || a.kind) === 'remote' ? 1 : 0;
     const remoteB = (b.channel || b.kind) === 'remote' ? 1 : 0;
     return remoteA - remoteB
       || Number(a.uses_today) - Number(b.uses_today)
+      || Number(a.last_used || 0) - Number(b.last_used || 0)
       || Number(a.id) - Number(b.id);
   });
 
   for (const account of rows) {
+    // A fixed daily reset provider keeps every account active at once.
+    if (Number(account.reserve) && !isDailyReset(provider.id)) continue;
     if (account.status === 'cooling') {
       if (Number(account.cooldown_until || 0) > now) continue;
-      run("UPDATE accounts SET status = 'ready', cooldown_until = 0 WHERE id = ?", account.id);
-      account.status = 'ready';
-      account.cooldown_until = 0;
+      const recovered = recoverAccount(account);
+      if (recovered) Object.assign(account, recovered);
+      if (Number(account.reserve) && !isDailyReset(provider.id)) continue;
     }
     if (account.status !== 'ready') continue;
     const channel = account.channel || account.kind;
     if (!channels.includes(channel)) continue;
     if (channel === 'remote' && !remoteAlive(account.alias)) continue;
     if (model && pairCoolingFor(account.id, provider.id, model.model)) continue;
-    if (get("SELECT 1 AS x FROM jobs WHERE status = 'running' AND account_id = ?", account.id)) continue;
+    if (busy.has(Number(account.id))) continue;
     return account;
   }
   return null;
@@ -327,22 +354,24 @@ function promptTokens(chars) {
   return Math.ceil(Number(chars || 0) / 3.5) + 2000;
 }
 
-function routeFor(model, avoid, skip, promptChars) {
+function routeFor(model, avoid, skip, promptChars, routing = {}) {
   const provider = getProvider(model.provider);
   if (!provider || !provider.wired) return null;
   if (Number(model.enabled) === 0) return null;
   if (avoid.has(provider.id) || skip.has(provider.id)) return null;
   if (modelCooling(model)) return null;
+  const perProvider = routing.providerRunning || new Map();
+  if (Number(perProvider.get(provider.id) || 0) >= providerOptions(provider.id).maxParallel) return null;
   const ctx = Number(model.ctx || 0) || 16000;
   if (promptTokens(promptChars) > ctx) return null;
-  const account = pickAccount(provider, model);
+  const account = pickAccount(provider, model, routing.busy || new Set());
   if (!account) return null;
   const channel = account.channel || account.kind;
   if (channel !== 'remote' && !model.healthy) return null;
   return { provider, account, model, channel };
 }
 
-function choose(job) {
+function choose(job, routing = {}) {
   const avoid = new Set(parseAvoid(job.avoid_providers));
   const skip = tried.get(job.id) || new Set();
   let promptChars = String(job.prompt || '').length;
@@ -354,14 +383,14 @@ function choose(job) {
   for (const avoidSet of [avoid, new Set()]) {
     for (const tier of stageTiers(job.stage)) {
       for (const model of tierModels(tier)) {
-        const route = routeFor(model, avoidSet, skip, promptChars);
+        const route = routeFor(model, avoidSet, skip, promptChars, routing);
         if (route) return route;
       }
     }
     // Router models (a provider that routes by itself, e.g. FreeLLMAPI `auto`)
     // serve every stage, but only after the real tier matches.
     for (const model of routerModels()) {
-      const route = routeFor(model, avoidSet, skip, promptChars);
+      const route = routeFor(model, avoidSet, skip, promptChars, routing);
       if (route) return route;
     }
   }
@@ -443,6 +472,7 @@ async function execute(job, provider, account, model) {
       model,
       cls: provider.classify ? provider.classify(err) : 'other',
       detail: shortError(err),
+      headers: err?.headers || null,
     });
   } finally {
     active.delete(job.id);
@@ -453,10 +483,11 @@ function launch(job, { provider, account, model, channel }) {
   const now = Date.now();
   const boundary = lastCheckpointId(job.id);
   run(
-    "UPDATE jobs SET status = 'running', provider = ?, account_id = ?, model = ?, ckpt_start = ?, updated_at = ? WHERE id = ?",
-    provider.id, account.id, model.model, boundary, now, job.id,
+    "UPDATE jobs SET status = 'running', provider = ?, account_id = ?, model = ?, ckpt_start = ?, started_at = ?, updated_at = ? WHERE id = ?",
+    provider.id, account.id, model.model, boundary, now, now, job.id,
   );
-  run("UPDATE accounts SET status = 'busy' WHERE id = ?", account.id);
+  run("UPDATE accounts SET status = 'busy', last_used = ? WHERE id = ?", now, account.id);
+  invalidateAccounts();
 
   const jobWithBoundary = { ...job, provider: provider.id, account_id: account.id, model: model.model, ckpt_start: boundary };
 
@@ -504,7 +535,10 @@ function maintain() {
       resetUsesToday();
       deleteOldEvents(7);
       pruneCheckpoints(7);
-      logEvent('info', 'daily reset: uses_today zeroed, old events/checkpoints pruned (Asia/Kolkata midnight)');
+      const learned = learnLimitPatterns();
+      logEvent('info', `daily reset: uses_today zeroed, old events/checkpoints pruned, limits re-learned (${learned} provider(s) changed)`);
+    } else {
+      learnLimitPatterns();
     }
     lastDay = day;
   }
@@ -529,9 +563,19 @@ function maintain() {
 }
 
 function dispatch() {
-  const running = all("SELECT id FROM jobs WHERE status = 'running'");
-  let slots = MAX_RUNNING - running.length;
+  // One query for running jobs: per-provider caps and one-job-per-account are
+  // both enforced from these two maps (O(jobs + accounts) per tick).
+  const running = all("SELECT provider, account_id FROM jobs WHERE status = 'running'");
+  const providerRunning = new Map();
+  const busy = new Set();
+  for (const row of running) {
+    if (row.provider) providerRunning.set(row.provider, Number(providerRunning.get(row.provider) || 0) + 1);
+    if (row.account_id) busy.add(Number(row.account_id));
+  }
+  const maxRunning = hubMaxRunning();
+  let slots = maxRunning - running.length;
   if (slots <= 0) return;
+  const routing = { busy, providerRunning };
 
   const queued = all("SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC, id ASC");
   for (const job of queued) {
@@ -546,13 +590,15 @@ function dispatch() {
       }
     }
 
-    const pick = choose(job);
+    const pick = choose(job, routing);
     if (!pick) {
       noteWaiting(job);
       continue;
     }
     waiting.delete(job.id);
     slots -= 1;
+    providerRunning.set(pick.provider.id, Number(providerRunning.get(pick.provider.id) || 0) + 1);
+    busy.add(Number(pick.account.id));
     launch(job, pick);
   }
 }
@@ -572,6 +618,7 @@ async function tick() {
 
 export function recoverOnBoot() {
   run("UPDATE accounts SET status = 'ready' WHERE status = 'busy'");
+  rebalanceAll();
   const running = all("SELECT * FROM jobs WHERE status = 'running'");
   for (const job of running) {
     const provider = job.provider ? getProvider(job.provider) : null;
@@ -591,8 +638,16 @@ export function startRouter() {
   if (timer) return stopRouter;
   timer = setInterval(() => { void tick(); }, TICK_MS);
   void tick();
-  logEvent('info', `router started (${TICK_MS}ms tick, max ${MAX_RUNNING} running)`);
+  logEvent('info', `router started (${TICK_MS}ms tick, max ${hubMaxRunning()} running)`);
   return stopRouter;
+}
+
+/** Per-account+model rate cooldowns, for the dashboard. */
+export function pairCoolingSnapshot() {
+  const now = Date.now();
+  return [...pairCooling.entries()]
+    .filter(([, value]) => value.until > now)
+    .map(([key, value]) => ({ key, until: value.until, hits: value.hits }));
 }
 
 export function stopRouter() {
@@ -608,7 +663,7 @@ export async function askOracle(question) {
     if (!model.healthy || Number(model.enabled) === 0 || modelCooling(model)) continue;
     const provider = getProvider(model.provider);
     if (!provider || !provider.wired) continue;
-    const account = pickAccount(provider, model);
+    const account = pickAccount(provider, model, new Set());
     if (!account) continue;
     const channel = account.channel || account.kind;
     if (channel === 'remote') continue; // no local execution path for a one-shot oracle

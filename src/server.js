@@ -15,7 +15,11 @@ import { getProvider, listProviders, channelsOf } from './providers/index.js';
 import { remoteHeartbeat, remoteLastSeen } from './providers/remote.js';
 import { encodeKaggleSecret, parseKaggleSecret } from './providers/kaggle.js';
 import { createTask, retryTask } from './pipeline.js';
-import { startRouter, recoverOnBoot, applyFailure, completeJob, jobSystem } from './router.js';
+import { startRouter, recoverOnBoot, applyFailure, completeJob, jobSystem, pairCoolingSnapshot } from './router.js';
+import {
+  hubMaxRunning, bulkAddAccounts, providerOptions, setProviderLimit, providerLimit,
+  limitLabel, reserveTarget, rebalanceReserves, keyHash as keyHashOf,
+} from './scale.js';
 import { mountMcp } from './mcp.js';
 import {
   seedModels, discoverAll, listModels, updateModel, bestModelFor, tierSummary,
@@ -85,7 +89,7 @@ function safeEqual(a, b) {
 
 // --- serializers ------------------------------------------------------------
 function accountOut(account) {
-  const { secret_enc: secretEnc, ...rest } = account;
+  const { secret_enc: secretEnc, key_hash: keyHash, ...rest } = account;
   let secretMask = null;
   if (secretEnc) {
     try {
@@ -133,6 +137,12 @@ function taskOut(task) {
     summary: task.summary,
     plan: task.plan,
     subtasks: task.subtasks,
+    mode: task.mode || 'fast',
+    assistant: task.assistant,
+    run_tests: task.run_tests,
+    batch: task.batch,
+    verified: task.verified,
+    eta_min: task.eta_min,
     contributors,
     preview: String(task.final || '').slice(0, 400),
     created_at: task.created_at,
@@ -288,24 +298,102 @@ app.post('/api/login', (req, res) => {
 app.use('/api', requireAuth);
 mountVault(app);
 
+const pageOf = (value, fallback = 1) => {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : fallback;
+};
+const limitOf = (value, fallback = 50) => {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? Math.min(200, Math.floor(num)) : fallback;
+};
+
 app.get('/api/state', (req, res) => {
+  // Accounts and models are paginated (50/page by default) and filterable by
+  // provider/status. Provider counts are always computed over every account.
+  const accountsPage = pageOf(req.query.accounts_page);
+  const accountsLimit = limitOf(req.query.accounts_limit);
+  const accWhere = [];
+  const accParams = [];
+  if (req.query.accounts_provider) { accWhere.push('provider = ?'); accParams.push(String(req.query.accounts_provider)); }
+  if (req.query.accounts_status) { accWhere.push('status = ?'); accParams.push(String(req.query.accounts_status)); }
+  const accSql = accWhere.length ? `WHERE ${accWhere.join(' AND ')}` : '';
+  const accTotal = Number(get(`SELECT COUNT(*) AS c FROM accounts ${accSql}`, ...accParams)?.c || 0);
+  const accounts = all(
+    `SELECT * FROM accounts ${accSql} ORDER BY provider ASC, uses_today ASC, last_used ASC, id ASC LIMIT ? OFFSET ?`,
+    ...accParams, accountsLimit, (accountsPage - 1) * accountsLimit,
+  );
+
+  const modelsPage = pageOf(req.query.models_page);
+  const modelsLimit = limitOf(req.query.models_limit);
+  const modelWhere = [];
+  const modelParams = [];
+  if (req.query.models_provider) { modelWhere.push('provider = ?'); modelParams.push(String(req.query.models_provider)); }
+  const modelStatus = String(req.query.models_status || '');
+  if (modelStatus === 'healthy') modelWhere.push('healthy = 1');
+  else if (modelStatus === 'unhealthy') modelWhere.push('healthy = 0 AND last_test > 0');
+  else if (modelStatus === 'off') modelWhere.push('enabled = 0');
+  const modelSql = modelWhere.length ? `WHERE ${modelWhere.join(' AND ')}` : '';
+  const modelTotal = Number(get(`SELECT COUNT(*) AS c FROM models ${modelSql}`, ...modelParams)?.c || 0);
+  const models = all(
+    `SELECT * FROM models ${modelSql} ORDER BY provider ASC, brain DESC, id ASC LIMIT ? OFFSET ?`,
+    ...modelParams, modelsLimit, (modelsPage - 1) * modelsLimit,
+  );
+
+  const everyAccount = all('SELECT provider, status, reserve FROM accounts');
+  const providerCounts = listProviders().map((provider) => {
+    const rows = everyAccount.filter((row) => row.provider === provider.id);
+    const active = rows.filter((row) => !Number(row.reserve)).length;
+    const reserve = rows.filter((row) => Number(row.reserve)).length;
+    const cooling = rows.filter((row) => row.status === 'cooling').length;
+    const disabled = rows.filter((row) => row.status === 'disabled').length;
+    return {
+      id: provider.id,
+      label: provider.label,
+      total: rows.length,
+      active,
+      reserve,
+      cooling,
+      disabled,
+      reserve_target: reserveTarget(provider.id, rows.length),
+      max_parallel: providerOptions(provider.id).maxParallel,
+      limit: limitLabel(provider.id),
+    };
+  });
+
   res.json({
     now: Date.now(),
-    providers: listProviders(),
-    accounts: listAccounts().map(accountOut),
+    providers: listProviders().map((provider) => ({ ...provider, limit: limitLabel(provider.id) })),
+    accounts: accounts.map(accountOut),
+    models,
     tasks: all('SELECT * FROM tasks ORDER BY id DESC LIMIT 20').map(taskOut),
     events: all('SELECT * FROM events ORDER BY id DESC LIMIT 50'),
-    models: listModels(),
     tiers: tierSummary(),
     plate: listPlate(10),
     staged: listStaged(),
     playbook: { version: playbookVersion(), chars: loadPlaybook().length },
+    provider_counts: providerCounts,
+    paging: {
+      accounts: {
+        page: accountsPage,
+        limit: accountsLimit,
+        total: accTotal,
+        pages: Math.max(1, Math.ceil(accTotal / accountsLimit)),
+      },
+      models: {
+        page: modelsPage,
+        limit: modelsLimit,
+        total: modelTotal,
+        pages: Math.max(1, Math.ceil(modelTotal / modelsLimit)),
+      },
+    },
     runtime: {
       hub: true,
       testing: isTesting(),
+      max_running: hubMaxRunning(),
       mcp_ready: Boolean(process.env.MCP_TOKEN),
       ntfy_ready: Boolean(process.env.NTFY_TOPIC),
       freellmapi_key: Boolean(process.env.FREELLMAPI_KEY),
+      pair_cooling: pairCoolingSnapshot(),
       remote_seen: Object.fromEntries(
         listAccounts()
           .filter((account) => (account.channel || account.kind) === 'remote')
@@ -372,14 +460,22 @@ app.post('/api/accounts', (req, res) => {
     }
   }
 
+  const secretClear = channel === 'api' ? String(req.body?.secret || '') : '';
+  const hash = secretClear ? keyHashOf(secretClear) : null;
+  if (hash && get('SELECT 1 AS x FROM accounts WHERE provider = ? AND key_hash = ?', provider.id, hash)) {
+    res.status(409).json({ error: 'this key is already added for this provider' });
+    return;
+  }
   const account = insertAccount({
     provider: provider.id,
     alias,
     kind: provider.kind,
     channel,
     secretEnc,
+    keyHash: hash,
     homeDir: null,
   });
+  rebalanceReserves(provider.id);
   logEvent('info', `account ${alias} (${provider.id}/${channel}) added`);
   // New account: discover its models, then health-check whatever is still untested.
   void discoverAll()
@@ -394,6 +490,60 @@ app.post('/api/accounts', (req, res) => {
       ? 'Will be used once the PC worker for this account is running (Phase 2).'
       : null,
   });
+});
+
+app.post('/api/accounts/bulk', (req, res) => {
+  const providerId = String(req.body?.provider || '');
+  if (!getProvider(providerId)) {
+    res.status(400).json({ error: 'unknown provider' });
+    return;
+  }
+  const keys = Array.isArray(req.body?.keys)
+    ? req.body.keys
+    : String(req.body?.keys || '').split('\n');
+  const out = bulkAddAccounts({ providerId, keys, base: req.body?.base });
+  if (out.error) {
+    res.status(400).json({ error: out.error });
+    return;
+  }
+  void discoverAll()
+    .then(() => testAllInBackground({ onlyUnhealthy: true }))
+    .catch((err) => logEvent('warn', `post-bulk discovery: ${err.message}`));
+  res.json({ ok: true, ...out, text: `added ${out.added}, skipped ${out.skipped}` });
+});
+
+app.post('/api/providers/:id/limit', (req, res) => {
+  const provider = getProvider(req.params.id);
+  if (!provider) {
+    res.status(400).json({ error: 'unknown provider' });
+    return;
+  }
+  const mode = String(req.body?.mode || 'auto');
+  if (!['daily', 'rolling', 'auto'].includes(mode)) {
+    res.status(400).json({ error: 'mode must be daily, rolling or auto' });
+    return;
+  }
+  if (mode === 'daily' && !/^\d{1,2}:\d{2}$/.test(String(req.body?.at || ''))) {
+    res.status(400).json({ error: 'daily needs at: HH:MM' });
+    return;
+  }
+  if (mode === 'rolling' && !(Number(req.body?.minutes) > 0)) {
+    res.status(400).json({ error: 'rolling needs minutes' });
+    return;
+  }
+  const limit = setProviderLimit({
+    provider: provider.id,
+    mode,
+    at: req.body?.at,
+    minutes: req.body?.minutes,
+    tz: req.body?.tz,
+  });
+  rebalanceReserves(provider.id);
+  if (mode === 'auto') {
+    // Back to learned values (or the provider default).
+    run('DELETE FROM provider_limits WHERE provider = ? AND source = ?', provider.id, 'manual');
+  }
+  res.json({ ok: true, provider: provider.id, limit: mode === 'auto' ? providerLimit(provider.id) : limit, label: limitLabel(provider.id) });
 });
 
 app.post('/api/accounts/:id/test', async (req, res) => {
@@ -535,7 +685,10 @@ app.post('/api/tasks', (req, res) => {
     res.status(400).json({ error: 'title and instructions are required' });
     return;
   }
-  const { taskId, jobId } = createTask(title, instructions, req.body?.plan === true, [], req.body?.mode);
+  const { taskId, jobId } = createTask(title, instructions, req.body?.plan === true, [], req.body?.mode, {
+    assistant: req.body?.assistant,
+    run_tests: req.body?.run_tests === true,
+  });
   res.json({ ok: true, taskId, jobId });
 });
 

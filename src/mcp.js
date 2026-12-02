@@ -7,8 +7,11 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 
 import { all, get, run, logEvent } from './db.js';
-import { createTask, retryTask } from './pipeline.js';
+import { createTask, createBatch, retryTask, batchStatus, batchWaitHint } from './pipeline.js';
 import { listModels, setModelByProvider } from './models.js';
+import {
+  bulkAddAccounts, limitLabel, setProviderLimit, etaRemaining,
+} from './scale.js';
 import { listProviders } from './providers/index.js';
 import { loadPlaybook, playbookVersion, savePlaybook } from './playbook.js';
 import { takePlate } from './plate.js';
@@ -50,7 +53,9 @@ function statusLine(taskId) {
     return `${sub}${job.stage} ${job.status}${alias ? ` (${alias})` : ''}`;
   });
   const plan = Number(task.plan || 0) ? ' planned' : '';
-  return `#${task.id} ${task.status}${plan}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+  const left = task.status === 'working' ? etaRemaining(task) : null;
+  const eta = left ? ` · eta ~${left}m` : '';
+  return `#${task.id} ${task.status}${plan}${eta}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
 }
 
 function accountsOverview() {
@@ -62,19 +67,24 @@ function accountsOverview() {
       continue;
     }
     const buckets = { ready: 0, busy: 0, cooling: 0, needs_check: 0, disabled: 0 };
+    let active = 0;
+    let reserve = 0;
     let coolingTill = '';
     for (const account of rows) {
       const key = buckets[account.status] === undefined ? 'ready' : account.status;
       buckets[key] += 1;
+      if (Number(account.reserve)) reserve += 1;
+      else active += 1;
       if (account.status === 'cooling' && account.cooldown_until && !coolingTill) {
         coolingTill = hhmm(account.cooldown_until);
       }
     }
-    const bits = [];
-    for (const key of ['ready', 'busy', 'needs_check', 'disabled']) {
+    const bits = [`${limitLabel(provider.id)} · ${active} active`];
+    if (reserve) bits.push(`${reserve} reserve`);
+    if (buckets.cooling) bits.push(`${buckets.cooling} cooling${coolingTill ? ` (till ${coolingTill})` : ''}`);
+    for (const key of ['busy', 'needs_check', 'disabled']) {
       if (buckets[key]) bits.push(`${buckets[key]} ${key.replace('_', ' ')}`);
     }
-    if (buckets.cooling) bits.push(`${buckets.cooling} cooling${coolingTill ? ` (till ${coolingTill})` : ''}`);
     lines.push(`${provider.id}: ${bits.join(', ')}`);
   }
   return lines.join('\n');
@@ -96,12 +106,17 @@ export function registerTools(server) {
       instructions: z.string().min(1).max(20000),
       plan: z.boolean().optional(),
       mode: z.enum(['fast', 'full']).optional(),
+      assistant: z.boolean().optional(),
+      run_tests: z.boolean().optional(),
       files: z.array(z.string().max(300)).max(12).optional(),
     },
-  }, async ({ title, instructions, plan, mode, files }) => {
+  }, async ({ title, instructions, plan, mode, files, assistant, run_tests: runTests }) => {
     const picked = resolveFiles(files);
     const cleanMode = mode === 'full' ? 'full' : 'fast';
-    const { taskId } = createTask(title, instructions, plan === true, picked.files.map((file) => file.path), cleanMode);
+    const { taskId } = createTask(title, instructions, plan === true, picked.files.map((file) => file.path), cleanMode, {
+      assistant,
+      run_tests: runTests === true,
+    });
     const skipped = picked.refused.length
       ? ` · skipped ${picked.refused.slice(0, 4).map((entry) => entry.path).join(', ')}`
       : '';
@@ -356,6 +371,78 @@ export function registerTools(server) {
     );
     logEvent('info', `account ${account.alias} reset (manager)`);
     return reply(`${account.alias} -> ready (cooldown and last error cleared)`);
+  });
+
+  // --- Phase 1E: scale, limits, swarm batches --------------------------------
+  addTool(server, 'accounts_bulk_add', {
+    title: 'Bulk add accounts',
+    description: 'One account per API key (array), random aliases. Duplicate keys (sha256) are skipped. Returns "added N, skipped M".',
+    inputSchema: {
+      provider: z.string().min(1).max(60),
+      keys: z.array(z.string().min(1).max(2000)).min(1).max(500),
+      base: z.string().max(500).optional(),
+    },
+  }, async ({ provider, keys, base }) => {
+    const out = bulkAddAccounts({ providerId: provider, keys, base });
+    if (out.error) return reply(out.error);
+    return reply(`${out.provider}: added ${out.added}, skipped ${out.skipped}`);
+  });
+
+  addTool(server, 'set_provider_limit', {
+    title: 'Set provider limit pattern',
+    description: 'Override how a provider resets: mode daily (at HH:MM), rolling (minutes) or auto (learned). Manual always wins.',
+    inputSchema: {
+      provider: z.string().min(1).max(60),
+      mode: z.enum(['daily', 'rolling', 'auto']),
+      at: z.string().max(10).optional(),
+      minutes: z.coerce.number().int().positive().optional(),
+      tz: z.string().max(60).optional(),
+    },
+  }, async ({ provider, mode, at, minutes, tz }) => {
+    if (mode === 'daily' && !at) return reply('daily needs at: HH:MM');
+    if (mode === 'rolling' && !minutes) return reply('rolling needs minutes');
+    setProviderLimit({ provider, mode, at, minutes, tz });
+    if (mode === 'auto') {
+      run("DELETE FROM provider_limits WHERE provider = ? AND source = 'manual'", provider);
+    }
+    return reply(`${provider}: ${limitLabel(provider)}${mode === 'auto' ? ' (override cleared)' : ''}`);
+  });
+
+  addTool(server, 'submit_batch', {
+    title: 'Submit a batch',
+    description: 'One parent task, items as parallel subtasks (no AI planning), then assemble + verify. Returns batch #N, item count and eta.',
+    inputSchema: {
+      title: z.string().min(1).max(200),
+      items: z.array(z.object({
+        title: z.string().max(120).optional(),
+        instructions: z.string().min(1).max(6000),
+        files: z.array(z.string().max(300)).max(12).optional(),
+      })).min(1).max(40),
+      run_tests: z.boolean().optional(),
+    },
+  }, async ({ title, items, run_tests: runTests }) => {
+    const created = createBatch(title, items, { run_tests: runTests === true });
+    if (!created) return reply('batch needs at least one item with instructions');
+    const task = get('SELECT * FROM tasks WHERE id = ?', created.taskId);
+    return reply(`batch #${created.taskId} queued · ${items.length} items · eta ~${Number(task?.eta_min || 1)} min`);
+  });
+
+  addTool(server, 'batch_status', {
+    title: 'Batch status',
+    description: 'One line: subtasks done/total, failures, eta remaining.',
+    inputSchema: { id: z.coerce.number().int().positive() },
+  }, async ({ id }) => {
+    const line = batchStatus(id);
+    return reply(line || `batch #${id} not found`);
+  });
+
+  addTool(server, 'batch_wait_hint', {
+    title: 'Batch wait hint',
+    description: 'Minutes until the expected finish, so the manager sets exactly one timer.',
+    inputSchema: { id: z.coerce.number().int().positive() },
+  }, async ({ id }) => {
+    const hint = batchWaitHint(id);
+    return reply(hint ? hint.text : `batch #${id} not found`);
   });
 
   addTool(server, 'job_peek', {

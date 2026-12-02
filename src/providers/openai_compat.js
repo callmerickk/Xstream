@@ -45,6 +45,7 @@ async function getJson(url, { secret, signal, timeout = 30_000 } = {}) {
       const err = new Error(`HTTP ${res.status} on GET ${url}`);
       err.status = res.status;
       err.body = body.slice(0, 1000);
+      err.headers = Object.fromEntries(res.headers.entries());
       throw err;
     }
     try {
@@ -117,7 +118,7 @@ export async function streamChat({
             { role: 'system', content: String(system || '') },
             { role: 'user', content: String(prompt || '') },
           ],
-        max_tokens: 16000,
+        max_tokens: 4000,
         stream: true,
       }),
       signal: ac.signal,
@@ -128,6 +129,8 @@ export async function streamChat({
       const err = new Error(`HTTP ${res.status} from ${url}`);
       err.status = res.status;
       err.body = body.slice(0, 2000);
+      // Limit detection reads Retry-After / x-ratelimit-reset* from here.
+      err.headers = Object.fromEntries(res.headers.entries());
       throw err;
     }
 
@@ -163,7 +166,6 @@ export async function streamChat({
     let text = '';
     let buffer = '';
     let finishReason = null;
-    let reasoningChars = 0;
 
     for (;;) {
       const { done, value } = await reader.read();
@@ -189,8 +191,6 @@ export async function streamChat({
         }
         const choice = json?.choices?.[0];
         if (choice?.finish_reason) finishReason = String(choice.finish_reason);
-        const r = choice?.delta?.reasoning ?? choice?.delta?.reasoning_content;
-        if (typeof r === 'string') reasoningChars += r.length;
         const delta = choice?.delta?.content ?? choice?.message?.content ?? choice?.text;
         if (typeof delta === 'string' && delta) {
           text += delta;
@@ -199,11 +199,7 @@ export async function streamChat({
       }
     }
 
-    if (!text.trim()) {
-      const why = `stream produced no text (finish=${finishReason || 'none'}, reasoning=${reasoningChars} chars)`;
-      // A model that spent its whole budget thinking is out of room, not broken.
-      throw Object.assign(new Error('empty completion'), { body: why, status: finishReason === 'length' ? 413 : undefined });
-    }
+    if (!text.trim()) throw Object.assign(new Error('empty completion'), { body: 'stream produced no text' });
     return { text, model, finishReason };
   } finally {
     clearTimeout(timer);
@@ -263,14 +259,16 @@ export function makeOpenAI({
 
 // --- FreeModel --------------------------------------------------------------
 const freemodelCache = new Map();
-const FREEMODEL_BASE = 'https://freemodel.in/v1';
+function freemodelBase() {
+  return process.env.FREEMODEL_BASE || 'https://freemodel.in/v1';
+}
 
 export async function freemodelModel({ account, secret, signal }) {
   const key = account?.id ?? 'default';
   const hit = freemodelCache.get(key);
   if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.id;
 
-  const ids = await listModels(FREEMODEL_BASE, { secret, signal });
+  const ids = await listModels(freemodelBase(), { secret, signal });
   if (!ids.length) throw new Error('freemodel: /models returned no model ids');
   const free = ids.filter((id) => /:free$/i.test(id));
   const pool = free.length ? free : ids;
@@ -280,18 +278,20 @@ export async function freemodelModel({ account, secret, signal }) {
 }
 
 export async function freemodelDiscover({ secret, signal }) {
-  return listModelEntries(FREEMODEL_BASE, { secret, signal });
+  return listModelEntries(freemodelBase(), { secret, signal });
 }
 
 // --- OpenRouter -------------------------------------------------------------
-const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+function openrouterBase() {
+  return process.env.OPENROUTER_BASE || 'https://openrouter.ai/api/v1';
+}
 const openrouterCache = { at: 0, entries: [] };
 
 export async function openrouterEntries({ signal } = {}) {
   if (openrouterCache.entries.length && Date.now() - openrouterCache.at < 6 * 60 * 60 * 1000) {
     return openrouterCache.entries;
   }
-  const entries = (await listModelEntries(OPENROUTER_BASE, { signal }))
+  const entries = (await listModelEntries(openrouterBase(), { signal }))
     .filter((entry) => entry.id.endsWith(':free'));
   if (!entries.length) throw new Error('openrouter: no :free models listed');
   openrouterCache.entries = entries;

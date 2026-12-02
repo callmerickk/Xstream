@@ -53,17 +53,19 @@ export function extractOpenQuestions(text) {
   return out;
 }
 
-export function recordPlate({ taskId, final, summary }) {
+export function recordPlate({ taskId, final, summary, verified = false, testTail = '' }) {
   const files = extractFiles(taskId, final);
   const open = extractOpenQuestions(final);
   run(
-    `INSERT INTO plate (task_id, at, summary, files_json, open_questions, collected)
-     VALUES (?, ?, ?, ?, ?, 0)`,
+    `INSERT INTO plate (task_id, at, summary, files_json, open_questions, collected, verified, test_tail)
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
     Number(taskId),
     Date.now(),
     String(summary || '').slice(0, 800),
     JSON.stringify(files),
     JSON.stringify(open),
+    verified ? 1 : 0,
+    String(testTail || '').slice(0, 2000),
   );
   return { files, open };
 }
@@ -96,6 +98,8 @@ export function takePlate(budget = 1500) {
     const files = safeJson(row.files_json);
     const open = safeJson(row.open_questions);
     const lines = [`#${row.task_id} ${String(row.summary || '').slice(0, 400)}`];
+    lines.push(`verified: ${Number(row.verified) ? 'yes' : 'no'}`);
+    if (row.test_tail) lines.push(`tests: ${tailLine(row.test_tail)}`);
     if (files.length) lines.push(`files: ${files.slice(0, 8).join(', ')}`);
     if (open.length) lines.push(`open: ${open.join(' | ')}`);
     const block = lines.join('\n');
@@ -107,6 +111,11 @@ export function takePlate(budget = 1500) {
   if (!ids.length) return { text: '', ids: [] };
   for (const id of ids) run('UPDATE plate SET collected = 1 WHERE id = ?', id);
   return { text: blocks.join('\n\n'), ids };
+}
+
+function tailLine(text) {
+  const lines = String(text || '').trim().split('\n').filter(Boolean);
+  return lines.slice(-3).join(' | ').slice(0, 200);
 }
 
 export function plateForTask(taskId) {
