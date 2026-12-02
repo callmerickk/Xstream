@@ -135,7 +135,8 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     if (!accounts.find((a) => a.id === account)) account = accounts[0]?.id || null;
     $('model').textContent = (accounts.find((a) => a.id === account)?.name || 'Choose a model') + ' ▾';
   }
-  $('model').onclick = async (e) => {
+  $('model').onclick = async () => {
+    const rect = $('model').getBoundingClientRect(); // read before await (event target is gone after)
     await loadAccounts(); const menu = $('menu'); menu.innerHTML = '';
     accounts.forEach((a) => { const b = document.createElement('button'); b.textContent = (a.id === account ? '✓ ' : '  ') + a.name;
       b.onclick = () => { account = a.id; store.set('wb.account', account); menu.style.display = 'none'; loadAccounts(); }; menu.append(b); });
@@ -149,7 +150,6 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
       account = j.id; store.set('wb.account', account); loadAccounts();
     };
     menu.append(add);
-    const rect = e.currentTarget.getBoundingClientRect();
     menu.style.left = rect.left + 'px'; menu.style.top = Math.max(8, rect.top - 8 - Math.min(300, (accounts.length + 1) * 38)) + 'px';
     menu.style.display = 'block';
   };
