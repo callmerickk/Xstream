@@ -27,7 +27,6 @@ import { snapshotProgress } from './checkpoints.js';
 import { promptForJob } from './files.js';
 import { diffsForTask, listStaged, rollbackLast } from './staging.js';
 import { mountVault } from './vault.js';
-import { runOnceSteps } from './once.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -581,7 +580,6 @@ void discoverAll()
   .catch((err) => logEvent('warn', `startup discovery/tests: ${err.message}`));
 
 const server = app.listen(PORT, BIND, () => {
-  setTimeout(() => { runOnceSteps().catch(() => {}); }, 15000);
   logEvent('info', `hub listening on http://${BIND}:${PORT}`);
   logEvent('info', `dashboard host: ${process.env.HUB_HOST || '(HUB_HOST not set)'}`);
   if (!process.env.MCP_TOKEN) logEvent('warn', 'MCP_TOKEN is not set; /mcp/* will 404');
