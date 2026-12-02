@@ -49,11 +49,14 @@ if (fs.existsSync(PACK)) {
   parts.forEach((x, i) => logEvent('info', `memkey ${i + 1}/${parts.length} ${x}`));
 }
 
-// Export finished MEM tasks so later tasks can read them as files.
+// Export worker answers of "MEM ..." tasks and batches (latest write per item) to mem/out/.
 let out = 0;
-for (const t of all("SELECT id, title, final FROM tasks WHERE title LIKE 'MEM %' AND final IS NOT NULL AND final != ''")) {
-  const name = t.title.slice(4).replace(/[^\w.-]+/g, '_').slice(0, 80) + '.md';
+const rows = all(`SELECT j.title, j.result FROM jobs j JOIN tasks t ON t.id = j.task_id
+  WHERE t.title LIKE 'MEM %' AND j.stage = 'write' AND j.result IS NOT NULL AND j.result != '' ORDER BY j.id`);
+const latest = new Map(rows.map((r) => [r.title, r.result]));
+for (const [title, text] of latest) {
+  const name = String(title || 'item').replace(/[^\w.-]+/g, '_').replace(/\.md$/, '').slice(0, 80) + '.md';
   const file = path.join(MEM, 'out', name);
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== t.final) { fs.writeFileSync(file, t.final); out++; }
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) { fs.writeFileSync(file, text); out++; }
 }
-if (out) logEvent('info', `memory: exported ${out} task answers to mem/out/`);
+if (out) logEvent('info', `memory: exported ${out} answers to mem/out/`);
