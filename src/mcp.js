@@ -8,7 +8,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
-import { all, get, run, logEvent, ROOT } from './db.js';
+import { all, get, run, logEvent, ROOT, db, setting, setSetting } from './db.js';
 import { createTask, createBatch, retryTask, batchStatus, batchWaitHint } from './pipeline.js';
 import { listModels, setModelByProvider } from './models.js';
 import {
@@ -21,6 +21,75 @@ import { testAllInBackground } from './testall.js';
 import { askOracle } from './router.js';
 import { resolveFiles } from './files.js';
 import { applyStaged, listStaged, rollbackLast, stagedDiff } from './staging.js';
+import {
+  assignTask, takeTask, submitResult, collectResults, inboxResult, inboxStatus, cancelTask,
+} from './inbox.js';
+import { searchSummary, pageSummary } from './tools/web.js';
+import { publishPage, makeImage, listPages, deletePage } from './tools/pages.js';
+import { runPython } from './tools/python.js';
+import {
+  addConnector, removeConnector, setConnector, listConnectors, connectorTools, callConnector,
+} from './tools/connectors.js';
+
+db.exec('CREATE TABLE IF NOT EXISTS guest_tasks (task_id INTEGER PRIMARY KEY, day TEXT NOT NULL, at INTEGER NOT NULL)');
+
+// --- roles: owner key = everything; guest key = workers + gateway tools, daily quota,
+// memory only after a passcode unlock. Instructions reach every client on connect.
+const OWNER_INSTRUCTIONS = `Xcoder hub (owner key). Rules for any chat using this connector:
+1. Heavy work goes to Xcoder, not to you: code, long writing, research, summaries, big reading. Use submit_task (mode ask = one answer, fast = code that gets staged) or submit_batch. Set one timer, then read task_result. Do not poll.
+2. Gateway tools: web_search, fetch_page, make_image, publish_page (hosted link), run_python, and other connectors via connectors_list / connector_tools / connector_call.
+3. Task inbox: assign_task gives work to free chat accounts; collect_results gathers their answers.
+4. Keep your own replies tiny: what was done and what the user must do. No recaps.
+5. Never ask the user about past work, names or decisions before calling memory_search with key words, then memory_read on the matching part. At the start of a chat call memory_read name "handbook", then bank_read.
+6. Review staged_diff before apply_update. Never send keys, emails, passwords or real names to workers; use code words.
+7. When you finish something, call bank_update (progress/decisions, tagged with your area).`;
+const GUEST_INSTRUCTIONS = `Xcoder hub (guest key). Rules for any chat using this connector:
+1. Heavy work goes to Xcoder, not to you: code, long writing, research, summaries, big reading. Use submit_task (mode ask = one answer, fast = code). Wait or set one timer, then read task_result. Do not poll.
+2. Gateway tools: web_search, fetch_page, make_image, publish_page (hosted link), and connectors_list / connector_tools / connector_call.
+3. Task inbox: when the user says "take a task", call take_task with your agent name and kind, do the task yourself, then submit_result.
+4. Keep your own replies tiny: what was done and what the user must do.
+5. The guest key has a daily limit; guest_status shows what is left.
+6. Memory is locked. If the user gives you the passcode, call unlock_memory; then call memory_search with key words before asking the user about past work.
+7. Never send keys, emails, passwords or real names to workers; use code words.`;
+const GUEST_TOOLS = new Set([
+  'submit_task', 'task_status', 'task_result', 'list_tasks', 'guest_status', 'unlock_memory',
+  'memory_read', 'memory_search', 'bank_read', 'take_task', 'submit_result',
+  'web_search', 'fetch_page', 'make_image', 'publish_page', 'run_python',
+  'connectors_list', 'connector_tools', 'connector_call',
+]);
+const GUEST_MEMORY_TOOLS = new Set(['memory_read', 'memory_search', 'bank_read']);
+const UNLOCK_MS = 12 * 60 * 60 * 1000;
+
+function istDay() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+}
+function guestLimit() {
+  const n = Number(process.env.GUEST_DAILY_LIMIT);
+  return Number.isFinite(n) && n > 0 ? n : 30;
+}
+// Tasks and gateway calls share one daily counter.
+function guestUsedToday() {
+  return Number(setting(`guest_use:${istDay()}`, 0)) || 0;
+}
+function guestSpend() {
+  const used = guestUsedToday();
+  if (used >= guestLimit()) return false;
+  setSetting(`guest_use:${istDay()}`, String(used + 1));
+  return true;
+}
+function isGuestTask(id) {
+  return Boolean(get('SELECT task_id FROM guest_tasks WHERE task_id = ?', Number(id)));
+}
+function memoryUnlocked() {
+  return Number(setting('guest_unlock_until', 0)) > Date.now();
+}
+function safeEq(a, b) {
+  const A = Buffer.from(String(a || ''));
+  const B = Buffer.from(String(b || ''));
+  if (!A.length || !B.length || A.length !== B.length) return false;
+  return crypto.timingSafeEqual(A, B);
+}
+const LIMIT_TEXT = () => `guest daily limit reached (${guestLimit()}/${guestLimit()}); resets 00:00 IST`;
 
 const TEXT_BUDGET = 1_400;
 
@@ -92,14 +161,34 @@ function accountsOverview() {
   return lines.join('\n');
 }
 
-function addTool(server, name, config, handler) {
+function addToolRaw(server, name, config, handler) {
   if (typeof server.registerTool === 'function') {
     return server.registerTool(name, config, handler);
   }
   return server.tool(name, config.description, config.inputSchema, handler);
 }
 
-export function registerTools(server) {
+export function registerTools(server, role = 'owner') {
+  // Every tool below goes through this gate: guests only get GUEST_TOOLS,
+  // and guest memory tools stay locked until unlock_memory.
+  const addTool = (s, name, config, handler) => {
+    if (role === 'guest' && !GUEST_TOOLS.has(name)) return undefined;
+    if (role === 'guest' && name === 'run_python' && process.env.GUEST_PYTHON !== '1') return undefined;
+    let h = handler;
+    if (role === 'guest' && GUEST_MEMORY_TOOLS.has(name)) {
+      h = async (args) => (memoryUnlocked() ? handler(args) : reply('memory is locked: ask the user for the passcode, then call unlock_memory'));
+    }
+    const safe = async (args) => {
+      try {
+        return await h(args);
+      } catch (err) {
+        logEvent('warn', `mcp ${name}: ${String(err?.message || err).slice(0, 160)}`);
+        return reply(`${name} failed: ${String(err?.message || err).slice(0, 200)}`);
+      }
+    };
+    return addToolRaw(s, name, config, safe);
+  };
+
   addTool(server, 'submit_task', {
     title: 'Submit task',
     description: 'Queue a task. mode fast (default) = write -> review; full = write -> review -> supervise; ask = one answer, no review, nothing staged. plan:true makes the acting manager split it first (subtasks use the same mode). files: up to 12 project-relative paths to send with every stage.',
@@ -114,11 +203,17 @@ export function registerTools(server) {
     },
   }, async ({ title, instructions, plan, mode, files, assistant, run_tests: runTests }) => {
     const picked = resolveFiles(files);
-    const cleanMode = ['full', 'ask'].includes(mode) ? mode : 'fast';
-    const { taskId } = createTask(title, instructions, plan === true, picked.files.map((file) => file.path), cleanMode, {
+    let cleanMode = ['full', 'ask'].includes(mode) ? mode : 'fast';
+    const guest = role === 'guest';
+    if (guest) {
+      if (!guestSpend()) return reply(LIMIT_TEXT());
+      if (cleanMode === 'full') cleanMode = 'fast';
+    }
+    const { taskId } = createTask(title, instructions, !guest && plan === true, picked.files.map((file) => file.path), cleanMode, {
       assistant,
       run_tests: runTests === true,
     });
+    if (guest) run('INSERT INTO guest_tasks (task_id, day, at) VALUES (?, ?, ?)', taskId, istDay(), Date.now());
     const skipped = picked.refused.length
       ? ` · skipped ${picked.refused.slice(0, 4).map((entry) => entry.path).join(', ')}`
       : '';
@@ -131,6 +226,7 @@ export function registerTools(server) {
     description: 'One line of stage progress for a task.',
     inputSchema: { id: z.coerce.number().int().positive() },
   }, async ({ id }) => {
+    if (role === 'guest' && !isGuestTask(id)) return reply(`task #${id} not found`);
     const line = statusLine(id);
     return reply(line || `task #${id} not found`);
   });
@@ -144,6 +240,7 @@ export function registerTools(server) {
       offset: z.coerce.number().int().min(0).optional(),
     },
   }, async ({ id, max_chars: maxChars, offset }) => {
+    if (role === 'guest' && !isGuestTask(id)) return reply(`task #${id} not found`);
     const task = get('SELECT * FROM tasks WHERE id = ?', id);
     if (!task) return { content: [{ type: 'text', text: `task #${id} not found` }] };
     const limit = Math.min(Math.max(Number(maxChars) || 3000, 200), 12000);
@@ -161,7 +258,9 @@ export function registerTools(server) {
     inputSchema: { limit: z.coerce.number().int().positive().optional() },
   }, async ({ limit }) => {
     const count = Math.min(Math.max(Number(limit) || 8, 1), 20);
-    const tasks = all('SELECT * FROM tasks ORDER BY id DESC LIMIT ?', count);
+    const tasks = role === 'guest'
+      ? all('SELECT * FROM tasks WHERE id IN (SELECT task_id FROM guest_tasks) ORDER BY id DESC LIMIT ?', count)
+      : all('SELECT * FROM tasks ORDER BY id DESC LIMIT ?', count);
     if (!tasks.length) return reply('no tasks yet');
     const lines = tasks.map((task) => {
       const jobs = all('SELECT stage, status FROM jobs WHERE task_id = ? ORDER BY id ASC', task.id);
@@ -547,19 +646,16 @@ export function registerTools(server) {
   });
 }
 
-function tokenMatches(given) {
-  const want = String(process.env.MCP_TOKEN || '');
-  const got = String(given || '');
-  if (!want || !got) return false;
-  const a = Buffer.from(want);
-  const b = Buffer.from(got);
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+function roleFor(given) {
+  if (safeEq(given, process.env.MCP_TOKEN)) return 'owner';
+  if (process.env.MCP_GUEST_TOKEN && safeEq(given, process.env.MCP_GUEST_TOKEN)) return 'guest';
+  return null;
 }
 
 export function mountMcp(app) {
   app.all('/mcp/:token', async (req, res) => {
-    if (!tokenMatches(req.params.token)) {
+    const role = roleFor(req.params.token);
+    if (!role) {
       res.status(404).end();
       return;
     }
@@ -572,8 +668,11 @@ export function mountMcp(app) {
       return;
     }
 
-    const server = new McpServer({ name: 'hub', version: '1.1.0' });
-    registerTools(server);
+    const server = new McpServer(
+      { name: 'hub', version: '1.2.0' },
+      { instructions: role === 'owner' ? OWNER_INSTRUCTIONS : GUEST_INSTRUCTIONS },
+    );
+    registerTools(server, role);
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

@@ -21,6 +21,7 @@ import {
   limitLabel, reserveTarget, rebalanceReserves, keyHash as keyHashOf,
 } from './scale.js';
 import { mountMcp } from './mcp.js';
+import { mountPages } from './tools/pages.js';
 import {
   seedModels, discoverAll, listModels, updateModel, bestModelFor, tierSummary,
 } from './models.js';
@@ -816,6 +817,7 @@ app.post('/api/tasks/:id/retry', (req, res) => {
 
 // --- MCP + static ----------------------------------------------------------
 mountMcp(app);
+mountPages(app);
 app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
 
 // --- boot ------------------------------------------------------------------
