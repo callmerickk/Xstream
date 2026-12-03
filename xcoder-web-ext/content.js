@@ -9,9 +9,13 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) => !!el && el.offsetParent !== null;
 
+  // A real check is a VISIBLE challenge (sites keep invisible check frames around all the time).
   function checkShown() {
-    if (document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"], #challenge-form')) return true;
-    return /verify you are human|security check|are you a robot|checking your browser/i.test((document.body?.innerText || '').slice(0, 4000));
+    const frames = [...document.querySelectorAll('iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]')]
+      .filter((f) => { const r = f.getBoundingClientRect(); return r.width > 120 && r.height > 50 && getComputedStyle(f).visibility !== 'hidden'; });
+    if (frames.length || document.querySelector('#challenge-form')) return true;
+    const title = (document.title || '').toLowerCase();
+    return /just a moment|attention required/.test(title) || /verify you are human/i.test((document.body?.innerText || '').slice(0, 3000));
   }
 
   async function findInput() {
@@ -73,7 +77,6 @@
 
   async function run(port, prompt) {
     const post = (m) => { try { port.postMessage(m); } catch {} };
-    if (checkShown()) return post({ type: 'check' });
     const el = await findInput();
     if (!el) return post(checkShown() ? { type: 'check' } : { type: 'error', detail: 'chat box not found (logged in?)' });
     const key = prompt.trim().split('\n').filter((l) => l.trim()).pop().trim().slice(-80);
