@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>webbridge</title>
+<title>Xcoder Web</title>
 <link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
 <meta name="theme-color" content="#171717">
 <meta name="mobile-web-app-capable" content="yes">
@@ -23,6 +23,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .nav{display:flex;align-items:center;gap:14px;width:100%;padding:11px 10px;border-radius:10px;color:#d6d3cb;font-size:16px}.nav:hover,.nav.on{background:#2b2a28}
 #navs{border-bottom:1px solid var(--line);padding-bottom:8px}
+#modes{display:flex;gap:6px;margin:4px 10px 8px}#modes .mode{padding:8px 0;border:1px solid var(--line);border-radius:10px;background:#1f1f1e;color:var(--muted);font:14px system-ui;text-align:center}.mode.on{background:var(--accent);color:#1f1e1d;border-color:var(--accent);font-weight:600}
 #q{width:100%;background:#1c1c1b;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:9px 12px;font:inherit;outline:0}
 .newchat{position:absolute;right:14px;bottom:16px;background:#f4f3ee;color:#1a1a19 !important;border-radius:999px !important;padding:11px 18px !important;box-shadow:0 6px 20px #0009}
 .newchat:hover{background:#fff !important}
@@ -52,6 +53,7 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 .u{display:flex;flex-direction:column;align-items:flex-end;margin:18px 0;gap:6px}
 .u .txt{background:var(--user);padding:10px 14px;border-radius:16px;max-width:85%;white-space:pre-wrap;word-wrap:break-word}
 .u .atts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.u .lock{display:inline-block;width:16px;height:16px;border-radius:50%;background:#9a978f;color:#fff;font-size:12px;text-align:center;line-height:16px;font-weight:600;vertical-align:middle;margin-left:6px}
 .a{margin:18px 0;font-family:Georgia,"Times New Roman",serif;font-size:16px;word-wrap:break-word}
 .a p{margin:.5em 0}.a h1,.a h2,.a h3{font-family:system-ui,sans-serif;margin:.8em 0 .3em}
 .a code{font-family:ui-monospace,Consolas,monospace;font-size:13.5px;background:#1f1e1d;padding:1px 5px;border-radius:5px}
@@ -66,6 +68,9 @@ svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 .imgs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.imgs img{max-width:280px;max-height:280px;border-radius:10px;border:1px solid var(--line)}
 .note{font:14px system-ui;background:#3a2a22;border:1px solid #6b3f2c;border-radius:10px;padding:10px 12px;margin:10px 0;display:flex;gap:10px;align-items:center;justify-content:space-between}
 .note button{background:var(--accent);color:#1f1e1d;padding:6px 12px;border-radius:8px;font-weight:600}
+.long-banner{display:flex;align-items:center;gap:10px;font:14px system-ui;background:#3a2a22;border:1px solid #6b3f2c;border-radius:10px;padding:10px 12px;margin:10px 0}
+.long-banner .lock{display:inline-block;width:16px;height:16px;border-radius:50%;background:#9a978f;color:#fff;font-size:12px;text-align:center;line-height:16px;font-weight:600;vertical-align:middle;margin-right:8px}
+.long-banner button{background:var(--accent);color:#1f1e1d;padding:6px 12px;border-radius:8px;font-weight:600}
 .acts{display:flex;gap:4px;margin-top:6px}.acts button{width:34px;height:34px;border-radius:8px;color:var(--muted);font:16px system-ui}.acts button:hover{background:#262625;color:var(--text)}
 .a ul,.a ol{padding-left:1.3em;margin:.4em 0}.a li{margin:.25em 0}.a hr{border:0;border-top:1px solid var(--line);margin:1em 0}
 .code header .btns{display:flex;gap:6px}.code header button{padding:2px 6px;border-radius:6px;font-size:15px}.code header button:hover{background:#262625}
@@ -93,17 +98,21 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
 </head>
 <body>
 <aside id="side">
-  <div class="shead"><h1>webbridge</h1><button class="ib" id="srch" title="Search chats"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button></div>
+  <div class="shead"><h1>Xcoder Web</h1><button class="ib" id="srch" title="Search chats"><svg class="i" viewBox="0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button></div>
   <input id="q" placeholder="Search chats" hidden>
   <div id="navs">
     <button class="nav" data-view="projects"><svg class="i" viewBox="0 0 24 24"><path d="M7 4h10M5 7.5h14"/><rect x="3.5" y="11" width="17" height="9" rx="2"/></svg>Projects</button>
     <button class="nav" data-view="artifacts"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="7" width="12" height="13" rx="2"/><path d="M8 7V5.5A1.5 1.5 0 0 1 9.5 4h9A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H15.5"/></svg>Artifacts</button>
   </div>
+  <div id="modes">
+    <div class="mode on" data-mode="code">Code</div>
+    <div class="mode" data-mode="chat">Chat</div>
+  </div>
   <div id="chats"></div>
   <button class="newchat" id="new">＋ New chat</button>
 </aside>
 <main id="main">
-  <div id="top"><button id="burger">☰</button><b>webbridge</b></div>
+  <div id="top"><button id="burger">☰</button><b>Xcoder Web</b></div>
   <div id="thread"><div class="wrap" id="msgs"></div></div>
   <div id="composer"><div class="box">
     <div id="tray"></div>
@@ -124,18 +133,21 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   const $ = (id) => document.getElementById(id);
   const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
                   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-  const BIG = 1500; // pasted text longer than this becomes a "Pasted content" card
+  const BIG = 1500;
+  const DUCK_ID = 'duck';
   const rid = () => Math.random().toString(36).slice(2, 10);
   let chats = store.get('wb.chats', []); chats.forEach((c) => { c.id ||= rid(); });
   let projects = store.get('wb.projects', []);
   let view = 'chat', viewProject = null, newIn = null, query = '';
+  let currentMode = 'code';
   const saveProjects = () => store.set('wb.projects', projects);
   const BUBBLE = '<svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 3.2 6.4L4 20l1.2-3.4A8 8 0 0 1 4 12z"/></svg>';
   let current = chats.find((c) => c.id === store.get('wb.cur', null)) || null, accounts = [], sites = [], ctrl = null, tray = [];
   let sel = store.get('wb.sel', { account: null, model: null });
 
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = (s) => String(s).replace(/[&<"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  
   function md(text) {
     const out = [];
     String(text || '').split(/```/).forEach((part, i) => {
@@ -169,15 +181,14 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     return out.join('');
   }
 
-  // ---------- auto title (topic from the first message) ----------
-  const FILL = /^(hey|hi|hello|ok|okay|please|pls|so|now|can you|could you|would you|will you|i want you to|i'd like you to|i want to|i would like|i need|i want|help me( to)?|tell me( about)?|show me|give me|teach me|let's|lets|make me|create|make|build|write|generate|design|draw|explain|describe|list|what is|what's|whats|what are|who is|how do i|how do you|how to|how can i|why is|why does|is there|do you know|a|an|the|me|some|simple|quick|small|new|basic|good|nice)\b[\s,:]*/i;
+  const FILL = /^(hey|hi|hello|ok|okay|please|pls|so|now|can you|could you|would you|will you|i want you to|i'd like you to|i want to|i would like|i need|i want|help me( to)?|tell me( about)?|show me|give me|teach me|let's|lets|make me|create|make|build|write|generate|design|draw|explain|describe|list|what is|what's|whats|what are|who is|how do i|how do you|how to|how can i|why is|why does|is there|do you know|a|an|the|me|some|simple|quick|small|new|basic|good|nice)\b[\s,:]*\)/i;
   const STOP = /^(in|for|with|using|that|which|and|so|to|from|on|by|like|where|when|because|but|please)$/i;
   function autoTitle(text) {
     let s = String(text || '').split('\n')[0].replace(/[?!.]+$/, '').trim();
     if (/^(hi|hello|hey|yo|hola|namaste)\b\W*$/i.test(s)) return 'Greeting';
     for (let k = 0; k < 8; k++) { const t = s.replace(FILL, ''); if (t === s) break; s = t; }
     const words = s.split(/\s+/).filter(Boolean); const out = [];
-    for (const w of words) { if (out.length >= 2 && STOP.test(w)) break; out.push(w.replace(/[^\w'+#.\-]/g, '')); if (out.length >= 6) break; }
+    for (const w of words) { if (out.length >= 2 && STOP.test(w)) break; out.push(w.replace(/[^\w'+#.-]/g, '')); if (out.length >= 6) break; }
     let t = out.filter(Boolean).join(' ');
     if (!t) t = String(text || 'New chat').slice(0, 40);
     return t.charAt(0).toUpperCase() + t.slice(1);
@@ -193,16 +204,36 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     return res;
   }
 
-  // ---------- chats ----------
+  let partSending = false;
+  let partInfo = { total: 0, current: 0, chatId: null, messageId: null };
+  
+  function isDuckAccount(accountId) {
+    return accounts.some(a => a.site === DUCK_ID && a.id === accountId);
+  }
+  
+  function getSiteMaxChars(accountId) {
+    const a = accounts.find(x => x.id === accountId);
+    if (!a) return 24000;
+    const s = sites.find(s => s.id === a.site);
+    return s?.maxChars || 24000;
+  }
+
   const save = () => store.set('wb.chats', chats.slice(0, 100).map((c) => ({ ...c,
     messages: c.messages.map((m) => ({ ...m, attachments: (m.attachments || []).map(({ dataUrl, ...a }) => a) })) })));
+  
   function renderSide() {
     const box = $('chats'); box.innerHTML = '';
     document.querySelectorAll('.nav').forEach((n) => n.classList.toggle('on', view === n.dataset.view || (view === 'project' && n.dataset.view === 'projects')));
     const q = query.toLowerCase();
     const hit = (c) => !q || (c.title || '').toLowerCase().includes(q) || c.messages.some((m) => String(m.content || '').toLowerCase().includes(q));
+    
+    const filterByMode = (c) => {
+      if (currentMode === 'chat') return isDuckAccount(c.lastAccount);
+      return true;
+    };
+    
     const group = (label, list) => {
-      list = list.filter(hit);
+      list = list.filter(hit).filter(filterByMode);
       if (!list.length) return;
       const h = document.createElement('div'); h.className = 'sec'; h.textContent = label; box.append(h);
       list.forEach((c) => {
@@ -221,7 +252,9 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     group('Recents', chats.filter((c) => !c.pinned));
     if (q && !box.children.length) box.innerHTML = '<div class="empty" style="margin:12px 10px">No chats match.</div>';
   }
+  
   function openChat(c) { current = c; view = 'chat'; render(); $('side').classList.remove('open'); }
+  
   function chatMenu(anchor, c) {
     showMenu(anchor, [
       { label: c.pinned ? '📌 Unpin' : '📌 Pin', go: () => { c.pinned = !c.pinned; save(); renderSide(); } },
@@ -230,6 +263,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
       { label: '🗑 Delete', cls: 'del', go: () => { if (!confirm('Delete this chat?')) return; chats = chats.filter((x) => x !== c); if (current === c) current = null; save(); render(); } },
     ]);
   }
+  
   function pickProject(anchor, c) {
     const items = projects.map((p) => ({ label: (c.projectId === p.id ? '✓ ' : '   ') + p.name, go: () => { c.projectId = p.id; save(); render(); } }));
     if (c.projectId) items.push({ label: 'Remove from project', cls: 'del', go: () => { delete c.projectId; save(); render(); } });
@@ -241,7 +275,6 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     const p = { id: rid(), name: name.trim().slice(0, 60), instructions: '', created: Date.now() }; projects.unshift(p); saveProjects(); return p;
   }
 
-  // ---------- views: projects / project / artifacts ----------
   function renderView() {
     const m = $('msgs'); m.innerHTML = ''; const v = document.createElement('div'); v.className = 'vw'; m.append(v);
     const card = (title, sub, fn) => { const b = document.createElement('button'); b.className = 'card'; b.innerHTML = '<b></b><span></span>'; b.querySelector('b').textContent = title; b.querySelector('span').textContent = sub; b.onclick = fn; return b; };
@@ -274,7 +307,8 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
       if (!n) v.insertAdjacentHTML('beforeend', '<div class="empty">No artifacts yet. Ask for a website, page or SVG and it will appear here.</div>');
     }
   }
-  function download(code, title) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([code], { type: 'text/html' })); a.download = (String(title || 'site').replace(/[^\w\- ]+/g, '').trim() || 'site') + '.html'; a.click(); }
+  function download(code, title) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([code], { type: 'text/html' })); a.download = (String(title || 'site').replace(/[^\w.- ]+/g, '').trim() || 'site') + '.html'; a.click(); }
+
   function render() {
     renderSide(); store.set('wb.cur', current ? current.id : null);
     $('composer').style.display = view === 'chat' ? '' : 'none';
@@ -286,9 +320,37 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
       if (p) m.querySelector('.hint b').textContent = p.name;
       return;
     }
+    
+    const acc = accounts.find((x) => x.id === current.lastAccount);
+    const isDuck = isDuckAccount(current.lastAccount);
+    const chatMessageCount = current.messages.filter(m => m.role === 'assistant' && !m.partOfLong).length;
+    
+    if (isDuck && chatMessageCount >= 60) {
+      const banner = document.createElement('div');
+      banner.className = 'long-banner';
+      banner.innerHTML = '<span class="lock">🔒</span><span>This chat is long — start a fresh one</span><button class="btn pri">New chat</button>';
+      banner.querySelector('button').onclick = () => {
+        const title = prompt('Title for new duck chat', current.title || 'New Chat');
+        if (title) {
+          const newChat = {
+            id: rid(),
+            title: title.slice(0, 80),
+            auto: true,
+            mode: 'chat',
+            lastAccount: current.lastAccount,
+            messages: [{ role: 'user', content: 'Please summarize this chat so far and start fresh.', sent: 'Please summarize this chat so far and start fresh.' }]
+          };
+          chats.unshift(newChat);
+          openChat(newChat);
+        }
+      };
+      m.insertAdjacentHTML('afterbegin', banner.outerHTML);
+    }
+    
     current.messages.forEach((msg) => m.append(bubble(msg)));
     $('thread').scrollTop = $('thread').scrollHeight;
   }
+
   function bubble(msg) {
     const d = document.createElement('div');
     if (msg.role === 'user') {
@@ -298,6 +360,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     } else { d.className = 'a'; paint(d, msg, msg.content); }
     return d;
   }
+  
   function paint(el, msg, shown) {
     const head = msg.model ? `<div class="mini">${esc(msg.model)}</div>` : '';
     if (!shown && msg.pending && !msg.error) {
@@ -314,6 +377,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     if (msg.error) el.append(note(msg));
     if (!msg.pending && !msg.streaming && msg.content) el.append(actions(msg));
   }
+  
   function actions(msg) {
     const row = document.createElement('div'); row.className = 'acts';
     const add = (icon, title, fn) => { const b = document.createElement('button'); b.textContent = icon; b.title = title; b.onclick = fn; row.append(b); };
@@ -330,13 +394,15 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     });
     return row;
   }
+  
   function note(msg) {
     const n = document.createElement('div'); n.className = 'note';
-    n.innerHTML = `<span>${msg.error === 'check' ? 'This site wants a security check — solve it on the Browser page, then press Retry.' : esc('Problem: ' + (msg.detail || msg.error))}</span>`;
+    n.innerHTML = `<span>${msg.error === 'check' ? `This site wants a security check — solve it on the Browser page, then press Retry.` : esc('Problem: ' + (msg.detail || msg.error))}</span>`;
     const r = document.createElement('button'); r.textContent = 'Retry';
     r.onclick = () => { current.messages.pop(); const last = current.messages.pop(); tray = last.attachments || []; drawTray(); send(last.content); };
     n.append(r); return n;
   }
+  
   document.addEventListener('click', (e) => {
     const codeOf = (t) => { const card = t.closest('.art'); const box = card ? document.getElementById(card.dataset.for) : t.closest('.code'); return box ? box.querySelector('code').textContent : ''; };
     if (e.target.matches('[data-preview]')) { openPreview(codeOf(e.target)); return; }
@@ -417,10 +483,17 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     $('modelpill').textContent = (sel.model || 'Default model') + ' ▾';
     $('modelpill').style.display = a ? '' : 'none';
   }
-  function choose(acc, model) { sel = { account: acc, model: model ?? null }; store.set('wb.sel', sel); labels(); }
+  function isDuckSite(siteId) {
+    return siteId === DUCK_ID;
+  }
+  function choose(acc, model)
+  { sel = { account: acc, model: model ?? null }; store.set('wb.sel', sel); labels(); }
+  
   $('site').onclick = async () => {
     const btn = $('site'); await load();
-    showMenu(btn, sites.map((st) => ({ label: st.name + ' ›', go: () => {
+    const curMode = currentMode;
+    const availableSites = curMode === 'chat' ? sites.filter(s => isDuckSite(s.id)) : sites.filter(s => !isDuckSite(s.id));
+    showMenu(btn, availableSites.map((st) => ({ label: st.name + ' ›', go: () => {
       const accs = accounts.filter((a) => a.site === st.id);
       const items = accs.map((a) => ({ label: (a.id === sel.account ? '✓ ' : '   ') + a.name, go: () => choose(a.id, a.id === sel.account ? sel.model : null) }));
       items.push({ label: '+ Add account', cls: 'add', go: () => addAccount(st.id) });
@@ -477,30 +550,58 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     text = (text ?? $('input').value).trim();
     if (!text && !tray.length) return;
     if (!sel.account) { alert('Choose a site and account first (button under the box).'); return; }
-    if (!current) { current = { id: rid(), messages: [] }; if (newIn) current.projectId = newIn; newIn = null; chats.unshift(current); }
+    if (!current) { current = { id: rid(), messages: [] }; if (newIn) current.projectId = newIn; newIn = null; chats.unshift(current); current.mode = currentMode; }
     if (!current.messages.length) { current.title = autoTitle(text || tray[0]?.name); current.auto = true; }
     const proj = projects.find((x) => x.id === current.projectId);
     const key = sel.account + '|' + (sel.model || '');
-    const fresh = !current.chatUrl || current.lastKey !== key; // switched site/account/model → new site chat, history carried
+    const fresh = !current.chatUrl || current.lastKey !== key;
     const atts = tray; tray = []; drawTray();
     $('input').value = ''; grow();
-    // Pasted text and text files go into the message; images/videos/other files are uploaded to the site.
-    const textParts = atts.filter((a) => a.text != null).map((a) => `--- ${a.name} ---\n${a.text}`);
-    let sent = [text, ...textParts].filter(Boolean).join('\n\n');
-    if (proj?.instructions?.trim() && !current.messages.length) sent = `Instructions for this conversation:\n${proj.instructions.trim()}\n\n${sent}`;
-    current.messages.push({ role: 'user', content: text, attachments: atts, sent });
+    
     const acc = accounts.find((x) => x.id === sel.account);
-    const reply = { role: 'assistant', content: '', pending: true, streaming: true, model: (acc ? acc.name : sel.account) + (sel.model ? ' · ' + sel.model : ''), images: [], notes: [] };
+    const isDuck = isDuckAccount(sel.account);
+    const chatMode = current.mode || 'code';
+    
+    // In Chat mode, only send the last message (duck.ai remembers the conversation)
+    let prompt, history, modelToUse, chatUrlToUse, newChatToUse;
+    
+    if (chatMode === 'chat') {
+      prompt = text;
+      history = [];
+      modelToUse = sel.model || null;
+      chatUrlToUse = fresh ? null : current.chatUrl;
+      newChatToUse = fresh;
+    } else {
+      const users = current.messages.filter((m) => m.role === 'user');
+      const last = String(users[users.length - 1]?.content || '');
+      const max = getSiteMaxChars(sel.account);
+      const notes = [];
+      
+      const textParts = atts.filter((a) => a.text != null).map((a) => `--- ${a.name} ---\n${a.text}`);
+      let sent = [text, ...textParts].filter(Boolean).join('\n\n');
+      if (proj?.instructions?.trim() && !current.messages.length) sent = `Instructions for this conversation:\n${proj.instructions.trim()}\n\n${sent}`;
+      
+      prompt = sent;
+      history = current.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.sent || m.content }));
+      modelToUse = fresh ? sel.model : null;
+      chatUrlToUse = fresh ? null : current.chatUrl;
+      newChatToUse = fresh;
+    }
+    
+    current.messages.push({ role: 'user', content: text, attachments: atts, sent: prompt });
+    const reply = { role: 'assistant', content: '', pending: true, streaming: true, model: (acc ? acc.name : sel.account) + (sel.model ? ' · ' + sel.model : ''), images: [], notes: [], partOfLong: false };
     current.messages.push(reply); render(); save();
     const el = $('msgs').lastElementChild; const anim = typer(el, reply);
     ctrl = new AbortController(); $('send').textContent = '■'; $('send').title = 'Stop';
+    
     try {
-      const history = current.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.sent || m.content }));
       const uploads = atts.filter((a) => a.text == null && a.dataUrl).map((a) => ({ name: a.name, dataUrl: a.dataUrl }));
+      
       const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account: sel.account, messages: history, model: fresh ? sel.model : null, chatUrl: fresh ? null : current.chatUrl, newChat: fresh, attachments: uploads }), signal: ctrl.signal });
+        body: JSON.stringify({ account: sel.account, messages: history.concat([{ role: 'user', content: prompt }]), model: modelToUse, chatUrl: chatUrlToUse, newChat: newChatToUse, attachments: uploads, mode: chatMode }), signal: ctrl.signal });
       current.lastKey = key;
       if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status), { reason: 'other' });
+      
       const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
       for (;;) {
         const { done, value } = await reader.read(); if (done) break;
@@ -535,6 +636,17 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   $('new').onclick = () => { current = null; newIn = null; view = 'chat'; render(); $('side').classList.remove('open'); $('input').focus(); };
   $('burger').onclick = (e) => { e.stopPropagation(); $('side').classList.toggle('open'); };
   $('main').addEventListener('click', () => $('side').classList.remove('open'));
+  
+  // ---------- mode switching ----------
+  document.querySelectorAll('.mode').forEach((m) => {
+    m.onclick = () => {
+      document.querySelectorAll('.mode').forEach(el => el.classList.remove('on'));
+      m.classList.add('on');
+      currentMode = m.dataset.mode;
+      render();
+    };
+  });
+  
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   load(); render();
 })();
