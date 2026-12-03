@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync, spawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { DATA_DIR, get, logEvent } from './db.js';
 import { PROJECT_ROOT, projectPath } from './files.js';
 
@@ -603,13 +603,28 @@ export function rollbackLast() {
 }
 
 /** Push applied files back to the hub-release branch (needs a write deploy key).
- * Detached, because apply_update restarts the hub right away; the script logs its own result. */
+ * apply_update restarts the hub at once and systemd kills child processes, so the
+ * file list is saved and the push runs right after the next start (runPendingSync). */
+const PENDING_SYNC = path.join(DATA_DIR, 'pending-sync.json');
 function syncToGit(id, written) {
   try {
     const files = (written || []).map((w) => (typeof w === 'string' ? w : w.path || w.rel)).filter(Boolean);
     if (!files.length) return;
-    const script = path.join(PROJECT_ROOT, 'scripts', 'sync-push.sh');
-    const child = spawn('bash', [script, String(id), ...files], { detached: true, stdio: 'ignore' });
-    child.unref();
+    let list = [];
+    try { list = JSON.parse(fs.readFileSync(PENDING_SYNC, 'utf8')); } catch {}
+    list.push({ id, files });
+    fs.writeFileSync(PENDING_SYNC, JSON.stringify(list));
   } catch (e) { logEvent('warn', `git sync error: ${e.message}`); }
+}
+
+export function runPendingSync() {
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(PENDING_SYNC, 'utf8')); } catch { return; }
+  try { fs.unlinkSync(PENDING_SYNC); } catch {}
+  const script = path.join(PROJECT_ROOT, 'scripts', 'sync-push.sh');
+  for (const { id, files } of list) {
+    const r = spawnSync('bash', [script, String(id), ...files], { encoding: 'utf8', timeout: 120000 });
+    const out = `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-2).join(' ').slice(0, 200);
+    logEvent(r.status === 0 ? 'info' : 'warn', `git sync task #${id}: ${r.status === 0 ? out || 'done' : 'failed ' + out}`);
+  }
 }

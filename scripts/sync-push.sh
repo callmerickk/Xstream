@@ -5,7 +5,6 @@
 set -uo pipefail
 ID="$1"; shift
 log() { node --input-type=module -e "const m = await import('$HOME/xcoder/src/db.js'); m.logEvent(process.argv[1], process.argv[2]);" "$1" "$2" >/dev/null 2>&1 || true; }
-sleep 5
 main() {
 SRC="$HOME/hub-src"; APP="$HOME/xcoder"
 export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/hub_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
@@ -20,5 +19,4 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01Qanfw5Tmoj1JjHNjag9ZrD"
 git push -q origin HEAD:hub-release 2>&1 && echo "pushed"
 }
-OUT=$(main "$@" 2>&1); RC=$?
-if [ $RC -eq 0 ]; then log info "git sync task #$ID: $(echo "$OUT" | tail -1)"; else log warn "git sync task #$ID failed: $(echo "$OUT" | tail -2 | tr '\n' ' ' | cut -c1-180)"; fi
+main "$@"

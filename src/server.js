@@ -31,6 +31,7 @@ import { snapshotProgress } from './checkpoints.js';
 import { promptForJob } from './files.js';
 import { diffsForTask, listStaged, rollbackLast } from './staging.js';
 import { mountVault } from './vault.js';
+import { runPendingSync } from './staging.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -734,6 +735,7 @@ void discoverAll()
 
 const server = app.listen(PORT, BIND, () => {
   logEvent('info', `hub listening on http://${BIND}:${PORT}`);
+  setTimeout(() => { try { runPendingSync(); } catch (e) { logEvent('warn', `git sync: ${e.message}`); } }, 3000);
   logEvent('info', `dashboard host: ${process.env.HUB_HOST || '(HUB_HOST not set)'}`);
   if (!process.env.MCP_TOKEN) logEvent('warn', 'MCP_TOKEN is not set; /mcp/* will 404');
   if (!process.env.DASH_PASSWORD) logEvent('warn', 'DASH_PASSWORD is not set; the dashboard cannot log in');
