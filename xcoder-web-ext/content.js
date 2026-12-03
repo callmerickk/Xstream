@@ -8,7 +8,7 @@
   const NOISE = /^(generating response|jump to latest response|stop generating|thinking\.?\.?\.?|copy|retry|regenerate|share|double tap|ask followup\.*|max|edit|continue interface work)$/i;
   // Where an answer ends (its Copy button, suggestion chips, ads) and status lines before it.
   const STOP = /^(copy|start a build|try a template|explain something|sponsored|ask followup\.*)$/i;
-  const LEAD = /^(show more|show less|worked for .*|thought for .*|max|buffy)$/i;
+  const LEAD = /^(show more|show less|worked for .*|working for .*|thought for .*|thinking for .*|sending\.*|max|buffy|powerful|high|medium|low)$/i;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // offsetParent is null for position:fixed boxes (mobile chat inputs), so use client rects.
   const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -60,6 +60,8 @@
   function pageText() {
     const root = document.querySelector('main') || document.body;
     const clone = root.cloneNode(true);
+    // Buttons, chips, menus and the message box are page controls, never part of an answer.
+    clone.querySelectorAll('button, [role="button"], form, textarea, input, select, nav, aside, header, footer, [role="menu"], [role="toolbar"], [contenteditable="true"]').forEach((e) => e.remove());
     clone.querySelectorAll('pre').forEach((pre) => {
       const code = pre.querySelector('code') || pre;
       const lang = ((code.className || '').match(/language-([\w+#-]+)/) || [])[1] || '';
