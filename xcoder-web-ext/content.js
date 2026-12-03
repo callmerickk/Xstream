@@ -6,6 +6,9 @@
   const SEND = 'button[type=submit], button[aria-label*="Send" i], button[data-testid*="send" i]';
   const BUSY = 'button[aria-label*="Stop" i], button[title*="Stop" i]';
   const NOISE = /^(generating response|jump to latest response|stop generating|thinking\.?\.?\.?|copy|retry|regenerate|share|double tap|ask followup\.*|max|edit|continue interface work)$/i;
+  // Where an answer ends (its Copy button, suggestion chips, ads) and status lines before it.
+  const STOP = /^(copy|start a build|try a template|explain something|sponsored|ask followup\.*)$/i;
+  const LEAD = /^(show more|show less|worked for .*|thought for .*|max|buffy)$/i;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // offsetParent is null for position:fixed boxes (mobile chat inputs), so use client rects.
   const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -75,8 +78,12 @@
     if (at < 0) return '';
     let inCode = false; const out = [];
     for (const line of text.slice(at + key.length).split('\n')) {
-      if (line.trim().startsWith('```')) inCode = !inCode;
-      if (!inCode && NOISE.test(line.trim())) continue;
+      const t = line.trim();
+      if (t.startsWith('```')) inCode = !inCode;
+      if (!inCode) {
+        if (STOP.test(t) && out.join('').trim()) break; // the answer's action row / suggestions / ads start here
+        if (NOISE.test(t) || LEAD.test(t)) continue;
+      }
       out.push(line);
     }
     return out.join('\n').replace(/^\s+|\s+$/g, '');

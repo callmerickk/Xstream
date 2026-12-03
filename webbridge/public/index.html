@@ -145,7 +145,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
   let current = chats.find((c) => c.id === store.get('wb.cur', null)) || null, accounts = [], sites = [], ctrl = null, tray = [];
   let sel = store.get('wb.sel', { account: null, model: null });
 
-  const esc = (s) => String(s).replace(/[&<"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
   
   function md(text) {
