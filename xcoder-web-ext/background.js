@@ -93,31 +93,48 @@ async function runJob(c, acc, site, job) {
   try {
     const tab = await openTab(acc, site);
     const prompt = job.system ? `${job.system}\n\n${job.prompt}` : job.prompt;
-    const port = chrome.tabs.connect(tab.id, { name: 'xcoder' });
+    // The site may reload or change page after sending; reconnect and continue (max 3 times).
+    let sentKey = null, tries = 0;
     await new Promise((resolve) => {
-      port.onDisconnect.addListener(async () => {
-        if (!busy.has(acc.alias)) return resolve();
-        await hub(c, 'fail', { jobId: job.jobId, reason: 'other', detail: 'tab closed or reloaded', partial }).catch(() => {});
-        resolve();
-      });
-      port.onMessage.addListener(async (m) => {
-        if (m.type === 'progress') {
-          partial = m.text || partial;
-          if (Date.now() - last > 3000) { last = Date.now(); hub(c, 'progress', { jobId: job.jobId, text: partial }).catch(() => {}); }
-        } else if (m.type === 'done') {
-          await hub(c, 'push', { jobId: job.jobId, text: m.text }).catch(() => {});
-          await setStatus(acc.alias, 'ready'); busy.delete(acc.alias); port.disconnect(); resolve();
-        } else if (m.type === 'check') {
-          await hub(c, 'fail', { jobId: job.jobId, reason: 'check', detail: 'security check - solve it in your browser', partial }).catch(() => {});
-          await setStatus(acc.alias, 'needs check: solve it in the open tab');
-          chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-          busy.delete(acc.alias); port.disconnect(); resolve();
-        } else if (m.type === 'error') {
-          await hub(c, 'fail', { jobId: job.jobId, reason: m.reason || 'other', detail: m.detail || 'error', partial: m.partial || partial }).catch(() => {});
-          await setStatus(acc.alias, `error: ${m.detail || ''}`); busy.delete(acc.alias); port.disconnect(); resolve();
+      const attach = () => {
+        tries += 1;
+        let port;
+        try { port = chrome.tabs.connect(tab.id, { name: 'xcoder' }); } catch { port = null; }
+        if (!port) return retry();
+        port.onDisconnect.addListener(() => { if (busy.has(acc.alias)) retry(); });
+        port.onMessage.addListener(async (m) => {
+          if (m.type === 'sent') sentKey = m.key;
+          else if (m.type === 'progress') {
+            partial = m.text || partial;
+            if (Date.now() - last > 3000) { last = Date.now(); hub(c, 'progress', { jobId: job.jobId, text: partial }).catch(() => {}); }
+          } else if (m.type === 'done') {
+            busy.delete(acc.alias); await hub(c, 'push', { jobId: job.jobId, text: m.text }).catch(() => {});
+            await setStatus(acc.alias, 'ready'); port.disconnect(); resolve();
+          } else if (m.type === 'check') {
+            busy.delete(acc.alias);
+            await hub(c, 'fail', { jobId: job.jobId, reason: 'check', detail: 'security check - solve it in your browser', partial }).catch(() => {});
+            await setStatus(acc.alias, 'needs check: solve it in the open tab');
+            chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+            port.disconnect(); resolve();
+          } else if (m.type === 'error') {
+            busy.delete(acc.alias);
+            await hub(c, 'fail', { jobId: job.jobId, reason: m.reason || 'other', detail: m.detail || 'error', partial: m.partial || partial }).catch(() => {});
+            await setStatus(acc.alias, `error: ${m.detail || ''}`); port.disconnect(); resolve();
+          }
+        });
+        port.postMessage(sentKey ? { type: 'read', key: sentKey } : { type: 'run', prompt });
+      };
+      const retry = async () => {
+        if (tries >= 4) {
+          busy.delete(acc.alias);
+          await hub(c, 'fail', { jobId: job.jobId, reason: 'other', detail: 'lost the tab after 4 tries', partial }).catch(() => {});
+          return resolve();
         }
-      });
-      port.postMessage({ type: 'run', prompt });
+        await new Promise((r) => setTimeout(r, 2500));
+        await waitLoaded(tab.id, 15000);
+        attach();
+      };
+      attach();
     });
   } catch (e) {
     await hub(c, 'fail', { jobId: job.jobId, reason: 'other', detail: e.message, partial }).catch(() => {});

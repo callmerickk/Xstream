@@ -7,7 +7,8 @@
   const BUSY = 'button[aria-label*="Stop" i], button[title*="Stop" i]';
   const NOISE = /^(generating response|jump to latest response|stop generating|thinking\.?\.?\.?|copy|retry|regenerate|share)$/i;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const visible = (el) => !!el && el.offsetParent !== null;
+  // offsetParent is null for position:fixed boxes (mobile chat inputs), so use client rects.
+  const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 
   // A real check is a VISIBLE challenge (sites keep invisible check frames around all the time).
   function checkShown() {
@@ -75,13 +76,7 @@
     return out.join('\n').replace(/^\s+|\s+$/g, '');
   }
 
-  async function run(port, prompt) {
-    const post = (m) => { try { port.postMessage(m); } catch {} };
-    const el = await findInput();
-    if (!el) return post(checkShown() ? { type: 'check' } : { type: 'error', detail: 'chat box not found (logged in?)' });
-    const key = prompt.trim().split('\n').filter((l) => l.trim()).pop().trim().slice(-80);
-    typeInto(el, prompt);
-    await send(el);
+  async function waitAnswer(post, key) {
     const start = Date.now(); let last = '', stableSince = Date.now();
     while (Date.now() - start < 6 * 60 * 1000) {
       await sleep(700);
@@ -94,8 +89,22 @@
     post({ type: 'error', reason: 'other', detail: 'timed out after 6 minutes', partial: last });
   }
 
+  async function run(port, prompt) {
+    const post = (m) => { try { port.postMessage(m); } catch {} };
+    const el = await findInput();
+    if (!el) return post(checkShown() ? { type: 'check' } : { type: 'error', detail: 'chat box not found (logged in?)' });
+    const key = prompt.trim().split('\n').filter((l) => l.trim()).pop().trim().slice(-80);
+    typeInto(el, prompt);
+    await send(el);
+    post({ type: 'sent', key }); // if the site reloads now, the background reconnects and asks us to just read
+    await waitAnswer(post, key);
+  }
+
   chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'xcoder') return;
-    port.onMessage.addListener((m) => { if (m.type === 'run') run(port, String(m.prompt || '')); });
+    port.onMessage.addListener((m) => {
+      if (m.type === 'run') run(port, String(m.prompt || ''));
+      if (m.type === 'read') waitAnswer((x) => { try { port.postMessage(x); } catch {} }, String(m.key || ''));
+    });
   });
 })();
