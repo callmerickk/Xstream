@@ -199,7 +199,7 @@ async function remoteChat(req, res) {
   const prompt = hist ? `Here is our conversation so far (continue it naturally, do not repeat it):\n\n${hist.slice(-60000)}\n\nUser: ${last}` : last;
   res.setHeader('Content-Type', 'application/x-ndjson'); res.setHeader('Cache-Control', 'no-cache'); res.setHeader('X-Accel-Buffering', 'no'); res.flushHeaders();
   const send = (o) => res.write(`${JSON.stringify(o)}\n`);
-  let closed = false; req.on('close', () => { closed = true; });
+  let closed = false; res.on('close', () => { closed = true; });
   try {
     const { id } = await hubCall('/api/direct', { alias, prompt });
     send({ type: 'note', text: 'Sent to your browser. It starts within 30 seconds if the browser is open.' });
