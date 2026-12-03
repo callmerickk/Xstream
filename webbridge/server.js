@@ -178,12 +178,37 @@ app.post('/api/chat', async (req, res) => {
       onNote: (text) => send({ type: 'note', text }),
     });
     send({ type: 'done', text: final });
+    dumpDebug(d, account, `done (${String(final).length} chars): ${String(final).slice(0, 400)}`);
   } catch (e) {
     const msg = String(e?.message || e);
     send({ type: 'error', reason: msg === 'check' ? 'check' : msg === 'timeout' ? 'timeout' : 'other', detail: msg.slice(0, 300) });
+    dumpDebug(d, account, `error: ${msg.slice(0, 300)}`);
   }
   res.end();
 });
+
+// After each cloud-browser reply: page URL + outline + result, saved for the manager
+// (memory_read name=debug-wb-<account>). No input values are saved.
+async function dumpDebug(d, account, result) {
+  try {
+    const page = d.page;
+    const outline = page ? await page.evaluate(() => {
+      const root = document.querySelector('main') || document.body; const lines = [];
+      const walk = (el, depth) => {
+        if (lines.length > 500 || depth > 14 || ['SCRIPT', 'STYLE', 'svg', 'SVG', 'PATH', 'INPUT'].includes(el.tagName)) return;
+        const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ').slice(0, 70);
+        const cls = (typeof el.className === 'string' ? el.className : '').split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+        lines.push(`${'  '.repeat(Math.min(depth, 10))}${el.tagName.toLowerCase()}${cls ? '.' + cls : ''}${el.getAttribute('role') ? '[' + el.getAttribute('role') + ']' : ''}${el.tagName === 'TEXTAREA' ? ' <textarea>' : ''}${own ? ' "' + own + '"' : ''}`);
+        [...el.children].forEach((k) => walk(k, depth + 1));
+      };
+      walk(root, 0);
+      return `${location.href}\n${lines.slice(-350).join('\n')}`;
+    }).catch((e) => 'outline failed: ' + e.message) : 'no page';
+    const dir = join(__dirname, '..', 'mem', 'debug');
+    await mkdir(dir, { recursive: true });
+    writeFileSync(join(dir, `wb-${String(account).replace(/[^\w-]/g, '')}.txt`), `${new Date().toISOString()}\n${result}\n\n${outline}`.slice(0, 40000));
+  } catch {}
+}
 
 process.on('SIGINT', async () => { for (const d of drivers.values()) await d.close(); process.exit(0); });
 process.on('SIGTERM', async () => { for (const d of drivers.values()) await d.close(); process.exit(0); });
