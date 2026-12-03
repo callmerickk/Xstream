@@ -692,3 +692,52 @@ export async function askOracle(question) {
   }
   return '';
 }
+
+/** One-shot answer from the first usable worker/reviewer model (for gateway tools: search/fetch summaries). */
+export async function quickAsk(
+  prompt,
+  system = 'Answer briefly and precisely.',
+  { tiers = ['worker', 'reviewer'], maxOut = 4000, timeoutMs = 90_000, avoid = [] } = {},
+) {
+  // Clip the request so a huge search dump cannot blow the smallest context.
+  const text = String(prompt || '').slice(0, 24_000);
+  if (!text.trim()) return '';
+  const avoidSet = new Set(Array.isArray(avoid) ? avoid.filter((id) => typeof id === 'string') : []);
+
+  // Same loop shape as askOracle: tiers in order, first usable model wins.
+  for (const tier of tiers) {
+    for (const model of tierModels(tier)) {
+      if (!model.healthy) continue;
+      if (Number(model.enabled) === 0) continue;
+      if (modelCooling(model)) continue;
+      if (avoidSet.has(model.provider)) continue;
+      const provider = getProvider(model.provider);
+      if (!provider || !provider.wired) continue;
+      const account = pickAccount(provider, model, new Set());
+      if (!account) continue;
+      const channel = account.channel || account.kind;
+      if (channel === 'remote') continue; // no local execution path for a one-shot quick answer
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(new Error('quickAsk timeout')), timeoutMs);
+      try {
+        const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
+        const out = await provider.run({
+          prompt: text,
+          system,
+          account,
+          secret,
+          model: model.model,
+          signal: controller.signal,
+          jobId: `quick-${Date.now()}`,
+        });
+        return String(out?.text || '').slice(0, maxOut);
+      } catch (err) {
+        // Never touch models.last_error here: a one-shot summary must not move routes.
+        logEvent('warn', `quickAsk ${model.provider}/${model.model}: ${shortError(err)}`);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
+  return '';
+}
