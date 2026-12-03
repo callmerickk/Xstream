@@ -171,6 +171,42 @@ function workerJob(jobId) {
   return { job, account, provider };
 }
 
+// The extension sends a site's login cookies (never Cloudflare ones) into the server's cloud
+// browser (Xcoder Web), so that site runs on the server like duck.ai. Uses the first account of
+// that site, or creates one.
+app.post('/api/worker/site-login', workerAuth, async (req, res) => {
+  const site = String(req.body?.site || '').replace(/[^a-z0-9-]/g, '');
+  const skip = /^(cf_clearance|__cf_bm|_cfuvid|cf_chl.*)$/i;
+  const cookies = (Array.isArray(req.body?.cookies) ? req.body.cookies : []).filter((c) => c && c.name && !skip.test(c.name));
+  if (!site || !cookies.length) { res.status(400).json({ error: 'site and cookies required' }); return; }
+  const WB = 'http://127.0.0.1:4545';
+  try {
+    const list = await (await fetch(`${WB}/api/accounts`)).json();
+    let acc = list.find((a) => a.site === site && !a.remote);
+    if (!acc) {
+      const r = await fetch(`${WB}/api/accounts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site }) });
+      acc = await r.json(); if (!r.ok) throw new Error(acc.error || 'could not create the account');
+    }
+    const r2 = await fetch(`${WB}/api/accounts/${encodeURIComponent(acc.id)}/cookies`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cookies }) });
+    const j = await r2.json(); if (!r2.ok) throw new Error(j.error || 'import failed');
+    logEvent('info', `site login: ${j.imported} ${site} cookies imported into cloud account ${acc.id}`);
+    res.json({ ok: true, account: acc.id, imported: j.imported });
+  } catch (e) {
+    logEvent('warn', `site login for ${site} failed: ${e.message}`);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// The extension sends a short outline of the page after each job, so reading can be fixed without screenshots.
+app.post('/api/worker/debug', workerAuth, (req, res) => {
+  try {
+    const alias = String(req.body?.alias || 'x').replace(/[^\w-]/g, '');
+    const dir = path.join(ROOT, 'mem', 'debug'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${alias}.txt`), String(req.body?.text || '').slice(0, 30000));
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // The extension creates its own browser account (remote channel) and keeps the alias.
 app.post('/api/worker/register', workerAuth, (req, res) => {
   const provider = getProvider(String(req.body?.provider || ''));

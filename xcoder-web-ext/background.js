@@ -113,6 +113,7 @@ async function runJob(c, acc, site, job) {
         port.onDisconnect.addListener(() => { if (busy.has(acc.alias)) retry(); });
         port.onMessage.addListener(async (m) => {
           if (m.type === 'sent') sentKey = m.key;
+          else if (m.type === 'debug') hub(c, 'debug', { alias: acc.alias, text: m.text }).catch(() => {});
           else if (m.type === 'progress') {
             partial = m.text || partial;
             if (Date.now() - last > 3000) { last = Date.now(); hub(c, 'progress', { jobId: job.jobId, text: partial }).catch(() => {}); }

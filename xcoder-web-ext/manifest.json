@@ -1,16 +1,44 @@
 {
   "manifest_version": 3,
   "name": "Xcoder Web Worker",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "description": "Lets your own logged-in chat tabs (Arena, Freebuff) run jobs for your Xcoder hub. You solve any security check yourself.",
-  "permissions": ["storage", "alarms", "tabs"],
-  "host_permissions": ["https://*.sslip.io/*", "https://lmarena.ai/*", "https://*.lmarena.ai/*", "https://arena.ai/*", "https://*.arena.ai/*", "https://freebuff.com/*", "https://*.freebuff.com/*"],
-  "background": { "service_worker": "background.js" },
-  "content_scripts": [{
-    "matches": ["https://lmarena.ai/*", "https://*.lmarena.ai/*", "https://arena.ai/*", "https://*.arena.ai/*", "https://freebuff.com/*", "https://*.freebuff.com/*"],
-    "js": ["content.js"],
-    "run_at": "document_idle"
-  }],
+  "permissions": [
+    "alarms",
+    "cookies",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://*.sslip.io/*",
+    "https://lmarena.ai/*",
+    "https://*.lmarena.ai/*",
+    "https://arena.ai/*",
+    "https://*.arena.ai/*",
+    "https://freebuff.com/*",
+    "https://*.freebuff.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://lmarena.ai/*",
+        "https://*.lmarena.ai/*",
+        "https://arena.ai/*",
+        "https://*.arena.ai/*",
+        "https://freebuff.com/*",
+        "https://*.freebuff.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
   "options_page": "options.html",
-  "action": { "default_title": "Xcoder Web Worker" }
+  "action": {
+    "default_title": "Xcoder Web Worker"
+  }
 }

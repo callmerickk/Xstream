@@ -44,3 +44,19 @@ $('test').onclick = async () => {
 };
 $('now').onclick = () => chrome.runtime.sendMessage({ type: 'tick-now' }, () => setTimeout(load, 1500));
 load();
+
+// Copies only the Freebuff login session (never Cloudflare cookies) into the server's cloud browser,
+// so Freebuff runs on the server like duck.ai and this phone can be off.
+$('fblogin').onclick = async () => {
+  if (!confirm('Copy your Freebuff login session to your Xcoder server? Only freebuff.com cookies are sent.')) return;
+  const hub = $('hub').value.trim().replace(/\/+$/, ''); const token = $('token').value.trim();
+  const skip = /^(cf_clearance|__cf_bm|_cfuvid|cf_chl.*)$/i;
+  const all = (await chrome.cookies.getAll({ domain: 'freebuff.com' })).filter((c) => !skip.test(c.name));
+  if (!all.length) return out('No Freebuff login found. Log in to freebuff.com in this browser first.');
+  out(`Sending ${all.length} Freebuff cookies…`);
+  try {
+    const r = await fetch(`${hub}/api/worker/site-login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ site: 'freebuff', cookies: all }) });
+    const j = await r.json().catch(() => ({}));
+    out(r.ok ? `Done: Freebuff is logged in on the server (${j.imported} cookies, account ${j.account}). In Xcoder Web pick "Freebuff" (not "your browser").` : `Failed: ${j.error || 'HTTP ' + r.status}`);
+  } catch (e) { out(`Failed: ${e.message}`); }
+};

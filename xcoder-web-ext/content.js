@@ -129,7 +129,8 @@
   // Some sites show "Working for 12s" instead of a Stop button while the agent runs.
   const busyText = () => /working for \d+\s*s|sending\.\.\.|generating/i.test((document.querySelector('main') || document.body).innerText.slice(-3000));
 
-  async function waitAnswer(post, key) {
+  async function waitAnswer(post0, key) {
+    const post = (m) => { if (['done', 'error', 'check'].includes(m.type)) { try { post0({ type: 'debug', text: outline() }); } catch {} } post0(m); };
     const start = Date.now(); let last = '', stableSince = Date.now();
     while (Date.now() - start < 6 * 60 * 1000) {
       await sleep(700);
@@ -140,6 +141,24 @@
       if (last && !busy && Date.now() - stableSince > 5000) return post({ type: 'done', text: last });
     }
     post({ type: 'error', reason: 'other', detail: 'timed out after 6 minutes', partial: last });
+  }
+
+  // Short outline of the chat area (tags, classes, roles, text starts), sent to the hub after
+  // every job, so the reader can be fixed without screenshots. No input values are included.
+  function outline() {
+    const root = document.querySelector('main') || document.body; const lines = [];
+    const walk = (el, d) => {
+      if (lines.length > 400 || d > 14) return;
+      const kids = [...el.children];
+      const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ').slice(0, 60);
+      const cls = (typeof el.className === 'string' ? el.className : '').split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+      if (!['SCRIPT', 'STYLE', 'SVG', 'PATH', 'TEXTAREA', 'INPUT'].includes(el.tagName)) {
+        lines.push(`${'  '.repeat(Math.min(d, 10))}${el.tagName.toLowerCase()}${cls ? '.' + cls : ''}${el.getAttribute('role') ? '[' + el.getAttribute('role') + ']' : ''}${own ? ' "' + own + '"' : ''}`);
+        kids.forEach((k) => walk(k, d + 1));
+      }
+    };
+    walk(root, 0);
+    return `${location.host}${location.pathname}\n` + lines.slice(-300).join('\n');
   }
 
   async function run(port, prompt) {

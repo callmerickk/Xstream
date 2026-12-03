@@ -311,12 +311,16 @@ export function registerTools(server) {
 
   addTool(server, 'memory_read', {
     title: 'Read chat memory',
-    description: 'Private chat memory map. No name = INDEX.md (one line per topic with part numbers). name = a part like "033" for that part\'s full topic notes. offset/max_chars page through long text.',
+    description: 'Private chat memory map (name "debug-<alias>" = last page outline from the browser extension). No name = INDEX.md (one line per topic with part numbers). name = a part like "033" for that part\'s full topic notes. offset/max_chars page through long text.',
     inputSchema: { name: z.string().max(80).optional(), offset: z.coerce.number().int().min(0).optional(), max_chars: z.coerce.number().int().min(200).max(12000).optional() },
   }, async ({ name, offset, max_chars: maxChars }) => {
     const memDir = path.join(ROOT, 'mem');
     let file = path.join(memDir, 'INDEX.md');
-    if (name) {
+    if (name && /^debug-/.test(name)) { // page outline sent by the browser extension
+      const f = path.join(memDir, 'debug', `${String(name).slice(6).replace(/[^\w-]/g, '')}.txt`);
+      if (!fs.existsSync(f)) return reply('no debug outline for that alias yet');
+      file = f;
+    } else if (name) {
       const want = String(name).replace(/[^\w.-]/g, '');
       const hit = fs.existsSync(path.join(memDir, 'out')) && fs.readdirSync(path.join(memDir, 'out')).find((f) => f.startsWith(want));
       if (!hit) return reply(`no memory part "${want}"`);

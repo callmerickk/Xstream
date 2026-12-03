@@ -25,45 +25,62 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // UI lines that sit after an answer on chat sites; cut the answer there.
 const NOISE = /^(generating response|jump to latest response|stop generating|thinking\.*)$/i;
-const TAIL = /^(reply|ask (anything|a question)|message|type a message|send|tools|fast|2nd opinion|regenerate|copy|share|all chats are|ai can make mistakes|new chat)\b/i;
+const LEAD = /^(show more|show less|worked for .*|working for .*|thought for .*|sending\.*|powerful|high|medium|low|sponsored|double tap)$/i;
+const TAIL = /^(start a build|try a template|explain something|sponsored|reply|ask (anything|a question)|message|type a message|send|tools|fast|2nd opinion|regenerate|copy|share|all chats are|ai can make mistakes|new chat)\b/i;
 
-/** Generic reader: page text that appears after the last copy of the prompt. */
+/** Generic reader. Finds the user's message in the chat thread and reads only the rows after it
+ *  (galleries, chips and side panels outside the thread are skipped); falls back to page text
+ *  after the last copy of the prompt. Buttons/menus/inputs are removed first; code stays fenced. */
 async function answerAfterPrompt(page, prompt) {
-  // Read the page as text, but keep code blocks as ``` fences (innerText alone loses them).
-  const text = await page.evaluate(() => {
-    const root = (document.querySelector('main') || document.body);
-    if (!root) return '';
-    const clone = root.cloneNode(true);
-    clone.querySelectorAll('pre').forEach((pre) => {
-      const code = pre.querySelector('code') || pre;
-      const cls = (code.className || '') + ' ' + (pre.className || '');
-      const lang = (cls.match(/language-([\w+#-]+)/) || [])[1] || pre.getAttribute('data-language') || '';
-      const marker = document.createElement('div');
-      marker.textContent = '\n```' + lang + '\n' + code.textContent.replace(/\n$/, '') + '\n```\n';
-      marker.style.whiteSpace = 'pre';
-      pre.replaceWith(marker);
-    });
-    // innerText needs the clone in the document to honour layout; attach it off-screen.
-    clone.style.position = 'absolute'; clone.style.left = '-99999px'; clone.style.width = '1000px';
-    document.body.appendChild(clone);
-    const t = clone.innerText; clone.remove(); return t;
-  }).catch(() => '');
   const key = prompt.trim().split('\n').filter((l) => l.trim()).pop()?.trim().slice(-120);
   if (!key) return '';
-  const i = text.lastIndexOf(key);
-  if (i < 0) return '';
-  const lines = text.slice(i + key.length).split('\n').map((l) => l.trimEnd());
+  const text = await page.evaluate((key) => {
+    const root = document.querySelector('main') || document.body;
+    if (!root) return '';
+    const strip = (node) => {
+      node.querySelectorAll('button, [role="button"], form, textarea, input, select, nav, aside, [role="menu"], [role="toolbar"], [contenteditable="true"]').forEach((e) => e.remove());
+      node.querySelectorAll('pre').forEach((pre) => {
+        const code = pre.querySelector('code') || pre;
+        const cls = (code.className || '') + ' ' + (pre.className || '');
+        const lang = (cls.match(/language-([\w+#-]+)/) || [])[1] || pre.getAttribute('data-language') || '';
+        const marker = document.createElement('div');
+        marker.textContent = '\n```' + lang + '\n' + code.textContent.replace(/\n$/, '') + '\n```\n';
+        marker.style.whiteSpace = 'pre';
+        pre.replaceWith(marker);
+      });
+      node.style.position = 'absolute'; node.style.left = '-99999px'; node.style.width = '1000px';
+      document.body.appendChild(node);
+      const t = node.innerText; node.remove(); return t;
+    };
+    // thread rows after the user's message
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let hit = null; const k = key.slice(-40);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent.includes(k)) hit = n.parentElement;
+    if (hit) {
+      let row = hit;
+      while (row.parentElement && row.parentElement !== root && row.parentElement.children.length < 2) row = row.parentElement;
+      if (row.parentElement && row.parentElement.children.length >= 2 && row.nextElementSibling) {
+        const box = document.createElement('div');
+        for (let sib = row.nextElementSibling; sib; sib = sib.nextElementSibling) box.appendChild(sib.cloneNode(true));
+        return '\u0000' + strip(box); // marker: already the answer part
+      }
+    }
+    return strip(root.cloneNode(true));
+  }, key).catch(() => '');
+  let rest;
+  if (text.startsWith('\u0000')) rest = text.slice(1);
+  else { const i = text.lastIndexOf(key); if (i < 0) return ''; rest = text.slice(i + key.length); }
   const out = [];
   let inCode = false;
-  for (const line of lines) {
-    if (line.trim().startsWith('```')) inCode = !inCode;
-    if (!inCode && TAIL.test(line.trim())) break;
-    if (!inCode && NOISE.test(line.trim())) continue;
+  for (const line of rest.split('\n').map((l) => l.trimEnd())) {
+    const t = line.trim();
+    if (t.startsWith('```')) inCode = !inCode;
+    if (!inCode && TAIL.test(t) && out.join('').trim()) break;
+    if (!inCode && (NOISE.test(t) || LEAD.test(t))) continue;
     out.push(line);
   }
   return out.join('\n').trim();
 }
-
 
 const MODEL_RX = /\b(gpt|o\d|claude|llama|mistral|gemini|grok|qwen|deepseek|luna|sonnet|haiku|opus|mixtral|phi|kimi|glm)\b/i;
 
@@ -258,7 +275,8 @@ export class SiteDriver {
         stableSince = Date.now();
         if (text) onText(text);
       } else if (last && Date.now() - stableSince >= 4000) {
-        const busy = await first(page, this.site.busy, true);
+        const busy = await first(page, this.site.busy, true)
+          || await page.evaluate(() => /working for \d+\s*s|sending\.\.\.|generating/i.test((document.querySelector('main') || document.body).innerText.slice(-3000))).catch(() => false);
         if (!busy) {
           opts.onImages?.(await newImages(page, beforeImgs));
           opts.onChatUrl?.(page.url());
