@@ -408,6 +408,45 @@ export function registerTools(server, role = 'owner') {
     return reply(`playbook saved v${version} from ${rel} (${text.length} chars)`);
   });
 
+  // --- Xstream/StreamX app logs: private repo callmerickk/streamx-logs (hourly from Firebase, emails scrubbed) ---
+  addTool(server, 'logs_read', {
+    title: 'Read app logs',
+    description: 'Use this whenever the user asks about Xstream/StreamX app logs, crashes or errors on any account. No args = list log files (newest first). file = read it (tail). query = search all logs.',
+    inputSchema: { file: z.string().max(200).optional(), query: z.string().max(100).optional(), max_chars: z.coerce.number().int().min(200).max(12000).optional() },
+  }, async ({ file, query, max_chars: maxChars }) => {
+    const { execFileSync } = await import('node:child_process');
+    const os = await import('node:os');
+    const dir = path.join(ROOT, 'data', 'logs-repo');
+    const env = { ...process.env, GIT_SSH_COMMAND: `ssh -i ${os.homedir()}/.ssh/logs_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new` };
+    try {
+      const stamp = path.join(ROOT, 'data', 'logs-repo.pulled');
+      const fresh = fs.existsSync(stamp) && Date.now() - fs.statSync(stamp).mtimeMs < 5 * 60 * 1000;
+      if (!fs.existsSync(path.join(dir, '.git'))) execFileSync('git', ['clone', '-q', '--depth', '1', 'git@github.com:callmerickk/streamx-logs.git', dir], { env, timeout: 90000 });
+      else if (!fresh) execFileSync('git', ['-C', dir, 'pull', '-q', '--ff-only'], { env, timeout: 60000 });
+      fs.writeFileSync(stamp, String(Date.now()));
+    } catch (e) {
+      return reply(`logs repo not reachable yet (the server key must be added as a deploy key on streamx-logs): ${String(e.message).slice(0, 160)}`);
+    }
+    const files = [];
+    const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === '.git') continue; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+    walk(dir);
+    const rel = (p) => path.relative(dir, p);
+    const size = Number(maxChars) || 4000;
+    if (query) {
+      const q = String(query).toLowerCase(); const hits = [];
+      for (const f of files) for (const line of fs.readFileSync(f, 'utf8').split('\n')) if (line.toLowerCase().includes(q)) { hits.push(`${rel(f)}: ${line.slice(0, 220)}`); if (hits.length >= 60) break; }
+      return { content: [{ type: 'text', text: (hits.join('\n') || 'no matches').slice(0, size) }] };
+    }
+    if (file) {
+      const f = files.find((p) => rel(p) === file) || files.find((p) => rel(p).includes(file));
+      if (!f) return reply('no such log file');
+      const text = fs.readFileSync(f, 'utf8');
+      return { content: [{ type: 'text', text: `${rel(f)} (${text.length} chars, last part):\n${text.slice(-size)}` }] };
+    }
+    const list = files.map((p) => ({ p, t: fs.statSync(p).mtimeMs })).sort((a, b) => b.t - a.t).slice(0, 60).map((x) => rel(x.p));
+    return { content: [{ type: 'text', text: list.join('\n') || 'no log files' }] };
+  });
+
   addTool(server, 'memory_read', {
     title: 'Read chat memory',
     description: 'Private chat memory map (name "debug-<alias>" = last page outline from the browser extension). No name = INDEX.md (one line per topic with part numbers). name = a part like "033" for that part\'s full topic notes. offset/max_chars page through long text.',

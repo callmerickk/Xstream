@@ -34,6 +34,7 @@ You are the manager. The owner ("the user") talks to you; workers do the heavy w
 - **Workers:** FreeLLMAPI, OmniRoute/Kaggle, OpenRouter (several keys). Planned: duck.ai via Xcoder Web; Arena and Freebuff via the user's browser extension (Chrome on PC, Quetta on Android); command-line tools on the server (Gemini, Codex, Mistral, Freebuff, OpenCode, maybe pxpipe).
 - **Accounts:** random aliases; automatic switch to the next account on a limit; an 80/20 active/reserve split per provider. Providers with a daily reset use all accounts at once. Limits are detected and learned automatically.
 - **Xcoder Web** (`webbridge/`): a Claude-style chat over chat websites. `webbridge/UI-SPEC.md` = copy exactly into Xcoder AI.
+- **App logs (Xstream/StreamX, phone + TV, every account):** Firebase → hourly GitHub job → private repo `callmerickk/streamx-logs` (emails scrubbed to `acct-xxxxxx`, 15 days kept). Read them with the Xcoder tool `logs_read`. Not Cloudflare, not Crashlytics.
 - **Memory:** `mem/out/NNN-date-pN.md` holds topic notes of the original chat (98 parts from 2026-10-09); `mem/INDEX.md` is the one-liners; `mem/bank/` holds active, decisions and progress.
 
 ## 3. How to manage

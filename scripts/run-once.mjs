@@ -18,6 +18,14 @@ try {
   const { logEvent } = await import('../src/db.js');
   logEvent('info', `deploy key: ${pubk}`);
 } catch {}
+// Read-only key for the private logs repo (callmerickk/streamx-logs); the user adds the public part as a deploy key.
+try {
+  const os = await import('node:os'); const cp = await import('node:child_process');
+  const k = `${os.homedir()}/.ssh/logs_deploy`;
+  if (!fs.existsSync(k)) cp.execSync(`ssh-keygen -q -t ed25519 -N "" -C xcoder-logs -f ${k}`);
+  const { logEvent } = await import('../src/db.js');
+  logEvent('info', `logs key: ${fs.readFileSync(k + '.pub', 'utf8').trim()}`);
+} catch {}
 // Pick up new webbridge code on every deploy (it is a separate service).
 try {
   const { execFileSync } = await import('node:child_process');
