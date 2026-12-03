@@ -79,7 +79,7 @@ async function openTab(acc, site) {
   let tab = null;
   if (known) tab = await chrome.tabs.get(known.id).catch(() => null);
   if (tab) await chrome.tabs.update(tab.id, { url }); // fresh chat for every job
-  else tab = await chrome.tabs.create({ url, active: false });
+  else tab = await chrome.tabs.create({ url, active: !!acc.front });
   await saveTab(acc.alias, { id: tab.id, ours: !known || known.ours, used: Date.now() });
   await waitLoaded(tab.id);
   return tab;

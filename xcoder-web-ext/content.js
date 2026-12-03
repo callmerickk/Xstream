@@ -21,12 +21,18 @@
 
   async function findInput() {
     for (let i = 0; i < 40; i++) {
-      const el = [...document.querySelectorAll(INPUT)].filter(visible).pop();
+      const all = [...document.querySelectorAll(INPUT)].filter((e) => !e.disabled && !e.readOnly);
+      // Prefer a laid-out box; background tabs on phones may have no layout, so fall back to any.
+      const el = all.filter(visible).pop() || (i >= 6 ? all.pop() : null);
       if (el) return el;
       if (checkShown()) return null;
       await sleep(500);
     }
     return null;
+  }
+
+  function diag() {
+    return `url=${location.pathname}${location.search} title=${document.title.slice(0, 40)} textarea=${document.querySelectorAll('textarea').length} editable=${document.querySelectorAll('[contenteditable="true"]').length} inputs=${document.querySelectorAll('input').length} hidden=${document.hidden}`;
   }
 
   function typeInto(el, text) {
@@ -92,7 +98,7 @@
   async function run(port, prompt) {
     const post = (m) => { try { port.postMessage(m); } catch {} };
     const el = await findInput();
-    if (!el) return post(checkShown() ? { type: 'check' } : { type: 'error', detail: 'chat box not found (logged in?)' });
+    if (!el) return post(checkShown() ? { type: 'check' } : { type: 'error', detail: 'chat box not found: ' + diag() });
     const key = prompt.trim().split('\n').filter((l) => l.trim()).pop().trim().slice(-80);
     typeInto(el, prompt);
     await send(el);
