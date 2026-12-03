@@ -1,59 +1,47 @@
+// Hub client for the locked-down Python runner (runner/runner.mjs, user xrun).
+import path from 'node:path';
 import { saveFile } from './pages.js';
 import { logEvent } from '../db.js';
 
-const ALLOWED_EXTS = new Set(['png', 'jpg', 'webp', 'gif', 'svg', 'csv', 'txt', 'json', 'pdf']);
-const PORT = process.env.XRUN_PORT || '8790';
-const TOKEN = process.env.XRUN_TOKEN;
-const BASE = `http://127.0.0.1:${PORT}`;
+const KEEP = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'csv', 'txt', 'json', 'pdf']);
+const tail = (text, max) => (text.length > max ? `[…]${text.slice(-max)}` : text);
 
-export async function runPython({ code, timeout_s = 60, stdin = '' }) {
-  if (!TOKEN) return 'python runner not set up yet';
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), (timeout_s + 15) * 1000);
+export async function runPython({ code, timeout_s: timeoutS = 60, stdin = '' }) {
+  const token = process.env.XRUN_TOKEN;
+  if (!token) return 'python runner not set up yet';
+  const t = Math.min(Math.max(Number(timeoutS) || 60, 1), 120);
+  let data;
   try {
-    const res = await fetch(`${BASE}/run`, {
+    const res = await fetch(`http://127.0.0.1:${process.env.XRUN_PORT || 8790}/run`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${TOKEN}`
-      },
-      body: JSON.stringify({ code, timeout_s, stdin }),
-      signal: controller.signal
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ code: String(code || ''), timeout_s: t, stdin: String(stdin || '') }),
+      signal: AbortSignal.timeout((t + 15) * 1000),
     });
-    clearTimeout(id);
     if (res.status === 429) return 'runner busy, try again shortly';
-    if (!res.ok) return `runner error ${res.status}: ${await res.text()}`;
-    const data = await res.json();
-    const { exit, timed_out, ms, stdout, stderr, files = [], skipped = [] } = data;
-    const kept = [];
-    const notKept = [...skipped];
+    if (!res.ok) return `runner error HTTP ${res.status}`;
+    data = await res.json();
+  } catch (err) {
+    return `runner offline: ${String(err?.message || err).slice(0, 200)}`;
+  }
+  const lines = [`exit ${data.exit}${data.timed_out ? ' (timed out)' : ''} · ${data.ms} ms`];
+  lines.push('--- stdout', tail(String(data.stdout || ''), 3500) || '(empty)');
+  if (data.stderr) lines.push('--- stderr', tail(String(data.stderr), 1500));
+  const files = Array.isArray(data.files) ? data.files : [];
+  const skipped = Array.isArray(data.skipped) ? data.skipped : [];
+  if (files.length || skipped.length) {
+    lines.push('--- files');
     for (const f of files) {
-      const ext = extname(f.name).slice(1).toLowerCase();
-      if (ALLOWED_EXTS.has(ext)) {
-        const buf = Buffer.from(f.b64, 'base64');
-        const url = saveFile(buf, ext, f.name);
-        kept.push(`${f.name}: ${url}`);
-      } else {
-        notKept.push(f.name);
+      const ext = path.extname(String(f.name || '')).slice(1).toLowerCase();
+      if (!KEEP.has(ext)) { lines.push(`${f.name}: not kept`); continue; }
+      try {
+        lines.push(`${f.name}: ${saveFile(Buffer.from(String(f.b64 || ''), 'base64'), ext, f.name)}`);
+      } catch (err) {
+        lines.push(`${f.name}: not kept (${String(err?.message || err).slice(0, 60)})`);
       }
     }
-    let out = `exit ${exit}${timed_out ? ' (timed out)' : ''} · ${ms} ms`;
-    const so = stdout.length > 3500 ? '[…]' + stdout.slice(-3500) : stdout;
-    out += `\n--- stdout\n${so || '(empty)'}`;
-    if (stderr) {
-      const se = stderr.length > 1500 ? '[…]' + stderr.slice(-1500) : stderr;
-      out += `\n--- stderr\n${se}`;
-    }
-    if (kept.length || notKept.length) {
-      out += '\n--- files';
-      for (const k of kept) out += `\n${k}`;
-      for (const n of notKept) out += `\n${n}: not kept`;
-    }
-    logEvent('info', `python run exit ${exit} ${ms}ms`);
-    return out.slice(0, 6000);
-  } catch (e) {
-    clearTimeout(id);
-    if (e.name === 'AbortError') return 'runner timeout';
-    return `runner offline: ${e.message}`;
+    for (const name of skipped) lines.push(`${name}: not kept (limit)`);
   }
+  logEvent('info', `python run exit ${data.exit} ${data.ms}ms`);
+  return lines.join('\n').slice(0, 6000);
 }
