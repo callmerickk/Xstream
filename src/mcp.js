@@ -316,7 +316,9 @@ export function registerTools(server) {
   }, async ({ name, offset, max_chars: maxChars }) => {
     const memDir = path.join(ROOT, 'mem');
     let file = path.join(memDir, 'INDEX.md');
-    if (name && /^debug-/.test(name)) { // page outline sent by the browser extension
+    if (name === 'handbook') { // the manager handbook, so new chats need no repo access
+      file = path.join(ROOT, 'MANAGER-HANDBOOK.md');
+    } else if (name && /^debug-/.test(name)) { // page outline sent by the browser extension
       const f = path.join(memDir, 'debug', `${String(name).slice(6).replace(/[^\w-]/g, '')}.txt`);
       if (!fs.existsSync(f)) return reply('no debug outline for that alias yet');
       file = f;
