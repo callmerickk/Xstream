@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Xcoder Web Worker",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Lets your own logged-in chat tabs (Arena, Freebuff) run jobs for your Xcoder hub. You solve any security check yourself.",
   "permissions": ["storage", "alarms", "tabs"],
   "host_permissions": ["https://*.sslip.io/*", "https://lmarena.ai/*", "https://*.lmarena.ai/*", "https://arena.ai/*", "https://*.arena.ai/*", "https://freebuff.com/*", "https://*.freebuff.com/*"],

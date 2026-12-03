@@ -9,7 +9,16 @@ const busy = new Set();
 
 chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create('tick', { periodInMinutes: 0.5 }); chrome.runtime.openOptionsPage(); });
 chrome.runtime.onStartup.addListener(() => chrome.alarms.create('tick', { periodInMinutes: 0.5 }));
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'tick') tick(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'tick') fastLoop(); });
+// Poll every 2.5 s while the browser runs. Each storage call keeps the service worker awake;
+// the 30 s alarm restarts the loop if the browser put it to sleep.
+let looping = false;
+async function fastLoop() {
+  if (looping) return; looping = true;
+  try { for (;;) { await tick(); await chrome.storage.local.get('token'); await new Promise((r) => setTimeout(r, 2500)); } }
+  catch { /* fall through */ } finally { looping = false; }
+}
+fastLoop();
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.runtime.onMessage.addListener((msg, _s, reply) => { if (msg?.type === 'tick-now') { tick().then(() => reply({ ok: true })); return true; } });
 

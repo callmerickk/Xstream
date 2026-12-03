@@ -218,7 +218,7 @@ function directUpdate(req, res, fields) {
   if (!j) { res.status(404).json({ error: 'unknown job' }); return true; }
   const before = j.status;
   Object.assign(j, fields(j), { at: Date.now() });
-  if (j.status !== before || (before === 'running' && !j.logged)) { j.logged = true; logEvent(j.status === 'failed' ? 'warn' : 'info', `direct ${id} ${j.status}${j.status === 'failed' ? ': ' + (req.body?.reason || '') + ' ' + String(req.body?.detail || '').slice(0, 120) : ''}`); }
+  if (j.status !== before || (before === 'running' && !j.logged)) { j.logged = true; logEvent(j.status === 'failed' ? 'warn' : 'info', `direct ${id} ${j.status}${j.status === 'failed' ? ': ' + (req.body?.reason || '') + ' ' + String(req.body?.detail || '').slice(0, 160) : ''}${j.status === 'done' ? ' (' + j.text.length + ' chars): ' + j.text.replace(/\s+/g, ' ').slice(0, 140) : ''}`); }
   res.json({ ok: true, jobId: id });
   return true;
 }

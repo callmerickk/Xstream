@@ -5,7 +5,7 @@
   const INPUT = 'textarea, div[contenteditable="true"]';
   const SEND = 'button[type=submit], button[aria-label*="Send" i], button[data-testid*="send" i]';
   const BUSY = 'button[aria-label*="Stop" i], button[title*="Stop" i]';
-  const NOISE = /^(generating response|jump to latest response|stop generating|thinking\.?\.?\.?|copy|retry|regenerate|share)$/i;
+  const NOISE = /^(generating response|jump to latest response|stop generating|thinking\.?\.?\.?|copy|retry|regenerate|share|double tap|ask followup\.*|max|edit|continue interface work)$/i;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // offsetParent is null for position:fixed boxes (mobile chat inputs), so use client rects.
   const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';

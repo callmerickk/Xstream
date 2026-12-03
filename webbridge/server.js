@@ -210,7 +210,7 @@ async function remoteChat(req, res) {
       if (j.text && j.text !== shown) { send(j.text.startsWith(shown) ? { type: 'delta', text: j.text.slice(shown.length) } : { type: 'replace', text: j.text }); shown = j.text; }
       if (j.status === 'done') { send({ type: 'done', text: j.text }); break; }
       if (j.status === 'failed') { send({ type: 'error', reason: j.error === 'check' ? 'check' : 'other', detail: j.error === 'check' ? 'Security check: solve it in your browser tab, then Retry.' : 'The browser job failed (' + j.error + ')' }); break; }
-      if (j.status === 'queued' && Date.now() - started > 90000) { send({ type: 'error', reason: 'other', detail: 'Your browser did not pick this up. Is Quetta/Chrome open with the extension?' }); break; }
+      if (j.status === 'queued' && Date.now() - started > 150000) { send({ type: 'error', reason: 'other', detail: 'Your browser did not pick this up. Is Quetta/Chrome open with the extension?' }); break; }
     }
   } catch (e) { send({ type: 'error', reason: 'other', detail: e.message }); }
   res.end();
