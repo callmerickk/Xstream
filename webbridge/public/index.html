@@ -513,6 +513,7 @@ textarea{width:100%;background:none;border:0;outline:0;color:var(--text);font:in
     showMenu(btn, items);
   };
   async function addAccount(site) {
+    if (/-phone$/.test(site)) return alert('Browser accounts are added in the Xcoder Web Worker extension (type the site name and Save).');
     const r = await fetch('/api/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site }) });
     const j = await r.json(); if (!r.ok) return alert(j.detail || j.error || 'Could not add');
     alert(j.name + ' opened on the Browser page. Log in there, or use "Import login".');

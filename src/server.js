@@ -12,7 +12,7 @@ import {
 } from './db.js';
 import { encrypt, decrypt, mask } from './secrets.js';
 import { getProvider, listProviders, channelsOf } from './providers/index.js';
-import { remoteHeartbeat, remoteLastSeen } from './providers/remote.js';
+import { remoteHeartbeat, remoteLastSeen, remoteAlive } from './providers/remote.js';
 import { encodeKaggleSecret, parseKaggleSecret } from './providers/kaggle.js';
 import { createTask, retryTask } from './pipeline.js';
 import { startRouter, recoverOnBoot, applyFailure, completeJob, jobSystem, pairCoolingSnapshot } from './router.js';
@@ -185,6 +185,41 @@ app.post('/api/worker/register', workerAuth, (req, res) => {
   res.json({ ok: true, alias });
 });
 
+// --- Direct chats: Xcoder Web talks to a browser-extension account (no hub task) ---
+const directJobs = new Map(); // id -> { alias, prompt, status, text, error, at }
+let directSeq = 0;
+function directAuth(req, res, next) { return workerAuth(req, res, next); }
+app.post('/api/direct', directAuth, (req, res) => {
+  const alias = String(req.body?.alias || ''); const prompt = String(req.body?.prompt || '');
+  if (!alias || !prompt) { res.status(400).json({ error: 'alias and prompt required' }); return; }
+  const id = `d${Date.now().toString(36)}${(directSeq += 1)}`;
+  directJobs.set(id, { alias, prompt, status: 'queued', text: '', error: null, at: Date.now() });
+  for (const [k, v] of directJobs) if (Date.now() - v.at > 3600000) directJobs.delete(k);
+  res.json({ id });
+});
+app.get('/api/direct/:id', directAuth, (req, res) => {
+  const j = directJobs.get(String(req.params.id));
+  if (!j) { res.status(404).json({ error: 'unknown' }); return; }
+  res.json({ status: j.status, text: j.text, error: j.error });
+});
+app.get('/api/direct-accounts', directAuth, (req, res) => {
+  const rows = all("SELECT alias, provider, status FROM accounts WHERE channel = 'remote' ORDER BY provider, alias");
+  res.json(rows.map((r) => ({ ...r, alive: remoteAlive(r.alias) })));
+});
+function directFor(alias) {
+  for (const [id, j] of directJobs) if (j.alias === alias && j.status === 'queued') return [id, j];
+  return null;
+}
+function directUpdate(req, res, fields) {
+  const id = String(req.body?.jobId || '');
+  if (!id.startsWith('d')) return false;
+  const j = directJobs.get(id);
+  if (!j) { res.status(404).json({ error: 'unknown job' }); return true; }
+  Object.assign(j, fields(j), { at: Date.now() });
+  res.json({ ok: true, jobId: id });
+  return true;
+}
+
 app.post('/api/worker/heartbeat', workerAuth, (req, res) => {
   const alias = String(req.body?.alias || '');
   const account = alias ? get('SELECT * FROM accounts WHERE alias = ?', alias) : null;
@@ -209,6 +244,8 @@ app.post('/api/worker/pull', workerAuth, (req, res) => {
     res.status(204).end();
     return;
   }
+  const d = directFor(account.alias);
+  if (d) { d[1].status = 'running'; res.json({ jobId: d[0], prompt: d[1].prompt, system: '', model: null }); return; }
   const job = get(
     "SELECT * FROM jobs WHERE status = 'running' AND provider = ? AND account_id = ? ORDER BY created_at ASC, id ASC LIMIT 1",
     provider, account.id,
@@ -228,6 +265,7 @@ app.post('/api/worker/pull', workerAuth, (req, res) => {
 });
 
 app.post('/api/worker/progress', workerAuth, (req, res) => {
+  if (directUpdate(req, res, () => ({ text: String(req.body?.text || '') }))) return;
   const { job, account } = workerJob(req.body?.jobId);
   if (!job || !account) {
     res.status(404).json({ error: 'unknown job' });
@@ -244,6 +282,7 @@ app.post('/api/worker/progress', workerAuth, (req, res) => {
 });
 
 app.post('/api/worker/push', workerAuth, async (req, res) => {
+  if (directUpdate(req, res, () => ({ text: String(req.body?.text || ''), status: 'done' }))) return;
   const { job, account, provider } = workerJob(req.body?.jobId);
   if (!job) {
     res.status(404).json({ error: 'unknown job' });
@@ -262,6 +301,7 @@ app.post('/api/worker/push', workerAuth, async (req, res) => {
 });
 
 app.post('/api/worker/fail', workerAuth, async (req, res) => {
+  if (directUpdate(req, res, (j) => ({ text: String(req.body?.partial || j.text), status: 'failed', error: String(req.body?.reason || 'other') }))) return;
   const { job, account, provider } = workerJob(req.body?.jobId);
   if (!job) {
     res.status(404).json({ error: 'unknown job' });

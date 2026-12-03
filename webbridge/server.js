@@ -17,6 +17,20 @@ const sites = JSON.parse(await readFile(join(__dirname, 'sites.json'), 'utf8'));
 const siteById = Object.fromEntries(sites.map((s) => [s.id, s]));
 const drivers = new Map(); // accountId -> SiteDriver
 
+// --- Phone/PC browser accounts (Xcoder Web Worker extension) through the hub ---
+const HUB = process.env.HUB_LOCAL || 'http://127.0.0.1:8787';
+let WORKER_TOKEN = process.env.WORKER_TOKEN || '';
+try {
+  for (const line of (await readFile(join(__dirname, '..', '.env'), 'utf8')).split('\n')) {
+    const m = line.match(/^WORKER_TOKEN=(.*)$/); if (m && !WORKER_TOKEN) WORKER_TOKEN = m[1].replace(/^['"]|['"]$/g, '');
+  }
+} catch {}
+const REMOTE_SITES = { arena: { id: 'arena-phone', name: 'Arena (your browser)' }, freebuffweb: { id: 'freebuff-phone', name: 'Freebuff (your browser)' } };
+async function hubCall(path, body) {
+  const r = await fetch(HUB + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${WORKER_TOKEN}` }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `hub HTTP ${r.status}`); return j;
+}
+
 function parseId(name) {
   const i = name.lastIndexOf('-');
   if (i <= 0) return null;
@@ -39,7 +53,7 @@ const app = express();
 app.use(express.json({ limit: '60mb' }));
 app.use(express.static(join(__dirname, 'public')));
 
-app.get('/sites.json', (_req, res) => res.json(sites.map(({ id, name }) => ({ id, name }))));
+app.get('/sites.json', (_req, res) => res.json([...sites.map(({ id, name }) => ({ id, name })), ...Object.values(REMOTE_SITES).map(({ id, name }) => ({ id, name, remote: true }))]));
 
 app.get('/api/accounts', async (_req, res) => {
   const out = [];
@@ -49,6 +63,12 @@ app.get('/api/accounts', async (_req, res) => {
     out.push({ id: e.name, site: p.siteId, name: `${siteById[p.siteId].name} · ${e.name}`, status: drivers.get(e.name)?.context ? 'open' : 'closed' });
   }
   out.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+  try {
+    for (const r of await hubCall('/api/direct-accounts')) {
+      const site = REMOTE_SITES[r.provider]; if (!site) continue;
+      out.push({ id: `hub:${r.alias}`, site: site.id, name: `${site.name} · ${r.alias}${r.alive ? '' : ' (offline)'}`, status: r.alive ? 'open' : 'closed', remote: true });
+    }
+  } catch {}
   res.json(out);
 });
 
@@ -79,6 +99,7 @@ app.post('/api/accounts/:id/cookies', async (req, res) => {
 });
 
 app.get('/api/models', async (req, res) => {
+  if (String(req.query.account || '').startsWith('hub:')) return res.json({ models: [] });
   const d = driverFor(String(req.query.account || ''));
   if (!d) return res.status(404).json({ error: 'account not found' });
   try { res.json({ models: await d.listModels() }); }
@@ -87,6 +108,7 @@ app.get('/api/models', async (req, res) => {
 
 app.post('/api/chat', async (req, res) => {
   const { account, messages, model, chatUrl, newChat, attachments } = req.body || {};
+  if (String(account || '').startsWith('hub:')) return remoteChat(req, res);
   const d = account && driverFor(account);
   if (!d) return res.status(404).json({ error: 'account not found' });
   if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: 'messages required' });
@@ -167,3 +189,29 @@ process.on('SIGINT', async () => { for (const d of drivers.values()) await d.clo
 process.on('SIGTERM', async () => { for (const d of drivers.values()) await d.close(); process.exit(0); });
 
 app.listen(PORT, HOST, () => console.log(`webbridge on http://${HOST}:${PORT}`));
+
+// The extension opens a fresh site chat per job, so the whole conversation is sent each time.
+async function remoteChat(req, res) {
+  const alias = String(req.body.account).slice(4);
+  const msgs = Array.isArray(req.body.messages) ? req.body.messages : [];
+  const last = String(msgs.filter((m) => m.role === 'user').pop()?.content || '');
+  const hist = msgs.slice(0, -1).map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content || '')}`).join('\n\n');
+  const prompt = hist ? `Here is our conversation so far (continue it naturally, do not repeat it):\n\n${hist.slice(-60000)}\n\nUser: ${last}` : last;
+  res.setHeader('Content-Type', 'application/x-ndjson'); res.setHeader('Cache-Control', 'no-cache'); res.setHeader('X-Accel-Buffering', 'no'); res.flushHeaders();
+  const send = (o) => res.write(`${JSON.stringify(o)}\n`);
+  let closed = false; req.on('close', () => { closed = true; });
+  try {
+    const { id } = await hubCall('/api/direct', { alias, prompt });
+    send({ type: 'note', text: 'Sent to your browser. It starts within 30 seconds if the browser is open.' });
+    let shown = '', started = Date.now();
+    while (!closed && Date.now() - started < 8 * 60 * 1000) {
+      await new Promise((r) => setTimeout(r, 1200));
+      const j = await hubCall(`/api/direct/${id}`);
+      if (j.text && j.text !== shown) { send(j.text.startsWith(shown) ? { type: 'delta', text: j.text.slice(shown.length) } : { type: 'replace', text: j.text }); shown = j.text; }
+      if (j.status === 'done') { send({ type: 'done', text: j.text }); break; }
+      if (j.status === 'failed') { send({ type: 'error', reason: j.error === 'check' ? 'check' : 'other', detail: j.error === 'check' ? 'Security check: solve it in your browser tab, then Retry.' : 'The browser job failed (' + j.error + ')' }); break; }
+      if (j.status === 'queued' && Date.now() - started > 90000) { send({ type: 'error', reason: 'other', detail: 'Your browser did not pick this up. Is Quetta/Chrome open with the extension?' }); break; }
+    }
+  } catch (e) { send({ type: 'error', reason: 'other', detail: e.message }); }
+  res.end();
+}
