@@ -626,6 +626,208 @@ export function registerTools(server, role = 'owner') {
     return reply(hint ? hint.text : `batch #${id} not found`);
   });
 
+  // --- Roles: quota + memory passcode --------------------------------------
+  addTool(server, 'guest_status', {
+    title: 'Key status',
+    description: 'Which key this is, guest uses left today and whether memory is unlocked.',
+    inputSchema: {},
+  }, async () => {
+    if (role !== 'guest') return reply('owner key: no limit');
+    const until = Number(setting('guest_unlock_until', 0));
+    return reply(`guest: ${guestUsedToday()}/${guestLimit()} uses today · memory ${until > Date.now() ? `unlocked till ${hhmm(until)}` : 'locked'}`);
+  });
+
+  addTool(server, 'unlock_memory', {
+    title: 'Unlock memory',
+    description: 'Guest key only: unlock memory_read/memory_search/bank_read for 12 h with the passcode the user gives you.',
+    inputSchema: { passcode: z.string().min(1).max(200) },
+  }, async ({ passcode }) => {
+    if (role !== 'guest') return reply('owner key: memory is always open');
+    const want = String(process.env.MEMORY_PASSCODE || '');
+    if (!want) return reply('no passcode set on the server');
+    let fails = [];
+    try { fails = JSON.parse(setting('guest_unlock_fails', '[]')); } catch { fails = []; }
+    fails = (Array.isArray(fails) ? fails : []).filter((at) => Number(at) > Date.now() - 3_600_000);
+    if (fails.length >= 5) {
+      logEvent('warn', 'mcp: guest unlock blocked (5 wrong passcodes)');
+      return reply('too many wrong passcodes; try again in an hour');
+    }
+    if (!safeEq(passcode, want)) {
+      fails.push(Date.now());
+      setSetting('guest_unlock_fails', JSON.stringify(fails));
+      logEvent('warn', 'mcp: wrong guest passcode');
+      return reply('wrong passcode');
+    }
+    const until = Date.now() + UNLOCK_MS;
+    setSetting('guest_unlock_until', String(until));
+    setSetting('guest_unlock_fails', '[]');
+    logEvent('info', 'mcp: guest memory unlocked (12h)');
+    return reply(`memory unlocked till ${hhmm(until)} IST`);
+  });
+
+  addTool(server, 'lock_memory', {
+    title: 'Lock guest memory',
+    description: 'Lock memory for guest keys again now.',
+    inputSchema: {},
+  }, async () => {
+    setSetting('guest_unlock_until', '0');
+    return reply('guest memory locked');
+  });
+
+  // --- Task inbox: owner assigns, free chat accounts take + submit -----------
+  const AGENT_KIND = z.enum(['any', 'claude', 'chatgpt', 'lechat', 'gemini']);
+  addTool(server, 'assign_task', {
+    title: 'Assign inbox task',
+    description: 'Put a task in the inbox for a free chat account to do itself. for_agent: any|claude|chatgpt|lechat|gemini.',
+    inputSchema: { title: z.string().min(1).max(200), body: z.string().min(1).max(15000), for_agent: AGENT_KIND.optional() },
+  }, async ({ title, body, for_agent: forAgent }) => reply(assignTask({ title, body, forAgent })));
+
+  addTool(server, 'take_task', {
+    title: 'Take inbox task',
+    description: 'Claim the next inbox task. agent = your own name (e.g. claude-free-1); kind = claude|chatgpt|lechat|gemini. Do it yourself, then call submit_result.',
+    inputSchema: { agent: z.string().min(1).max(60), kind: AGENT_KIND.optional() },
+  }, async ({ agent, kind }) => ({ content: [{ type: 'text', text: takeTask({ agent, kind }) }] }));
+
+  addTool(server, 'submit_result', {
+    title: 'Submit inbox result',
+    description: 'Hand in the full result of an inbox task you took.',
+    inputSchema: {
+      id: z.coerce.number().int().positive(),
+      agent: z.string().min(1).max(60),
+      result: z.string().min(1).max(60000),
+      notes: z.string().max(2000).optional(),
+    },
+  }, async ({ id, agent, result, notes }) => reply(submitResult({ id, agent, result, notes })));
+
+  addTool(server, 'collect_results', {
+    title: 'Collect inbox results',
+    description: 'Finished inbox results not collected yet (oldest first, up to max_chars); marks them collected.',
+    inputSchema: { max_chars: z.coerce.number().int().min(500).max(12000).optional() },
+  }, async ({ max_chars: maxChars }) => ({ content: [{ type: 'text', text: collectResults({ maxChars: maxChars || 12000 }) }] }));
+
+  addTool(server, 'inbox_status', {
+    title: 'Inbox status',
+    description: 'Counts plus the last 15 inbox items.',
+    inputSchema: {},
+  }, async () => reply(inboxStatus()));
+
+  addTool(server, 'inbox_result', {
+    title: 'Inbox result',
+    description: 'Read one inbox result in slices.',
+    inputSchema: {
+      id: z.coerce.number().int().positive(),
+      offset: z.coerce.number().int().min(0).optional(),
+      max_chars: z.coerce.number().int().min(200).max(12000).optional(),
+    },
+  }, async ({ id, offset, max_chars: maxChars }) => ({ content: [{ type: 'text', text: inboxResult({ id, offset: offset || 0, maxChars: maxChars || 12000 }) }] }));
+
+  addTool(server, 'cancel_inbox', {
+    title: 'Cancel inbox task',
+    description: 'Cancel an open or taken inbox task.',
+    inputSchema: { id: z.coerce.number().int().positive() },
+  }, async ({ id }) => reply(cancelTask({ id })));
+
+  // --- Gateway tools (guest calls count toward the daily limit) -------------
+  const spend = () => role !== 'guest' || guestSpend();
+
+  addTool(server, 'web_search', {
+    title: 'Web search',
+    description: 'Search the web; returns a short summary with numbered sources.',
+    inputSchema: { query: z.string().min(2).max(400) },
+  }, async ({ query }) => (spend() ? reply(await searchSummary(query)) : reply(LIMIT_TEXT())));
+
+  addTool(server, 'fetch_page', {
+    title: 'Fetch page',
+    description: 'Fetch a public web page and summarise it (optionally answer a question from it).',
+    inputSchema: { url: z.string().url().max(2000), question: z.string().max(500).optional() },
+  }, async ({ url, question }) => (spend() ? reply(await pageSummary(url, question || '')) : reply(LIMIT_TEXT())));
+
+  addTool(server, 'make_image', {
+    title: 'Make image',
+    description: 'Generate an image from a prompt; returns a link hosted on the hub.',
+    inputSchema: {
+      prompt: z.string().min(3).max(1000),
+      width: z.coerce.number().int().min(256).max(1536).optional(),
+      height: z.coerce.number().int().min(256).max(1536).optional(),
+    },
+  }, async ({ prompt, width, height }) => (spend() ? reply(await makeImage({ prompt, width, height })) : reply(LIMIT_TEXT())));
+
+  addTool(server, 'publish_page', {
+    title: 'Publish HTML page',
+    description: 'Host an HTML page on the hub and return its link (sandboxed, unguessable URL).',
+    inputSchema: { title: z.string().min(1).max(200), html: z.string().min(1).max(2_000_000) },
+  }, async ({ title, html }) => (spend() ? reply(publishPage({ title, html })) : reply(LIMIT_TEXT())));
+
+  addTool(server, 'list_pages', {
+    title: 'List hosted pages',
+    description: 'Newest hosted pages and images.',
+    inputSchema: {},
+  }, async () => reply(listPages(15) || 'no pages yet'));
+
+  addTool(server, 'delete_page', {
+    title: 'Delete hosted page',
+    description: 'Delete a hosted page or image by its 24-hex id.',
+    inputSchema: { id: z.string().min(24).max(24) },
+  }, async ({ id }) => reply(deletePage(id)));
+
+  addTool(server, 'run_python', {
+    title: 'Run Python',
+    description: 'Run Python 3 on the server in a locked-down runner (numpy, pandas, matplotlib, requests). Files written to out/ come back as links.',
+    inputSchema: {
+      code: z.string().min(1).max(100000),
+      timeout_s: z.coerce.number().int().min(1).max(120).optional(),
+      stdin: z.string().max(100000).optional(),
+    },
+  }, async ({ code, timeout_s: timeoutS, stdin }) => (spend()
+    ? { content: [{ type: 'text', text: await runPython({ code, timeout_s: timeoutS || 60, stdin: stdin || '' }) }] }
+    : reply(LIMIT_TEXT())));
+
+  // --- Other MCP connectors behind Xcoder -----------------------------------
+  addTool(server, 'connectors_list', {
+    title: 'List connectors',
+    description: 'Other MCP connectors reachable through Xcoder.',
+    inputSchema: {},
+  }, async () => reply(listConnectors(role)));
+
+  addTool(server, 'connector_tools', {
+    title: 'Connector tools',
+    description: 'Tools of one connector: name, description, args (* = required).',
+    inputSchema: { name: z.string().min(2).max(30), refresh: z.boolean().optional() },
+  }, async ({ name, refresh }) => ({ content: [{ type: 'text', text: await connectorTools(name, role, { refresh: refresh === true }) }] }));
+
+  addTool(server, 'connector_call', {
+    title: 'Call connector tool',
+    description: 'Call a tool of another connector: name, tool, args object.',
+    inputSchema: { name: z.string().min(2).max(30), tool: z.string().min(1).max(100), args: z.record(z.any()).optional() },
+  }, async ({ name, tool, args }) => (spend()
+    ? { content: [{ type: 'text', text: await callConnector(name, tool, args || {}, role) }] }
+    : reply(LIMIT_TEXT())));
+
+  addTool(server, 'connector_add', {
+    title: 'Add connector',
+    description: 'Add or update a connector. kind http|sse (target = https URL, secrets = headers) or stdio (target npx|node|uvx|python3, args, secrets = env). guest:true lets guest keys use it.',
+    inputSchema: {
+      name: z.string().min(2).max(30),
+      kind: z.enum(['http', 'sse', 'stdio']),
+      target: z.string().min(1).max(500),
+      args: z.array(z.string().max(300)).max(20).optional(),
+      secrets: z.record(z.string().max(4000)).optional(),
+      guest: z.boolean().optional(),
+    },
+  }, async ({ name, kind, target, args, secrets, guest }) => reply(await addConnector({ name, kind, target, args: args || [], secrets: secrets || {}, guest: guest === true })));
+
+  addTool(server, 'connector_set', {
+    title: 'Set connector',
+    description: 'Turn a connector on/off or allow/deny guest keys.',
+    inputSchema: { name: z.string().min(2).max(30), enabled: z.boolean().optional(), guest: z.boolean().optional() },
+  }, async ({ name, enabled, guest }) => reply(await setConnector(name, { enabled, guest })));
+
+  addTool(server, 'connector_remove', {
+    title: 'Remove connector',
+    description: 'Delete a connector and its stored secrets.',
+    inputSchema: { name: z.string().min(2).max(30) },
+  }, async ({ name }) => reply(await removeConnector(name)));
+
   addTool(server, 'job_peek', {
     title: 'Peek at a task\'s jobs',
     description: 'One line per job of a task: stage, provider/alias, status, attempts, last error (max 1000 chars).',
