@@ -7,8 +7,8 @@ button{margin-top:14px;margin-right:8px;background:#d97757;color:#1f1e1d;border:
 <p class="hint">Keep this browser open and logged in to the sites below. When a site shows a security check, the hub rings your phone: open the tab and solve it yourself.</p>
 <label>Hub URL</label><input id="hub">
 <label>Worker token (hub → Browsers → Worker token)</label><input id="token" type="password">
-<label>Accounts, one per line: <b>site alias</b> [optional url] — site is arena or freebuff</label>
-<textarea id="accs" placeholder="arena ar-AB12&#10;freebuff fw-CD34"></textarea>
+<label>One line per account: just <b>arena</b> or <b>freebuff</b> — Save creates the account and fills in its name</label>
+<textarea id="accs" placeholder="arena&#10;freebuff"></textarea>
 <button id="save">Save</button><button id="test" class="sec">Test connection</button><button id="now" class="sec">Check for jobs now</button>
 <div id="out"></div>
 <script src="options.js"></script></body></html>

@@ -171,6 +171,20 @@ function workerJob(jobId) {
   return { job, account, provider };
 }
 
+// The extension creates its own browser account (remote channel) and keeps the alias.
+app.post('/api/worker/register', workerAuth, (req, res) => {
+  const provider = getProvider(String(req.body?.provider || ''));
+  if (!provider || !channelsOf(provider).includes('remote')) {
+    res.status(400).json({ error: 'not a browser provider' });
+    return;
+  }
+  let alias = randomAlias(provider.short);
+  while (get('SELECT 1 AS x FROM accounts WHERE alias = ?', alias)) alias = randomAlias(provider.short);
+  insertAccount({ provider: provider.id, alias, kind: provider.kind, channel: 'remote', secretEnc: null, keyHash: null, homeDir: null });
+  logEvent('info', `browser account ${alias} registered by the extension`);
+  res.json({ ok: true, alias });
+});
+
 app.post('/api/worker/heartbeat', workerAuth, (req, res) => {
   const alias = String(req.body?.alias || '');
   const account = alias ? get('SELECT * FROM accounts WHERE alias = ?', alias) : null;
