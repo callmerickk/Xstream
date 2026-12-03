@@ -50,3 +50,4 @@ function placeholder(id, label, short) {
 export const arena = placeholder('arena', 'Arena', 'ar');
 export const duck = placeholder('duck', 'Duck.ai', 'dk');
 export const v0 = placeholder('v0', 'v0', 'v0');
+export const freebuffweb = placeholder('freebuffweb', 'Freebuff (browser)', 'fw');

@@ -298,6 +298,8 @@ app.post('/api/login', (req, res) => {
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);
 mountVault(app);
+// Worker token for the Xcoder Web extension (dashboard login required).
+app.get('/api/worker-token', (req, res) => res.json({ token: process.env.WORKER_TOKEN || '', hubUrl: `https://${process.env.HUB_HOST || req.headers.host}` }));
 
 const pageOf = (value, fallback = 1) => {
   const num = Number(value);

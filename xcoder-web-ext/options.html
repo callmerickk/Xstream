@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Xcoder Web Worker</title>
+<style>body{font:15px system-ui;background:#171717;color:#f4f3ee;margin:0;padding:18px;max-width:640px}h1{font:600 22px Georgia,serif}label{display:block;margin:14px 0 4px;color:#9a978f;font-size:13px}
+input,textarea{width:100%;box-sizing:border-box;background:#232322;color:#f4f3ee;border:1px solid #2e2e2c;border-radius:10px;padding:10px;font:14px ui-monospace,monospace}textarea{min-height:110px}
+button{margin-top:14px;margin-right:8px;background:#d97757;color:#1f1e1d;border:0;border-radius:10px;padding:10px 16px;font-weight:600}button.sec{background:#2b2a28;color:#f4f3ee}
+#out{white-space:pre-wrap;margin-top:14px;background:#1f1f1e;border:1px solid #2e2e2c;border-radius:10px;padding:10px;font:13px ui-monospace,monospace;min-height:40px}.hint{color:#9a978f;font-size:12px}</style></head>
+<body><h1>✳ Xcoder Web Worker</h1>
+<p class="hint">Keep this browser open and logged in to the sites below. When a site shows a security check, the hub rings your phone: open the tab and solve it yourself.</p>
+<label>Hub URL</label><input id="hub">
+<label>Worker token (hub → Browsers → Worker token)</label><input id="token" type="password">
+<label>Accounts, one per line: <b>site alias</b> [optional url] — site is arena or freebuff</label>
+<textarea id="accs" placeholder="arena ar-AB12&#10;freebuff fw-CD34"></textarea>
+<button id="save">Save</button><button id="test" class="sec">Test connection</button><button id="now" class="sec">Check for jobs now</button>
+<div id="out"></div>
+<script src="options.js"></script></body></html>

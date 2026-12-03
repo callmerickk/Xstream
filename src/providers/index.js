@@ -5,7 +5,7 @@ import {
   makeOpenAI, freemodelModel, openrouterModel, freemodelDiscover, openrouterDiscover, listModelEntries,
 } from './openai_compat.js';
 import freebuff from './freebuff_cli.js';
-import { arena, duck, v0 } from './remote.js';
+import { arena, duck, v0, freebuffweb } from './remote.js';
 import kaggle from './kaggle.js';
 
 function pendingCli(id, label, short) {
@@ -75,6 +75,7 @@ export const PROVIDERS = {
   arena,
   duck,
   v0,
+  freebuffweb,
 
   gemini: pendingCli('gemini', 'Gemini CLI', 'gm'),
   chatgpt: pendingCli('chatgpt', 'Codex CLI', 'cg'),
