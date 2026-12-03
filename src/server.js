@@ -194,6 +194,7 @@ app.post('/api/direct', directAuth, (req, res) => {
   if (!alias || !prompt) { res.status(400).json({ error: 'alias and prompt required' }); return; }
   const id = `d${Date.now().toString(36)}${(directSeq += 1)}`;
   directJobs.set(id, { alias, prompt, status: 'queued', text: '', error: null, at: Date.now() });
+  logEvent('info', `direct ${id} queued for ${alias} (${prompt.length} chars)`);
   for (const [k, v] of directJobs) if (Date.now() - v.at > 3600000) directJobs.delete(k);
   res.json({ id });
 });
@@ -215,7 +216,9 @@ function directUpdate(req, res, fields) {
   if (!id.startsWith('d')) return false;
   const j = directJobs.get(id);
   if (!j) { res.status(404).json({ error: 'unknown job' }); return true; }
+  const before = j.status;
   Object.assign(j, fields(j), { at: Date.now() });
+  if (j.status !== before || (before === 'running' && !j.logged)) { j.logged = true; logEvent(j.status === 'failed' ? 'warn' : 'info', `direct ${id} ${j.status}${j.status === 'failed' ? ': ' + (req.body?.reason || '') + ' ' + String(req.body?.detail || '').slice(0, 120) : ''}`); }
   res.json({ ok: true, jobId: id });
   return true;
 }
@@ -245,7 +248,7 @@ app.post('/api/worker/pull', workerAuth, (req, res) => {
     return;
   }
   const d = directFor(account.alias);
-  if (d) { d[1].status = 'running'; res.json({ jobId: d[0], prompt: d[1].prompt, system: '', model: null }); return; }
+  if (d) { d[1].status = 'running'; logEvent('info', `direct ${d[0]} picked up by ${account.alias}`); res.json({ jobId: d[0], prompt: d[1].prompt, system: '', model: null }); return; }
   const job = get(
     "SELECT * FROM jobs WHERE status = 'running' AND provider = ? AND account_id = ? ORDER BY created_at ASC, id ASC LIMIT 1",
     provider, account.id,
