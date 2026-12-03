@@ -74,22 +74,60 @@
     return text;
   }
 
-  function answerAfter(key) {
-    const text = pageText();
-    const at = text.lastIndexOf(key);
-    if (at < 0) return '';
+  // Find the user's message in the page, climb to its row in the chat thread, and read only
+  // the rows after it. Galleries, chips and side panels outside the thread are never read.
+  function threadAfter(key) {
+    const root = document.querySelector('main') || document.body;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let hit = null;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent.includes(key.slice(-40))) hit = n.parentElement;
+    if (!hit) return null;
+    let row = hit;
+    while (row.parentElement && row.parentElement !== root && row.parentElement.children.length < 2) row = row.parentElement;
+    if (row.parentElement && row.parentElement.children.length < 2) return null;
+    const box = document.createElement('div');
+    for (let sib = row.nextElementSibling; sib; sib = sib.nextElementSibling) box.appendChild(sib.cloneNode(true));
+    return box;
+  }
+
+  function textOf(node) {
+    node.querySelectorAll('button, [role="button"], form, textarea, input, select, nav, aside, [role="menu"], [role="toolbar"], [contenteditable="true"]').forEach((e) => e.remove());
+    node.querySelectorAll('pre').forEach((pre) => {
+      const code = pre.querySelector('code') || pre;
+      const lang = ((code.className || '').match(/language-([\w+#-]+)/) || [])[1] || '';
+      pre.replaceWith(document.createTextNode(`\n\`\`\`${lang}\n${code.textContent.replace(/\n$/, '')}\n\`\`\`\n`));
+    });
+    node.style.cssText = 'position:fixed;left:-99999px;top:0;width:900px;white-space:normal';
+    document.body.appendChild(node);
+    const text = node.innerText;
+    node.remove();
+    return text;
+  }
+
+  function clean(text) {
     let inCode = false; const out = [];
-    for (const line of text.slice(at + key.length).split('\n')) {
+    for (const line of text.split('\n')) {
       const t = line.trim();
       if (t.startsWith('```')) inCode = !inCode;
       if (!inCode) {
-        if (STOP.test(t) && out.join('').trim()) break; // the answer's action row / suggestions / ads start here
+        if (STOP.test(t) && out.join('').trim()) break;
         if (NOISE.test(t) || LEAD.test(t)) continue;
       }
       out.push(line);
     }
     return out.join('\n').replace(/^\s+|\s+$/g, '');
   }
+
+  function answerAfter(key) {
+    const box = threadAfter(key);
+    if (box) return clean(textOf(box));
+    const text = pageText();
+    const at = text.lastIndexOf(key);
+    return at < 0 ? '' : clean(text.slice(at + key.length));
+  }
+
+  // Some sites show "Working for 12s" instead of a Stop button while the agent runs.
+  const busyText = () => /working for \d+\s*s|sending\.\.\.|generating/i.test((document.querySelector('main') || document.body).innerText.slice(-3000));
 
   async function waitAnswer(post, key) {
     const start = Date.now(); let last = '', stableSince = Date.now();
@@ -98,8 +136,8 @@
       if (checkShown()) return post({ type: 'check' });
       const text = answerAfter(key);
       if (text !== last) { last = text; stableSince = Date.now(); post({ type: 'progress', text }); }
-      const busy = [...document.querySelectorAll(BUSY)].some(visible);
-      if (last && !busy && Date.now() - stableSince > 4000) return post({ type: 'done', text: last });
+      const busy = [...document.querySelectorAll(BUSY)].some(visible) || busyText();
+      if (last && !busy && Date.now() - stableSince > 5000) return post({ type: 'done', text: last });
     }
     post({ type: 'error', reason: 'other', detail: 'timed out after 6 minutes', partial: last });
   }
