@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync, execFile } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { DATA_DIR, get, logEvent } from './db.js';
 import { PROJECT_ROOT, projectPath } from './files.js';
 
@@ -602,15 +602,14 @@ export function rollbackLast() {
   return { ok: true, text: `rolled back ${manifest.length} files, restarting`, restored: manifest.map((e) => e.path) };
 }
 
-/** Push applied files back to the hub-release branch (needs a write deploy key). */
+/** Push applied files back to the hub-release branch (needs a write deploy key).
+ * Detached, because apply_update restarts the hub right away; the script logs its own result. */
 function syncToGit(id, written) {
   try {
     const files = (written || []).map((w) => (typeof w === 'string' ? w : w.path || w.rel)).filter(Boolean);
     if (!files.length) return;
     const script = path.join(PROJECT_ROOT, 'scripts', 'sync-push.sh');
-    execFile('bash', [script, String(id), ...files], { timeout: 120000 }, (err, out, errOut) => {
-      if (err) logEvent('warn', `git sync for task #${id} failed: ${String(errOut || err.message).trim().slice(-200)}`);
-      else logEvent('info', `git sync for task #${id}: ${String(out).trim()}`);
-    });
+    const child = spawn('bash', [script, String(id), ...files], { detached: true, stdio: 'ignore' });
+    child.unref();
   } catch (e) { logEvent('warn', `git sync error: ${e.message}`); }
 }
