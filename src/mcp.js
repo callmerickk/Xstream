@@ -8,7 +8,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
-import { all, get, run, logEvent, ROOT, db, setting, setSetting } from './db.js';
+import { all, get, run, logEvent, ROOT, db, setting, setSetting, insertAccount, randomAlias } from './db.js';
 import { createTask, createBatch, retryTask, batchStatus, batchWaitHint } from './pipeline.js';
 import { listModels, setModelByProvider } from './models.js';
 import {
@@ -868,6 +868,17 @@ export function registerTools(server, role = 'owner') {
     description: 'Delete a connector and its stored secrets.',
     inputSchema: { name: z.string().min(2).max(30) },
   }, async ({ name }) => reply(await removeConnector(name)));
+
+  addTool(server, 'add_cli_account', {
+    title: 'Add CLI account',
+    description: 'Owner: register a command-line worker account (e.g. provider freebuff) whose login lives in the runner. Returns the alias.',
+    inputSchema: z.object({ provider: z.enum(['freebuff', 'gemini', 'chatgpt', 'mistral', 'claude']) }),
+  }, async ({ provider }) => {
+    const alias = randomAlias(provider.slice(0, 2));
+    insertAccount({ provider, alias, kind: 'cli', homeDir: '' });
+    logEvent('info', `cli account ${alias} added (${provider})`);
+    return reply(`added ${alias} (${provider}, cli) · runner home: ${alias.toLowerCase()}`);
+  });
 
   addTool(server, 'job_peek', {
     title: 'Peek at a task\'s jobs',
