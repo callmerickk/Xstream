@@ -273,6 +273,9 @@ object YtDirect {
     /** The song's two audio qualities (first client that answers with a working link). Remembered for 3 hours. */
     /** Songs that just failed: asked again only after 40 s, so the player skips them at once instead of retrying ~85 s. */
     private val musicFailed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Drop a song's saved address (it can stop working when the network changes); the next play asks again. */
+    fun forget(videoId: String) { musicCache.remove(videoId); musicFailed.remove(videoId) }
+
     suspend fun music(videoId: String): MusicSrc? = withContext(Dispatchers.IO) {
         musicCache[videoId]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3 * 3600_000L) return@withContext m }
         musicFailed[videoId]?.let { if (System.currentTimeMillis() - it < 40_000L) return@withContext null }

@@ -231,14 +231,28 @@ object MusicPlayer {
             connecting = false
             val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
             controller = mc
+            var retried: String? = null
             mc.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = publish()
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    val id = mc.currentMediaItem?.mediaId.orEmpty()
+                    val vid = id.substringAfterLast('/')
+                    MusicLog.add("play error · $vid · ${error.errorCodeName} · ${error.cause?.message?.take(120) ?: error.message}")
+                    // First error on a song: its saved address is often stale (network changed, link expired), so
+                    // forget it and try the same song again once. Only a second error skips to the next song.
+                    if (retried != id) {
+                        retried = id
+                        YtDirect.forget(vid)
+                        val at = mc.currentPosition
+                        MusicLog.add("retrying the same song with a fresh address")
+                        mc.seekTo(mc.currentMediaItemIndex, at); mc.prepare(); mc.play()
+                        return
+                    }
                     now.value = now.value.copy(error = "Couldn't play this song")
-                    // Skip to the next one instead of stopping.
                     MusicLog.add(if (mc.hasNextMediaItem()) "skipping to the next song after the error" else "stopped: error on the last song in the queue")
                     if (mc.hasNextMediaItem()) { mc.seekToNextMediaItem(); mc.prepare(); mc.play() }
                 }
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) { if (mediaItem?.mediaId != retried) retried = null }
             })
             pending?.invoke(); pending = null
             publish()

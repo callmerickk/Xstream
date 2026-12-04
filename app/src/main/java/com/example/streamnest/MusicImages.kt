@@ -53,20 +53,25 @@ object MusicImages {
 fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, wide: Boolean = false, px: Int = 1080) {
     val chain = remember(url) { if (Feature.musicFix1) MusicImages.frames(url) else null }
     var step by remember(url) { mutableIntStateOf(chain?.let { MusicImages.startStep(it) } ?: 0) }
+    // All sizes failed: show the address we were given (never an empty, blurry placeholder).
+    var givenUp by remember(url) { mutableStateOf(false) }
     if (url.isNullOrBlank()) return
     val model = when {
         !Feature.musicFix1 -> url
+        givenUp -> url
         chain != null -> chain[step.coerceIn(0, chain.lastIndex)]
         else -> ytHd(url, wide, px)
     }
     AsyncImage(model, description, modifier, contentScale = ContentScale.Crop, onError = {
-        if (chain != null) {
-            if (MusicImages.bad.size > 500) MusicImages.bad.clear()
-            MusicImages.bad.add(chain[step.coerceIn(0, chain.lastIndex)])
+        if (chain != null && !givenUp) {
+            // Only a real "not found" marks a size as missing for good. A network hiccup (slow first load, the
+            // first song picked) used to mark every size bad, so that song stayed on the small blurry picture.
+            val notFound = (it.result.throwable as? coil.network.HttpException)?.response?.code == 404
+            if (notFound) { if (MusicImages.bad.size > 500) MusicImages.bad.clear(); MusicImages.bad.add(chain[step.coerceIn(0, chain.lastIndex)]) }
             if (step < chain.lastIndex) {
-                MusicLog.add("cover: ${model.toString().substringAfterLast('/')} not found, trying the next size")
+                MusicLog.add("cover: ${model.toString().substringAfterLast('/')} ${if (notFound) "not found" else "failed"}, trying the next size")
                 step++
-            } else MusicLog.add("cover: no size found for ${model.toString().substringAfter("/vi/").substringBefore('/')}")
+            } else { givenUp = true; MusicLog.add("cover: no size found for ${model.toString().substringAfter("/vi/").substringBefore('/')}, using the original") }
         }
     })
 }
