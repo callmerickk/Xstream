@@ -506,6 +506,42 @@ export function registerTools(server, role = 'owner') {
     }
   });
 
+  // --- Push a task's staged files to any branch of callmerickk/Xstream (e.g. app code made by workers). ---
+  addTool(server, 'staged_to_branch', {
+    title: 'Staged files to a branch',
+    description: 'Push the files a finished task staged to a branch of callmerickk/Xstream, so app code written by workers lands without copying it through the chat. from = path prefix in the task (e.g. "xstream/"), to = prefix in the repo (e.g. "app/src/main/java/com/example/streamnest/"). Never main.',
+    inputSchema: { task_id: z.coerce.number().int().positive(), branch: z.string().min(1).max(60), from: z.string().max(200).optional(), to: z.string().max(200).optional() },
+  }, async ({ task_id: taskId, branch, from = '', to = '' }) => {
+    if (/^(main|master|hub-release)$/.test(branch) || !/^[\w.\/-]+$/.test(branch)) return reply('refused: pick a work branch, not main/hub-release');
+    const { execFileSync } = await import('node:child_process');
+    const os = await import('node:os');
+    const { STAGING_DIR, readManifest } = await import('./staging.js');
+    const items = readManifest(taskId);
+    if (!items.length) return reply(`task #${taskId} has no staged files`);
+    const dir = path.join(ROOT, 'data', 'branch-repo');
+    const env = { ...process.env, GIT_SSH_COMMAND: `ssh -i ${os.homedir()}/.ssh/hub_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new` };
+    const git = (...a) => execFileSync('git', ['-C', dir, ...a], { env, timeout: 180000, encoding: 'utf8' });
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      execFileSync('git', ['clone', '-q', '--depth', '1', '-b', branch, 'git@github.com:callmerickk/Xstream.git', dir], { env, timeout: 240000 });
+      const done = [];
+      for (const it of items) {
+        const rel = String(it.path || '');
+        if (!rel.startsWith(from)) continue;
+        const target = to + rel.slice(from.length);
+        if (target.includes('..') || /\.(keystore|jks)$|(^|\/)\.env$/.test(target)) continue;
+        const abs = path.join(dir, target); fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.copyFileSync(path.join(STAGING_DIR, String(taskId), rel), abs); done.push(target);
+      }
+      if (!done.length) return reply('no staged file matched "from"');
+      git('add', '--', ...done);
+      git('-c', 'user.name=Xcoder hub', '-c', 'user.email=hub@xcoder.local', 'commit', '-q', '-m', `Worker task #${taskId}: ${done.map((d) => d.split('/').pop()).join(', ')}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`);
+      git('push', '-q', 'origin', `HEAD:${branch}`);
+      logEvent('info', `staged_to_branch #${taskId} -> ${branch}: ${done.join(', ')}`);
+      return reply(`pushed to ${branch}: ${done.join(', ')}`);
+    } catch (e) { return reply(`failed: ${String(e.stderr || e.message).slice(0, 220)}`); }
+  });
+
   addTool(server, 'memory_read', {
     title: 'Read chat memory',
     description: 'Private chat memory map (name "debug-<alias>" = last page outline from the browser extension). No name = INDEX.md (one line per topic with part numbers). name = a part like "033" for that part\'s full topic notes. offset/max_chars page through long text.',
