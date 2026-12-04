@@ -137,6 +137,19 @@ const SEARCH_OPEN = '<<<<<<< SEARCH';
 const SEARCH_MID = '=======';
 const SEARCH_CLOSE = '>>>>>>> REPLACE';
 
+/** Drop stray markdown fence lines at the very start/end of a staged file (nested-fence accidents). */
+function stripStrayFences(text) {
+  const raw = String(text ?? '');
+  const lines = raw.split('\n');
+  while (lines.length && /^\s*$/.test(lines[0])) lines.shift();
+  if (lines.length && /^`{3}[\w+-]*\s*$/.test(lines[0])) lines.shift();
+  let end = lines.length - 1;
+  while (end >= 0 && /^\s*$/.test(lines[end])) end -= 1;
+  if (end >= 0 && /^`{3,}\s*$/.test(lines[end])) lines.splice(end, 1);
+  const out = lines.join('\n');
+  return raw.endsWith('\n') && !out.endsWith('\n') ? `${out}\n` : out;
+}
+
 /**
  * Every fenced block whose first line is `// file: <path>` (full file) or
  * `// edit: <path>` (SEARCH/REPLACE hunks). Order is preserved.
@@ -338,6 +351,7 @@ export function stageTask(taskId, finalText) {
 
   const manifest = [];
   for (const item of wanted.values()) {
+    item.content = stripStrayFences(item.content);
     const bytes = Buffer.byteLength(item.content, 'utf8');
     const existed = fs.existsSync(item.abs);
     const dest = path.join(dir, item.rel);
