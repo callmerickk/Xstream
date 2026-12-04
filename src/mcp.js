@@ -411,9 +411,9 @@ export function registerTools(server, role = 'owner') {
   // --- Xstream/StreamX app logs: private repo callmerickk/streamx-logs (hourly from Firebase, emails scrubbed) ---
   addTool(server, 'logs_read', {
     title: 'Read app logs',
-    description: 'Use this whenever the user asks about Xstream/StreamX app logs, crashes or errors on any account. No args = list log files (newest first). file = read it (tail). query = search all logs.',
-    inputSchema: { file: z.string().max(200).optional(), query: z.string().max(100).optional(), max_chars: z.coerce.number().int().min(200).max(12000).optional() },
-  }, async ({ file, query, max_chars: maxChars }) => {
+    description: 'Use this whenever the user asks about Xstream/StreamX app logs, crashes or errors on any account. Start with digest=3 (problems per app and version for the last N days, tiny). No args = list files. file = read one (tail). query = search all logs.',
+    inputSchema: { file: z.string().max(200).optional(), query: z.string().max(100).optional(), digest: z.coerce.number().int().min(1).max(15).optional(), max_chars: z.coerce.number().int().min(200).max(12000).optional() },
+  }, async ({ file, query, digest, max_chars: maxChars }) => {
     const { execFileSync } = await import('node:child_process');
     const os = await import('node:os');
     const dir = path.join(ROOT, 'data', 'logs-repo');
@@ -432,6 +432,35 @@ export function registerTools(server, role = 'owner') {
     walk(dir);
     const rel = (p) => path.relative(dir, p);
     const size = Number(maxChars) || 4000;
+    if (digest) { // compact per-app summary, computed on the server (no AI, tiny output)
+      const days = Math.min(Number(digest) || 3, 15);
+      const cut = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+      const groups = new Map();
+      for (const f of files) {
+        const m = rel(f).match(/^logs\/(\d{4}-\d{2}-\d{2})\/(\w+)\/(acct-\w+)\/(.+)\.txt$/);
+        if (!m || m[1] < cut) continue;
+        const [, day, app, acct, dev] = m;
+        const ver = (dev.match(/(\d+\.\d+\.\d+)$/) || [])[1] || '?';
+        const key = `${app} ${ver}`;
+        const g = groups.get(key) || { accts: new Set(), lines: 0, kinds: new Map(), last: '' };
+        g.accts.add(acct); if (day > g.last) g.last = day;
+        for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
+          g.lines += 1;
+          let k = null;
+          const e = line.match(/ERROR\s+(.{0,60})/); if (e) k = 'ERROR ' + e[1].replace(/·.*$/, '').replace(/\d+/g, '#').trim();
+          else if (/sign.?in|signed|cookie is not logged|google/i.test(line) && /fail|not|error|isn.?t|denied|cancel/i.test(line)) k = 'SIGN-IN ' + line.replace(/^\S+\s+\S+\s+/, '').replace(/\d+/g, '#').slice(0, 70);
+          else if (/link error/i.test(line)) k = 'SYNC link error';
+          else if (/exception|crash|failed|timeout/i.test(line)) k = line.replace(/^\S+\s+/, '').replace(/\d+/g, '#').slice(0, 70);
+          if (k) g.kinds.set(k, (g.kinds.get(k) || 0) + 1);
+        }
+        groups.set(key, g);
+      }
+      const out = [...groups.entries()].sort((a, b) => b[1].last.localeCompare(a[1].last)).map(([key, g]) => {
+        const top = [...g.kinds.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => `  ${n}× ${k}`).join('\n');
+        return `${key} · ${g.accts.size} accounts · last ${g.last}\n${top || '  no problems logged'}`;
+      });
+      return { content: [{ type: 'text', text: (`Logs digest, last ${days} days:\n` + out.join('\n')).slice(0, size) }] };
+    }
     if (query) {
       const q = String(query).toLowerCase(); const hits = [];
       for (const f of files) for (const line of fs.readFileSync(f, 'utf8').split('\n')) if (line.toLowerCase().includes(q)) { hits.push(`${rel(f)}: ${line.slice(0, 220)}`); if (hits.length >= 60) break; }
