@@ -447,6 +447,36 @@ export function registerTools(server, role = 'owner') {
     return { content: [{ type: 'text', text: list.join('\n') || 'no log files' }] };
   });
 
+  // --- Commit a file to the hub-release branch from the server (write deploy key). Owner key only. ---
+  addTool(server, 'repo_commit', {
+    title: 'Commit to hub-release',
+    description: 'Use this to push a fix to the Xcoder hub code (branch hub-release of callmerickk/Xstream) when you cannot push yourself, e.g. to restore a file when the hub is broken. path = repo-relative file, content = full new file text. Never for Xstream app code or releases.',
+    inputSchema: { path: z.string().min(1).max(200), content: z.string().max(400000), message: z.string().min(3).max(200) },
+  }, async ({ path: rel, content, message }) => {
+    const clean = String(rel).replace(/^\/+/, '');
+    if (clean.includes('..') || /(^|\/)(\.env|data\/|mem\/)|\.(keystore|jks|pem|p12)$/i.test(clean)) return reply('refused: that path is not allowed');
+    const { execFileSync } = await import('node:child_process');
+    const os = await import('node:os');
+    const dir = path.join(ROOT, 'data', 'commit-repo');
+    const env = { ...process.env, GIT_SSH_COMMAND: `ssh -i ${os.homedir()}/.ssh/hub_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new` };
+    const git = (...a) => execFileSync('git', ['-C', dir, ...a], { env, timeout: 90000, encoding: 'utf8' });
+    try {
+      if (!fs.existsSync(path.join(dir, '.git'))) execFileSync('git', ['clone', '-q', '--depth', '1', '-b', 'hub-release', 'git@github.com:callmerickk/Xstream.git', dir], { env, timeout: 120000 });
+      git('fetch', '-q', '--depth', '1', 'origin', 'hub-release'); git('reset', '-q', '--hard', 'origin/hub-release');
+      const abs = path.join(dir, clean); fs.mkdirSync(path.dirname(abs), { recursive: true }); fs.writeFileSync(abs, content);
+      if (/\.(m?js)$/.test(clean)) execFileSync(process.execPath, ['--check', abs], { timeout: 20000 });
+      git('add', '--', clean);
+      try { git('diff', '--cached', '--quiet'); return reply('no change'); } catch { /* has changes */ }
+      git('-c', 'user.name=Xcoder hub', '-c', 'user.email=hub@xcoder.local', 'commit', '-q', '-m', `${message}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`);
+      git('push', '-q', 'origin', 'HEAD:hub-release');
+      const sha = git('rev-parse', '--short', 'HEAD').trim();
+      logEvent('info', `repo_commit ${sha}: ${clean} (${message.slice(0, 80)})`);
+      return reply(`pushed ${sha}: ${clean}. The server deploys it within ~2 minutes.`);
+    } catch (e) {
+      return reply(`commit failed: ${String(e.stderr || e.message).slice(0, 200)}`);
+    }
+  });
+
   addTool(server, 'memory_read', {
     title: 'Read chat memory',
     description: 'Private chat memory map (name "debug-<alias>" = last page outline from the browser extension). No name = INDEX.md (one line per topic with part numbers). name = a part like "033" for that part\'s full topic notes. offset/max_chars page through long text.',
