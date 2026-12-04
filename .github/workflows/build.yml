@@ -1,5 +1,7 @@
 name: Build APK
 on:
+  push:
+    branches: [xs-0.9.11]   # test build: APK as an artifact only, nothing published
   workflow_dispatch:
     inputs:
       publish:

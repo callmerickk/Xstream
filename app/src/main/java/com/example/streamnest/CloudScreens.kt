@@ -99,6 +99,7 @@ private suspend fun googleIdToken(activity: Activity): String {
     } catch (e: GetCredentialCancellationException) {
         throw Cloud.CloudError("Cancelled")
     } catch (e: GetCredentialException) {
+        ActLog.add("SYNC", "Google account picker failed: ${e.type} · ${e.message ?: ""}")
         throw Cloud.CloudError("Google sign-in isn't available: ${e.message ?: e.type}")
     }
     val c = res.credential

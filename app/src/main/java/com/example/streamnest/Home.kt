@@ -21,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1507,15 +1509,22 @@ private fun NotesBubble(onClose: () -> Unit, onAll: () -> Unit, onTogether: () -
 @Composable
 private fun ContinueAllPage(vm: AppViewModel, items: List<Progress>, title: String, onClose: () -> Unit, onDetails: (Progress) -> Unit, onPlay: (Progress) -> Unit) {
     var ask by remember { mutableStateOf(false) }
-    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    // Long-press selects a title; while anything is selected a tap adds/removes it. The bin deletes the
+    // selected titles, or (nothing selected) asks to clear everything.
+    val selected = remember { mutableStateListOf<String>() }
+    val selecting = selected.isNotEmpty()
+    androidx.compose.ui.window.Dialog({ if (selecting) selected.clear() else onClose() }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                if (selecting) androidx.compose.material3.IconButton({ selected.clear() }) { Icon(Icons.Default.Close, "Cancel selection") }
+                else androidx.compose.material3.IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${items.size} titles · saved in your cloud", fontSize = 12.sp, color = Color(0xFF9AA3B5))
+                    Text(if (selecting) "${selected.size} selected" else title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (selecting) "Tap titles to add or remove them" else "${items.size} titles · saved in your cloud", fontSize = 12.sp, color = Color(0xFF9AA3B5))
                 }
-                if (items.isNotEmpty()) androidx.compose.material3.IconButton({ ask = true }) { Icon(Icons.Default.DeleteSweep, "Clear all", tint = Color(0xFFFF8A80)) }
+                if (items.isNotEmpty()) androidx.compose.material3.IconButton({ ask = true }) {
+                    Icon(if (selecting) Icons.Default.DeleteOutline else Icons.Default.DeleteSweep, if (selecting) "Delete selected" else "Clear all", tint = Color(0xFFFF8A80))
+                }
             }
             if (items.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Nothing here yet", color = Color(0xFF9AA3B5)) }
             else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
@@ -1525,15 +1534,28 @@ private fun ContinueAllPage(vm: AppViewModel, items: List<Progress>, title: Stri
             ) {
                 items(items.size, key = { items[it].key }, contentType = { "cw" }) { i ->
                     val p = items[i]
-                    ContinueCard(p, "grid", vm = vm, onClick = { onPlay(p) }, onRemove = { vm.removeProgress(p.key) }, onDetails = { onDetails(p) })
+                    val isSel = p.key in selected
+                    val toggle: () -> Unit = { if (isSel) selected.remove(p.key) else selected.add(p.key) }
+                    Box(Modifier.graphicsLayer { alpha = if (selecting && !isSel) 0.55f else 1f }) {
+                        ContinueCard(p, "grid", vm = vm, onClick = { if (selecting) toggle() else onPlay(p) }, onRemove = { }, onLongClick = toggle,
+                            onDetails = { if (selecting) toggle() else onDetails(p) })
+                        if (isSel) Box(Modifier.align(Alignment.TopStart).padding(8.dp).size(26.dp).clip(CircleShape).background(Color(0xFFE50914)), Alignment.Center) {
+                            Icon(Icons.Default.Check, "Selected", Modifier.size(17.dp), tint = Color.White)
+                        }
+                    }
                 }
             }
         }
         if (ask) PremiumAlert(
             onDismissRequest = { ask = false },
-            title = { Text("Clear all?") },
-            text = { Text("All ${items.size} titles leave this row on your phones and TV.") },
-            confirmButton = { androidx.compose.material3.TextButton({ ask = false; vm.clearContinue(); onClose() }) { Text("Clear all", color = Color(0xFFFF8A80)) } },
+            title = { Text(if (selecting) "Delete ${selected.size} selected?" else "Clear all?") },
+            text = { Text(if (selecting) "They leave this row on your phones and TV." else "All ${items.size} titles leave this row on your phones and TV.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton({
+                    ask = false
+                    if (selecting) { selected.toList().forEach { vm.removeProgress(it) }; selected.clear() } else { vm.clearContinue(); onClose() }
+                }) { Text(if (selecting) "Delete" else "Clear all", color = Color(0xFFFF8A80)) }
+            },
             dismissButton = { androidx.compose.material3.TextButton({ ask = false }) { Text("Cancel") } },
         )
     }

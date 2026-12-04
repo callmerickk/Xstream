@@ -102,6 +102,17 @@ class MusicService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) { widgetTick.run() }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mediaItem?.mediaMetadata?.let { m -> MusicWidget.update(ctx, m.title?.toString(), m.artist?.toString(), m.artworkUri?.toString()) }
+                widgetUpNext()
+            }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { widgetUpNext() }
+            private fun widgetUpNext() = runCatching {
+                val names = (1..2).mapNotNull { k ->
+                    val i = player.currentMediaItemIndex + k
+                    if (i < player.mediaItemCount) player.getMediaItemAt(i).mediaMetadata.let { md ->
+                        listOfNotNull(md.title?.toString(), md.artist?.toString()).joinToString(" — ").ifBlank { null }
+                    } else null
+                }
+                MusicWidget.upNext(ctx, names)
             }
         })
         val main = android.os.Handler(android.os.Looper.getMainLooper())

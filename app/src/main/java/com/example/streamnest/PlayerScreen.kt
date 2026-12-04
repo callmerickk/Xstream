@@ -765,6 +765,16 @@ fun PlayerScreen(
     var infoManual by remember { mutableStateOf(false) }
     LaunchedEffect(showInfo) { if (!showInfo) infoManual = false }
     var seekHint by remember { mutableStateOf<String?>(null) }
+    // Every tap restarts the hide timer (a repeated "+10s" did not, so the bubble could stay), and quick
+    // repeated taps add up: +10s, +20s, +30s.
+    var seekHintAt by remember { mutableLongStateOf(0L) }
+    var seekAccum by remember { mutableIntStateOf(0) }
+    fun hintSeek(sec: Int) {
+        val now = SystemClock.uptimeMillis()
+        seekAccum = if (now - seekHintAt < 900 && seekAccum != 0 && (seekAccum > 0) == (sec > 0)) seekAccum + sec else sec
+        seekHint = if (seekAccum > 0) "+${seekAccum}s" else "${seekAccum}s"; seekHintAt = now
+    }
+    fun hintText(t: String) { seekHint = t; seekAccum = 0; seekHintAt = SystemClock.uptimeMillis() }
     var cues by remember { mutableStateOf<List<Cue>>(emptyList()) }
     /** An online subtitle drawn by the app (no reload), its timing shift, and the size preview while dragging Size. */
     var ext by remember { mutableStateOf<ExtActive?>(null) }
@@ -4280,7 +4290,7 @@ fun PlayerScreen(
     /** Controls hidden: ◀ ▶ jump 30 s straight away, shown as a bubble that adds up while you keep pressing. */
     fun bubbleSeek(forward: Boolean) {
         // Phones: a plain 10 s jump with the small hint (the 30 s bubble is TV only).
-        if (!BuildConfig.IS_TV) { seekBy(if (forward) 10_000 else -10_000); seekHint = if (forward) "+10s" else "-10s"; return }
+        if (!BuildConfig.IS_TV) { seekBy(if (forward) 10_000 else -10_000); hintSeek(if (forward) 10 else -10); return }
         val d = curDur()
         if (d <= 0L) return
         seekAbs((curPos() + if (forward) 30_000L else -30_000L).coerceIn(0L, d))
@@ -5097,9 +5107,9 @@ fun PlayerScreen(
                                     when {
                                         // Like the TV: controls hidden = 30 s jumps with the bubble; controls shown = 10 s.
                                         // Phones: 10 s back / forward, controls shown or hidden (no 30 s bubble).
-                                        start.x < third -> { seekBy(-10_000); seekHint = "-10s" }
-                                        start.x > third * 2 -> { seekBy(10_000); seekHint = "+10s" }
-                                        else -> { val was = isPlayingNow(); togglePlay(); seekHint = if (was) "❚❚" else "▶" }
+                                        start.x < third -> { seekBy(-10_000); hintSeek(-10) }
+                                        start.x > third * 2 -> { seekBy(10_000); hintSeek(10) }
+                                        else -> { val was = isPlayingNow(); togglePlay(); hintText(if (was) "❚❚" else "▶") }
                                     }
                                 } else {
                                     lastTapAt = t; lastTapX = start.x
@@ -5180,7 +5190,20 @@ fun PlayerScreen(
                 }
             }
 
-            LaunchedEffect(seekHint) { if (seekHint != null) { delay(700); seekHint = null } }
+            LaunchedEffect(seekHintAt) { if (seekHint != null) { delay(800); seekHint = null; seekAccum = 0 } }
+            // Controls hidden + double-tap seek: only a slim progress bar with the picture preview shows.
+            if (!controls && seekHint?.let { it.startsWith("+") || it.startsWith("-") } == true) {
+                val d = curDur(); val pos = curPos()
+                if (d > 0) {
+                    val frac = (pos.toFloat() / d).coerceIn(0f, 1f)
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp)) {
+                        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(frac).background(Color(0xFFE50914)))
+                        }
+                        if (thumbs != null) SeekPreview(thumbs, pos, frac, Modifier.fillMaxWidth())
+                    }
+                }
+            }
             seekHint?.let {
                 Text(it, Modifier.align(when { it.startsWith("-") -> Alignment.CenterStart; it.startsWith("+") -> Alignment.CenterEnd; else -> Alignment.Center }).padding(horizontal = side)
                     .clip(RoundedCornerShape(30.dp)).background(Color(0x88000000)).padding(horizontal = 18.dp, vertical = 10.dp),

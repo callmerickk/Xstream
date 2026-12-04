@@ -189,6 +189,8 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
     var ready by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     val done = remember { booleanArrayOf(false) }
+    val retries = remember { intArrayOf(0) }
+    val webRef = remember { arrayOfNulls<WebView>(1) }
 
     // Start from an empty browser so another profile's Google session is not picked up.
     LaunchedEffect(Unit) {
@@ -202,6 +204,17 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
             if (done[0] || url == null) return@check
             if (Uri.parse(url).host != "music.youtube.com") return@check
             val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: return@check
+            // SAPISID alone arrives before YouTube Music has finished signing in, and YouTube then answers
+            // "not logged in". Wait for the YouTube session cookie too; if it's missing, reload once or twice.
+            val youtubeSession = cookie.contains("LOGIN_INFO=") || cookie.contains("__Secure-3PSID=")
+            if (SapisidRegex.containsMatchIn(cookie) && !youtubeSession) {
+                if (retries[0] < 3) {
+                    retries[0] += 1
+                    MusicLog.add("Sign-in: Google cookie found, waiting for YouTube Music to finish signing in (${retries[0]})")
+                    webRef[0]?.postDelayed({ webRef[0]?.loadUrl("https://music.youtube.com/") }, 1500)
+                }
+                return@check
+            }
             if (SapisidRegex.containsMatchIn(cookie)) {
                 done[0] = true
                 CookieManager.getInstance().flush()
@@ -221,11 +234,8 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
                     loading = false
                     check(url)
                 }
-                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                    check(url)
-                }
             }
-        }
+        }.also { webRef[0] = it }
     }
 
     LaunchedEffect(ready) { if (ready) web.loadUrl(SIGN_IN_URL) }

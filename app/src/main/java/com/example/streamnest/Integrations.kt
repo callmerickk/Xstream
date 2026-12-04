@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -98,6 +99,7 @@ internal fun IntegrationsPage(vm: AppViewModel, onBack: () -> Unit, dev: Boolean
     val provider = vm.aiProvider()
     var keyText by remember(provider.id) { mutableStateOf(vm.aiKey(provider)) }
     var modelText by remember(provider.id) { mutableStateOf(texts["aiModel_${provider.id}"] ?: "") }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     var showKey by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -148,7 +150,10 @@ internal fun IntegrationsPage(vm: AppViewModel, onBack: () -> Unit, dev: Boolean
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
                     trailingIcon = {
-                        IconButton({ showKey = !showKey }) { Icon(if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show key") }
+                        Row {
+                            IconButton({ showKey = !showKey }) { Icon(if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show key") }
+                            if (keyText.isNotBlank()) IconButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(keyText)); Snack.show("Key copied") }) { Icon(Icons.Default.ContentCopy, "Copy key") }
+                        }
                     })
                 OutlinedTextField(
                     modelText, { modelText = it.trim() }, Modifier.fillMaxWidth().padding(top = 8.dp).tvOkKeyboard(top = 8.dp),
@@ -254,14 +259,24 @@ private fun KeyField(vm: AppViewModel, key: String, label: String, desc: String,
     val texts by vm.texts.collectAsStateWithLifecycle()
     val uri = LocalUriHandler.current
     var text by remember(texts[key]) { mutableStateOf(texts[key] ?: "") }
+    var show by remember { mutableStateOf(false) }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     // A key typed on this phone is yours: the developer's published default never replaces it (it did at every start).
     fun save() { vm.setText(key, text); vm.storePut("ownKey_$key", if (text.isBlank()) null else "1"); Snack.show("Saved") }
     Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
         Text(desc, fontSize = 13.sp, color = Muted)
         OutlinedTextField(
             text, { text = it.trim() }, Modifier.fillMaxWidth().padding(top = 10.dp).tvOkKeyboard(top = 8.dp), singleLine = true, shape = RoundedCornerShape(12.dp),
-            label = { Text(label) }, visualTransformation = PasswordVisualTransformation(),
-            trailingIcon = { if (text != (texts[key] ?: "")) TextButton({ save() }) { Text("Save") } },
+            label = { Text(label) }, visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (text != (texts[key] ?: "")) TextButton({ save() }) { Text("Save") }
+                    else if (text.isNotBlank()) {
+                        IconButton({ show = !show }) { Icon(if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show key") }
+                        IconButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(text)); Snack.show("Key copied") }) { Icon(Icons.Default.ContentCopy, "Copy key") }
+                    }
+                }
+            },
             keyboardOptions = tvKeyboard(androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done)),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (text != (texts[key] ?: "")) save() }))
         TextButton({ runCatching { uri.openUri(link) } }) { Text("Get a free key", color = Color.White) }

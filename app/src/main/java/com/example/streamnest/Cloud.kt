@@ -156,6 +156,7 @@ object Cloud {
             val o = runCatching { Api.json.parseToJsonElement(text).jsonObject }.getOrElse { JsonObject(emptyMap()) }
             if (!r.isSuccessful) {
                 val msg = (o["error"] as? JsonObject)?.get("message")?.let { (it as? JsonPrimitive)?.contentOrNull } ?: "HTTP ${r.code}"
+                ActLog.add("SYNC", "auth $method failed: $msg")
                 throw CloudError(friendly(msg))
             }
             o
@@ -270,6 +271,12 @@ object Cloud {
             put("returnSecureToken", true)
             put("returnIdpCredential", true)
         })
+        // Same email already has a password account (e.g. made in StreamX): Firebase asks to confirm
+        // instead of signing in. Say so clearly instead of failing silently.
+        if (s(o, "needConfirmation") == "true" || o["idToken"] == null) {
+            ActLog.add("SYNC", "Google sign-in: this email already has an account with a password (needConfirmation)")
+            throw CloudError("This email already has an Xstream/StreamX account with a password. Sign in with your email and password instead.")
+        }
         onSignedIn(o, google = true)
     }
 

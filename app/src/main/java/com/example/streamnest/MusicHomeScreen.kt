@@ -62,6 +62,13 @@ class MusicWidget : AppWidgetProvider() {
             if (!ok) Snack.show("Hold your home screen › Widgets › Xstream Music")
         }
 
+        /** The next two songs in the queue, shown as the stacked cards behind the playing one. */
+        fun upNext(ctx: Context, next: List<String>) {
+            ctx.getSharedPreferences("music", Context.MODE_PRIVATE).edit()
+                .putString("w_next1", next.getOrNull(0)).putString("w_next2", next.getOrNull(1)).apply()
+            refresh(ctx)
+        }
+
         /** The song changed (title / artist / cover). */
         fun update(ctx: Context, title: String?, artist: String?, artwork: String? = null) {
             ctx.getSharedPreferences("music", Context.MODE_PRIVATE).edit().putString("w_title", title).putString("w_artist", artist).apply()
@@ -111,6 +118,8 @@ class MusicWidget : AppWidgetProvider() {
             val v = RemoteViews(ctx.packageName, R.layout.widget_music)
             v.setTextViewText(R.id.wm_title, p.getString("w_title", null) ?: "Xstream Music")
             v.setTextViewText(R.id.wm_sub, p.getString("w_artist", null) ?: "Tap to play songs, albums and videos")
+            v.setTextViewText(R.id.wm_next1, p.getString("w_next1", null)?.let { "Up next · $it" } ?: "")
+            v.setTextViewText(R.id.wm_next2, p.getString("w_next2", null) ?: "")
             art?.let { v.setImageViewBitmap(R.id.wm_art, it) }
             v.setProgressBar(R.id.wm_progress, 1000, progress, false)
             v.setImageViewResource(R.id.wm_play, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
