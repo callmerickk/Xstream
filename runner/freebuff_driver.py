@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 import os, sys, json, time, re, struct, fcntl, termios, select, signal, shutil
+_SHARED = '/var/lib/xrun/homes/shared/freebuff_driver.py'
+if os.path.exists(_SHARED) and os.path.abspath(__file__) != _SHARED:
+    try:
+        os.execv(sys.executable, [sys.executable, _SHARED])
+    except OSError:
+        pass
 from pathlib import Path
 import pyte
 
