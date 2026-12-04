@@ -70,6 +70,15 @@ export const PROVIDERS = {
     discover: async ({ secret }) => (await listModelEntries('https://generativelanguage.googleapis.com/v1beta/openai', { secret })).map((e) => ({ id: String(e.id).replace(/^models\//, ''), ctx: e.ctx })),
   }),
 
+  nara: makeOpenAI({
+    id: 'nara',
+    label: 'NaraRouter',
+    short: 'nr',
+    base: () => process.env.NARA_BASE || 'https://router.bynara.id/v1',
+    model: () => process.env.NARA_MODEL || 'deepseek-v4-flash',
+    discover: async ({ secret }) => (await listModelEntries('https://router.bynara.id/v1', { secret })).map((e) => ({ id: String(e.id), ctx: e.ctx })),
+  }),
+
   freebuff,
 
   arena,
@@ -77,7 +86,7 @@ export const PROVIDERS = {
   v0,
   freebuffweb,
 
-  gemini: pendingCli('gemini', 'Gemini CLI', 'gm'),
+  geminicli: pendingCli('geminicli', 'Gemini CLI', 'gc'),
   chatgpt: pendingCli('chatgpt', 'Codex CLI', 'cg'),
   mistral: pendingCli('mistral', 'Mistral Vibe CLI', 'ms'),
   claude: pendingCli('claude', 'Claude Code CLI', 'cl'),
