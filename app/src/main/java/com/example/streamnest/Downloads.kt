@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
@@ -162,18 +163,41 @@ fun DownloadsSection(onPlay: (Screen.Player) -> Unit) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { Downloads.init(ctx) }
     val items by Downloads.list.collectAsState()
-    if (items.isEmpty()) return
+    if (items.isEmpty()) {
+        // No downloads here: still let this phone join a friend's offline Watch together.
+        var join0 by remember { mutableStateOf(false) }
+        Text("Watch together nearby · Join", Modifier.padding(horizontal = 16.dp, vertical = 14.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF))
+            .clickable { join0 = true }.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        if (join0) OfflineJoinSheet(onClose = { join0 = false }, onJoined = { url, title ->
+            join0 = false
+            onPlay(Screen.Player(title, url, emptyList(), source = "Watch together (offline)", addon = "Nearby"))
+        })
+        return
+    }
     var tick by remember { mutableIntStateOf(0) }
+    var joining by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Downloads", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("Join nearby", Modifier.padding(end = 12.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF)).clickable { joining = true }
+                .padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text("%.1f GB".format(Downloads.usedBytes() / 1_073_741_824.0), fontSize = 13.sp, color = Color(0xFF9AA3B5))
         }
+        if (joining) OfflineJoinSheet(onClose = { joining = false }, onJoined = { url, title ->
+            joining = false
+            onPlay(Screen.Player(title, url, emptyList(), source = "Watch together (offline)", addon = "Nearby"))
+        })
         val liveNow by DlEngine.live.collectAsState()
         items.asReversed().forEach { d ->
             val st = remember(d.dmId, tick, liveNow[d.dmId]) { Downloads.status(ctx, d) }
             var details by remember(d.dmId) { mutableStateOf(false) }
+            var together by remember(d.dmId) { mutableStateOf(false) }
+            if (together) OfflineHostSheet(File(d.file), d.title, onClose = { together = false }, onStart = {
+                together = false
+                onPlay(Screen.Player(d.title + (d.epLabel?.let { "  $it" } ?: ""), Uri.fromFile(File(d.file)).toString(), emptyList(),
+                    key = d.key, image = d.image, type = d.type, source = "Watch together (offline)", addon = "Downloads"))
+            })
             Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp)).background(glassy(Color(0xFF15161C)))) {
             Row(
                 Modifier.fillMaxWidth()
@@ -200,6 +224,9 @@ fun DownloadsSection(onPlay: (Screen.Player) -> Unit) {
                             LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp).clip(RoundedCornerShape(2.dp)))
                         }
                     }
+                }
+                if (st.done) Box(Modifier.padding(end = 8.dp).size(40.dp).clip(CircleShape).background(Color(0x22FFFFFF)).clickable { together = true }, Alignment.Center) {
+                    Icon(Icons.Default.Groups, "Watch together offline", Modifier.size(21.dp))
                 }
                 if (st.done) Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0x22FFFFFF)), Alignment.Center) {
                     Icon(Icons.Default.PlayArrow, "Play", Modifier.size(22.dp))

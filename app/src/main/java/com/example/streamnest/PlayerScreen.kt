@@ -1090,7 +1090,10 @@ fun PlayerScreen(
     fun rateNow(): Float = if (usingVlc) vlc?.rate ?: 1f else player.playbackParameters.speed
     fun pauseNow() { if (usingVlc) vlc?.pause() else player.pause(); if (firstFrame) Together.local(roomState(false)) }
     fun playNow() { if (usingVlc) vlc?.play() else player.play() }
-    fun togglePlay() { if (isPlayingNow()) pauseNow() else { playNow(); if (firstFrame) Together.local(roomState(true)) } }
+    fun togglePlay() {
+        if (isPlayingNow()) pauseNow() else { playNow(); if (firstFrame) Together.local(roomState(true)) }
+        if (OfflineTogether.role.value != "off") OfflineTogether.local(isPlayingNow(), curPos(), user = true)
+    }
     /** Position to keep when the link changes. */
     fun keepPos(): Long = if (firstFrame) curPos().takeIf { it > 0 } ?: resumeAt else resumeAt
 
@@ -1267,6 +1270,16 @@ fun PlayerScreen(
     }
     // The room ended (its creator left): this video closes too.
     LaunchedEffect(Unit) { Together.ended.collect { onBack() } }
+    // Offline Watch Together (same Wi-Fi / hotspot): follow the other phone, and report our state every 2 s.
+    LaunchedEffect(Unit) {
+        OfflineTogether.remote.collect { c ->
+            if (kotlin.math.abs(curPos() - c.posMs) > 1500) seekAbs(c.posMs)
+            if (c.playing && !isPlayingNow()) playNow() else if (!c.playing && isPlayingNow()) pauseNow()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) { delay(2000); if (OfflineTogether.role.value != "off" && firstFrame) OfflineTogether.local(isPlayingNow(), curPos(), user = false) }
+    }
     // A planned watch ("Watch now" or its reminder): once the picture is up, the room starts by itself and everyone in
     // the plan is told you're waiting.
     LaunchedEffect(firstFrame) {
@@ -3430,7 +3443,10 @@ fun PlayerScreen(
         } else if (playing && !infoManual) showInfo = false
     }
 
-    fun seekBy(ms: Long) { seekAbs((curPos() + ms).coerceIn(0L, maxOf(0L, curDur()))); poke++ }
+    fun seekBy(ms: Long) {
+        seekAbs((curPos() + ms).coerceIn(0L, maxOf(0L, curDur()))); poke++
+        if (OfflineTogether.role.value != "off") OfflineTogether.local(isPlayingNow(), curPos() + 0, user = true)
+    }
 
     // Multi-audio files: the right language by the tracks' labels (tags are often wrong) — this title's language first,
     // then your preferred order. Once per link; your own pick in Audio always wins after that.
@@ -6363,6 +6379,11 @@ fun PlayerScreen(
                                     Text("Sound", Modifier.padding(top = 14.dp, bottom = 4.dp), fontSize = 13.sp, color = Color(0xFF8A94A8))
                                     SoundToggle("Audio boost", "Up to ~2× louder on phone speakers", boost) { boost = it; vm.setPlayerPref("boost", if (it) "yes" else "") }
                                     SoundToggle("Night mode", "Softer loud scenes, clearer dialogue", night) { night = it; vm.setPlayerPref("night", if (it) "yes" else "") }
+                                    // Two pairs of earbuds: apps can't do it, the phone can (Dual Audio / Audio sharing / Auracast).
+                                    val sctx = LocalContext.current
+                                    Text("Share audio with a second pair of earbuds  ›", Modifier.padding(top = 10.dp).clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0x14FFFFFF)).clickable { ShareAudio.open(sctx) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                             val subsCol: @Composable () -> Unit = {
@@ -8719,5 +8740,24 @@ private fun WatchNextLoadingCard(w: WnLoad, startedAt: Long, onCancel: () -> Uni
             Text(w.label, fontSize = 12.sp, color = Color(0xFFB8BECB), fontWeight = FontWeight.SemiBold)
             Text(w.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+
+/** Opens the phone's own audio sharing (Samsung Dual Audio, Realme/OnePlus/Oppo Audio sharing, Android Auracast)
+ *  where it exists; otherwise the Bluetooth settings with a short hint. */
+object ShareAudio {
+    fun open(ctx: android.content.Context) {
+        val tries = listOf(
+            android.content.Intent("android.settings.BLUETOOTH_AUDIO_SHARING_SETTINGS"),
+            android.content.Intent().setClassName("com.android.settings", "com.android.settings.Settings\$AudioSharingSettingsActivity"),
+            android.content.Intent().setClassName("com.android.settings", "com.android.settings.Settings\$BluetoothBroadcastActivity"),
+            android.content.Intent("com.samsung.android.settings.bluetooth.DUAL_AUDIO"),
+        )
+        for (i in tries) {
+            if (runCatching { ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)) return
+        }
+        runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        Snack.show("Look for Dual audio / Audio sharing in Bluetooth settings (not every phone has it)")
     }
 }
