@@ -30,7 +30,7 @@ function auth(req) {
   if (!h?.startsWith('Bearer ')) return false;
   const provided = Buffer.from(h.slice(7), 'utf8');
   if (provided.length !== TOKEN_BUF.length) return false;
-  return timingSafeEqual(provided,TOKEN_BUF);
+  return timingSafeEqual(provided, TOKEN_BUF);
 }
 
 function cap(buf, max) {
@@ -49,7 +49,7 @@ async function collectFiles(dir) {
       if (files.length >= MAX_FILES) { skipped.push(e.name); continue; }
       const fp = join(outDir, e.name);
       const st = await stat(fp);
-      if (total + st.size > MAX_TOTAL_FILES) { skipped.push(e.name); continue; }
+      if (total + st.size > MAX_TOTAL_FILES) {      skipped.push(e.name); continue; }
       const buf = await readFile(fp);
       files.push({ name: e.name, b64: buf.toString('base64') });
       total += st.size;
@@ -58,14 +58,14 @@ async function collectFiles(dir) {
   return { files, skipped };
 }
 
-function runPython(code, timeout_s, stdin, dir) {
+function runPython(code, timeout_s, stdin, dir, opts = {}) {
   return new Promise((resolve) => {
     const start = Date.now();
     const args = [
       '-k', '5',
       String(timeout_s),
       '/usr/bin/prlimit',
-      '--as=1073741824',
+      ...(opts.noMemLimit ? [] : ['--as=1073741824']),
       '--nproc=64',
       '--fsize=52428800',
       '--',
@@ -77,7 +77,7 @@ function runPython(code, timeout_s, stdin, dir) {
       cwd: dir,
       env: {
         PATH: '/usr/local/bin:/usr/bin:/bin',
-        HOME: dir,
+        HOME: opts.home || dir,
         MPLBACKEND: 'Agg',
         PYTHONDONTWRITEBYTECODE: '1'
       }
@@ -114,11 +114,14 @@ const server = createServer(async (req, res) => {
       try {
         const parsed = JSON.parse(body.toString('utf8'));
         const code = String(parsed.code || '').slice(0, MAX_CODE);
-        const timeout_s = Math.min(Math.max(Number(parsed.timeout_s) || TIMEOUT_DEFAULT, 1), 120);
+        const alias = String(parsed.home || '');
+        const home = /^[a-z0-9-]{2,30}$/.test(alias) ? join('/var/lib/xrun/homes', alias) : '';
+        if (home) await mkdir(home, { recursive: true, mode: 0o700 });
+        const timeout_s = Math.min(Math.max(Number(parsed.timeout_s) || TIMEOUT_DEFAULT, 1), home ? 900 : 120);
         const stdin = String(parsed.stdin || '').slice(0, MAX_STDIN);
         await mkdir(join(dir, 'out'), { recursive: true });
         await writeFile(join(dir, 'main.py'), code, 'utf8');
-        const result = await runPython(code, timeout_s, stdin, dir);
+        const result = await runPython(code, timeout_s, stdin, dir, { home, noMemLimit: parsed.no_mem_limit === true });
         json(res, 200, result);
       } catch (e) {
         json(res, 400, { error: 'invalid request' });
