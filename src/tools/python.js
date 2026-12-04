@@ -6,16 +6,16 @@ import { logEvent } from '../db.js';
 const KEEP = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'csv', 'txt', 'json', 'pdf']);
 const tail = (text, max) => (text.length > max ? `[…]${text.slice(-max)}` : text);
 
-export async function runPython({ code, timeout_s: timeoutS = 60, stdin = '' }) {
+export async function runPython({ code, timeout_s: timeoutS = 60, stdin = '', home = '', no_mem_limit: noMemLimit = false }) {
   const token = process.env.XRUN_TOKEN;
   if (!token) return 'python runner not set up yet';
-  const t = Math.min(Math.max(Number(timeoutS) || 60, 1), 120);
+  const t = Math.min(Math.max(Number(timeoutS) || 60, 1), home ? 900 : 120);
   let data;
   try {
     const res = await fetch(`http://127.0.0.1:${process.env.XRUN_PORT || 8790}/run`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ code: String(code || ''), timeout_s: t, stdin: String(stdin || '') }),
+      body: JSON.stringify({ code: String(code || ''), timeout_s: t, stdin: String(stdin || ''), home: String(home || ''), no_mem_limit: noMemLimit === true }),
       signal: AbortSignal.timeout((t + 15) * 1000),
     });
     if (res.status === 429) return 'runner busy, try again shortly';

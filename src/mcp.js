@@ -816,9 +816,11 @@ export function registerTools(server, role = 'owner') {
       code: z.string().min(1).max(100000),
       timeout_s: z.coerce.number().int().min(1).max(120).optional(),
       stdin: z.string().max(100000).optional(),
+      home: z.string().regex(/^[a-z0-9-]{2,30}$/).optional(),
+      no_mem_limit: z.boolean().optional(),
     },
-  }, async ({ code, timeout_s: timeoutS, stdin }) => (spend()
-    ? { content: [{ type: 'text', text: await runPython({ code, timeout_s: timeoutS || 60, stdin: stdin || '' }) }] }
+  }, async ({ code, timeout_s: timeoutS, stdin, home, no_mem_limit: noMemLimit }) => (spend()
+    ? { content: [{ type: 'text', text: await runPython({ code, timeout_s: timeoutS || 60, stdin: stdin || '', home: role === 'owner' ? (home || '') : '', no_mem_limit: role === 'owner' && noMemLimit === true }) }] }
     : reply(LIMIT_TEXT())));
 
   // --- Other MCP connectors behind Xcoder -----------------------------------
