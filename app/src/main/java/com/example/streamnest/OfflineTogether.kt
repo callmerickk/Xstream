@@ -1,455 +1,298 @@
 package com.example.streamnest
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.net.NetworkInterface
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.util.Base64
-import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.net.toUrlEncoded
-import com.google.zxing.BarcodeFormat
-import com.journeyapps.barcodescanner.BarcodeEncoder
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.*
+import org.json.JSONObject
 import java.io.*
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.NetworkInterface as JNetworkInterface
-import java.net.ServerSocket
-import java.net.Socket
-import java.net.SocketException
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
+import java.net.*
 import java.security.SecureRandom
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.abs
-import kotlin.time.Duration.Companion.milliseconds
 
+/**
+ * Offline Watch Together: one phone serves its downloaded file over Wi-Fi or its own hotspot (no internet),
+ * others play it from there and stay in sync. Port 8765 = the file (with Range), 8766 = sync (one JSON per line).
+ * The host is the authority: guests send "ask" when they play/pause/seek, the host applies and rebroadcasts.
+ */
 object OfflineTogether {
-
-    private val TAG = "OfflineTogether"
-
-    // State
-    private val _role = MutableStateFlow("off")
-    val role: StateFlow<String> = _role
-
-    private val _peers = MutableStateFlow(0)
-    val peers: StateFlow<Int> = _peers
-
-    private val _status = MutableStateFlow("")
-    val status: StateFlow<String> = _status
-
-    // Sync
     data class SyncCmd(val playing: Boolean, val posMs: Long)
 
-    private val _remote = MutableSharedFlow<SyncCmd>(replay = 1)
-    val remote: SharedFlow<SyncCmd> = _remote
+    private val _role = MutableStateFlow("off"); val role: StateFlow<String> = _role
+    private val _peers = MutableStateFlow(0); val peers: StateFlow<Int> = _peers
+    private val _status = MutableStateFlow(""); val status: StateFlow<String> = _status
+    private val _remote = MutableSharedFlow<SyncCmd>(extraBufferCapacity = 8); val remote: SharedFlow<SyncCmd> = _remote
 
-    // Internal state
-    private var httpServerJob: Job? = null
-    private var syncServerJob: Job? = null
-    private var nsdRegistrationJob: Job? = null
-    private var nsdDiscoveryJob: Job? = null
-    private var hostBroadcastJob: Job? = null
-    private var clientSyncJob: Job? = null
+    private const val FILE_PORT = 8765
+    private const val SYNC_PORT = 8766
+    private const val TYPE = "_xstreamtg._tcp."
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var token = ""
+    private var file: File? = null
+    private var fileServer: ServerSocket? = null
+    private var syncServer: ServerSocket? = null
+    private val guests = java.util.concurrent.CopyOnWriteArrayList<BufferedWriter>()
+    private var hostOut: BufferedWriter? = null
+    private var hostSocket: Socket? = null
+    private var nsd: NsdManager? = null
+    private var reg: NsdManager.RegistrationListener? = null
+    private var last: SyncCmd? = null
 
-    private val httpExecutor = Executors.newCachedThreadPool()
-    private val syncExecutor = Executors.newCachedThreadPool()
-
-    private var currentToken: String? = null
-    private var currentFile: File? = null
-    private var currentTitle: String? = null
-    private var hostIp: String? = null
-    private var hostPort = 8765
-    private var syncPort = 8766
-
-    private val connectedClients = mutableListOf<Socket>()
-    private val connectedClientsLock = Any()
-
-    private var connectedClientOutputs = mutableListOf<BufferedWriter>()
-    private val connectedClientOutputsLock = Any()
-
-    private var nsdManager: NsdManager? = null
-    private var registrationListener: NsdManager.RegistrationListener? = null
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
-    private var resolveListener: NsdManager.ResolveListener? = null
-
-    private var lastHostState: SyncCmd? = null
-    private var lastHostStateAt: Long = 0
-    private var lastGuestAsk: SyncCmd? = null
-
-    private val secureRandom = SecureRandom()
-
-    private var clientSyncSocket: Socket? = null
-    private var clientSyncOutput: BufferedWriter? = null
-
-    private fun generateToken(): String {
-        val bytes = ByteArray(9)
-        secureRandom.nextBytes(bytes)
-        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING)
-            .take(12)
+    private fun newToken(): String {
+        val abc = "abcdefghijkmnpqrstuvwxyz23456789"; val r = SecureRandom()
+        return (1..12).map { abc[r.nextInt(abc.length)] }.joinToString("")
     }
 
-    private fun getLocalIp(): String? {
+    /** Wi-Fi or hotspot IPv4 address of this phone. */
+    private fun localIp(): String? = runCatching {
+        val all = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+        val pref = all.sortedBy { n -> if (Regex("^(wlan|ap|swlan|softap)").containsMatchIn(n.name)) 0 else 1 }
+        pref.flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+    }.getOrNull()
+
+    fun host(ctx: Context, f: File, title: String): String? {
+        stop()
+        val ip = localIp() ?: run { _status.value = "Turn on Wi-Fi or your hotspot first"; return null }
+        token = newToken(); file = f; scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        _role.value = "host"; _peers.value = 0; _status.value = "Waiting for people to join"
         try {
-            val interfaces = JNetworkInterface.getNetworkInterfaces()
-            val candidates = mutableListOf<InetAddress>()
-            while (interfaces.hasMoreElements()) {
-                val ni = interfaces.nextElement()
-                val name = ni.name.lowercase()
-                val isPreferred = name.startsWith("wlan") || name.startsWith("ap") ||
-                    name.startsWith("swlan") || name.startsWith("softap")
-                val addresses = ni.inetAddresses
-                while (addresses.hasMoreElements()) {
-                    val addr = addresses.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        if (isPreferred) return addr.hostAddress
-                        candidates.add(addr)
-                    }
-                }
+            val fs = ServerSocket(FILE_PORT); fileServer = fs
+            val ss = ServerSocket(SYNC_PORT); syncServer = ss
+            scope.launch { while (isActive) { val c = runCatching { fs.accept() }.getOrNull() ?: break; launch { serveFile(c) } } }
+            scope.launch { while (isActive) { val c = runCatching { ss.accept() }.getOrNull() ?: break; launch { syncGuest(c) } } }
+        } catch (e: Exception) { stop(); _status.value = "Could not start: ${e.message}"; return null }
+        runCatching {
+            val m = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager; nsd = m
+            val info = NsdServiceInfo().apply { serviceName = "Xstream · ${title.take(30)}"; serviceType = TYPE; port = SYNC_PORT; setAttribute("t", token); setAttribute("n", title.take(40)) }
+            val l = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(i: NsdServiceInfo) {}
+                override fun onRegistrationFailed(i: NsdServiceInfo, e: Int) {}
+                override fun onServiceUnregistered(i: NsdServiceInfo) {}
+                override fun onUnregistrationFailed(i: NsdServiceInfo, e: Int) {}
             }
-            return candidates.firstOrNull()?.hostAddress
-        } catch (e: SocketException) {
-            Log.e(TAG, "getLocalIp error", e)
-            return null
+            reg = l
+            m.registerService(info, NsdManager.PROTOCOL_DNS_SD, l)
+        }
+        return "xstg://$ip:$FILE_PORT/$token?n=" + URLEncoder.encode(title.take(60), "UTF-8")
+    }
+
+    private fun serveFile(c: Socket) {
+        runCatching {
+            c.use { s ->
+                val input = BufferedReader(InputStreamReader(s.getInputStream()))
+                val first = input.readLine() ?: return@use
+                var range: String? = null
+                while (true) { val l = input.readLine() ?: break; if (l.isEmpty()) break; if (l.startsWith("Range:", true)) range = l.substringAfter(':').trim() }
+                val out = BufferedOutputStream(s.getOutputStream())
+                val path = first.split(' ').getOrNull(1).orEmpty()
+                val f = file
+                if (f == null || path != "/v/$token" || !f.exists()) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray()); out.flush(); return@use }
+                val len = f.length()
+                var start = 0L; var end = len - 1
+                range?.removePrefix("bytes=")?.split('-')?.let { p -> p.getOrNull(0)?.toLongOrNull()?.let { start = it }; p.getOrNull(1)?.toLongOrNull()?.let { end = minOf(it, len - 1) } }
+                val type = when (f.extension.lowercase()) { "mkv" -> "video/x-matroska"; "webm" -> "video/webm"; "ts" -> "video/mp2t"; else -> "video/mp4" }
+                val head = if (range != null) "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-$end/$len\r\n" else "HTTP/1.1 200 OK\r\n"
+                out.write((head + "Content-Type: $type\r\nAccept-Ranges: bytes\r\nContent-Length: ${end - start + 1}\r\nConnection: close\r\n\r\n").toByteArray())
+                if (!first.startsWith("HEAD")) RandomAccessFile(f, "r").use { raf ->
+                    raf.seek(start); val buf = ByteArray(64 * 1024); var left = end - start + 1
+                    while (left > 0) { val n = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (n <= 0) break; out.write(buf, 0, n); left -= n }
+                }
+                out.flush()
+            }
         }
     }
 
-    private fun guessContentType(file: File): String {
-        val name = file.name.lowercase()
-        return when {
-            name.endsWith(".mp4") -> "video/mp4"
-            name.endsWith(".mkv") -> "video/x-matroska"
-            name.endsWith(".webm") -> "video/webm"
-            name.endsWith(".avi") -> "video/x-msvideo"
-            name.endsWith(".mov") -> "video/quicktime"
-            name.endsWith(".flv") -> "video/x-flv"
-            name.endsWith(".ts") -> "video/mp2t"
-            name.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
-            else -> "video/*"
-        }
-    }
-
-    fun host(ctx: Context, file: File, title: String): String? {
-        if (_role.value != "off") {
-            _status.value = "Already running"
-            return null
-        }
-        val ip = getLocalIp() ?: run {
-            _status.value = "No Wi-Fi/hotspot address found"
-            return null
-        }
-        hostIp = ip
-        currentToken = generateToken()
-        currentFile = file
-        currentTitle = title.take(40)
-
-        _role.value = "host"
-        _status.value = "Starting servers..."
-        _peers.value = 0
-
-        // HTTP file server
-        httpServerJob = CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val serverSocket = ServerSocket(hostPort)
-                serverSocket.setReuseAddress(true)
-                _status.value = "HTTP server on port $hostPort"
+    private fun syncGuest(c: Socket) {
+        val w = BufferedWriter(OutputStreamWriter(c.getOutputStream()))
+        runCatching {
+            val r = BufferedReader(InputStreamReader(c.getInputStream()))
+            val hello = JSONObject(r.readLine() ?: "{}")
+            if (hello.optString("hello") == token) {
+                guests.add(w); _peers.value = guests.size; _status.value = "${guests.size} joined"
+                last?.let { send(w, it) }
                 while (true) {
-                    val socket = serverSocket.accept()
-                    httpExecutor.execute { handleHttpRequest(socket) }
-                }
-            } catch (e: IOException) {
-                if (_role.value != "off") _status.value = "HTTP server error: ${e.message}"
-            }
-        }
-
-        // Sync server
-        syncServerJob = CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val serverSocket = ServerSocket(syncPort)
-                serverSocket.setReuseAddress(true)
-                _status.value = "Sync server on port $syncPort"
-                while (true) {
-                    val socket = serverSocket.accept()
-                    syncExecutor.execute { handleSyncClient(socket) }
-                }
-            } catch (e: IOException) {
-                if (_role.value != "off") _status.value = "Sync server error: ${e.message}"
-            }
-        }
-
-        // NSD registration
-        nsdManager = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
-        val serviceInfo = NsdServiceInfo().apply {
-            serviceType = "_xstreamtg._tcp"
-            serviceName = "Xstream · $currentTitle"
-            port = syncPort
-            setAttribute("t", currentToken!!)
-        }
-        registrationListener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
-                _status.value = "Hosting: ${serviceInfo.serviceName}"
-            }
-            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                _status.value = "NSD registration failed: $errorCode"
-            }
-            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
-            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-        }
-        nsdManager?.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, registrationListener!!)
-
-        // Host broadcast loop
-        hostBroadcastJob = CoroutineScope(Dispatchers.IO).launch {
-            var lastSent: SyncCmd? = null
-            var lastSentAt = 0L
-            while (_role.value == "host") {
-                kotlinx.coroutines.delay(2000)
-                val now = System.currentTimeMillis()
-                lastHostState?.let { state ->
-                    if (lastSent == null || state != lastSent || now - lastSentAt >= 2000) {
-                        broadcastState(state, now)
-                        lastSent = state
-                        lastSentAt = now
+                    val o = JSONObject(r.readLine() ?: break)
+                    if (o.optString("op") == "ask") {
+                        val cmd = SyncCmd(o.optBoolean("playing"), o.optLong("pos"))
+                        _remote.tryEmit(cmd); broadcast(cmd)
                     }
                 }
             }
         }
-
-        return "xstg://$ip:$hostPort/$currentToken?n=${currentTitle!!.toUrlEncoded()}"
+        guests.remove(w); _peers.value = guests.size; runCatching { c.close() }
     }
 
-    private fun handleHttpRequest(socket: Socket) {
-        socket.use { s ->
-            try {
-                val input = BufferedReader(InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII))
-                val output = s.getOutputStream()
-                val requestLine = input.readLine() ?: return
-                val parts = requestLine.split(' ')
-                if (parts.size < 3) return
+    private fun stateLine(cmd: SyncCmd) = JSONObject().put("op", "state").put("playing", cmd.playing).put("pos", cmd.posMs).put("at", System.currentTimeMillis()).toString()
+    private fun send(w: BufferedWriter, cmd: SyncCmd) = runCatching { synchronized(w) { w.write(stateLine(cmd)); w.newLine(); w.flush() } }.isSuccess
+    private fun broadcast(cmd: SyncCmd) { last = cmd; scope.launch { guests.forEach { if (!send(it, cmd)) guests.remove(it) }; _peers.value = guests.size } }
 
-                val method = parts[0]
-                val path = parts[1]
-                if (method != "GET") {
-                    sendResponse(output, 405, "Method Not Allowed", "text/plain", "Method Not Allowed".toByteArray())
-                    return
-                }
-
-                // Parse path: /v/<token>
-                val pathParts = path.split('/').filter { it.isNotBlank() }
-                if (pathParts.size != 2 || pathParts[0] != "v" || pathParts[1] != currentToken) {
-                    sendResponse(output, 404, "Not Found", "text/plain", "Not Found".toByteArray())
-                    return
-                }
-
-                currentFile?.let { file ->
-                    val fileLen = file.length()
-                    val contentType = guessContentType(file)
-                    var rangeStart = 0L
-                    var rangeEnd = fileLen - 1
-                    var isRange = false
-
-                    // Read headers
-                    var headerLine: String?
-                    while (input.readLine().also { headerLine = it } != null && headerLine.isNotBlank()) {
-                        if (headerLine.lowercase().startsWith("range:")) {
-                            val rangeHeader = headerLine.substringAfter(":").trim()
-                            if (rangeHeader.startsWith("bytes=")) {
-                                val rangeSpec = rangeHeader.substringAfter("bytes=")
-                                val rangeParts = rangeSpec.split('-')
-                                if (rangeParts.size == 2) {
-                                    rangeStart = rangeParts[0].toLongOrNull() ?: 0
-                                    rangeEnd = if (rangeParts[1].isNotBlank()) rangeParts[1].toLongOrNull()!! else fileLen - 1
-                                    isRange = true
-                                }
-                            }
-                        }
-                    }
-
-                    rangeEnd = minOf(rangeEnd, fileLen - 1)
-                    val contentLength = rangeEnd - rangeStart + 1
-
-                    val statusCode = if (isRange) 206 else 200
-                    val statusText = if (isRange) "Partial Content" else "OK"
-
-                    val headers = StringBuilder()
-                    headers.append("HTTP/1.1 $statusCode $statusText\r\n")
-                    headers.append("Content-Type: $contentType\r\n")
-                    headers.append("Content-Length: $contentLength\r\n")
-                    headers.append("Accept-Ranges: bytes\r\n")
-                    if (isRange) {
-                        headers.append("Content-Range: bytes $rangeStart-$rangeEnd/$fileLen\r\n")
-                    }
-                    headers.append("Connection: close\r\n")
-                    headers.append("\r\n")
-                    output.write(headers.toString().toByteArray(StandardCharsets.ISO_8859_1))
-
-                    FileInputStream(file).use { fis ->
-                        fis.skip(rangeStart)
-                        val buffer = ByteArray(64 * 1024)
-                        var remaining = contentLength
-                        while (remaining > 0) {
-                            val read = fis.read(buffer, 0, minOf(buffer.size, remaining).toInt())
-                            if (read == -1) break
-                            output.write(buffer, 0, read)
-                            remaining -= read
-                        }
-                    }
-                    output.flush()
-                }
-            } catch (e: IOException) {
-                // Client disconnected, ignore
-            } catch (e: Exception) {
-                Log.e(TAG, "HTTP request error", e)
-            }
-        }
-    }
-
-    private fun sendResponse(output: OutputStream, code: Int, text: String, contentType: String, body: ByteArray) {
-        val headers = "HTTP/1.1 $code $text\r\nContent-Type: $contentType\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-        output.write(headers.toByteArray(StandardCharsets.ISO_8859_1))
-        output.write(body)
-        output.flush()
-    }
-
-    private fun handleSyncClient(socket: Socket) {
-        val output = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))
-        synchronized(connectedClientOutputsLock) {
-            connectedClientOutputs.add(output)
-        }
-        synchronized(connectedClientsLock) {
-            connectedClients.add(socket)
-            _peers.value = connectedClients.size
-        }
-        
+    /** Guest: connect to the host from its join text. Returns (stream url, title). */
+    suspend fun join(text: String): Pair<String, String>? = withContext(Dispatchers.IO) {
         try {
-            val input = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
-            var line: String?
-            while (input.readLine().also { line = it } != null) {
-                line?.let { parseSyncMessage(it, output) }
-            }
-        } catch (e: IOException) {
-            // Client disconnected
-        } finally {
-            synchronized(connectedClientsLock) {
-                connectedClients.remove(socket)
-                _peers.value = connectedClients.size
-            }
-            synchronized(connectedClientOutputsLock) {
-                connectedClientOutputs.remove(output)
-            }
-            try { socket.close() } catch (e: Exception) {}
-        }
-    }
-
-    private fun parseSyncMessage(s: String, output: BufferedWriter) {
-        try {
-            val json = Json.decodeFromString<Map<String, Any>>(s)
-            val op = json["op"] as? String
-            when (op) {
-                "hello" -> {
-                    val token = json["hello"] as? String
-                    if (token == currentToken) {
-                        // Send welcome and current state
-                        output.write("{\"op\":\"welcome\"}\n")
-                        output.flush()
-                        // Send current state immediately
-                        lastHostState?.let { state ->
-                            sendState(output, state, lastHostStateAt)
-                        }
-                    } else {
-                        output.write("{\"op\":\"error\",\"msg\":\"invalid token\"}\n")
-                        output.flush()
+            val u = URI(text.trim().replaceFirst("xstg://", "http://"))
+            val ip = u.host ?: return@withContext null
+            val tok = u.path.trim('/').substringAfterLast('/')
+            val title = u.rawQuery?.split('&')?.firstOrNull { it.startsWith("n=") }?.let { URLDecoder.decode(it.removePrefix("n="), "UTF-8") } ?: "Watch together"
+            stop(); scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val s = Socket(); s.connect(InetSocketAddress(ip, SYNC_PORT), 5000)
+            hostSocket = s
+            val w = BufferedWriter(OutputStreamWriter(s.getOutputStream())); hostOut = w
+            w.write(JSONObject().put("hello", tok).toString()); w.newLine(); w.flush()
+            _role.value = "guest"; _status.value = "Connected"
+            scope.launch {
+                runCatching {
+                    val r = BufferedReader(InputStreamReader(s.getInputStream()))
+                    while (isActive) {
+                        val o = JSONObject(r.readLine() ?: break)
+                        if (o.optString("op") != "state") continue
+                        val playing = o.optBoolean("playing")
+                        val pos = o.optLong("pos") + if (playing) (System.currentTimeMillis() - o.optLong("at")).coerceIn(0L, 5000L) else 0L
+                        _remote.tryEmit(SyncCmd(playing, pos))
                     }
                 }
-                "state" -> {
-                    // Host receives state from guest - should not happen per spec, but handle gracefully
-                }
-                "ask" -> {
-                    val playing = (json["playing"] as? Boolean) ?: false
-                    val pos = (json["pos"] as? Number)?.toLong() ?: 0L
-                    val cmd = SyncCmd(playing, pos)
-                    lastGuestAsk = cmd
-                    // Host applies and rebroadcasts
-                    lastHostState = cmd
-                    lastHostStateAt = System.currentTimeMillis()
-                    broadcastState(cmd, lastHostStateAt)
-                    // Emit for host's own player if needed
-                    CoroutineScope(Dispatchers.IO).launch { _remote.emit(cmd) }
+                _status.value = "The other phone left"; _role.value = "off"
+            }
+            "http://$ip:$FILE_PORT/v/$tok" to title
+        } catch (e: Exception) { _status.value = "Could not join: ${e.message}"; null }
+    }
+
+    /** The player reports its state. Host: shares it. Guest: asks the host only when the person acted. */
+    fun local(playing: Boolean, posMs: Long, user: Boolean) {
+        when (_role.value) {
+            "host" -> broadcast(SyncCmd(playing, posMs))
+            "guest" -> if (user) scope.launch {
+                runCatching { hostOut?.let { w -> synchronized(w) { w.write(JSONObject().put("op", "ask").put("playing", playing).put("pos", posMs).toString()); w.newLine(); w.flush() } } }
+            }
+        }
+    }
+
+    /** Nearby hosts on this Wi-Fi: (name, join text). */
+    fun discover(ctx: Context): Flow<List<Pair<String, String>>> = callbackFlow {
+        val mgr = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
+        val found = linkedMapOf<String, String>()
+        val lock = (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)
+            ?.createMulticastLock("xstg")?.apply { setReferenceCounted(false); runCatching { acquire() } }
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(t: String) {}
+            override fun onDiscoveryStopped(t: String) {}
+            override fun onStartDiscoveryFailed(t: String, e: Int) {}
+            override fun onStopDiscoveryFailed(t: String, e: Int) {}
+            override fun onServiceLost(i: NsdServiceInfo) { found.remove(i.serviceName); trySend(found.toList()) }
+            @Suppress("DEPRECATION")
+            override fun onServiceFound(i: NsdServiceInfo) {
+                runCatching {
+                    mgr.resolveService(i, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(x: NsdServiceInfo, e: Int) {}
+                        override fun onServiceResolved(x: NsdServiceInfo) {
+                            val ip = x.host?.hostAddress ?: return
+                            val t = x.attributes["t"]?.let { String(it) } ?: return
+                            val n = x.attributes["n"]?.let { String(it) } ?: x.serviceName
+                            found[x.serviceName] = "xstg://$ip:$FILE_PORT/$t?n=" + URLEncoder.encode(n, "UTF-8")
+                            trySend(found.toList())
+                        }
+                    })
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Parse sync message error", e)
         }
+        runCatching { mgr.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, listener) }
+        trySend(emptyList())
+        awaitClose { runCatching { mgr.stopServiceDiscovery(listener) }; runCatching { lock?.release() } }
     }
 
-    private fun sendState(output: BufferedWriter, state: SyncCmd, at: Long) {
-        try {
-            val json = Json.encodeToString(
-                mapOf(
-                    "op" to "state",
-                    "playing" to state.playing,
-                    "pos" to state.posMs,
-                    "at" to at
-                )
-            )
-            output.write("$json\n")
-            output.flush()
-        } catch (e: IOException) {
-            // ignore
+    fun stop() {
+        runCatching { reg?.let { nsd?.unregisterService(it) } }; reg = null
+        runCatching { fileServer?.close() }; runCatching { syncServer?.close() }; fileServer = null; syncServer = null
+        runCatching { hostSocket?.close() }; hostSocket = null; hostOut = null
+        guests.clear(); _peers.value = 0; last = null
+        scope.cancel(); _role.value = "off"
+    }
+}
+
+private val TgBg = Color(0xFF0F1014)
+private val TgRed = Color(0xFFE50914)
+
+@Composable
+fun OfflineHostSheet(file: File, title: String, onClose: () -> Unit, onStart: () -> Unit) {
+    val ctx = LocalContext.current
+    val code = remember { OfflineTogether.host(ctx, file, title) }
+    val peers by OfflineTogether.peers.collectAsState()
+    val status by OfflineTogether.status.collectAsState()
+    val qr = remember(code) {
+        code?.let { runCatching { com.journeyapps.barcodescanner.BarcodeEncoder().encodeBitmap(it, com.google.zxing.BarcodeFormat.QR_CODE, 640, 640).asImageBitmap() }.getOrNull() }
+    }
+    Dialog({ OfflineTogether.stop(); onClose() }, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(TgBg).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text("Watch together · offline", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(title, Modifier.padding(top = 4.dp), fontSize = 14.sp, color = Color(0xFF9AA3B5))
+            Spacer(Modifier.height(20.dp))
+            if (qr == null) Text(status.ifBlank { "Turn on Wi-Fi or your hotspot first" }, color = Color(0xFFFF8A80))
+            else {
+                Image(qr, "Join code", Modifier.size(240.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(10.dp))
+                Text("Same Wi-Fi or your hotspot · no internet needed", Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFF9AA3B5))
+                Text("On the other phone: Downloads › Join nearby", fontSize = 13.sp, color = Color(0xFF9AA3B5))
+                Text(if (peers == 0) "Nobody joined yet" else "$peers joined", Modifier.padding(top = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
+            Spacer(Modifier.height(24.dp))
+            Button(onStart, enabled = qr != null, colors = ButtonDefaults.buttonColors(containerColor = TgRed)) { Text("Start movie", fontSize = 16.sp) }
+            TextButton({ OfflineTogether.stop(); onClose() }) { Text("Stop", color = Color(0xFFB6BDCC)) }
         }
     }
+}
 
-    private fun broadcastState(state: SyncCmd, at: Long) {
-        synchronized(connectedClientOutputsLock) {
-            connectedClientOutputs.toList().forEach { output ->
-                sendState(output, state, at)
+@Composable
+fun OfflineJoinSheet(onClose: () -> Unit, onJoined: (url: String, title: String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val nearby by remember { OfflineTogether.discover(ctx) }.collectAsState(emptyList())
+    var msg by remember { mutableStateOf<String?>(null) }
+    fun go(text: String) {
+        scope.launch {
+            msg = "Joining…"
+            val r = OfflineTogether.join(text)
+            if (r != null) onJoined(r.first, r.second) else msg = OfflineTogether.status.value.ifBlank { "Could not join" }
+        }
+    }
+    val scan = rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { r -> r.contents?.takeIf { it.startsWith("xstg://") }?.let { go(it) } }
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(TgBg).padding(24.dp)) {
+            Text("Join nearby", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Same Wi-Fi or the other phone's hotspot · no internet needed", Modifier.padding(top = 4.dp, bottom = 18.dp), fontSize = 13.sp, color = Color(0xFF9AA3B5))
+            Button({
+                scan.launch(com.journeyapps.barcodescanner.ScanOptions().setPrompt("Scan the code on the other phone").setBeepEnabled(false)
+                    .setOrientationLocked(true).setCaptureActivity(PortraitScanActivity::class.java))
+            }, colors = ButtonDefaults.buttonColors(containerColor = TgRed)) { Text("Scan QR code") }
+            Text("Found nearby", Modifier.padding(top = 22.dp, bottom = 8.dp), fontSize = 13.sp, color = Color(0xFF8A94A8))
+            if (nearby.isEmpty()) Text("Looking… (both phones on the same Wi-Fi or hotspot)", fontSize = 14.sp, color = Color(0xFF9AA3B5))
+            nearby.forEach { (name, text) ->
+                Text(name, Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x14FFFFFF))
+                    .clickable { go(text) }.padding(14.dp), fontSize = 15.sp, color = Color.White)
+            }
+            msg?.let { Text(it, Modifier.padding(top = 14.dp), color = Color(0xFFFFC46B)) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClose) { Text("Close", color = Color(0xFFB6BDCC)) }
+        }
+    }
+}
