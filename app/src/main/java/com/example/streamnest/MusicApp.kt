@@ -397,7 +397,8 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
     var cont by remember { mutableStateOf<String?>(null) }
     var loadingMore by remember { mutableStateOf(false) }
     var chips by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    LaunchedEffect(chip) {
+    val account = YtmAuth.cacheScope()   // 0.9.14: signing in reloads Home with the account's own sections
+    LaunchedEffect(chip, account) {
         page = null; more = emptyList()
         val p = runCatching { YtMusic.home(params = chip) }.getOrNull() ?: YtmPage(emptyList())
         page = p; cont = p.continuation
@@ -1434,8 +1435,8 @@ private fun FullVideo(onExit: () -> Unit) {
     var controls by remember { mutableStateOf(true) }
     var poke by remember { mutableIntStateOf(0) }
     var locked by remember { mutableStateOf(false) }
-    var fill by remember { mutableStateOf(false) }
-    var zoom by remember { mutableFloatStateOf(1f) }
+    var aspect by remember { mutableIntStateOf(0) }   // 0 original · 1 zoomed to fill (crops) · 2 cinematic zoom
+    var pinchLive by remember { mutableFloatStateOf(1f) }
     var quality by remember { mutableStateOf<Int?>(null) }   // null = keep what plays (changing it re-buffers)
     var qualityMenu by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
@@ -1449,9 +1450,12 @@ private fun FullVideo(onExit: () -> Unit) {
         act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         act?.window?.let { w -> WindowCompat.getInsetsController(w, w.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE } }
+        // Like Xstream: full screen starts at 50 % brightness; leaving it gives the phone its own brightness back.
+        act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = 0.5f } }
         onDispose {
             act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             act?.window?.let { w -> WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars()) }
+            act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE } }
         }
     }
     LaunchedEffect(quality) { quality?.let { MusicPlayer.setVideo(true, it) } }
@@ -1473,6 +1477,10 @@ private fun FullVideo(onExit: () -> Unit) {
             var tapJob: kotlinx.coroutines.Job? = null
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (sheet.value > 0.01f) {   // Up next is open: swipes there scroll it, never brightness / volume
+                    do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed })
+                    return@awaitEachGesture
+                }
                 val start = down.position
                 val third = size.width / 3f
                 val slop = viewConfiguration.touchSlop
@@ -1491,7 +1499,7 @@ private fun FullVideo(onExit: () -> Unit) {
                         val a = pressed[0]; val b = pressed[1]
                         val d0 = (a.previousPosition - b.previousPosition).getDistance()
                         val d1 = (a.position - b.position).getDistance()
-                        if (d0 > 0f) { zoom = (zoom * d1 / d0).coerceIn(1f, 3f); fill = zoom > 1.05f }
+                        if (d0 > 0f) pinchLive = (pinchLive * d1 / d0).coerceIn(0.5f, 2f)
                         ev.changes.forEach { it.consume() }
                         continue
                     }
@@ -1544,7 +1552,13 @@ private fun FullVideo(onExit: () -> Unit) {
                         }
                     }
                     1 -> hud = null
-                    3 -> if (zoom < 1.03f) { zoom = 1f; fill = false }
+                    3 -> {
+                        // Like Xstream: spread = Zoomed to fill (crops, never stretches), again = Cinematic zoom; pinch = back.
+                        val was = aspect
+                        if (pinchLive > 1.12f) aspect = (aspect + 1).coerceAtMost(2) else if (pinchLive < 0.9f) aspect = (aspect - 1).coerceAtLeast(0)
+                        pinchLive = 1f
+                        if (aspect != was) { hint = listOf("Original", "Zoomed to fill", "Cinematic zoom")[aspect]; hintAt = android.os.SystemClock.uptimeMillis() }
+                    }
                     5 -> {
                         val p = sheetDrag.coerceAtLeast(0f)
                         val open = p > 0.3f || (vel > 0.6f && p > 0.05f)
@@ -1553,8 +1567,13 @@ private fun FullVideo(onExit: () -> Unit) {
                 }
             }
         }, Alignment.Center) {
-        Box(Modifier.then(if (fill) Modifier.fillMaxSize() else Modifier.fillMaxHeight().aspectRatio(ar)).graphicsLayer { scaleX = zoom; scaleY = zoom }) {
-            VideoSurface(Modifier.fillMaxSize())
+        BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
+            val wr = maxWidth.value; val hr = maxHeight.value
+            val cover = if (hr > 0f) maxOf(wr / (hr * ar), hr * ar / wr) else 1f
+            val target = when (aspect) { 1 -> cover; 2 -> cover * 1.18f; else -> 1f }
+            val sc by androidx.compose.animation.core.animateFloatAsState(target, tween(260), label = "aspect")
+            val live = (sc * pinchLive).coerceIn(0.8f, cover * 1.4f)
+            Box(Modifier.aspectRatio(ar).graphicsLayer { scaleX = live; scaleY = live }) { VideoSurface(Modifier.fillMaxSize()) }
         }
         if (now.buffering) CircularProgressIndicator(Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
         hint?.let { Text(it, Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x99000000)).padding(horizontal = 18.dp, vertical = 10.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold) }
@@ -1630,7 +1649,8 @@ private fun FullVideo(onExit: () -> Unit) {
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
                         MvBtn(Icons.AutoMirrored.Filled.QueueMusic, "Up next", "Up next") { openSheet(true) }
-                        MvBtn(Icons.Default.AspectRatio, if (fill) "Fit" else "Fill", "Fit or fill") { fill = !fill; zoom = 1f; poke++ }
+                        MvBtn(Icons.Default.AspectRatio, listOf("Original", "Fill", "Cinematic")[aspect], "Picture size") {
+                            aspect = (aspect + 1) % 3; hint = listOf("Original", "Zoomed to fill", "Cinematic zoom")[aspect]; hintAt = android.os.SystemClock.uptimeMillis(); poke++ }
                     }
                 }
             }
@@ -1638,7 +1658,7 @@ private fun FullVideo(onExit: () -> Unit) {
         // Up next: pulled up from the middle (follows the finger) or opened from its button.
         if (sheetP > 0f) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * sheetP)).pointerInput(Unit) { detectTapGestures { openSheet(false) } })
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.6f)
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().wrapContentHeight().padding(bottom = 0.dp)
                 .graphicsLayer { translationY = (1f - sheetP) * size.height }
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(Color(0xF2101012))
                 .pointerInput(Unit) { detectTapGestures { } }) {
@@ -1651,7 +1671,33 @@ private fun FullVideo(onExit: () -> Unit) {
                     Box(Modifier.padding(top = 8.dp).size(40.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x66FFFFFF)))
                     Text("Up next", Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
-                UpNext(MusicNav({ _, _, _ -> }, {}, {}))
+                UpNextRow()
+            }
+        }
+    }
+}
+
+/** Full screen's Up next: wide video pictures in one row, left to right (tap = play it). */
+@Composable
+private fun UpNextRow() {
+    val now by MusicPlayer.now.collectAsStateWithLifecycle()
+    val queue by MusicPlayer.queue.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    LaunchedEffect(Unit) { list.scrollToItem((now.index).coerceAtLeast(0)) }
+    LazyRow(state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        itemsIndexed(queue, key = { i, q -> "r$i${q.id}" }) { i, q ->
+            val cur = i == now.index
+            val vid = q.id.removePrefix("yt:")
+            Column(Modifier.width(220.dp).clickable { MusicPlayer.jumpTo(i) }) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1C23))
+                    .then(if (cur) Modifier.border(2.dp, Color(0xFFE50914), RoundedCornerShape(12.dp)) else Modifier)) {
+                    AsyncImage(if (q.id.startsWith("yt:")) "https://i.ytimg.com/vi/$vid/hqdefault.jpg" else q.artworkURL, q.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    if (cur) Box(Modifier.fillMaxSize().background(Color(0x66000000)), Alignment.Center) { Icon(Icons.Default.GraphicEq, "Playing", tint = Color.White) }
+                    if (q.durationMs > 0) Text(clock(q.durationMs), Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xB3000000))
+                        .padding(horizontal = 5.dp, vertical = 1.dp), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(q.title, Modifier.padding(top = 6.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(q.artist, fontSize = 12.sp, color = MSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

@@ -65,7 +65,12 @@ class MusicActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         MusicPlayer.init(applicationContext)
         enableEdgeToEdge()
-        Coil.setImageLoader(ImageLoader.Builder(this).components { add(HdPoster) }.crossfade(120).build())
+        // 0.9.14: GIF decoder too (live profile pictures were still; the loader is shared with Xstream in this process).
+        Coil.setImageLoader(ImageLoader.Builder(this).components {
+            add(HdPoster)
+            if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory(enforceMinimumFrameDelay = true))
+            else add(coil.decode.GifDecoder.Factory(enforceMinimumFrameDelay = true))
+        }.crossfade(120).build())
         val skipIntro = intent.getBooleanExtra("skipIntro", false)
         val requestedProfile = intent.getStringExtra("profileId")
         setContent {
@@ -76,6 +81,7 @@ class MusicActivity : ComponentActivity() {
                 var picked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(skipIntro && !requestedProfile.isNullOrBlank()) }
                 val profile by vm.current.collectAsState()
                 val scope = rememberCoroutineScope()
+                var startNow by androidx.compose.runtime.remember { mutableStateOf(false) }
 
                 LaunchedEffect(requestedProfile, skipIntro) {
                     if (skipIntro && !requestedProfile.isNullOrBlank()) {
@@ -91,17 +97,24 @@ class MusicActivity : ComponentActivity() {
 
                 when {
                     !openingDone -> MusicOpening { openingDone = true }
-                    !picked && !skipIntro -> WhoIsWatchingScreen(vm, music = true) {
+                    // 0.9.14: today's Xstream profile page (Horizon), music themed: the profile's recent songs above the profiles.
+                    !picked && !skipIntro -> HorizonWhoIsWatching(vm, active = true, onPicked = {
                         picked = true
-                        profile?.id?.let { id -> scope.launch { MusicLibraryStore.open(this@MusicActivity, id) } }
-                    }
+                        vm.current.value?.id?.let { id -> scope.launch { MusicLibraryStore.open(this@MusicActivity, id) } }
+                    }, onPlay = {}, onOpen = {}, music = true, onSong = { list, i ->
+                        startNow = true
+                        scope.launch {
+                            vm.current.value?.id?.let { id -> MusicLibraryStore.open(this@MusicActivity, id) }
+                            MusicPlayer.playList(this@MusicActivity, list, i, "Jump back in")
+                        }
+                    })
                     else -> {
                         val current = profile
                         val gateId = current?.id ?: requestedProfile ?: "p1"
                         val gateName = current?.name ?: "Music"
                         MusicSignInGate(gateId, gateName) {   // musicOrbit: first time per profile, "Bring your YouTube Music"
                             MusicApp(profileId = gateId, profileName = gateName, profileVm = vm,
-                                initiallyNowPlaying = intent.getBooleanExtra("openNow", false) && MusicPlayer.now.value.track != null, onClose = { finish() })
+                                initiallyNowPlaying = startNow || (intent.getBooleanExtra("openNow", false) && MusicPlayer.now.value.track != null), onClose = { finish() })
                         }
                     }
                 }

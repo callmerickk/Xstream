@@ -1,9 +1,13 @@
-Xstream 0.9.13
+Xstream 0.9.14
 
 Music:
-• Full-screen video now looks and works like the Xstream player: pinch to zoom, slide the left side for brightness and the right side for volume, slide up from the middle for Up next, double-tap the sides to skip 10 s.
-• Opening a video no longer pauses for a moment.
-• Fixed: after skipping songs in full screen and turning back to portrait, the small player showed an old frame.
-• Tapping a song opens the playing screen.
-• Tapping the music notification or the live pill opens the playing screen in Xstream Music.
-• Swipe the song in the bottom pill down to close it.
+• Full-screen video: spread two fingers to zoom to fill (crops, never stretches), spread again for cinematic zoom, pinch to go back.
+• Up next in full screen shows wide video pictures in a row you swipe left to right; swiping there no longer changes brightness or volume.
+• Full screen starts at 50% brightness; going back gives the phone its own brightness again.
+• New profile page, like Xstream's: your recent songs float above the profiles (tap one to play it).
+• Live (animated) profile pictures move again.
+• YouTube Music sign-in: after Google, a "Connecting" screen instead of the YouTube Music page, then Home with your own sections.
+• Widget: one glass card, no stack.
+
+Account:
+• Continue with Google first shows the Google accounts already on your phone.

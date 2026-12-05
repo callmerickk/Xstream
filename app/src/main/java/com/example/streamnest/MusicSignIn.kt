@@ -194,6 +194,8 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
     val checking = remember { booleanArrayOf(false) }
     val verifyScope = androidx.compose.runtime.rememberCoroutineScope()
     val webRef = remember { arrayOfNulls<WebView>(1) }
+    // 0.9.14: once Google hands back to YouTube Music, its own page is hidden behind our "Connecting" screen.
+    val connecting = remember { mutableStateOf(false) }
 
     // Start from an empty browser so another profile's Google session is not picked up.
     LaunchedEffect(Unit) {
@@ -206,6 +208,7 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
         val check: (String?) -> Unit = check@{ url ->
             if (done[0] || url == null) return@check
             if (Uri.parse(url).host != "music.youtube.com") return@check
+            if (CookieManager.getInstance().getCookie("https://music.youtube.com")?.let { SapisidRegex.containsMatchIn(it) } == true) connecting.value = true
             val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: return@check
             // SAPISID alone arrives before YouTube Music has finished signing in, and YouTube then answers
             // "not logged in". Wait for the YouTube session cookie too; if it's missing, reload once or twice.
@@ -276,6 +279,12 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (ready) AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+            if (connecting.value) Column(Modifier.fillMaxSize().background(SiBg), verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = SiRed, strokeWidth = 3.dp)
+                Text("Connecting your YouTube Music…", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp))
+                Text("Bringing your mixes, playlists and likes", color = Color(0xFFB6BDCC), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            }
         }
     }
 }

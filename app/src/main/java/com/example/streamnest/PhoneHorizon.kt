@@ -65,7 +65,12 @@ import java.util.Calendar
  */
 
 private data class HzItem(val key: String, val title: String, val sub: String, val poster: String?, val wide: String?, val progress: Float?,
-                         val cw: Progress? = null, val meta: Meta? = null)
+                         val cw: Progress? = null, val meta: Meta? = null, val song: YtmItem? = null)
+
+private fun hzSongItem(y: YtmItem): HzItem {
+    val big = MusicImages.hd(y.thumb, false, 544) ?: y.thumb
+    return HzItem(y.id, y.title, y.subtitle, big, big, null, song = y)
+}
 
 private fun hzGreeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
     in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; in 17..21 -> "Good evening"; else -> "Late night"
@@ -86,7 +91,8 @@ private fun hzPickItem(m: Meta): HzItem = HzItem(m.id, m.name,
     hdPoster(m) ?: m.poster, m.background ?: m.poster, null, meta = m)
 
 @Composable
-fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit, onPlay: (Screen.Player) -> Unit, onOpen: (Meta) -> Unit) {
+fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit, onPlay: (Screen.Player) -> Unit, onOpen: (Meta) -> Unit,
+                         music: Boolean = false, onSong: (List<YtmItem>, Int) -> Unit = { _, _ -> }) {
     val profiles by vm.profiles.collectAsStateWithLifecycle()
     val texts by vm.texts.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -136,13 +142,26 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
     // StreamX: a profile's Continue watching is read off the screen's thread.
     val cwOf = remember { mutableStateMapOf<String, List<Progress>>() }
     LaunchedEffect(selId, texts) { selId?.let { id -> cwOf[id] = runCatching { vm.progressOf(id).filter { it.durationMs <= 0 || it.positionMs < it.durationMs * 0.95 } }.getOrDefault(emptyList()) } }
-    val items: List<HzItem> = remember(selId, texts, fallback[selId], cwOf[selId]) {
+    // 0.9.14: Xstream Music uses this same page: the profile's recent songs (Jump back in), else today's picks.
+    val ctxM = androidx.compose.ui.platform.LocalContext.current
+    val songsOf = remember { mutableStateMapOf<String, List<YtmItem>>() }
+    var musicPicks by remember { mutableStateOf<List<YtmItem>>(emptyList()) }
+    if (music) LaunchedEffect(selId) {
+        val id = selId ?: return@LaunchedEffect
+        songsOf[id] = MusicLibraryStore.peek(ctxM, id).history.map { it.item }.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.take(7)
+        if (songsOf[id].isNullOrEmpty() && musicPicks.isEmpty()) musicPicks = runCatching { YtMusic.home().shelves.flatMap { it.items } }.getOrDefault(emptyList())
+            .filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.distinctBy { it.id }.take(7)
+    }
+    val songList: List<YtmItem> = if (music) songsOf[selId].orEmpty().ifEmpty { musicPicks } else emptyList()
+    val items: List<HzItem> = if (music) remember(songList) { songList.map(::hzSongItem) } else remember(selId, texts, fallback[selId], cwOf[selId]) {
         val id = selId ?: return@remember emptyList()
         val cw = cwOf[id].orEmpty().take(7).map(::hzCwItem)
         cw.ifEmpty { (vm.pickedOf(id).ifEmpty { fallback[id].orEmpty() }).filter { it.type == "movie" || it.type == "series" }.take(7).map(::hzPickItem) }
     }
     val isCw = items.firstOrNull()?.cw != null
+    val isRecent = music && !songsOf[selId].isNullOrEmpty()
     LaunchedEffect(selId) {
+        if (music) return@LaunchedEffect
         val p = sel ?: return@LaunchedEffect
         if (runCatching { vm.progressOf(p.id) }.getOrDefault(emptyList()).isNotEmpty() || vm.pickedOf(p.id).isNotEmpty() || fallback.containsKey(p.id)) return@LaunchedEffect
         // Nothing yet: popular titles in the profile's genres (kids: animation and family).
@@ -158,6 +177,7 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
     fun play(it: HzItem) {
         val p = sel ?: return
         val c = it.cw; val m = it.meta
+        it.song?.let { s -> val i = songList.indexOfFirst { x -> x.id == s.id }.coerceAtLeast(0); go(p) { onSong(songList, i) }; return }
         go(p) {
             when {
                 c != null -> onPlay(Screen.Player(c.title, c.url, c.subs, c.key, c.image, c.positionMs, source = c.source, addon = c.addon))
@@ -197,14 +217,14 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
         }
         Column(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = groundH - 12.dp).graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 14.dp.toPx() }) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Wordmark("${Brand.NAME}", 22.sp)
+                Wordmark(if (music) "${Brand.NAME} Music" else "${Brand.NAME}", 22.sp)
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(hzGreeting(), fontSize = 11.sp, color = Muted)
                     Text((if (isCw || locked) "" else "Welcome, ") + (sel?.name ?: ""), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
-            Text(when { locked -> "LOCKED PROFILE"; isCw -> "CONTINUE WATCHING"; items.isEmpty() -> ""; else -> "PICKED FOR YOU" },
+            Text(when { locked -> "LOCKED PROFILE"; music && isRecent -> "JUMP BACK IN"; music && items.isNotEmpty() -> "LISTEN NOW"; isCw -> "CONTINUE WATCHING"; items.isEmpty() -> ""; else -> "PICKED FOR YOU" },
                 Modifier.padding(start = 20.dp, top = 16.dp), fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF6A5C))
             AnimatedContent(selId to locked, Modifier.weight(1f).fillMaxWidth(), transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(200)) }, label = "stage") { (_, lk) ->
                 if (lk) Box(Modifier.fillMaxSize(), Alignment.Center) {
@@ -213,7 +233,7 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
                         Text("Unlock to see what's playing", Modifier.padding(top = 10.dp), fontSize = 13.sp, color = Muted)
                     }
                 } else if (items.isEmpty()) Box(Modifier.fillMaxSize())
-                else HzStage(items, center, { center = it; stopped = true }, { play(it) })
+                else HzStage(items, center, { center = it; stopped = true }, { play(it) }, square = music)
             }
             // Title, details and the buttons.
             if (!locked && cur != null) Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -225,7 +245,7 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
                         Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = Color.Black)
                         Text(if (isCw) "Resume" else "Play", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
-                    Row(Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x1FFFFFFF)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp))
+                    if (!music) Row(Modifier.clip(RoundedCornerShape(22.dp)).background(Color(0x1FFFFFFF)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp))
                         .clickable { info(cur) }.padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Info, null, Modifier.size(16.dp), tint = Color.White)
                         Text(" Info", fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -238,7 +258,7 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
             PhoneHorizonGround(Modifier.matchParentSize(), edgeTop = 0.08f)
             Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(BrandRed))
-                Text(if (editMode) "  Tap a profile to edit" else "  Who's watching?", fontSize = 13.sp, color = Color(0xFFC6C9D4))
+                Text(if (editMode) "  Tap a profile to edit" else if (music) "  Who's listening?" else "  Who's watching?", fontSize = 13.sp, color = Color(0xFFC6C9D4))
                 Spacer(Modifier.weight(1f))
                 // 0.9.74 "no lift": the countdown sits in a small pill here (it used to push the profile up).
                 val ringing = countdown.value > 0f && !stopped && !editMode
@@ -268,12 +288,12 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
 
 /** The fan of posters: the centre one big with its progress; the next two tilted at its sides; up to four more below. */
 @Composable
-private fun HzStage(items: List<HzItem>, center: Int, onCenter: (Int) -> Unit, onPlay: (HzItem) -> Unit) {
+private fun HzStage(items: List<HzItem>, center: Int, onCenter: (Int) -> Unit, onPlay: (HzItem) -> Unit, square: Boolean = false) {
     val c = center.coerceIn(0, items.lastIndex)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val bigH = (maxHeight - 64.dp).coerceIn(150.dp, 290.dp)
-        val bigW = bigH * 0.68f
-        val sideH = bigH * 0.66f; val sideW = sideH * 0.7f
+        val bigH = (maxHeight - 64.dp).coerceIn(150.dp, if (square) 250.dp else 290.dp)
+        val bigW = if (square) bigH else bigH * 0.68f
+        val sideH = bigH * 0.66f; val sideW = if (square) sideH else sideH * 0.7f
         @Composable fun Card(i: Int, w: Dp, h: Dp, x: Dp, y: Dp, rot: Float, big: Boolean) {
             val it = items[i]
             val pop = remember(it.key) { Animatable(0.85f) }

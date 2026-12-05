@@ -92,10 +92,26 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 /** Phone only: the Google account picker → a Google ID token for Firebase. */
 private suspend fun googleIdToken(activity: Activity): String {
+    // 0.9.14: first the bottom sheet with the Google accounts already on the phone; the full Google sign-in
+    // page only when the phone has none to offer.
+    val cm = CredentialManager.create(activity)
+    val sheet = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
+        .setServerClientId(CloudConfig.WEB_CLIENT_ID).setFilterByAuthorizedAccounts(false).setAutoSelectEnabled(false).build()
+    val quick = try {
+        cm.getCredential(activity, GetCredentialRequest.Builder().addCredentialOption(sheet).build())
+    } catch (e: GetCredentialCancellationException) {
+        throw Cloud.CloudError("Cancelled")
+    } catch (e: GetCredentialException) {
+        ActLog.add("SYNC", "Google accounts sheet: ${e.type} · ${e.message ?: ""} (opening the Google page)")
+        null
+    }
+    quick?.credential?.let { c ->
+        if (c is CustomCredential && c.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) return GoogleIdTokenCredential.createFrom(c.data).idToken
+    }
     val opt = GetSignInWithGoogleOption.Builder(CloudConfig.WEB_CLIENT_ID).build()
     val req = GetCredentialRequest.Builder().addCredentialOption(opt).build()
     val res = try {
-        CredentialManager.create(activity).getCredential(activity, req)
+        cm.getCredential(activity, req)
     } catch (e: GetCredentialCancellationException) {
         throw Cloud.CloudError("Cancelled")
     } catch (e: GetCredentialException) {

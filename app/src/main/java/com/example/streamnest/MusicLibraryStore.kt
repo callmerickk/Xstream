@@ -36,6 +36,14 @@ object MusicLibraryStore {
     /** 0.9.7: the profile whose Music library is open (the notification opens Music for it). */
     fun currentProfileId(): String? = profileId
 
+    /** 0.9.14: a profile's data without opening it (the profile page shows its recent songs). */
+    suspend fun peek(context: Context, id: String): MusicProfileData = withContext(Dispatchers.IO) {
+        if (profileId == id) return@withContext current
+        val safe = id.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(80).ifBlank { "default" }
+        val file = File(File(context.filesDir, "music"), safe + ".json")
+        runCatching { if (file.isFile) json.decodeFromString<MusicProfileData>(file.readText()) else MusicProfileData() }.getOrDefault(MusicProfileData())
+    }
+
     suspend fun open(context: Context, id: String): MusicProfileData = withContext(Dispatchers.IO) {
         lock.withLock {
             if (profileId == id) return@withLock current
