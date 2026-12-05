@@ -23,6 +23,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -1469,8 +1471,8 @@ private fun FullVideo(onExit: () -> Unit) {
         .pointerInput(locked) {
             var lastTapAt = 0L; var lastTapX = 0f
             var tapJob: kotlinx.coroutines.Job? = null
-            androidx.compose.foundation.gestures.awaitEachGesture {
-                val down = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
                 val start = down.position
                 val third = size.width / 3f
                 val slop = viewConfiguration.touchSlop
