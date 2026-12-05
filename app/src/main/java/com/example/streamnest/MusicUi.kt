@@ -505,9 +505,13 @@ fun MusicHost(vm: AppViewModel, profileId: String, profileName: String) {
     val splash by MusicPlayer.splash.collectAsStateWithLifecycle()
     if (splash) MusicSplash { MusicPlayer.splash.value = false; MusicPlayer.openLibrary.value = true }
     // 0.9.1: Feature.music (Xstream: on with HAS_MUSIC; StreamX: off, as before).
-    if (Feature.music && (lib || nowOpen)) MusicApp(profileId, profileName, profileVm = vm, initiallyNowPlaying = nowOpen) {
-        MusicPlayer.openLibrary.value = false
-        MusicPlayer.openNow.value = false
+    // The sign-in gate wraps Music here too: Settings › Sign in did nothing when Music was opened from Xstream's library
+    // (only the separate Music app had the gate).
+    if (Feature.music && (lib || nowOpen)) MusicSignInGate(profileId, profileName) {
+        MusicApp(profileId, profileName, profileVm = vm, initiallyNowPlaying = nowOpen) {
+            MusicPlayer.openLibrary.value = false
+            MusicPlayer.openNow.value = false
+        }
     } else if (!Feature.music) {
         if (lib) MusicLibrary { MusicPlayer.openLibrary.value = false }
         if (nowOpen) MusicNowPlaying { MusicPlayer.openNow.value = false }

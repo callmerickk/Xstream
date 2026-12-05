@@ -117,6 +117,18 @@ object MusicSync {
      * Takes the cookie as a parameter so it works the moment sign-in finishes.
      * Runs on its own scope, so it survives the sign-in page closing.
      */
+    /** Asks YouTube whether this cookie is really signed in. null = no answer (network). */
+    suspend fun loggedIn(cookie: String): Boolean? {
+        val resp = post("account/account_menu", buildJsonObject {
+            put("deviceTheme", "DEVICE_THEME_SELECTED"); put("userInterfaceTheme", "USER_INTERFACE_THEME_DARK")
+        }, cookie) ?: return null
+        val v = (resp.at("responseContext", "serviceTrackingParams") as? JsonArray)
+            ?.flatMap { (it.at("params") as? JsonArray) ?: JsonArray(emptyList()) }
+            ?.firstOrNull { it.at("key")?.jsonPrimitive?.contentOrNull == "logged_in" }
+            ?.at("value")?.jsonPrimitive?.contentOrNull
+        return v != "0"
+    }
+
     fun refreshLabel(ctx: Context, profileId: String, cookie: String) {
         val app = ctx.applicationContext
         scope.launch {

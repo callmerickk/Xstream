@@ -201,7 +201,7 @@ object MusicPlayer {
         })
         .apply { if (t.format == "ytv") setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD) }
         .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
-            .setArtworkUri(t.artworkURL?.let(Uri::parse)).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+            .setArtworkUri((MusicImages.hd(t.artworkURL, false, 544) ?: t.artworkURL)?.let(Uri::parse)).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("music", Context.MODE_PRIVATE)
 
@@ -232,6 +232,21 @@ object MusicPlayer {
             val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
             controller = mc
             var retried: String? = null
+            // Resume by itself the moment the internet is back.
+            runCatching {
+                val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+                cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) {
+                        if (!waitingForNet) return
+                        waitingForNet = false
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            MusicLog.add("internet is back: continuing")
+                            now.value = now.value.copy(error = null)
+                            mc.prepare(); mc.play()
+                        }
+                    }
+                })
+            }
             mc.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = publish()
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -240,6 +255,14 @@ object MusicPlayer {
                     MusicLog.add("play error · $vid · ${error.errorCodeName} · ${error.cause?.message?.take(120) ?: error.message}")
                     // First error on a song: its saved address is often stale (network changed, link expired), so
                     // forget it and try the same song again once. Only a second error skips to the next song.
+                    // No internet: don't burn through the queue. Pause, say so, and carry on by itself when it's back.
+                    if (!online(c)) {
+                        now.value = now.value.copy(error = "No internet · waiting to continue")
+                        MusicLog.add("no internet: paused at ${vid}, will continue when the connection is back")
+                        YtDirect.forget(vid)
+                        waitingForNet = true
+                        return
+                    }
                     if (retried != id) {
                         retried = id
                         YtDirect.forget(vid)
@@ -456,6 +479,12 @@ object MusicPlayer {
     }
 
     fun toggle() { MusicLog.add("tap: ${if (controller?.isPlaying == true) "pause" else "play"}"); controller?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }; publish() }
+    @Volatile private var waitingForNet = false
+    private fun online(ctx: android.content.Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    }.getOrDefault(true)
+
     fun next() { MusicLog.add("tap: next (skipped at ${MusicLog.t(controller?.currentPosition ?: 0)})"); controller?.seekToNextMediaItem(); publish() }
     fun previous() { MusicLog.add("tap: previous"); controller?.let { if (it.currentPosition > 4_000) it.seekTo(0) else it.seekToPreviousMediaItem() }; publish() }
     fun seekTo(ms: Long) { MusicLog.add("tap: seek ${MusicLog.t(controller?.currentPosition ?: 0)} → ${MusicLog.t(ms)}"); controller?.seekTo(ms); publish() }

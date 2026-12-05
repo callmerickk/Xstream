@@ -937,6 +937,9 @@ fun InviteBanner() {
 /** My Space › Watch together: join a room by its code and open its video. */
 @Composable
 fun JoinRoomDialog(onJoined: (RoomState) -> Unit, onDismiss: () -> Unit) {
+    // Offline: friends on the same Wi-Fi / hotspot, no internet needed.
+    var nearby by remember { mutableStateOf(false) }
+    if (nearby) { OfflineJoinSheet(onClose = { nearby = false }, onJoined = { url, title -> nearby = false; onJoined(RoomState(url = url, title = title)) }); return }
     val scope = rememberCoroutineScope()
     var input by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf<String?>(null) }
@@ -962,7 +965,12 @@ fun JoinRoomDialog(onJoined: (RoomState) -> Unit, onDismiss: () -> Unit) {
                 }
             }, enabled = !busy && input.length == 4) { Text("Join") }
         },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        dismissButton = {
+            Row {
+                TextButton({ nearby = true }) { Text("Nearby · no internet") }
+                TextButton(onDismiss) { Text("Cancel") }
+            }
+        },
     )
 }
 

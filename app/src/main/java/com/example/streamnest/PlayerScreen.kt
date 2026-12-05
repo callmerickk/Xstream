@@ -6430,7 +6430,13 @@ fun PlayerScreen(
                             }
                             if (cur != null) Text("About $cur min left", Modifier.padding(top = 10.dp), fontSize = 13.sp, color = Color(0xFF9AA1AE))
                         }
-                        "together" -> TogetherPanel(current = { roomState(isPlayingNow()) }) { st ->
+                        "together" -> Column {
+                            var nearbyShare by remember { mutableStateOf(false) }
+                            Text(if (OfflineTogether.role.collectAsState().value == "host") "Sharing with people nearby ›" else "Share with people nearby (one internet for all) ›",
+                                Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x14FFFFFF))
+                                    .clickable { nearbyShare = true }.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            if (nearbyShare) NearbyStreamSheet(now?.url.orEmpty(), p.title) { nearbyShare = false }
+                        TogetherPanel(current = { roomState(isPlayingNow()) }) { st ->
                             panel = null
                             appliedRev = st.rev
                             val expected = Together.expected(st)
@@ -6439,6 +6445,7 @@ fun PlayerScreen(
                                 st.url != now?.url -> load(Now(st.url, now?.subs.orEmpty(), "Watch together", null), expected, "Watch together")
                                 else -> { Together.applying = true; try { seekAbs(expected); if (st.playing) playNow() else pauseNow() } finally { Together.applying = false } }
                             }
+                        }
                         }
                         "sound" -> OptionList(listOf(
                             "Audio boost${if (boost) "  ✓" else ""} — up to 2× louder on phone speakers" to boost,

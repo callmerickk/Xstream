@@ -190,6 +190,9 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     val done = remember { booleanArrayOf(false) }
     val retries = remember { intArrayOf(0) }
+    val verifies = remember { intArrayOf(0) }
+    val checking = remember { booleanArrayOf(false) }
+    val verifyScope = androidx.compose.runtime.rememberCoroutineScope()
     val webRef = remember { arrayOfNulls<WebView>(1) }
 
     // Start from an empty browser so another profile's Google session is not picked up.
@@ -215,11 +218,25 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
                 }
                 return@check
             }
-            if (SapisidRegex.containsMatchIn(cookie)) {
-                done[0] = true
-                CookieManager.getInstance().flush()
-                MusicLog.add("Sign-in: Google sign-in finished, SAPISID cookie found")
-                latest(cookie)
+            if (SapisidRegex.containsMatchIn(cookie) && !checking[0]) {
+                // Close only when YouTube itself says this cookie is signed in (it used to close after
+                // 2 seconds with a half-finished cookie, and nothing of the account loaded).
+                checking[0] = true
+                verifyScope.launch {
+                    val ok = MusicSync.loggedIn(cookie)
+                    checking[0] = false
+                    if (ok == false && verifies[0] < 4) {
+                        verifies[0] += 1
+                        MusicLog.add("Sign-in: YouTube not signed in yet, waiting (${verifies[0]})")
+                        webRef[0]?.postDelayed({ webRef[0]?.loadUrl("https://music.youtube.com/") }, 2000)
+                        return@launch
+                    }
+                    if (done[0]) return@launch
+                    done[0] = true
+                    CookieManager.getInstance().flush()
+                    MusicLog.add("Sign-in: Google sign-in finished (${if (ok == true) "YouTube confirmed" else "not confirmed"})")
+                    latest(CookieManager.getInstance().getCookie("https://music.youtube.com") ?: cookie)
+                }
             }
         }
         WebView(ctx).apply {

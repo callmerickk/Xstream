@@ -60,6 +60,14 @@ object OfflineTogether {
     private var nsd: NsdManager? = null
     private var reg: NsdManager.RegistrationListener? = null
     private var last: SyncCmd? = null
+    /** Online mode: the movie's real address; null = a downloaded file is shared. */
+    private var upstream: String? = null
+    private var cacheDir: File? = null
+    private val http by lazy {
+        okhttp3.OkHttpClient.Builder().followRedirects(true).connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+    private const val BLOCK = 1L shl 20 // 1 MB pieces, each fetched from the internet once for everyone
 
     private fun newToken(): String {
         val abc = "abcdefghijkmnpqrstuvwxyz23456789"; val r = SecureRandom()
@@ -76,7 +84,7 @@ object OfflineTogether {
     fun host(ctx: Context, f: File, title: String): String? {
         stop()
         val ip = localIp() ?: run { _status.value = "Turn on Wi-Fi or your hotspot first"; return null }
-        token = newToken(); file = f; scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        token = newToken(); file = f; upstream = null; scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         _role.value = "host"; _peers.value = 0; _status.value = "Waiting for people to join"
         try {
             val fs = ServerSocket(FILE_PORT); fileServer = fs
@@ -99,6 +107,81 @@ object OfflineTogether {
         return "xstg://$ip:$FILE_PORT/$token?n=" + URLEncoder.encode(title.take(60), "UTF-8")
     }
 
+    /**
+     * Shares what is playing ONLINE with phones on this phone's hotspot / Wi-Fi: they get it from here, so only this
+     * phone uses mobile data, and each 1 MB piece is downloaded once for everybody (kept in a small cache).
+     */
+    fun hostStream(ctx: Context, url: String, title: String): String? {
+        val code = host(ctx, File(ctx.cacheDir, "tg-none"), title) ?: return null
+        upstream = url; file = null
+        cacheDir = File(ctx.cacheDir, "tg-cache").apply { deleteRecursively(); mkdirs() }
+        return code
+    }
+
+    private fun fetchBlock(url: String, index: Long, total: Long?): ByteArray? {
+        val dir = cacheDir ?: return null
+        val f = File(dir, "${url.hashCode().toUInt()}-$index")
+        if (f.exists()) return f.readBytes()
+        val start = index * BLOCK
+        val end = (start + BLOCK - 1).let { e -> total?.let { minOf(e, it - 1) } ?: e }
+        val req = okhttp3.Request.Builder().url(url).header("Range", "bytes=$start-$end").header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Xstream").build()
+        val bytes = runCatching { http.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null } }.getOrNull() ?: return null
+        runCatching { f.writeBytes(bytes) }
+        // Keep the cache small: newest ~400 MB.
+        runCatching { dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(400)?.forEach { it.delete() } }
+        return bytes
+    }
+
+    private val totals = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun totalOf(url: String): Long? = totals[url] ?: runCatching {
+        http.newCall(okhttp3.Request.Builder().url(url).header("Range", "bytes=0-0").build()).execute().use { r ->
+            r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: r.header("Content-Length")?.toLongOrNull()
+        }
+    }.getOrNull()?.also { totals[url] = it }
+
+    /** HLS playlists: every address inside points back to this phone (/p/<token>?u=...). */
+    private fun rewritePlaylist(base: String, text: String): String {
+        fun abs(u: String) = runCatching { URL(URL(base), u).toString() }.getOrDefault(u)
+        fun local(u: String) = "/p/$token?u=" + URLEncoder.encode(abs(u), "UTF-8")
+        return text.lines().joinToString("\n") { line ->
+            when {
+                line.isBlank() -> line
+                line.startsWith("#") -> Regex("URI=\"([^\"]+)\"").replace(line) { m -> "URI=\"${local(m.groupValues[1])}\"" }
+                else -> local(line.trim())
+            }
+        }
+    }
+
+    private fun serveProxy(out: BufferedOutputStream, target: String, range: String?, head: Boolean) {
+        val isList = target.contains(".m3u8", true)
+        if (isList) {
+            val text = runCatching { http.newCall(okhttp3.Request.Builder().url(target).build()).execute().use { it.body?.string() } }.getOrNull()
+            val body = (text?.let { rewritePlaylist(target, it) } ?: "").toByteArray()
+            out.write("HTTP/1.1 ${if (text != null) "200 OK" else "502 Bad Gateway"}\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            if (!head) out.write(body); out.flush(); return
+        }
+        val total = totalOf(target)
+        var start = 0L; var end = (total ?: Long.MAX_VALUE) - 1
+        range?.removePrefix("bytes=")?.split('-')?.let { p -> p.getOrNull(0)?.toLongOrNull()?.let { start = it }; p.getOrNull(1)?.toLongOrNull()?.let { end = minOf(it, end) } }
+        if (total == null && range == null) end = Long.MAX_VALUE - 1
+        val len = if (total != null) end - start + 1 else null
+        val type = if (target.contains(".ts", true)) "video/mp2t" else "video/mp4"
+        val headLine = if (range != null && total != null) "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $start-$end/$total\r\n" else "HTTP/1.1 200 OK\r\n"
+        out.write((headLine + "Content-Type: $type\r\nAccept-Ranges: bytes\r\n" + (len?.let { "Content-Length: $it\r\n" } ?: "") + "Connection: close\r\n\r\n").toByteArray())
+        if (head) { out.flush(); return }
+        var pos = start
+        while (pos <= end) {
+            val idx = pos / BLOCK
+            val block = fetchBlock(target, idx, total) ?: break
+            val from = (pos - idx * BLOCK).toInt()
+            if (from >= block.size) break
+            val n = minOf(block.size - from, (end - pos + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            out.write(block, from, n); pos += n
+            if (block.size < BLOCK) break
+        }
+        out.flush()
+    }
+
     private fun serveFile(c: Socket) {
         runCatching {
             c.use { s ->
@@ -108,6 +191,17 @@ object OfflineTogether {
                 while (true) { val l = input.readLine() ?: break; if (l.isEmpty()) break; if (l.startsWith("Range:", true)) range = l.substringAfter(':').trim() }
                 val out = BufferedOutputStream(s.getOutputStream())
                 val path = first.split(' ').getOrNull(1).orEmpty()
+                val up = upstream
+                if (up != null) {
+                    val target = when {
+                        path == "/v/$token" -> up
+                        path.startsWith("/p/$token?u=") -> URLDecoder.decode(path.substringAfter("?u="), "UTF-8")
+                        else -> null
+                    }
+                    if (target == null) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray()); out.flush(); return@use }
+                    serveProxy(out, target, range, first.startsWith("HEAD"))
+                    return@use
+                }
                 val f = file
                 if (f == null || path != "/v/$token" || !f.exists()) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray()); out.flush(); return@use }
                 val len = f.length()
@@ -226,7 +320,8 @@ object OfflineTogether {
         runCatching { reg?.let { nsd?.unregisterService(it) } }; reg = null
         runCatching { fileServer?.close() }; runCatching { syncServer?.close() }; fileServer = null; syncServer = null
         runCatching { hostSocket?.close() }; hostSocket = null; hostOut = null
-        guests.clear(); _peers.value = 0; last = null
+        guests.clear(); _peers.value = 0; last = null; upstream = null
+        runCatching { cacheDir?.deleteRecursively() }; cacheDir = null
         scope.cancel(); _role.value = "off"
     }
 }
@@ -293,6 +388,35 @@ fun OfflineJoinSheet(onClose: () -> Unit, onJoined: (url: String, title: String)
             msg?.let { Text(it, Modifier.padding(top = 14.dp), color = Color(0xFFFFC46B)) }
             Spacer(Modifier.weight(1f))
             TextButton(onClose) { Text("Close", color = Color(0xFFB6BDCC)) }
+        }
+    }
+}
+
+
+/** Player › Watch together › "Share with people nearby": one phone's internet for everyone on its hotspot. */
+@Composable
+fun NearbyStreamSheet(url: String, title: String, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val code = remember { OfflineTogether.hostStream(ctx, url, title) }
+    val peers by OfflineTogether.peers.collectAsState()
+    val status by OfflineTogether.status.collectAsState()
+    val qr = remember(code) {
+        code?.let { runCatching { com.journeyapps.barcodescanner.BarcodeEncoder().encodeBitmap(it, com.google.zxing.BarcodeFormat.QR_CODE, 640, 640).asImageBitmap() }.getOrNull() }
+    }
+    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(TgBg).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text("Share with people nearby", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("They watch through this phone · only your internet is used", Modifier.padding(top = 4.dp), fontSize = 13.sp, color = Color(0xFF9AA3B5))
+            Spacer(Modifier.height(20.dp))
+            if (qr == null) Text(status.ifBlank { "Turn on your hotspot (or join the same Wi-Fi) first" }, color = Color(0xFFFF8A80))
+            else {
+                Image(qr, "Join code", Modifier.size(240.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(10.dp))
+                Text("Friends: connect to your hotspot, then Watch together › Nearby", Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFF9AA3B5))
+                Text(if (peers == 0) "Nobody joined yet" else "$peers joined", Modifier.padding(top = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
+            Spacer(Modifier.height(24.dp))
+            Button(onClose, colors = ButtonDefaults.buttonColors(containerColor = TgRed)) { Text("Keep sharing · back to the movie") }
+            TextButton({ OfflineTogether.stop(); onClose() }) { Text("Stop sharing", color = Color(0xFFB6BDCC)) }
         }
     }
 }

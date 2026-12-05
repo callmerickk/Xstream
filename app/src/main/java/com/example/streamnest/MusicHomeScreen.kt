@@ -117,9 +117,11 @@ class MusicWidget : AppWidgetProvider() {
             val p = ctx.getSharedPreferences("music", Context.MODE_PRIVATE)
             val v = RemoteViews(ctx.packageName, R.layout.widget_music)
             v.setTextViewText(R.id.wm_title, p.getString("w_title", null) ?: "Xstream Music")
-            v.setTextViewText(R.id.wm_sub, p.getString("w_artist", null) ?: "Tap to play songs, albums and videos")
-            v.setTextViewText(R.id.wm_next1, p.getString("w_next1", null)?.let { "Up next · $it" } ?: "")
-            v.setTextViewText(R.id.wm_next2, p.getString("w_next2", null) ?: "")
+            // The two cards peeking out on the right are the next songs; their names ride on the artist line.
+            val nextName = p.getString("w_next1", null)?.substringBefore(" — ")
+            v.setTextViewText(R.id.wm_sub, (p.getString("w_artist", null) ?: "Tap to play songs, albums and videos") + (nextName?.let { "  ·  Next: $it" } ?: ""))
+            v.setTextViewText(R.id.wm_next1, "")
+            v.setTextViewText(R.id.wm_next2, "")
             art?.let { v.setImageViewBitmap(R.id.wm_art, it) }
             v.setProgressBar(R.id.wm_progress, 1000, progress, false)
             v.setImageViewResource(R.id.wm_play, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)

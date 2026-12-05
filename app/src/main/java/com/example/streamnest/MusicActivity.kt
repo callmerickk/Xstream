@@ -88,7 +88,7 @@ class MusicActivity : ComponentActivity() {
 
                 when {
                     !openingDone -> MusicOpening { openingDone = true }
-                    !picked && !skipIntro -> MusicProfilePicker(vm) {
+                    !picked && !skipIntro -> WhoIsWatchingScreen(vm, music = true) {
                         picked = true
                         profile?.id?.let { id -> scope.launch { MusicLibraryStore.open(this@MusicActivity, id) } }
                     }

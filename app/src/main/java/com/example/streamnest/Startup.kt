@@ -153,11 +153,17 @@ fun StartupSplash(onDone: () -> Unit) {
 // ───────────── "Who's watching?" (Hotstar TV style) ─────────────
 
 @Composable
-fun WhoIsWatchingScreen(vm: AppViewModel, active: Boolean = true, onPicked: () -> Unit) {
+fun WhoIsWatchingScreen(vm: AppViewModel, active: Boolean = true, music: Boolean = false, onPicked: () -> Unit) {
     val profiles by vm.profiles.collectAsStateWithLifecycle()
     val texts by vm.texts.collectAsStateWithLifecycle()
-    val posters by vm.wallPosters.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadWallPosters() }
+    val moviePosters by vm.wallPosters.collectAsStateWithLifecycle()
+    // Xstream Music uses the same picker, with a wall of album covers instead of movie posters.
+    var covers by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(music) {
+        if (!music) vm.loadWallPosters()
+        else covers = runCatching { YtMusic.home().shelves.flatMap { it.items }.mapNotNull { MusicImages.hd(it.thumb, false, 360) }.distinct().take(30) }.getOrDefault(emptyList())
+    }
+    val posters = if (music) covers else moviePosters
     var editMode by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Profile?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -218,7 +224,7 @@ fun WhoIsWatchingScreen(vm: AppViewModel, active: Boolean = true, onPicked: () -
                 posters.chunked(5).take(6).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         row.forEach { url ->
-                            AsyncImage(url, null, Modifier.weight(1f).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A22)), contentScale = ContentScale.Crop)
+                            AsyncImage(url, null, Modifier.weight(1f).aspectRatio(if (music) 1f else 2f / 3f).clip(RoundedCornerShape(if (music) 12.dp else 8.dp)).background(Color(0xFF1A1A22)), contentScale = ContentScale.Crop)
                         }
                     }
                 }
