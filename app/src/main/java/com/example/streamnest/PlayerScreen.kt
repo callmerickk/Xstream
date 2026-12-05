@@ -1046,9 +1046,17 @@ fun PlayerScreen(
     }.getOrNull()
     /** What this player shows, for Watch together. 0.9.9: + the audio language: the host's own; a guest passes the room's
      *  on unchanged (the room carries the host's language). */
+    /** 0.9.15: the selected audio track's place among this file's audio tracks (-1 = unknown / VLC). */
+    fun audioIdxNow(): Int = if (usingVlc) -1 else runCatching {
+        var n = 0; var hit = -1
+        player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { g -> for (i in 0 until g.length) { if (hit < 0 && g.isTrackSelected(i)) hit = n; n++ } }
+        hit
+    }.getOrDefault(-1)
     fun roomState(play: Boolean, pos: Long = curPos()) =
         RoomState(url = now?.url.orEmpty(), key = p.key, title = p.title, image = p.image, type = type, pos = pos, playing = play,
-            lang = (if (Together.isHost) audioLangNow() else Together.remote.value?.lang?.ifBlank { null } ?: audioLangNow()).orEmpty())
+            lang = (if (Together.isHost) audioLangNow() else Together.remote.value?.lang?.ifBlank { null } ?: audioLangNow()).orEmpty(),
+            aidx = if (Together.isHost) audioIdxNow() else Together.remote.value?.aidx ?: -1,
+            sat = Together.serverNow())
     /** Reopens what plays in VLC at [ms] (set up below, next to startWay). */
     var vlcJump: (Long) -> Unit = {}
     /** A link's file name (set below, once itemFor exists). */
@@ -1307,8 +1315,9 @@ fun PlayerScreen(
                     Together.applying = true
                     try {
                         // Pause: everyone on the same frame. Play: small gaps are closed quietly (below), big ones jump.
-                        if (!st.playing) { if (kotlin.math.abs(curPos() - expected) > 150) seekAbs(expected); pauseNow() }
-                        else { if (kotlin.math.abs(curPos() - expected) > 1500) seekAbs(expected); playNow() }
+                        if (!st.playing) { if (kotlin.math.abs(curPos() - expected) > 80) seekAbs(expected); pauseNow() }
+                        // 0.9.15: a jump lands where the room WILL be once this phone has loaded there (learned lead).
+                        else { if (kotlin.math.abs(curPos() - expected) > 1000) { seekAbs(expected + Together.seekLead); Together.leadCheckAt = SystemClock.elapsedRealtime() }; playNow() }
                     } finally { Together.applying = false }
                 }
             }
@@ -1322,26 +1331,30 @@ fun PlayerScreen(
         val st = Together.remote.value ?: return@LaunchedEffect
         val mine = audioLangNow()
         if (Together.isHost) {
-            if (mine == null || mine == st.lang || st.url != now?.url) return@LaunchedEffect
+            if (st.url != now?.url || (mine ?: "") == st.lang && audioIdxNow() == st.aidx) return@LaunchedEffect
             // Someone else just changed something: let it settle first (as the host's 2 s clock does).
             if (st.by != Together.me) delay(2600)
             val r = Together.remote.value
-            if (r != null && r.url == now?.url && audioLangNow().let { it != null && it != r.lang }) Together.local(roomState(isPlayingNow()))
+            if (r != null && r.url == now?.url && ((audioLangNow() ?: "") != r.lang || audioIdxNow() != r.aidx)) Together.local(roomState(isPlayingNow()))
             return@LaunchedEffect
         }
-        val want = st.lang.ifBlank { null } ?: return@LaunchedEffect
+        val want = st.lang.ifBlank { null }
+        if (want == null && st.aidx < 0) return@LaunchedEffect
         val u = now?.url ?: return@LaunchedEffect
-        val key = "$u|$want"
+        val key = "$u|$want|${st.aidx}"
         if (langDoneFor == key || tracks.isEmpty) return@LaunchedEffect
+        val all = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
+        if (all.isEmpty()) return@LaunchedEffect   // audio tracks not known yet: try again when they are
+        // Same file as the host: its track number is exact. Another copy: by language.
+        val byIdx = if (st.url == u && st.aidx in all.indices) all[st.aidx].takeIf { (g, i) -> g.isTrackSupported(i) } else null
+        val hit = byIdx ?: want?.let { w -> all.firstOrNull { (g, i) -> g.isTrackSupported(i) && roomLangCode(g.getTrackFormat(i)) == w } }
         langDoneFor = key
-        if (mine == want) return@LaunchedEffect
-        val hit = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
-            .firstOrNull { (g, i) -> g.isTrackSupported(i) && roomLangCode(g.getTrackFormat(i)) == want }
-        if (hit == null) { ActLog.add("TOGETHER", "room language $want: not in this copy (playing ${mine ?: "?"})"); return@LaunchedEffect }
+        if (hit == null) { ActLog.add("TOGETHER", "room language $want: not in this copy (playing ${mine ?: "?"}, ${all.size} audio tracks: ${all.joinToString { (g, i) -> roomLangCode(g.getTrackFormat(i)) ?: "?" }})"); return@LaunchedEffect }
+        if (hit.first.isTrackSelected(hit.second)) return@LaunchedEffect
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).setOverrideForType(TrackSelectionOverride(hit.first.mediaTrackGroup, hit.second))
             .setPreferredAudioLanguage(want).build()
-        ActLog.add("TOGETHER", "room language: $want (was ${mine ?: "?"})")
+        ActLog.add("TOGETHER", "room language: $want (track ${st.aidx}, was ${mine ?: "?"})")
     }
     // Watch together, while playing: closer than 0.15 s to the room = fine; up to 1.5 s off = play 5 % faster / slower
     // for a moment (not noticeable); more = jump. Someone buffering: everyone waits, then starts together.
@@ -1352,17 +1365,23 @@ fun PlayerScreen(
         if (roomNow == null || !firstFrame) return@LaunchedEffect
         var nudged = false
         try {
+            // 0.9.15: every 0.4 s (was 1 s); within 60 ms = fine; up to 1 s = up to 12 % faster / slower (more the
+            // further off, unnoticeable for a few seconds); more = jump, landing ahead by the time this phone needs
+            // to load (learned from the last jumps).
             while (isActive) {
-                delay(1000)
+                delay(400)
                 val st = Together.remote.value
                 val skip = st == null || Together.isHost || !st.playing || st.url != now?.url || !isPlayingNow() || buffering ||
-                    Together.waitingFor.value != null || SystemClock.elapsedRealtime() - waitEnded < 3000 || Together.buf.value.isNotEmpty()
+                    Together.waitingFor.value != null || SystemClock.elapsedRealtime() - waitEnded < 1500 || Together.buf.value.isNotEmpty()
                 if (skip) { if (nudged) { setRate(speed); nudged = false }; continue }
                 val exp = Together.expected(st!!)
                 val gap = curPos() - exp
+                // After a jump: how far off it landed teaches the next jump's lead.
+                if (Together.leadCheckAt > 0 && SystemClock.elapsedRealtime() - Together.leadCheckAt > 1200) { Together.learnLead(gap); Together.leadCheckAt = 0 }
                 when {
-                    kotlin.math.abs(gap) > 1500 -> { Together.applying = true; try { seekAbs(exp) } finally { Together.applying = false }; if (nudged) { setRate(speed); nudged = false } }
-                    kotlin.math.abs(gap) > 150 -> { setRate(speed * if (gap > 0) 0.95f else 1.05f); nudged = true }
+                    kotlin.math.abs(gap) > 1000 -> { Together.applying = true; try { seekAbs(exp + Together.seekLead) } finally { Together.applying = false }
+                        Together.leadCheckAt = SystemClock.elapsedRealtime(); if (nudged) { setRate(speed); nudged = false } }
+                    kotlin.math.abs(gap) > 60 -> { val k = (kotlin.math.abs(gap) / 1000f * 0.12f).coerceIn(0.03f, 0.12f); setRate(speed * if (gap > 0) 1f - k else 1f + k); nudged = true }
                     nudged -> { setRate(speed); nudged = false }
                 }
             }

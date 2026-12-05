@@ -29,7 +29,7 @@ object YtmAuth {
     fun apply(b: Request.Builder, cookie: String?): Request.Builder {
         if (cookie.isNullOrBlank()) return b
         val auth = sapisidHash(cookie) ?: return b
-        return b.header("Cookie", cookie)
+        return b.header("Cookie", cookie).header(Api.OWN_COOKIE, cookie)
             .header("Authorization", auth)
             .header("X-Goog-AuthUser", "0")
             .header("X-Origin", ORIGIN)

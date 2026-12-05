@@ -42,6 +42,14 @@ object Api {
             // Keep cookies like a browser (and like Nuvio): some video servers (MovieBox, VA Player) set a cookie on the
             // playlist and refuse the video pieces (403 / 428) without it.
             .cookieJar(MemoryCookies)
+            // 0.9.15: a signed-in YouTube Music request carries its own cookie. OkHttp used to REPLACE it with the
+            // anonymous YouTube cookies this jar had picked up (YSC, VISITOR_INFO1_LIVE), so YouTube saw the
+            // SAPISIDHASH but no SAPISID cookie and answered "logged_in = 0": the Music sign-in never stuck.
+            .addNetworkInterceptor { chain ->
+                val r = chain.request()
+                val own = r.header(OWN_COOKIE)
+                if (own == null) chain.proceed(r) else chain.proceed(r.newBuilder().removeHeader(OWN_COOKIE).header("Cookie", own).build())
+            }
             // VPN Smart mode: a source that doesn't answer from here is sent through the VPN and tried again.
             // The Live server on this phone fetches a file's first bytes before it answers (3–10 s): its requests may
             // wait up to a minute instead of being cut at 20 s.
@@ -74,6 +82,9 @@ object Api {
             .includeIPv6(false).build()
 
     /** Cookies kept in memory while the app runs (shared by addons, probes and the player). */
+    /** Request header: "use exactly this Cookie" (the jar can't replace it). Removed before the request leaves. */
+    const val OWN_COOKIE = "X-Own-Cookie"
+
     object MemoryCookies : okhttp3.CookieJar {
         private val store = java.util.concurrent.ConcurrentHashMap<String, MutableList<okhttp3.Cookie>>()
         override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {

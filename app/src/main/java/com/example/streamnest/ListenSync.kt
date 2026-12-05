@@ -93,6 +93,7 @@ object ListenSync {
 
     private fun end() {
         loop?.cancel(); loop = null
+        rate(1f)
         if (providerSet) { Together.provider = null; providerSet = false }
         pending = null; held = false
     }
@@ -176,16 +177,27 @@ object ListenSync {
         }
         // 3. Position.
         val want = (if (r.playing) Together.expected(r) else r.pos).coerceAtLeast(0)
-        val diff = abs(pos - want)
+        val gap = pos - want
+        val diff = abs(gap)
+        // 0.9.15: small gaps close by playing up to 12 % faster / slower (was: nothing below 1.2 s); a jump lands
+        // ahead by this phone's loading time.
         when {
-            Together.isHost -> if (diff > 2000) sendNow(false)                      // the host's seek goes out at once
-            ListenRoom.canControl() && diff > 2500 -> sendNow(false)                // a guest's seek (everyone controls)
-            diff > 1200 && now - lastSnap > 3000 -> {                               // small gap, or a seek by someone who may not
-                lastSnap = now
-                MusicPlayer.seekTo(cap(want)); ignoreUntil = now + 800
+            Together.isHost -> { rate(1f); if (diff > 2000) sendNow(false) }         // the host's seek goes out at once
+            ListenRoom.canControl() && diff > 2500 -> { rate(1f); sendNow(false) }   // a guest's seek (everyone controls)
+            diff > 1000 && now - lastSnap > 1500 -> {                                // a seek by someone who may not, or drift
+                lastSnap = now; rate(1f)
+                MusicPlayer.seekTo(cap(want + if (r.playing) Together.seekLead else 0)); ignoreUntil = now + 800
+                if (r.playing) leadAt = now
             }
+            r.playing && n.playing && diff > 60 -> rate(1f + (if (gap > 0) -1 else 1) * (diff / 1000f * 0.12f).coerceIn(0.03f, 0.12f))
+            else -> rate(1f)
         }
+        if (leadAt > 0 && now - leadAt > 1500 && r.playing) { Together.learnLead(gap); leadAt = 0 }
     }
+
+    private var leadAt = 0L
+    private var rateNow = 1f
+    private fun rate(f: Float) { if (abs(f - rateNow) < 0.005f) return; rateNow = f; MusicPlayer.syncSpeed(f) }
 
     private fun cap(ms: Long): Long { val d = MusicPlayer.now.value.durMs.toLong(); return if (d > 0) ms.coerceIn(0, d) else ms.coerceAtLeast(0) }
 
@@ -202,7 +214,7 @@ object ListenSync {
         val pos = MusicPlayer.positionMs().toLong()
         val wantPlay = st.playing && Together.waitingFor.value == null
         val want = if (st.playing) Together.expected(st) else st.pos
-        if (abs(pos - want) > thr) MusicPlayer.seekTo(cap(want))
+        if (abs(pos - want) > thr) MusicPlayer.seekTo(cap(want + if (st.playing) Together.seekLead else 0))
         if (!n.buffering && n.playing != wantPlay) MusicPlayer.toggle()
     }
 
@@ -215,7 +227,7 @@ object ListenSync {
         val now = System.currentTimeMillis()
         ignoreUntil = now + 1200
         if (id == r.key) {
-            settle(r, 1200)
+            settle(r, if (r.playing) 1000 else 80)
             baseId = id; basePlaying = r.playing && !waiting
             return
         }

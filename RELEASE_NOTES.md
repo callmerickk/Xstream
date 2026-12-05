@@ -1,13 +1,5 @@
-Xstream 0.9.14
+Xstream 0.9.15
 
-Music:
-• Full-screen video: spread two fingers to zoom to fill (crops, never stretches), spread again for cinematic zoom, pinch to go back.
-• Up next in full screen shows wide video pictures in a row you swipe left to right; swiping there no longer changes brightness or volume.
-• Full screen starts at 50% brightness; going back gives the phone its own brightness again.
-• New profile page, like Xstream's: your recent songs float above the profiles (tap one to play it).
-• Live (animated) profile pictures move again.
-• YouTube Music sign-in: after Google, a "Connecting" screen instead of the YouTube Music page, then Home with your own sections.
-• Widget: one glass card, no stack.
-
-Account:
-• Continue with Google first shows the Google accounts already on your phone.
+• YouTube Music sign-in works: the app was replacing your signed-in cookie with an anonymous one on every request, so YouTube kept answering "not signed in".
+• Watch together and Listen together are tighter: guests no longer run a fraction of a second behind, small gaps close smoothly within a second or two, and jumps land where the room is.
+• Watch together: everyone hears the same audio language (it follows the host's exact audio track, even when the tracks have no language label).

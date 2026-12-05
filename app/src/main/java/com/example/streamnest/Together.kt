@@ -71,6 +71,8 @@ data class RoomState(
     val sat: Long = 0,
     /** 0.9.9: the host's audio language (short code, "" = unknown). Guests select it; older apps ignore it. */
     val lang: String = "",
+    /** 0.9.15: which audio track (its place among the file's audio tracks), for copies whose tracks have no language. */
+    val aidx: Int = -1,
     @Transient val receivedAt: Long = 0,
 )
 
@@ -183,6 +185,16 @@ object Together {
     private fun tlog(msg: String) { if (Feature.roomRejoin) ActLog.add("TOGETHER", msg) }
     fun active() = code.value != null
     fun serverNow() = System.currentTimeMillis() + offset
+
+    /** 0.9.15: how far ahead to jump so a phone that needs time to load lands where the room is (learned, 0–1.5 s). */
+    @Volatile var seekLead = 250L
+    @Volatile var leadCheckAt = 0L
+    /** [gap] = how far this phone was from the room 1.2 s after a jump (negative = behind): adjust the lead. */
+    fun learnLead(gap: Long) {
+        if (kotlin.math.abs(gap) > 3000) return
+        seekLead = (seekLead - gap / 2).coerceIn(0, 1500)
+        ActLog.add("TOGETHER", "jump landed ${gap} ms off · next lead ${seekLead} ms")
+    }
 
     /** Where the room's video is right now. */
     fun expected(st: RoomState): Long =
@@ -478,7 +490,7 @@ object Together {
                 delay(2000)
                 if (!isHost) continue
                 // The player may only be read on the main thread (reading it from here crashed the app).
-                val p = withContext(Dispatchers.Main) { runCatching { provider?.invoke() }.getOrNull() } ?: continue
+                val p = withContext(Dispatchers.Main) { runCatching { provider?.invoke()?.copy(sat = serverNow()) }.getOrNull() } ?: continue
                 if (!p.playing || waitingFor.value != null) continue
                 // Someone else just changed something: let it settle first.
                 val r = remote.value
@@ -492,15 +504,19 @@ object Together {
     /** This player changed something (play / pause / seek / new video): tell the room. */
     fun local(p: RoomState) {
         if (applying || !active()) return
-        io.launch { send(p) }
+        val at = p.sat.takeIf { it > 0 } ?: serverNow()
+        io.launch { send(p.copy(sat = at)) }
     }
 
     private suspend fun send(p: RoomState) {
         val c = code.value ?: return
         if (!p.url.startsWith("http") && !(Feature.listenTogether && ListenTogether.idOf(p.url) != null)) return
-        val st = p.copy(rev = maxOf(System.currentTimeMillis(), (remote.value?.rev ?: 0) + 1), by = me, host = remote.value?.host?.ifBlank { null } ?: titleHost ?: me, sat = serverNow())
+        // 0.9.15: [sat] is the (server-clock) moment the position was READ here. It used to be replaced by the server's
+        // write time, which comes one upload later (0.15–0.5 s on mobile data), so every guest ran that much behind.
+        val at = p.sat.takeIf { it > 0 } ?: serverNow()
+        val st = p.copy(rev = maxOf(System.currentTimeMillis(), (remote.value?.rev ?: 0) + 1), by = me, host = remote.value?.host?.ifBlank { null } ?: titleHost ?: me, sat = at)
         remote.value = st.copy(receivedAt = System.currentTimeMillis())
-        stamped("${base(c)}/state", Api.json.encodeToJsonElement(RoomState.serializer(), st).jsonObject, "sat")
+        stamped("${base(c)}/state", Api.json.encodeToJsonElement(RoomState.serializer(), st).jsonObject, "wat")
     }
 
     private var bufNow = false
@@ -514,7 +530,7 @@ object Together {
             else {
                 call("DELETE", "${base(c)}/buf/$me")
                 // The host was the one everyone waited for: share where it is right away.
-                if (isHost) withContext(Dispatchers.Main) { runCatching { provider?.invoke() }.getOrNull() }?.takeIf { it.playing }?.let { send(it) }
+                if (isHost) withContext(Dispatchers.Main) { runCatching { provider?.invoke()?.copy(sat = serverNow()) }.getOrNull() }?.takeIf { it.playing }?.let { send(it) }
             }
         }
     }

@@ -543,6 +543,8 @@ object MusicPlayer {
     fun pauseForVideo() { if (controller?.isPlaying == true) MusicLog.add("paused for a movie"); controller?.takeIf { it.isPlaying }?.pause() }
     /** Position of the song playing now (for "Video": the music video starts at the same second). */
     fun positionMs(): Long = controller?.currentPosition ?: 0L
+    /** 0.9.15: Listen together plays a little faster / slower for a moment to stay with the room (1 = normal). */
+    fun syncSpeed(f: Float) { controller?.setPlaybackSpeed(f) }
 }
 
 
