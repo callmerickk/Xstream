@@ -1,7 +1,7 @@
 name: Build APK
 on:
   push:
-    branches: [xs-0.9.11]   # test build: APK as an artifact only, nothing published
+    branches: [xs-0.9.11, release-phone]   # xs-*: test build (artifact only); release-phone: published release
   workflow_dispatch:
     inputs:
       publish:
@@ -103,7 +103,7 @@ jobs:
           name: Xstream-phone-apk
           path: out/*.apk
       - name: Prepare release files
-        if: ${{ inputs.publish }}
+        if: ${{ inputs.publish || github.ref == 'refs/heads/release-phone' }}
         run: |
           mkdir -p release
           cp out/Xstream-phone.apk release/Xstream-phone.apk
@@ -118,7 +118,7 @@ jobs:
           echo "TITLE=Xstream $NAME" >> $GITHUB_ENV
           cp RELEASE_NOTES.md release/notes.md
       - uses: softprops/action-gh-release@v2
-        if: ${{ inputs.publish }}
+        if: ${{ inputs.publish || github.ref == 'refs/heads/release-phone' }}
         with:
           tag_name: ${{ env.TAG }}
           name: ${{ env.TITLE }}
