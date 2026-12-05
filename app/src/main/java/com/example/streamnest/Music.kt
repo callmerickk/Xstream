@@ -78,7 +78,7 @@ class MusicService : MediaSessionService() {
         // 0.9.7: the notification opens Music in its own task (MusicActivity); the main app's task is never turned into
         // Music, so the Xstream icon always shows Xstream. Without Music (StreamX) = as before, in a new task.
         val openI = if (Feature.music) Intent(ctx, MusicActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("skipIntro", true).apply { MusicLibraryStore.currentProfileId()?.let { putExtra("profileId", it) } }
+            .putExtra("skipIntro", true).putExtra("openNow", true).apply { MusicLibraryStore.currentProfileId()?.let { putExtra("profileId", it) } }
             else Intent(ctx, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("openMusic", true)
         val open = PendingIntent.getActivity(ctx, 41, openI, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, player).setSessionActivity(open).build()
@@ -167,6 +167,8 @@ object MusicPlayer {
     /** Full-screen music page / now-playing page requests (from Home, the mini bar or the notification). */
     val openLibrary = MutableStateFlow(false)
     val openNow = MutableStateFlow(false)
+    /** 0.9.13: bumped when the notification / live pill is tapped while Music is already open = show Now playing. */
+    val openNowTick = MutableStateFlow(0)
     /** Opened from the Xstream Music icon / widget: the "Xstream Music" opening, then the music page. */
     val splash = MutableStateFlow(false)
     internal val resolved = ConcurrentHashMap<String, String>()
@@ -444,8 +446,14 @@ object MusicPlayer {
      * The picture: on (inline: at most [maxHeight] px tall; full screen: any size the connection carries) or off (Song:
      * only the sound is downloaded). Track selection only: the song never stops.
      */
+    private var lastVideo: Pair<Boolean, Int>? = null
+    private var lastVideoMc: Any? = null
+    // 0.9.13: only change tracks when something really changed — every change re-buffers (the pause when a video opened).
     fun setVideo(on: Boolean, maxHeight: Int = Int.MAX_VALUE) {
         val mc = controller ?: return
+        val want = on to maxHeight
+        if (want == lastVideo && mc === lastVideoMc) return
+        lastVideo = want; lastVideoMc = mc
         mc.trackSelectionParameters = mc.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, !on)
             .apply { if (maxHeight == Int.MAX_VALUE) clearVideoSizeConstraints() else setMaxVideoSize(Int.MAX_VALUE, maxHeight) }
@@ -467,7 +475,21 @@ object MusicPlayer {
     /** Sleep timer: music pauses after [ms]. */
     fun sleepIn(ms: Long) { MusicLog.add("sleep timer: ${ms / 60_000} min"); sleepHandler.removeCallbacksAndMessages(null); sleepHandler.postDelayed({ MusicLog.add("sleep timer: music paused"); controller?.pause() }, ms) }
 
-    fun attachVideo(tv: android.view.TextureView?) { controller?.let { if (tv != null) it.setVideoTextureView(tv) else it.clearVideoSurface() } }
+    // 0.9.13: the newest picture view owns the video. Full screen closing used to clear the surface AFTER the small
+    // player had attached its own view, so portrait kept the last frame from when full screen opened.
+    private val videoViews = ArrayList<java.lang.ref.WeakReference<android.view.TextureView>>()
+    fun attachVideo(tv: android.view.TextureView) {
+        videoViews.removeAll { it.get() == null || it.get() === tv }
+        videoViews.add(java.lang.ref.WeakReference(tv)); controller?.setVideoTextureView(tv)
+    }
+    /** A view goes away: if it was showing the video, the one under it (the small player) gets the picture back. */
+    fun detachVideo(tv: android.view.TextureView) {
+        val top = videoViews.lastOrNull()?.get()
+        videoViews.removeAll { it.get() == null || it.get() === tv }
+        if (top !== tv) return
+        val below = videoViews.lastOrNull()?.get()
+        if (below != null) controller?.setVideoTextureView(below) else controller?.clearVideoTextureView(tv)
+    }
     fun videoSize(): androidx.media3.common.VideoSize = controller?.videoSize ?: androidx.media3.common.VideoSize.UNKNOWN
     fun hasVideoTrack(): Boolean = controller?.currentTracks?.groups?.any { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO } == true
 

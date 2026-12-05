@@ -53,6 +53,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -143,6 +145,8 @@ fun MusicApp(
     var tab by rememberSaveable { mutableStateOf("home") }
     val stack = remember { mutableStateListOf<MPage>() }
     var nowOpen by remember { mutableStateOf(initiallyNowPlaying) }
+    val nowTick by MusicPlayer.openNowTick.collectAsStateWithLifecycle()
+    LaunchedEffect(nowTick) { if (nowTick > 0 && MusicPlayer.now.value.track != null) nowOpen = true }
     var fullVideo by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<YtmItem?>(null) }
     // musicFix1: Up next / Lyrics / Related is a layer of its own in the back stack. It resets once Now playing has slid away.
@@ -161,7 +165,7 @@ fun MusicApp(
                     YtmKind.SONG, YtmKind.VIDEO -> {
                         if (label == null) MusicPlayer.startRadio(ctx, item) else MusicPlayer.playList(ctx, list, list.indexOf(item), label)
                         scope.launch { MusicLibraryStore.recordPlay(ctx, item); libVersion++ }
-                        if (item.kind == YtmKind.VIDEO) nowOpen = true
+                        nowOpen = true   // 0.9.13: tapping any song or video opens Now playing
                     }
                     else -> { if (Feature.musicFix1 && nowOpen) nowOpen = false; stack.add(MPage.Browse(item.id, item.title, item, item.params)) }
                 }
@@ -1123,7 +1127,7 @@ private fun clock(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); retu
 @Composable
 private fun VideoSurface(modifier: Modifier) {
     AndroidView(factory = { c -> TextureView(c).also { MusicPlayer.attachVideo(it) } }, modifier = modifier,
-        onRelease = { MusicPlayer.attachVideo(null) })
+        onRelease = { MusicPlayer.detachVideo(it) })
 }
 
 /** Up next · Lyrics · Related, over the player. */
@@ -1413,23 +1417,32 @@ private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
 // ─────────────────────────── Full-screen video ───────────────────────────
 
 /**
- * Full screen (landscape), Xstream player style: pinch to zoom, slide the left side for brightness and the right side
- * for volume, double-tap to skip 10 s, quality, lock, and Up next on the side. Same player: nothing reloads.
+ * Full screen (landscape), the same look and gestures as Xstream's own player (0.9.13): title top-left, clock · lock ·
+ * quality · close top-right, a big play / pause in the middle, a thin red seek bar with "Ends at" at the bottom.
+ * Pinch = zoom, slide the left third = brightness, the right third = volume, slide up from the middle = Up next
+ * (follows the finger, like YouTube), double-tap the sides = ±10 s. Same player: nothing reloads.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FullVideo(onExit: () -> Unit) {
     val ctx = LocalContext.current
     val act = ctx.musicActivity()
+    val scope = rememberCoroutineScope()
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     var controls by remember { mutableStateOf(true) }
+    var poke by remember { mutableIntStateOf(0) }
     var locked by remember { mutableStateOf(false) }
     var fill by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
-    var quality by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    var quality by remember { mutableStateOf<Int?>(null) }   // null = keep what plays (changing it re-buffers)
     var qualityMenu by remember { mutableStateOf(false) }
-    var side by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
+    var hintAt by remember { mutableLongStateOf(0L) }
+    var seekAcc by remember { mutableIntStateOf(0) }
+    var hud by remember { mutableStateOf<Pair<Boolean, Float>?>(null) }   // (brightness?, level)
+    val sheet = remember { androidx.compose.animation.core.Animatable(0f) }
+    var sheetDrag by remember { mutableFloatStateOf(-1f) }
+    val sheetP = if (sheetDrag >= 0f) sheetDrag else sheet.value
     DisposableEffect(Unit) {
         act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         act?.window?.let { w -> WindowCompat.getInsetsController(w, w.decorView).apply {
@@ -1439,92 +1452,223 @@ private fun FullVideo(onExit: () -> Unit) {
             act?.window?.let { w -> WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars()) }
         }
     }
-    LaunchedEffect(quality) { MusicPlayer.setVideo(true, quality) }
-    LaunchedEffect(controls, now.playing) { if (controls && now.playing) { delay(3500); controls = false } }
-    LaunchedEffect(hint) { if (hint != null) { delay(900); hint = null } }
-    BackHandler(enabled = !Feature.musicFix1) { onExit() }   // musicFix1: MusicApp's one BackHandler does this
+    LaunchedEffect(quality) { quality?.let { MusicPlayer.setVideo(true, it) } }
+    LaunchedEffect(controls, now.playing, poke) { if (controls && now.playing) { delay(3500); controls = false } }
+    LaunchedEffect(hintAt) { if (hint != null) { delay(800); hint = null; seekAcc = 0 } }
+    fun openSheet(open: Boolean) = scope.launch {
+        if (open) controls = false
+        sheet.animateTo(if (open) 1f else 0f, if (open) androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 420f) else tween(200))
+    }
+    BackHandler(enabled = !Feature.musicFix1 || sheetP > 0f) { if (sheetP > 0f) openSheet(false) else onExit() }
     val audio = remember { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val transform = rememberTransformableState { z, _, _ -> if (!locked) { zoom = (zoom * z).coerceIn(1f, 3f); fill = zoom > 1.05f } }
+    val maxVol = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     val vs = MusicPlayer.videoSize()
     val ar = if (vs.width > 0 && vs.height > 0) vs.width * vs.pixelWidthHeightRatio / vs.height else 16f / 9f
+
     Box(Modifier.fillMaxSize().background(Color.Black)
-        .transformable(transform, canPan = { false })
         .pointerInput(locked) {
-            detectTapGestures(onTap = { controls = !controls }, onDoubleTap = { o ->
-                if (locked) return@detectTapGestures
-                val fwd = o.x > size.width / 2f
-                MusicPlayer.seekTo((MusicPlayer.now.value.posMs + if (fwd) 10_000 else -10_000).coerceAtLeast(0)); hint = if (fwd) "+10 s" else "−10 s"
-            })
-        }
-        .pointerInput(locked) {
-            var left = true
-            detectVerticalDragGestures(onDragStart = { left = it.x < size.width / 2f }) { ch, dy ->
-                if (locked) return@detectVerticalDragGestures
-                ch.consume()
-                if (left) act?.window?.let { w ->
-                    val lp = w.attributes
-                    val cur = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
-                    lp.screenBrightness = (cur - dy / size.height).coerceIn(0.02f, 1f); w.attributes = lp
-                    hint = "Brightness ${(lp.screenBrightness * 100).toInt()}%"
-                } else {
-                    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val v = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) - dy / size.height * max * 1.5f).toInt().coerceIn(0, max)
-                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0); hint = "Volume ${v * 100 / max.coerceAtLeast(1)}%"
+            var lastTapAt = 0L; var lastTapX = 0f
+            var tapJob: kotlinx.coroutines.Job? = null
+            androidx.compose.foundation.gestures.awaitEachGesture {
+                val down = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false)
+                val start = down.position
+                val third = size.width / 3f
+                val slop = viewConfiguration.touchSlop
+                var mode = 0   // 0 tap · 1 level · 3 pinch · 5 up next
+                var level = 0f
+                val left = start.x < third
+                val right = start.x > third * 2
+                var lastY = start.y; var lastT = down.uptimeMillis; var vel = 0f
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val pressed = ev.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) break
+                    if (locked) continue
+                    if (pressed.size >= 2) {
+                        mode = 3
+                        val a = pressed[0]; val b = pressed[1]
+                        val d0 = (a.previousPosition - b.previousPosition).getDistance()
+                        val d1 = (a.position - b.position).getDistance()
+                        if (d0 > 0f) { zoom = (zoom * d1 / d0).coerceIn(1f, 3f); fill = zoom > 1.05f }
+                        ev.changes.forEach { it.consume() }
+                        continue
+                    }
+                    val c = ev.changes.firstOrNull { it.id == down.id } ?: pressed.first()
+                    val delta = c.position - start
+                    when (mode) {
+                        0 -> if (kotlin.math.abs(delta.y) > slop && kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) {
+                            if (!left && !right) { if (delta.y < 0) { mode = 5; controls = false } }
+                            else {
+                                mode = 1
+                                level = if (left) act?.window?.attributes?.screenBrightness?.let { if (it < 0f) 0.5f else it } ?: 0.5f
+                                else audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
+                            }
+                        }
+                        1 -> {
+                            level = (level - (c.position.y - c.previousPosition.y) / (size.height * 0.8f)).coerceIn(0f, 1f)
+                            if (left) act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = level.coerceAtLeast(0.01f) } }
+                            else audio.setStreamVolume(AudioManager.STREAM_MUSIC, (level * maxVol).toInt(), 0)
+                            hud = left to level
+                            c.consume()
+                        }
+                        5 -> {
+                            sheetDrag = ((start.y - c.position.y) / (size.height * 0.55f)).coerceIn(0f, 1f)
+                            val t = c.uptimeMillis
+                            if (t > lastT) { vel = (lastY - c.position.y) / (t - lastT); lastY = c.position.y; lastT = t }
+                            c.consume()
+                        }
+                    }
+                }
+                when (mode) {
+                    0 -> {
+                        val t = android.os.SystemClock.uptimeMillis()
+                        if (locked) { controls = !controls; poke++ }
+                        else if (sheet.value > 0.5f) openSheet(false)
+                        else if (t - lastTapAt < 300 && kotlin.math.abs(start.x - lastTapX) < 120.dp.toPx()) {
+                            tapJob?.cancel(); lastTapAt = 0L
+                            when {
+                                left || right -> {
+                                    val step = if (right) 10 else -10
+                                    MusicPlayer.seekTo((MusicPlayer.now.value.posMs + step * 1000L).coerceAtLeast(0))
+                                    seekAcc = if ((seekAcc > 0) == (step > 0)) seekAcc + step else step
+                                    hint = if (seekAcc > 0) "+$seekAcc s" else "−${-seekAcc} s"; hintAt = t
+                                }
+                                else -> { MusicPlayer.toggle(); hint = if (MusicPlayer.now.value.playing) "❚❚" else "▶"; hintAt = t }
+                            }
+                        } else {
+                            lastTapAt = t; lastTapX = start.x
+                            tapJob?.cancel()
+                            tapJob = scope.launch { delay(260); controls = !controls; poke++ }
+                        }
+                    }
+                    1 -> hud = null
+                    3 -> if (zoom < 1.03f) { zoom = 1f; fill = false }
+                    5 -> {
+                        val p = sheetDrag.coerceAtLeast(0f)
+                        val open = p > 0.3f || (vel > 0.6f && p > 0.05f)
+                        scope.launch { sheet.snapTo(p); sheetDrag = -1f; openSheet(open) }
+                    }
                 }
             }
         }, Alignment.Center) {
         Box(Modifier.then(if (fill) Modifier.fillMaxSize() else Modifier.fillMaxHeight().aspectRatio(ar)).graphicsLayer { scaleX = zoom; scaleY = zoom }) {
             VideoSurface(Modifier.fillMaxSize())
         }
-        hint?.let { Text(it, Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x99000000)).padding(horizontal = 16.dp, vertical = 10.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
-        AnimatedVisibility(controls, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x99000000), 0.3f to Color.Transparent, 0.7f to Color.Transparent, 1f to Color(0xAA000000)))) {
-                if (locked) {
-                    IconButton({ locked = false }, Modifier.align(Alignment.CenterStart).padding(24.dp)) { Icon(Icons.Default.Lock, "Unlock", tint = Color.White) }
-                } else {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
-                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                            Text(now.track?.title.orEmpty(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(now.track?.artist.orEmpty() + if (vs.height > 0) " · ${vs.height}p" else "", fontSize = 12.sp, color = Color(0xFFCCCCCC), maxLines = 1)
-                        }
-                        Box {
-                            IconButton({ qualityMenu = true }) { Icon(Icons.Default.HighQuality, "Quality", tint = Color.White) }
-                            androidx.compose.material3.DropdownMenu(qualityMenu, { qualityMenu = false }) {
-                                listOf(Int.MAX_VALUE to "Auto", 2160 to "2160p", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p").forEach { (h, l) ->
-                                    androidx.compose.material3.DropdownMenuItem({ androidx.compose.material3.Text(if (h == quality) "✓  $l" else l) }, { quality = h; qualityMenu = false })
-                                }
+        if (now.buffering) CircularProgressIndicator(Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
+        hint?.let { Text(it, Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x99000000)).padding(horizontal = 18.dp, vertical = 10.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+        hud?.let { (bright, lv) ->
+            Column(Modifier.align(if (bright) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)
+                .clip(RoundedCornerShape(24.dp)).background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(if (bright) Icons.Default.Brightness6 else Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(22.dp), tint = Color.White)
+                Box(Modifier.padding(vertical = 10.dp).size(6.dp, 120.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x40FFFFFF)), Alignment.BottomCenter) {
+                    Box(Modifier.fillMaxWidth().fillMaxHeight(lv).background(Color.White))
+                }
+                Text("${(lv * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        AnimatedVisibility(controls && locked, Modifier.align(Alignment.CenterStart), enter = fadeIn(tween(220)), exit = fadeOut(tween(260))) {
+            Box(Modifier.padding(28.dp).size(52.dp).clip(CircleShape).background(Color(0x66000000)).clickable { locked = false; poke++ }, Alignment.Center) {
+                Icon(Icons.Default.Lock, "Unlock", tint = Color.White)
+            }
+        }
+        AnimatedVisibility(controls && !locked && sheetP == 0f, Modifier.fillMaxSize(), enter = fadeIn(tween(220)), exit = fadeOut(tween(260))) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB3000000), 0.25f to Color(0x26000000), 0.6f to Color(0x33000000), 1f to Color(0xE6000000)))) {
+                Column(Modifier.align(Alignment.TopStart).padding(start = 28.dp, top = 16.dp, end = 360.dp)) {
+                    Text(now.track?.title.orEmpty(), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(now.track?.artist.orEmpty(), Modifier.padding(top = 2.dp), fontSize = 14.sp, color = Color(0xFFD0D4DD), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE6E8EE))
+                    MvBtn(Icons.Default.LockOpen, null, "Lock") { locked = true; poke++ }
+                    Box {
+                        MvBtn(if (qualityMenu) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            quality?.takeIf { it != Int.MAX_VALUE }?.let { "${it}p" } ?: if (vs.height > 0) "${vs.height}p" else "Auto", "Quality", iconFirst = false) { qualityMenu = !qualityMenu; poke++ }
+                        androidx.compose.material3.DropdownMenu(qualityMenu, { qualityMenu = false }, containerColor = Color(0xF21A1A20)) {
+                            listOf(Int.MAX_VALUE to "Auto", 2160 to "2160p", 1440 to "1440p", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p").forEach { (h, l) ->
+                                androidx.compose.material3.DropdownMenuItem({ Text(if (h == quality) "$l  ✓" else l) }, { quality = h; qualityMenu = false })
                             }
                         }
-                        IconButton({ side = !side }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Up next", tint = Color.White) }
                     }
-                    Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-                        IconButton({ MusicPlayer.previous() }) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(36.dp), tint = Color.White) }
-                        Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0x33FFFFFF)).clickable { MusicPlayer.toggle() }, Alignment.Center) {
-                            Icon(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", Modifier.size(40.dp), tint = Color.White)
-                        }
-                        IconButton({ MusicPlayer.next() }) { Icon(Icons.Default.SkipNext, "Next", Modifier.size(36.dp), tint = Color.White) }
+                    MvBtn(Icons.Default.Close, null, "Close") { onExit() }
+                }
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(56.dp)) {
+                    MvBtn(Icons.Default.SkipPrevious, null, "Previous", big = true) { MusicPlayer.previous(); poke++ }
+                    MvBtn(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, if (now.playing) "Pause" else "Play", big = true) { MusicPlayer.toggle(); poke++ }
+                    MvBtn(Icons.Default.SkipNext, null, "Next", big = true) { MusicPlayer.next(); poke++ }
+                }
+                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 28.dp, end = 28.dp, bottom = 12.dp)) {
+                    var scrub by remember { mutableStateOf<Float?>(null) }
+                    val dur = now.durMs.coerceAtLeast(1)
+                    val shown = scrub?.let { (it * dur).toLong() } ?: now.posMs
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${clock(shown)} / ${clock(now.durMs)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        if (now.durMs > 0) Text("Ends at " + java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+                            .format(java.util.Date(System.currentTimeMillis() + (now.durMs - now.posMs).coerceAtLeast(0))), fontSize = 13.sp, color = Color(0xFFB6BDCC))
                     }
-                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-                        val dur = now.durMs.coerceAtLeast(1)
-                        Slider((now.posMs.toFloat() / dur).coerceIn(0f, 1f), { MusicPlayer.seekTo((it * dur).toLong()) },
-                            colors = SliderDefaults.colors(thumbColor = Color(0xFFE50914), activeTrackColor = Color(0xFFE50914), inactiveTrackColor = Color(0x55FFFFFF)))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${clock(now.posMs)} / ${clock(now.durMs)}", fontSize = 13.sp)
-                            Spacer(Modifier.weight(1f))
-                            Row(Modifier.clickable { locked = true }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.LockOpen, null, tint = Color.White); Text(" Lock", fontSize = 13.sp) }
-                            Row(Modifier.clickable { fill = !fill; zoom = 1f }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.AspectRatio, null, tint = Color.White); Text(if (fill) " Fit" else " Fill", fontSize = 13.sp) }
+                    val frac = (shown.toFloat() / dur).coerceIn(0f, 1f)
+                    Box(Modifier.fillMaxWidth().height(28.dp)
+                        .pointerInput(dur) {
+                            detectTapGestures { o -> MusicPlayer.seekTo(((o.x / size.width).coerceIn(0f, 1f) * dur).toLong()); poke++ }
                         }
+                        .pointerInput(dur) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { o -> scrub = (o.x / size.width).coerceIn(0f, 1f) },
+                                onDragEnd = { scrub?.let { MusicPlayer.seekTo((it * dur).toLong()) }; scrub = null; poke++ },
+                                onDragCancel = { scrub = null },
+                            ) { ch, dx -> ch.consume(); scrub = ((scrub ?: frac) + dx / size.width).coerceIn(0f, 1f); poke++ }
+                        }) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val y = size.height / 2f; val sw = 4.dp.toPx()
+                            drawLine(Color(0x55FFFFFF), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), sw, StrokeCap.Round)
+                            drawLine(Color(0xFFE50914), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width * frac, y), sw, StrokeCap.Round)
+                            drawCircle(Color(0xFFE50914), (if (scrub != null) 8.dp else 6.dp).toPx(), androidx.compose.ui.geometry.Offset(size.width * frac, y))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MvBtn(Icons.AutoMirrored.Filled.QueueMusic, "Up next", "Up next") { openSheet(true) }
+                        MvBtn(Icons.Default.AspectRatio, if (fill) "Fit" else "Fill", "Fit or fill") { fill = !fill; zoom = 1f; poke++ }
                     }
                 }
             }
         }
-        if (side) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.42f).background(Color(0xE6101010))) {
-            Column {
-                Text("Up next", Modifier.padding(16.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        // Up next: pulled up from the middle (follows the finger) or opened from its button.
+        if (sheetP > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * sheetP)).pointerInput(Unit) { detectTapGestures { openSheet(false) } })
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.6f)
+                .graphicsLayer { translationY = (1f - sheetP) * size.height }
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(Color(0xF2101012))
+                .pointerInput(Unit) { detectTapGestures { } }) {
+                Column(Modifier.fillMaxWidth().pointerInput(Unit) {
+                    var total = 0f
+                    detectVerticalDragGestures(onDragStart = { total = 0f }, onDragEnd = { if (total > 60f) openSheet(false) else openSheet(true) }) { _, dy ->
+                        total += dy; scope.launch { sheet.snapTo((1f - total / (size.height * 6f)).coerceIn(0f, 1f)) }
+                    }
+                }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.padding(top = 8.dp).size(40.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x66FFFFFF)))
+                    Text("Up next", Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
                 UpNext(MusicNav({ _, _, _ -> }, {}, {}))
             }
         }
+    }
+}
+
+/** Xstream's text-only player button: no fill, a soft shadow; pressed = white and a little bigger. */
+@Composable
+private fun MvBtn(icon: ImageVector, label: String?, desc: String, big: Boolean = false, iconFirst: Boolean = true, onClick: () -> Unit) {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by androidx.compose.animation.core.animateFloatAsState(if (pressed) 1.1f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 600f), label = "mvBtn")
+    val tint = if (pressed) Color.White else Color(0xFFEDEFF4)
+    val style = TextStyle(color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        shadow = androidx.compose.ui.graphics.Shadow(if (pressed) Color(0xCCFFFFFF) else Color(0xCC000000), blurRadius = if (pressed) 18f else 8f))
+    Row(Modifier.graphicsLayer { scaleX = sc; scaleY = sc }.clip(RoundedCornerShape(50)).clickable(src, null, onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (iconFirst) Icon(icon, desc, Modifier.size(if (big) 44.dp else 22.dp), tint = tint)
+        label?.let { androidx.compose.material3.Text(it, style = style) }
+        if (!iconFirst) Icon(icon, desc, Modifier.size(22.dp), tint = tint)
     }
 }
 

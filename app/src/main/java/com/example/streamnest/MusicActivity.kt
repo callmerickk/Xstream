@@ -55,7 +55,10 @@ import kotlin.math.absoluteValue
 
 class MusicActivity : ComponentActivity() {
     // 0.9.7: singleTask: a tap on the notification / widget reaches the open Music here (kept as its intent).
-    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); setIntent(intent) }
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent); setIntent(intent)
+        if (intent.getBooleanExtra("openNow", false)) { MusicPlayer.openNowTick.value++; MusicLog.add("notification / live pill: Now playing") }
+    }
     override fun onResume() { super.onResume(); MusicLog.add("Music app in front") }
     override fun onPause() { super.onPause(); MusicLog.add("Music app to background") }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,7 +100,8 @@ class MusicActivity : ComponentActivity() {
                         val gateId = current?.id ?: requestedProfile ?: "p1"
                         val gateName = current?.name ?: "Music"
                         MusicSignInGate(gateId, gateName) {   // musicOrbit: first time per profile, "Bring your YouTube Music"
-                            MusicApp(profileId = gateId, profileName = gateName, profileVm = vm, onClose = { finish() })
+                            MusicApp(profileId = gateId, profileName = gateName, profileVm = vm,
+                                initiallyNowPlaying = intent.getBooleanExtra("openNow", false) && MusicPlayer.now.value.track != null, onClose = { finish() })
                         }
                     }
                 }

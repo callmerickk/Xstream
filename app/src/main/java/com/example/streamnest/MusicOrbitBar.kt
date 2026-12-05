@@ -2,6 +2,7 @@ package com.example.streamnest
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -150,13 +151,31 @@ private fun SongFace(onOpenNow: () -> Unit, onToTabs: () -> Unit) {
     }
     val f = if (now.durMs > 0) (now.posMs.toFloat() / now.durMs).coerceIn(0f, 1f) else 0f
 
-    Row(Modifier.fillMaxSize().padding(start = 6.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Cover + text: tap or swipe up = Now playing.
+    // 0.9.13: swipe the song down = it slides down and fades, music stops and the pill shows the tabs again.
+    val drop = remember { Animatable(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Row(Modifier.fillMaxSize().padding(start = 6.dp, end = 2.dp)
+        .graphicsLayer { translationY = drop.value; alpha = (1f - drop.value / (size.height * 1.2f)).coerceIn(0f, 1f) },
+        verticalAlignment = Alignment.CenterVertically) {
+        // Cover + text: tap or swipe up = Now playing; swipe down = close.
         Row(
             Modifier.weight(1f).fillMaxHeight()
                 .pointerInput(Unit) {
                     var total = 0f
-                    detectVerticalDragGestures(onDragStart = { total = 0f }, onDragEnd = { if (total < -40.dp.toPx()) onOpenNow(); total = 0f }) { _, dy -> total += dy }
+                    detectVerticalDragGestures(onDragStart = { total = 0f }, onDragEnd = {
+                        val h = size.height.toFloat()
+                        when {
+                            total < -40.dp.toPx() -> { onOpenNow(); scope.launch { drop.animateTo(0f, tween(150)) } }
+                            total > 36.dp.toPx() -> scope.launch {
+                                drop.animateTo(h * 1.4f, tween(220))
+                                MusicLog.add("Orbit pill: swiped down, music closed")
+                                MusicPlayer.stop()
+                                drop.snapTo(0f)
+                            }
+                            else -> scope.launch { drop.animateTo(0f, spring(dampingRatio = 0.7f)) }
+                        }
+                        total = 0f
+                    }) { _, dy -> total += dy; if (total > 0f) scope.launch { drop.snapTo(total * 0.8f) } }
                 }
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onOpenNow),
             verticalAlignment = Alignment.CenterVertically,
