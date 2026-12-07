@@ -190,7 +190,7 @@ fun MusicHeroCard(
                     .background(dark)
             ) {
                 if (coverUrl != null) {
-                    AsyncImage(model = coverUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    HdImage(coverUrl, null, Modifier.matchParentSize(), px = 1080)   // 0.9.16: sharp cover (was the small picture)
                 }
             }
         }

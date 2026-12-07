@@ -146,16 +146,23 @@ fun MusicApp(
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf("home") }
     val stack = remember { mutableStateListOf<MPage>() }
-    var nowOpen by remember { mutableStateOf(initiallyNowPlaying) }
+    val nowOpenState = remember { mutableStateOf(initiallyNowPlaying) }
+    var nowOpen by nowOpenState
+    // 0.9.16: a tapped song keeps Now playing open until it really plays (it used to drop back to the pill for some).
+    var openFor by remember { mutableStateOf<String?>(null) }
+    var userClosedAt by remember { mutableLongStateOf(0L) }
+    val closeNow: (String) -> Unit = { why -> if (nowOpen) { nowOpen = false; userClosedAt = System.currentTimeMillis(); openFor = null; MusicLog.add("Now playing closed: $why") } }
     val nowTick by MusicPlayer.openNowTick.collectAsStateWithLifecycle()
     LaunchedEffect(nowTick) { if (nowTick > 0 && MusicPlayer.now.value.track != null) nowOpen = true }
+    val ctxR = LocalContext.current
+    LaunchedEffect(Unit) { MusicPlayer.restoreSession(ctxR) }   // 0.9.16: last queue back in the pill, paused
     var fullVideo by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<YtmItem?>(null) }
     // musicFix1: Up next / Lyrics / Related is a layer of its own in the back stack. It resets once Now playing has slid away.
     val nowSheet = remember { mutableStateOf<Int?>(null) }
     if (Feature.musicFix1) LaunchedEffect(nowOpen) { if (!nowOpen) { delay(350); nowSheet.value = null } }
     var libVersion by remember { mutableIntStateOf(0) }
-    LaunchedEffect(profileId) { MusicPlayer.init(ctx); MusicLibraryStore.open(ctx, profileId); libVersion++ }
+    LaunchedEffect(profileId) { MusicPlayer.init(ctx); MusicLibraryStore.open(ctx, profileId); libVersion++; MusicAccountLibrary.open(ctx, profileId) }
     // Music prompt 5 (musicLook2): this profile's colour look, Glass and Follow the song.
     if (Feature.musicLook2) LaunchedEffect(profileId) { MusicLook2.load(ctx, profileId) }
     LaunchedEffect(Unit) { while (true) { MusicPlayer.publish(); delay(500) } }
@@ -168,6 +175,7 @@ fun MusicApp(
                         if (label == null) MusicPlayer.startRadio(ctx, item) else MusicPlayer.playList(ctx, list, list.indexOf(item), label)
                         scope.launch { MusicLibraryStore.recordPlay(ctx, item); libVersion++ }
                         nowOpen = true   // 0.9.13: tapping any song or video opens Now playing
+                        openFor = item.id.removePrefix("yt:"); userClosedAt = 0L
                     }
                     else -> { if (Feature.musicFix1 && nowOpen) nowOpen = false; stack.add(MPage.Browse(item.id, item.title, item, item.params)) }
                 }
@@ -177,12 +185,20 @@ fun MusicApp(
         )
     }
 
+    val tappedNow = MusicPlayer.now.collectAsStateWithLifecycle().value.track?.id?.removePrefix("yt:")
+    LaunchedEffect(tappedNow, openFor) {
+        val want = openFor ?: return@LaunchedEffect
+        if (tappedNow == want) {
+            if (!nowOpen && userClosedAt == 0L) { nowOpen = true; MusicLog.add("Now playing: opened again for the tapped song") }
+            openFor = null
+        }
+    }
     BackHandler {
         when {
             fullVideo -> { fullVideo = false; if (Feature.musicFix1) MusicLog.add("back: full-screen video closed, now playing stays") }
             menuFor != null -> menuFor = null
             Feature.musicFix1 && nowSheet.value != null -> { nowSheet.value = null; MusicLog.add("back: sheet closed, now playing stays") }
-            nowOpen -> nowOpen = false
+            nowOpen -> closeNow("back")
             stack.isNotEmpty() -> stack.removeAt(stack.lastIndex)
             tab != "home" -> tab = "home"
             else -> onClose()
@@ -260,7 +276,7 @@ fun MusicApp(
         // A dark band behind the clock and status icons, so lists never run under them unreadably.
         Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Brush.verticalGradient(listOf(Color(0xF2000000), Color(0xB3000000)))))
         AnimatedVisibility(nowOpen, enter = slideInVertically(tween(320)) { it } + fadeIn(), exit = slideOutVertically(tween(280)) { it } + fadeOut()) {
-            NowPlaying(nav, onClose = { nowOpen = false }, onFull = { fullVideo = true }, sheetState = nowSheet, onArtist = { name ->
+            NowPlaying(nav, onClose = { closeNow("closed on the page") }, onFull = { fullVideo = true }, sheetState = nowSheet, onArtist = { name ->
                 nowOpen = false
                 scope.launch {
                     val a = runCatching { YtMusic.search(name, "artists").items.firstOrNull { it.kind == YtmKind.ARTIST } }.getOrNull()
@@ -398,10 +414,13 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
     var loadingMore by remember { mutableStateOf(false) }
     var chips by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     val account = YtmAuth.cacheScope()   // 0.9.14: signing in reloads Home with the account's own sections
+    val acct by MusicAccountLibrary.data.collectAsStateWithLifecycle()
     LaunchedEffect(chip, account) {
         page = null; more = emptyList()
         val p = runCatching { YtMusic.home(params = chip) }.getOrNull() ?: YtmPage(emptyList())
         page = p; cont = p.continuation
+        // 0.9.16: the first songs on Home get their address ready (a tap then starts at once).
+        YtDirect.prefetchMusic(p.shelves.take(2).flatMap { s -> s.items.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.take(2) }.map { it.id.removePrefix("yt:") })
         if (chip == null && p.chips.isNotEmpty()) chips = p.chips
     }
     val speed = remember(libVersion) { MusicLibraryStore.speedDial() }
@@ -439,6 +458,11 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
             }
         }
         if (speed.isNotEmpty() && chip == null) item { SpeedDial(profileName, speed, nav) }
+        // 0.9.16: signed in: your YouTube Music library right on Home (liked songs first, then your playlists).
+        if (chip == null && (acct.liked.isNotEmpty() || acct.playlists.isNotEmpty())) {
+            if (acct.liked.isNotEmpty()) item(key = "acctLiked") { Shelf(YtmShelf("Liked songs", "YOUR LIBRARY", YtmStyle.QUICK_PICKS, acct.liked.take(20), null), nav, curId) }
+            if (acct.playlists.isNotEmpty()) item(key = "acctPl") { Shelf(YtmShelf("Your playlists", null, YtmStyle.SQUARE_CAROUSEL, acct.playlists.take(20), null), nav, curId) }
+        }
         val p = page
         if (p == null) item { Loading() }
         else {
@@ -748,6 +772,9 @@ private fun SearchPage(nav: MusicNav, libVersion: Int, onBack: () -> Unit) {
 private fun LibraryTab(nav: MusicNav, libVersion: Int, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val data = remember(libVersion) { MusicLibraryStore.active() }
+    val acct by MusicAccountLibrary.data.collectAsStateWithLifecycle()   // 0.9.16: the YouTube Music account's library
+    val acctLoading by MusicAccountLibrary.loading.collectAsStateWithLifecycle()
+    val likedAll = remember(data, acct) { (data.liked.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO } + acct.liked).distinctBy { it.id.removePrefix("yt:") } }
     var chip by rememberSaveable { mutableStateOf("Playlists") }
     var newName by remember { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize()) {
@@ -772,18 +799,23 @@ private fun LibraryTab(nav: MusicNav, libVersion: Int, onChanged: () -> Unit) {
             item { Text("Recent activity", Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp), color = MSub, fontSize = 13.sp) }
             when (chip) {
                 "Playlists" -> {
-                    item { LibRow("Liked music", "Auto playlist · ${data.liked.size} songs", null, Icons.Default.ThumbUp) { nav.push(MPage.Local("Liked music", data.liked)) } }
+                    item { LibRow("Liked music", "Auto playlist · ${likedAll.size} songs", likedAll.firstOrNull()?.thumb, Icons.Default.ThumbUp) { nav.push(MPage.Local("Liked music", likedAll)) } }
                     itemsIndexed(data.playlists, key = { _, p -> p.id }) { _, pl ->
                         LibRow(pl.name, "Playlist · ${pl.items.size} songs", pl.items.firstOrNull()?.thumb, Icons.AutoMirrored.Filled.QueueMusic) { nav.push(MPage.Local(pl.name, pl.items)) }
                     }
+                    if (acct.playlists.isNotEmpty()) item { Text("From your YouTube Music", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp), color = MSub, fontSize = 13.sp) }
+                    itemsIndexed(acct.playlists, key = { _, p -> "a" + p.id }) { _, pl ->
+                        LibRow(pl.title, pl.subtitle.ifBlank { "Playlist" }, pl.thumb, Icons.AutoMirrored.Filled.QueueMusic) { nav.open(pl, emptyList(), null) }
+                    }
+                    if (acctLoading && acct.at == 0L) item { Text("Bringing your YouTube Music library…", Modifier.padding(16.dp), color = MSub, fontSize = 13.sp) }
                 }
-                "Songs" -> itemsIndexed((data.liked + data.history.map { it.item }).filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.distinctBy { it.id }) { _, s ->
+                "Songs" -> itemsIndexed((likedAll + data.history.map { it.item } + acct.history).filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.distinctBy { it.id.removePrefix("yt:") }) { _, s ->
                     SongRow(s, false, { nav.menu(s) }) { nav.open(s, emptyList(), null) }
                 }
-                "Albums" -> itemsIndexed((data.liked + data.pinned).filter { it.kind == YtmKind.ALBUM || it.kind == YtmKind.SINGLE || it.kind == YtmKind.PLAYLIST }.distinctBy { it.id }) { _, s ->
+                "Albums" -> itemsIndexed((acct.albums + data.liked + data.pinned).filter { it.kind == YtmKind.ALBUM || it.kind == YtmKind.SINGLE || it.kind == YtmKind.PLAYLIST }.distinctBy { it.id }) { _, s ->
                     SongRow(s, false, null) { nav.open(s, emptyList(), null) }
                 }
-                else -> itemsIndexed(data.subscriptions) { _, s -> SongRow(s, false, null) { nav.open(s, emptyList(), null) } }
+                else -> itemsIndexed((acct.artists + data.subscriptions).distinctBy { it.id }) { _, s -> SongRow(s, false, null) { nav.open(s, emptyList(), null) } }
             }
         }
         Row(Modifier.align(Alignment.BottomEnd).padding(18.dp).clip(RoundedCornerShape(50)).background(Color.White).clickable { newName = "" }
@@ -848,7 +880,7 @@ private fun SamplesTab(nav: MusicNav, onPlayed: () -> Unit) {
         val zoom = remember { androidx.compose.animation.core.Animatable(1f) }
         LaunchedEffect(pager.currentPage == i) { if (pager.currentPage == i) zoom.animateTo(1.15f, tween(9000)) else zoom.snapTo(1f) }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            AsyncImage(it.thumb, it.title, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }, contentScale = ContentScale.Crop)
+            HdImage(it.thumb, it.title, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }, wide = it.kind == YtmKind.VIDEO, px = 1080)   // 0.9.16: was the small blurry picture
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x66000000), 0.5f to Color.Transparent, 1f to Color(0xCC000000))))
             Text("Samples", Modifier.statusBarsPadding().padding(16.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Column(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 90.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {

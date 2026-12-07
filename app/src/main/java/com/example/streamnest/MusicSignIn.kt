@@ -1,5 +1,6 @@
 package com.example.streamnest
 
+import androidx.compose.animation.togetherWith
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.webkit.CookieManager
@@ -81,10 +82,21 @@ fun MusicSignInGate(profileId: String, profileName: String, content: @Composable
     LaunchedEffect(profileId) { MusicAccount.use(app, profileId); loaded = true }
     val acct by MusicAccount.current.collectAsState()
     val mode: String? = if (loaded && MusicAccount.activeId == profileId) acct.mode else null
-    when (mode) {
-        null -> Box(Modifier.fillMaxSize().background(SiBg))
-        "" -> MusicSignInPage(profileId, profileName) { }
-        else -> content()
+    // 0.9.16: signing in fades and grows smoothly into Music's own Home (no hard cut).
+    androidx.compose.animation.AnimatedContent(
+        targetState = when (mode) { null -> 0; "" -> 1; else -> 2 },
+        transitionSpec = {
+            (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(450, delayMillis = 80)) +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(450, delayMillis = 80), initialScale = 0.94f))
+                .togetherWith(androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(260)) +
+                    androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(260), targetScale = 1.04f))
+        }, label = "signInGate",
+    ) { m ->
+        when (m) {
+            0 -> Box(Modifier.fillMaxSize().background(SiBg))
+            1 -> MusicSignInPage(profileId, profileName) { }
+            else -> content()
+        }
     }
 }
 
@@ -101,7 +113,9 @@ private fun MusicSignInPage(profileId: String, profileName: String, onDone: (Str
                 scope.launch {
                     MusicSync.refreshLabel(app, profileId, cookie)
                     clearWebCookies() // the browser jar must not carry this account into another profile
+                    YtMusic.clearCache()   // 0.9.16: no page kept from before signing in
                     MusicAccount.signIn(app, profileId, cookie) // last: the gate swaps screens as soon as this saves
+                    MusicAccountLibrary.open(app, profileId, force = true)
                     onDone("google")
                 }
             },
@@ -208,7 +222,9 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
         val check: (String?) -> Unit = check@{ url ->
             if (done[0] || url == null) return@check
             if (Uri.parse(url).host != "music.youtube.com") return@check
-            if (CookieManager.getInstance().getCookie("https://music.youtube.com")?.let { SapisidRegex.containsMatchIn(it) } == true) connecting.value = true
+            // 0.9.16: Google has handed back: YouTube Music's own page is never shown again (our screen covers it,
+            // also while we wait for its cookies and reload it behind).
+            connecting.value = true
             val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com") ?: return@check
             // SAPISID alone arrives before YouTube Music has finished signing in, and YouTube then answers
             // "not logged in". Wait for the YouTube session cookie too; if it's missing, reload once or twice.

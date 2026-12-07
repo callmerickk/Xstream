@@ -185,7 +185,7 @@ private fun SongFace(onOpenNow: () -> Unit, onToTabs: () -> Unit) {
                     .background(Color(0xFF232B3A)).border(1.dp, Color(0x33FFFFFF), CircleShape),
                 Alignment.Center,
             ) {
-                if (!t.artworkURL.isNullOrBlank()) AsyncImage(t.artworkURL, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (!t.artworkURL.isNullOrBlank()) HdImage(t.artworkURL, null, Modifier.fillMaxSize(), px = 544)
                 Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF0F1014)))   // the disc's centre hole, so the turning shows
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {

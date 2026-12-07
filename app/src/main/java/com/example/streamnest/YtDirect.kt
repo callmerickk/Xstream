@@ -275,6 +275,15 @@ object YtDirect {
     private val musicFailed = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** Drop a song's saved address (it can stop working when the network changes); the next play asks again. */
     fun forget(videoId: String) { musicCache.remove(videoId); musicFailed.remove(videoId) }
+    /** 0.9.16: songs on screen get their address ready one by one, so a tap starts at once (at most 4 at a time). */
+    private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var prefetchJob: kotlinx.coroutines.Job? = null
+    fun prefetchMusic(ids: List<String>) {
+        val todo = ids.distinct().filter { musicCache[it]?.let { (at, _) -> System.currentTimeMillis() - at < 3 * 3600_000L } != true }.take(4)
+        if (todo.isEmpty()) return
+        prefetchJob?.cancel()
+        prefetchJob = prefetchScope.launch { todo.forEach { runCatching { music(it) } } }
+    }
 
     suspend fun music(videoId: String): MusicSrc? = withContext(Dispatchers.IO) {
         musicCache[videoId]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3 * 3600_000L) return@withContext m }

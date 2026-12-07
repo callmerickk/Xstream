@@ -298,6 +298,7 @@ object MusicPlayer {
         now.value = Now(t, playing, buffering, mc.currentPosition.coerceAtLeast(0),
             mc.duration.takeIf { it > 0 } ?: (t?.durationMs ?: 0), i, mc.shuffleModeEnabled, mc.repeatMode,
             if (t?.id == prev) now.value.error else null)
+        saveSession(t?.id != prev || playing != lastSavedPlaying)
         if (t != null && t.id != prev) {
             remember(t); appCtx?.let { MusicWidget.update(it, t.title, t.artist, t.artworkURL); ensureMoreRadio(it) }
             if (t.id.startsWith("yt:")) videoMode.value = t.format == "ytv"
@@ -521,7 +522,52 @@ object MusicPlayer {
         controller?.let { it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF } }
         publish()
     }
-    fun stop() { MusicLog.add("stopped (queue cleared)"); controller?.let { it.stop(); it.clearMediaItems() }; queue.value = emptyList(); now.value = Now() }
+    fun stop() { MusicLog.add("stopped (queue cleared)"); controller?.let { it.stop(); it.clearMediaItems() }; queue.value = emptyList(); now.value = Now(); clearSession() }
+
+    // ───── 0.9.16: the last session comes back (paused, whole queue) when the app opens again, like YouTube Music ─────
+    @kotlinx.serialization.Serializable
+    private data class Session(val queue: List<LiveServer.Track> = emptyList(), val index: Int = 0, val posMs: Long = 0, val label: String = "", val at: Long = 0)
+    private var lastSaveAt = 0L
+    private var lastSavedPlaying = false
+    @Volatile private var restoring = false
+    private fun sessionFile(): java.io.File? = appCtx?.let { java.io.File(java.io.File(it.filesDir, "music").apply { mkdirs() }, "session.json") }
+    private fun saveSession(force: Boolean) {
+        if (restoring) return
+        val q = queue.value
+        val n = now.value
+        if (q.isEmpty() || n.track == null) return
+        val t = System.currentTimeMillis()
+        if (!force && t - lastSaveAt < 5_000) return
+        lastSaveAt = t; lastSavedPlaying = n.playing
+        val s = Session(q.take(300), n.index.coerceIn(0, q.lastIndex.coerceAtMost(299)), n.posMs, radioLabel.value, t)
+        val f = sessionFile() ?: return
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching { f.writeText(Api.json.encodeToString(Session.serializer(), s)) }
+        }
+    }
+    private fun clearSession() { runCatching { sessionFile()?.delete() } }
+
+    /** App opened with nothing playing: put the last queue back, paused where it was (no sound until you press play). */
+    fun restoreSession(ctx: Context) {
+        init(ctx)
+        if (queue.value.isNotEmpty() || now.value.track != null) return
+        val f = sessionFile() ?: return
+        val s = runCatching { if (f.isFile) Api.json.decodeFromString(Session.serializer(), f.readText()) else null }.getOrNull() ?: return
+        if (s.queue.isEmpty()) return
+        val i = s.index.coerceIn(0, s.queue.lastIndex)
+        withController(ctx) { mc ->
+            if (mc.mediaItemCount > 0) return@withController   // something started meanwhile
+            restoring = true
+            queue.value = s.queue
+            radioLabel.value = s.label
+            mc.setMediaItems(s.queue.map(::item), i, s.posMs.coerceAtLeast(0))
+            mc.playWhenReady = false
+            mc.prepare()
+            restoring = false
+            publish()
+            MusicLog.add("last session back: \"${s.queue[i].title}\" at ${MusicLog.t(s.posMs)}, ${s.queue.size} songs in the queue (paused)")
+        }
+    }
     /** A movie starts: music pauses (audio focus does it too; this also covers players that don't ask for it). */
     /** Widget buttons: "prev", "toggle", "next" ([done] is called once it's sent). */
     fun control(ctx: Context, action: String, done: () -> Unit) {

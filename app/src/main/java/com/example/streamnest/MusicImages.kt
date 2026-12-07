@@ -56,23 +56,31 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
     var step by remember(url) { mutableIntStateOf(chain?.let { MusicImages.startStep(it) } ?: 0) }
     // All sizes failed: show the address we were given (never an empty, blurry placeholder).
     var givenUp by remember(url) { mutableStateOf(false) }
+    // 0.9.16: a size that failed for a network reason (the very first pictures, many at once) is tried again twice
+    // before the next, smaller size. Stepping down at once is why the first poster stayed blurry.
+    var tries by remember(url) { mutableIntStateOf(0) }
     if (url.isNullOrBlank()) return
-    val model = when {
+    val base = when {
         !Feature.musicFix1 -> url
         givenUp -> url
         chain != null -> chain[step.coerceIn(0, chain.lastIndex)]
         else -> ytHd(url, wide, px)
     }
+    val model = if (tries > 0) "$base#r$tries" else base   // the part after # never reaches the server
     AsyncImage(model, description, modifier, contentScale = ContentScale.Crop, onError = {
         if (chain != null && !givenUp) {
             // Only a real "not found" marks a size as missing for good. A network hiccup (slow first load, the
             // first song picked) used to mark every size bad, so that song stayed on the small blurry picture.
             val notFound = (it.result.throwable as? coil.network.HttpException)?.response?.code == 404
             if (notFound) { if (MusicImages.bad.size > 500) MusicImages.bad.clear(); MusicImages.bad.add(chain[step.coerceIn(0, chain.lastIndex)]) }
-            if (step < chain.lastIndex) {
-                MusicLog.add("cover: ${model.toString().substringAfterLast('/')} ${if (notFound) "not found" else "failed"}, trying the next size")
-                step++
-            } else { givenUp = true; MusicLog.add("cover: no size found for ${model.toString().substringAfter("/vi/").substringBefore('/')}, using the original") }
+            if (!notFound && tries < 2) { tries++; MusicLog.add("cover: ${base.substringAfterLast('/')} failed (network), trying it again") }
+            else {
+                tries = 0
+                if (step < chain.lastIndex) {
+                    MusicLog.add("cover: ${base.substringAfterLast('/')} ${if (notFound) "not found" else "failed"}, trying the next size")
+                    step++
+                } else { givenUp = true; MusicLog.add("cover: no size found for ${base.substringAfter("/vi/").substringBefore('/')}, using the original") }
+            }
         }
     })
 }

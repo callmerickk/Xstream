@@ -62,7 +62,10 @@ object YtMusic {
         }
     }
 
-    private suspend fun endpoint(endpoint: String, body: JsonObject): JsonObject? = withContext(Dispatchers.IO) { runCatching {
+    /** 0.9.16: forget every kept page (after signing in or out, so Home is the account's own at once). */
+    fun clearCache() { cache.clear(); MusicLog.add("pages: kept copies cleared") }
+
+    private suspend fun endpoint(endpoint: String, body: JsonObject, query: String = ""): JsonObject? = withContext(Dispatchers.IO) { runCatching {
         val visitor = YtDirect.visitorData()
         val ctx = buildJsonObject {
             putJsonObject("client") {
@@ -72,7 +75,7 @@ object YtMusic {
             }
         }
         val request = buildJsonObject { put("context", ctx); body.forEach { (k, v) -> put(k, v) } }
-        val req = Request.Builder().url(BASE + endpoint + "?prettyPrint=false")
+        val req = Request.Builder().url(BASE + endpoint + "?prettyPrint=false" + query)
             .header("Origin", "https://music.youtube.com").header("Referer", "https://music.youtube.com/")
             .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
             .header("X-Goog-Visitor-Id", visitor.orEmpty())
@@ -226,13 +229,14 @@ object YtMusic {
     private fun extractShelves(root: JsonObject): List<YtmShelf> {
         val shelves = mutableListOf<YtmShelf>()
         walk(root) { wrapper ->
-            val key = listOf("musicCarouselShelfRenderer", "musicShelfRenderer", "musicImmersiveCarouselShelfRenderer")
+            val key = listOf("musicCarouselShelfRenderer", "musicShelfRenderer", "musicImmersiveCarouselShelfRenderer", "gridRenderer", "musicPlaylistShelfRenderer")
                 .firstOrNull { wrapper[it]?.obj() != null } ?: return@walk
             val o = wrapper.obj(key) ?: return@walk
             val title = o.obj("header")?.let { h ->
                 h.obj("musicCarouselShelfBasicHeaderRenderer")?.obj("title")?.let(::textOf)
                     ?: h.obj("musicShelfHeaderRenderer")?.obj("title")?.let(::textOf)
-            } ?: o.obj("title")?.let(::textOf) ?: return@walk
+                    ?: h.obj("gridHeaderRenderer")?.obj("title")?.let(::textOf)
+            } ?: o.obj("title")?.let(::textOf) ?: (if (key == "gridRenderer" || key == "musicPlaylistShelfRenderer") "" else null) ?: return@walk
             val items = extractItems(o).distinctBy { it.id }
             if (items.isEmpty()) return@walk
             val wide = items.any { it.kind == YtmKind.VIDEO }
@@ -249,9 +253,20 @@ object YtMusic {
         return shelves.distinctBy { it.title }
     }
 
+    /** The PAGE's next-part token (0.9.16: the first token found used to be a single row's own, so Home stopped
+     *  after its first sections). */
     private fun continuation(root: JsonObject): String? {
+        fun fromList(o: JsonObject?): String? = o?.arr("continuations")?.firstNotNullOfOrNull { c ->
+            c.obj()?.obj("nextContinuationData")?.str("continuation") ?: c.obj()?.obj("reloadContinuationData")?.str("continuation") }
         var token: String? = null
-        walk(root) { o -> if (token == null) token = o.obj("nextContinuationData")?.str("continuation") ?: o.str("continuation") }
+        walk(root) { o ->
+            if (token == null) token = fromList(o.obj("sectionListRenderer")) ?: fromList(o.obj("sectionListContinuation"))
+                ?: fromList(o.obj("musicPlaylistShelfRenderer")) ?: fromList(o.obj("musicPlaylistShelfContinuation"))
+                ?: fromList(o.obj("gridRenderer")) ?: fromList(o.obj("gridContinuation"))
+        }
+        if (token == null) walk(root) { o ->   // newer answers: a continuation item at the end of the list
+            if (token == null) token = o.obj("continuationItemRenderer")?.obj("continuationEndpoint")?.obj("continuationCommand")?.str("token")
+        }
         return token
     }
 
@@ -267,9 +282,10 @@ object YtMusic {
     }
 
     suspend fun home(continuation: String? = null, params: String? = null): YtmPage = cached("home:" + continuation.orEmpty() + ":" + params.orEmpty()) {
-        val r = withContext(Dispatchers.IO) { endpoint("browse", buildJsonObject {
-            put("browseId", "FEmusic_home"); if (continuation != null) put("continuation", continuation); if (params != null) put("params", params)
-        }) } ?: return@cached YtmPage(emptyList())
+        val r = withContext(Dispatchers.IO) {
+            if (continuation != null) endpoint("browse", buildJsonObject { }, "&ctoken=$continuation&continuation=$continuation&type=next")
+            else endpoint("browse", buildJsonObject { put("browseId", "FEmusic_home"); if (params != null) put("params", params) })
+        } ?: return@cached YtmPage(emptyList())
         YtmPage(extractShelves(r), extractItems(r), continuation(r), chips = chips(r))
     }
     suspend fun explore(): YtmPage = browsePage("FEmusic_explore", "explore")
@@ -420,6 +436,26 @@ object YtMusic {
             if (texts.isEmpty() && rich.isEmpty()) " · nothing could be read from the answer" else "")
         texts.toList().take(8) to rich.values.toList().take(5)
     }
+    // ───── 0.9.16: the signed-in account's library ─────
+    /** All items of a library page, following its next parts (up to [max]). Fresh each time (no kept copy). */
+    private suspend fun libraryAll(browseId: String, max: Int = 500): List<YtmItem> = withContext(Dispatchers.IO) {
+        val out = LinkedHashMap<String, YtmItem>()
+        var r = endpoint("browse", context(browseId)) ?: return@withContext emptyList()
+        var guard = 0
+        while (true) {
+            extractItems(r).forEach { out.putIfAbsent(it.kind.name + ":" + it.id, it) }
+            val c = continuation(r) ?: break
+            if (out.size >= max || ++guard > 25) break
+            r = endpoint("browse", buildJsonObject { }, "&ctoken=$c&continuation=$c&type=next") ?: break
+        }
+        out.values.toList()
+    }
+    suspend fun likedSongs(): List<YtmItem> = libraryAll("FEmusic_liked_videos").filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }
+    suspend fun libraryPlaylists(): List<YtmItem> = libraryAll("FEmusic_liked_playlists", 200).filter { it.kind == YtmKind.PLAYLIST && !it.id.endsWith("LM") }
+    suspend fun libraryAlbums(): List<YtmItem> = libraryAll("FEmusic_liked_albums", 200).filter { it.kind == YtmKind.ALBUM || it.kind == YtmKind.SINGLE }
+    suspend fun libraryArtists(): List<YtmItem> = libraryAll("FEmusic_library_corpus_track_artists", 200).filter { it.kind == YtmKind.ARTIST }
+    suspend fun historySongs(): List<YtmItem> = libraryAll("FEmusic_history", 200).filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }
+
     suspend fun lyrics(browseId: String): String = withContext(Dispatchers.IO) {
         val r = endpoint("browse", context(browseId)) ?: return@withContext ""
         strings(r).filter { it.isNotBlank() }.distinct().joinToString("\n")
