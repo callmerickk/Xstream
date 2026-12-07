@@ -73,13 +73,13 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
             // first song picked) used to mark every size bad, so that song stayed on the small blurry picture.
             val notFound = (it.result.throwable as? coil.network.HttpException)?.response?.code == 404
             if (notFound) { if (MusicImages.bad.size > 500) MusicImages.bad.clear(); MusicImages.bad.add(chain[step.coerceIn(0, chain.lastIndex)]) }
-            if (!notFound && tries < 2) { tries++; MusicLog.add("cover: ${base.substringAfterLast('/')} failed (network), trying it again") }
+            if (!notFound && tries < 2) { tries++; MusicLog.add("cover: ${base.orEmpty().substringAfterLast('/')} failed (network), trying it again") }
             else {
                 tries = 0
                 if (step < chain.lastIndex) {
-                    MusicLog.add("cover: ${base.substringAfterLast('/')} ${if (notFound) "not found" else "failed"}, trying the next size")
+                    MusicLog.add("cover: ${base.orEmpty().substringAfterLast('/')} ${if (notFound) "not found" else "failed"}, trying the next size")
                     step++
-                } else { givenUp = true; MusicLog.add("cover: no size found for ${base.substringAfter("/vi/").substringBefore('/')}, using the original") }
+                } else { givenUp = true; MusicLog.add("cover: no size found for ${base.orEmpty().substringAfter("/vi/").substringBefore('/')}, using the original") }
             }
         }
     })
