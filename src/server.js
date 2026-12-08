@@ -35,6 +35,7 @@ import { mountVault } from './vault.js';
 import { runPendingSync } from './staging.js';
 import { mountAppApi } from './appapi.js';
 import { mountAppApi2 } from './appapi2.js';
+import { mountAppApi3 } from './appapi3.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -394,6 +395,7 @@ app.post('/api/login', (req, res) => {
 // Xcoder AI app (owner key, Bearer) — mounted before the session gate.
 mountAppApi(app);
 mountAppApi2(app);
+mountAppApi3(app);
 
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);
