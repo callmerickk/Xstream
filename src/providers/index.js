@@ -2,7 +2,7 @@
 // `channels` says which account channels are valid for it; freebuff has two.
 
 import {
-  makeOpenAI, freemodelModel, openrouterModel, freemodelDiscover, openrouterDiscover, listModelEntries,
+  makeOpenAI, freemodelModel, openrouterModel, freemodelDiscover, openrouterDiscover, listModelEntries, streamChat, classifyError,
 } from './openai_compat.js';
 import freebuff from './freebuff_cli.js';
 import { arena, duck, v0, freebuffweb } from './remote.js';
@@ -92,7 +92,56 @@ export const PROVIDERS = {
   claude: pendingCli('claude', 'Claude Code CLI', 'cl'),
 
   kaggle,
+
+  // Xcoder AI app (keys added from the app): direct APIs. Anthropic, OpenAI, Groq and DeepSeek all speak the
+  // OpenAI chat format at these bases. `custom` = any OpenAI-compatible host; its secret is {base,key} and its
+  // model rows are stored as "<alias>|<model>" so each host keeps its own list.
+  anthropic: makeOpenAI({
+    id: 'anthropic', label: 'Anthropic', short: 'an',
+    base: () => 'https://api.anthropic.com/v1',
+    model: () => 'claude-sonnet-4-5',
+    discover: async ({ secret }) => (await listModelEntries('https://api.anthropic.com/v1', { secret })).map((e) => ({ id: String(e.id), ctx: e.ctx })),
+  }),
+  openai: makeOpenAI({
+    id: 'openai', label: 'OpenAI', short: 'oa',
+    base: () => 'https://api.openai.com/v1',
+    model: () => 'gpt-5-mini',
+    discover: async ({ secret }) => (await listModelEntries('https://api.openai.com/v1', { secret }))
+      .filter((e) => /^(gpt|o\d|chatgpt)/i.test(String(e.id)) && !/(audio|realtime|tts|transcribe|image|search)/i.test(String(e.id)))
+      .map((e) => ({ id: String(e.id), ctx: e.ctx })),
+  }),
+  groq: makeOpenAI({
+    id: 'groq', label: 'Groq', short: 'gq',
+    base: () => 'https://api.groq.com/openai/v1',
+    model: () => 'llama-3.3-70b-versatile',
+    discover: async ({ secret }) => (await listModelEntries('https://api.groq.com/openai/v1', { secret }))
+      .filter((e) => !/(whisper|tts|guard)/i.test(String(e.id))).map((e) => ({ id: String(e.id), ctx: e.ctx })),
+  }),
+  deepseek: makeOpenAI({
+    id: 'deepseek', label: 'DeepSeek', short: 'ds',
+    base: () => 'https://api.deepseek.com/v1',
+    model: () => 'deepseek-chat',
+    discover: async ({ secret }) => (await listModelEntries('https://api.deepseek.com/v1', { secret })).map((e) => ({ id: String(e.id), ctx: e.ctx })),
+  }),
+  custom: {
+    id: 'custom', kind: 'api', label: 'Custom host', short: 'cu', needsSecret: true, wired: true, channels: ['api'], phase: 1,
+    async run({ prompt, system = '', messages = null, secret, signal, model, onProgress }) {
+      const { base, key } = parseCustom(secret);
+      if (!base) throw new Error('custom account has no host');
+      return streamChat({ base, model: String(model || '').split('|').pop() || 'auto', key, prompt, system, messages, signal, onProgress });
+    },
+    classify(err) { return classifyError(err); },
+    async discover({ account, secret }) {
+      const { base, key } = parseCustom(secret);
+      if (!base) return [];
+      return (await listModelEntries(base, { secret: key })).map((e) => ({ id: `${account.alias}|${e.id}`, ctx: e.ctx }));
+    },
+  },
 };
+
+export function parseCustom(secret) {
+  try { const j = JSON.parse(String(secret || '')); return { base: String(j.base || ''), key: String(j.key || '') }; } catch { return { base: '', key: '' }; }
+}
 
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
 

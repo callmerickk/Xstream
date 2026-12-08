@@ -33,6 +33,7 @@ import { promptForJob } from './files.js';
 import { diffsForTask, listStaged, rollbackLast } from './staging.js';
 import { mountVault } from './vault.js';
 import { runPendingSync } from './staging.js';
+import { mountAppApi } from './appapi.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -388,6 +389,9 @@ app.post('/api/login', (req, res) => {
   });
   res.json({ ok: true, expires: Date.now() + SESSION_TTL });
 });
+
+// Xcoder AI app (owner key, Bearer) — mounted before the session gate.
+mountAppApi(app);
 
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);
