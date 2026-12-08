@@ -28,23 +28,20 @@
                 <data android:scheme="streamx" android:host="join" />
             </intent-filter>
         </activity>
-        <!-- Music: its own launcher entry. -->
+        <!-- Music: 0.9.18 no launcher entry of its own any more (it made a second icon on install). The user is asked
+             once in Music whether to add a home-screen shortcut (MusicShortcutAsk); the icon is the new Music logo. -->
         <activity
             android:name="com.example.streamnest.MusicActivity"
             android:taskAffinity="${applicationId}.music"
             android:label="${brandName} Music"
-            android:icon="@mipmap/ic_launcher_music"
-            android:roundIcon="@mipmap/ic_launcher_music"
+            android:icon="@mipmap/ic_music_x"
+            android:roundIcon="@mipmap/ic_music_x_round"
             android:launchMode="singleTask"
             android:allowTaskReparenting="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
             android:supportsPictureInPicture="false"
             android:exported="true"
             android:theme="@style/Theme.StreamX">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
         <!-- Music: background playback with the media notification and lock-screen controls. -->
         <service android:name="com.example.streamnest.MusicService" android:exported="true" android:foregroundServiceType="mediaPlayback">

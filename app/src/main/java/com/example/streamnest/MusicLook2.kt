@@ -36,8 +36,10 @@ object MusicLook2 {
         if (!Feature.musicLook2) return
         pid = profileId
         val p = prefs(ctx)
+        // 0.9.18: Spatial is Xstream Music's look by default; once, every profile moves to it (they can pick another after).
+        if (!p.getBoolean(key("spatialDefault"), false)) p.edit().putString(key("look"), Spatial.NAME).putBoolean(key("spatialDefault"), true).apply()
         val own = p.getString(key("look"), null)
-        val name = own ?: p.getString("look", null) ?: "Elegant"
+        val name = own ?: p.getString("look", null) ?: Spatial.NAME
         val look = MusicLook.all.firstOrNull { it.name == name } ?: MusicLook.all[0]
         MusicLook.current.value = look
         _glass.value = p.getBoolean(key("glass"), false)

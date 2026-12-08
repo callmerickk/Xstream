@@ -37,6 +37,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -264,4 +270,43 @@ fun VisualizerRing(playing: Boolean, color: Color, modifier: Modifier = Modifier
 fun SpatialOrnament(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(modifier.spatialGlass(RoundedCornerShape(50), lifted = true).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
+}
+
+/**
+ * 0.9.18: any card reacts to touch like 3D glass: it tilts toward the finger, a soft light follows it, it sinks a
+ * little, and a light haptic tick on touch. Never takes the touch (clicks underneath still work).
+ * Drafted by an Xcoder worker (#70), finished here.
+ */
+fun Modifier.spatialPress(enabled: Boolean = true): Modifier = if (!enabled) this else composed {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var press by remember { mutableStateOf<Offset?>(null) }
+    var last by remember { mutableStateOf(Offset.Zero) }
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val p = press
+    val fx = if (p != null && box.width > 0) p.x / box.width else 0.5f
+    val fy = if (p != null && box.height > 0) p.y / box.height else 0.5f
+    val spec = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.7f, stiffness = 400f)
+    val ry by androidx.compose.animation.core.animateFloatAsState(if (p != null) (fx - 0.5f) * 10f else 0f, spec, label = "ry")
+    val rx by androidx.compose.animation.core.animateFloatAsState(if (p != null) (0.5f - fy) * 10f else 0f, spec, label = "rx")
+    val sc by androidx.compose.animation.core.animateFloatAsState(if (p != null) 0.96f else 1f, spec, label = "sc")
+    val glow by androidx.compose.animation.core.animateFloatAsState(if (p != null) 0.22f else 0f, tween(220), label = "glow")
+    this
+        .onSizeChanged { box = it }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                press = down.position; last = down.position
+                do {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    ev.changes.firstOrNull()?.let { press = it.position; last = it.position }
+                } while (ev.changes.any { it.pressed })
+                press = null
+            }
+        }
+        .graphicsLayer { rotationX = rx; rotationY = ry; scaleX = sc; scaleY = sc; cameraDistance = 12f * density }
+        .drawWithContent {
+            drawContent()
+            if (glow > 0.01f) drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = glow), Color.Transparent), last, 160.dp.toPx()))
+        }
 }

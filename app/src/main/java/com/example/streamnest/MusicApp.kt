@@ -280,7 +280,9 @@ fun MusicApp(
             }
         }
         // A dark band behind the clock and status icons, so lists never run under them unreadably.
-        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Brush.verticalGradient(listOf(Color(0xF2000000), Color(0xB3000000)))))
+        // 0.9.18: in Spatial the room runs under the clock (edge to edge, only a soft fade for readability).
+        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Brush.verticalGradient(
+            if (spatial) listOf(Color(0x6605070C), Color.Transparent) else listOf(Color(0xF2000000), Color(0xB3000000)))))
         AnimatedVisibility(nowOpen, enter = slideInVertically(tween(320)) { it } + fadeIn(), exit = slideOutVertically(tween(280)) { it } + fadeOut()) {
             NowPlaying(nav, onClose = { closeNow("closed on the page") }, onFull = { fullVideo = true }, sheetState = nowSheet, onArtist = { name ->
                 nowOpen = false
@@ -355,7 +357,7 @@ private fun Shelf(shelf: YtmShelf, nav: MusicNav, currentId: String?) {
             .height(256.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
             items(shelf.items.size) { i ->
                 val it = shelf.items[i]
-                Box(Modifier.width(w * 0.88f)) { SongRow(it, it.id == currentId, { nav.menu(it) }) { nav.open(it, shelf.items, null) } }
+                Box(Modifier.width(w * 0.88f).spatialPress(spatial)) { SongRow(it, it.id == currentId, { nav.menu(it) }) { nav.open(it, shelf.items, null) } }
             }
         }
         shelf.style == YtmStyle.LIST -> Column(if (spatial) Modifier.padding(horizontal = 12.dp, vertical = 4.dp).spatialGlass(RoundedCornerShape(26.dp)).padding(vertical = 6.dp) else Modifier) {
@@ -366,7 +368,7 @@ private fun Shelf(shelf: YtmShelf, nav: MusicNav, currentId: String?) {
                 val big = shelf.style == YtmStyle.BIG_DISCOVER || shelf.style == YtmStyle.COMMUNITY_PLAYLIST
                 val cw = when { big -> 280.dp; wide -> 260.dp; else -> 150.dp }
                 val ch = when { big -> 280.dp; wide -> 146.dp; else -> 150.dp }
-                Column(Modifier.width(cw).then(if (spatial) Modifier.coverFlow(rowState, idx) else Modifier)
+                Column(Modifier.width(cw).then(if (spatial) Modifier.coverFlow(rowState, idx).spatialPress() else Modifier)
                     .combinedClickableCompat({ nav.open(it, shelf.items, null) }, { nav.menu(it) })) {
                     val coverShape = if (it.kind == YtmKind.ARTIST) CircleShape else RoundedCornerShape(if (spatial) 18.dp else if (big) 14.dp else 6.dp)
                     Box(Modifier.width(cw).height(ch).then(if (spatial) Modifier.shadow(18.dp, coverShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
@@ -480,6 +482,7 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
             }
         }
         if (speed.isNotEmpty() && chip == null) item { SpeedDial(profileName, speed, nav) }
+        if (chip == null && !BuildConfig.IS_TV) item(key = "scBanner") { MusicShortcutBanner() }   // 0.9.18: until it's on the home screen
         // 0.9.16: signed in: your YouTube Music library right on Home (liked songs first, then your playlists).
         if (chip == null && (acct.liked.isNotEmpty() || acct.playlists.isNotEmpty())) {
             if (acct.liked.isNotEmpty()) item(key = "acctLiked") { Shelf(YtmShelf("Liked songs", "YOUR LIBRARY", YtmStyle.QUICK_PICKS, acct.liked.take(20), null), nav, curId) }
@@ -1063,10 +1066,17 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                         IconButton(onFull, Modifier.align(Alignment.BottomEnd)) { Icon(Icons.Default.Fullscreen, "Full screen", tint = Color.White) }
                     }
                 } else if (sTilt != null) {
-                    // Spatial: the cover floats in front, turns with the phone, ringed by the visualiser.
-                    Box(Modifier.fillMaxWidth().aspectRatio(1f).spatialTilt(sTilt, 1.4f), Alignment.Center) {
-                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.fillMaxSize())
-                        SpatialCover(Modifier.fillMaxWidth(0.74f).aspectRatio(1f), corner = 22.dp) {
+                    // Spatial (0.9.18): the queue as an endless 3D ring of covers, ringed by the visualiser. Spinning only
+                    // chooses; tapping a cover plays it. The ring turns a little with the phone.
+                    val q by MusicPlayer.queue.collectAsStateWithLifecycle()
+                    Box(Modifier.fillMaxWidth().spatialTilt(sTilt, 0.8f), Alignment.Center) {
+                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.size(300.dp))
+                        if (q.isNotEmpty()) CoverRing(q.size, now.index.coerceIn(0, q.lastIndex), onPick = { i ->
+                            if (i != now.index) { MusicLog.add("Cover ring: tapped \"${q.getOrNull(i)?.title}\""); MusicPlayer.jumpTo(i) }
+                        }) { i, focused ->
+                            Box(Modifier.fillMaxSize().background(MCard)) { q.getOrNull(i)?.artworkURL?.let { HdImage(it, q[i].title, Modifier.fillMaxSize(), px = if (focused) 1080 else 544) } }
+                        }
+                        else SpatialCover(Modifier.size(200.dp), corner = 22.dp) {
                             Box(Modifier.fillMaxSize().background(MCard)) { if (t?.artworkURL != null) HdImage(t.artworkURL, t.title, Modifier.fillMaxSize(), px = 1080) }
                         }
                     }
@@ -1158,9 +1168,10 @@ private fun HeartbeatBar(value: Float, playing: Boolean, modifier: Modifier = Mo
         }
         drawPath(path, Color.White, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
         if (Feature.musicFix1) {
-            // The dot is the accent colour with a thin white 30 % ring; the heartbeat line stays white.
+            // 0.9.18: the dot is always Xstream red with a soft red glow (any look); the heartbeat line stays white.
             val c = androidx.compose.ui.geometry.Offset(x, mid)
-            drawCircle(MusicFix1.accent, 6.dp.toPx(), c)
+            drawCircle(Color(0x40E50914), 11.dp.toPx(), c)
+            drawCircle(Color(0xFFE50914), 6.dp.toPx(), c)
             drawCircle(Color.White.copy(alpha = 0.3f), 7.dp.toPx(), c, style = Stroke(1.5.dp.toPx()))
         } else {
             drawCircle(Color.White.copy(alpha = 0.25f * amp), 10.dp.toPx(), androidx.compose.ui.geometry.Offset(x, mid))

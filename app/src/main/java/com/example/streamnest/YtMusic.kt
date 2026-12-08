@@ -62,6 +62,23 @@ object YtMusic {
         }
     }
 
+    /** 0.9.18: a song's own album art (googleusercontent, any size) when its video pictures are missing. */
+    private val artCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    suspend fun songArt(videoId: String): String? {
+        artCache[videoId]?.let { return it.ifBlank { null } }
+        val r = endpoint("next", buildJsonObject { put("videoId", videoId); put("isAudioOnly", true) }) ?: return null
+        var best: String? = null
+        walk(r) { o ->
+            if (best == null && o.str("videoId") == videoId) o.obj("thumbnail")?.let { t ->
+                walk(t) { x -> if (best == null) x.str("url")?.takeIf { it.contains("googleusercontent") || it.contains("ggpht") }?.let { best = it } }
+            }
+        }
+        if (best == null) walk(r) { o -> if (best == null) o.str("url")?.takeIf { it.contains("lh3.googleusercontent") }?.let { best = it } }
+        artCache[videoId] = best.orEmpty()
+        MusicLog.add("cover: album art for $videoId ${if (best != null) "found" else "not found"}")
+        return best
+    }
+
     /** 0.9.16: forget every kept page (after signing in or out, so Home is the account's own at once). */
     fun clearCache() { cache.clear(); MusicLog.add("pages: kept copies cleared") }
 

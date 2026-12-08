@@ -66,7 +66,13 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
         chain != null -> chain[step.coerceIn(0, chain.lastIndex)]
         else -> ytHd(url, wide, px)
     }
-    val model = if (tries > 0) "$base#r$tries" else base   // the part after # never reaches the server
+    // 0.9.18: every video picture missing (songs often have none): the song's own album art from YouTube Music.
+    var albumArt by remember(url) { mutableStateOf<String?>(null) }
+    if (givenUp && chain != null) androidx.compose.runtime.LaunchedEffect(url) {
+        val id = url.substringAfter("/vi/").substringAfter("/vi_webp/").substringBefore('/')
+        albumArt = runCatching { YtMusic.songArt(id) }.getOrNull()?.let { MusicImages.hd(it, wide, px.coerceAtLeast(544)) }
+    }
+    val model = albumArt ?: if (tries > 0) "$base#r$tries" else base   // the part after # never reaches the server
     AsyncImage(model, description, modifier, contentScale = ContentScale.Crop, onError = {
         if (chain != null && !givenUp) {
             // Only a real "not found" marks a size as missing for good. A network hiccup (slow first load, the

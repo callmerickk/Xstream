@@ -136,9 +136,9 @@ object MusicLook {
         // 0.9.17: visionOS-like 3D look (black, graphite, navy): see SpatialTheme.kt.
         Look(Spatial.NAME, Color(0xFF070A12), Color(0xFF7FA6FF), Color(0xFF14213D)),
     )
-    val current = kotlinx.coroutines.flow.MutableStateFlow(all[0])
+    val current = kotlinx.coroutines.flow.MutableStateFlow(all.last())   // 0.9.18: Spatial by default
     fun load(ctx: android.content.Context) {
-        val n = ctx.getSharedPreferences("music", android.content.Context.MODE_PRIVATE).getString("look", "Elegant")
+        val n = ctx.getSharedPreferences("music", android.content.Context.MODE_PRIVATE).getString("look", Spatial.NAME)
         current.value = all.firstOrNull { it.name == n } ?: all[0]
     }
     fun set(ctx: android.content.Context, l: Look) {
@@ -514,6 +514,10 @@ fun MusicHost(vm: AppViewModel, profileId: String, profileName: String) {
             MusicPlayer.openLibrary.value = false
             MusicPlayer.openNow.value = false
         }
+        // 0.9.18: the first time Music is opened from Xstream: add it to the home screen, or explore here.
+        val ctxA = androidx.compose.ui.platform.LocalContext.current
+        var ask by remember { mutableStateOf(!BuildConfig.IS_TV && MusicShortcutAsk.shouldAsk(ctxA)) }
+        if (ask) MusicShortcutSheet { ask = false }
     } else if (!Feature.music) {
         if (lib) MusicLibrary { MusicPlayer.openLibrary.value = false }
         if (nowOpen) MusicNowPlaying { MusicPlayer.openNow.value = false }

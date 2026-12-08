@@ -99,6 +99,7 @@
             <ProgressBar
                 android:id="@+id/wm_progress"
                 style="@android:style/Widget.ProgressBar.Horizontal"
+                android:progressDrawable="@drawable/widget_spatial_progress"
                 android:layout_width="match_parent"
                 android:layout_height="4dp"
                 android:layout_marginTop="8dp"
