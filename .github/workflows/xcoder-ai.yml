@@ -1,0 +1,55 @@
+name: Xcoder AI
+on:
+  push:
+    branches: [xcoder-ai]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: xcoder-ai
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.XCODER_KEYSTORE_B64 }}
+        run: |
+          # The same key every build (so updates install over the old app); a fresh one only if the secret isn't set yet.
+          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > app/xcoder.jks; echo "::notice::signed with the saved key"
+          else keytool -genkeypair -keystore app/xcoder.jks -storepass xcoderai -keypass xcoderai -alias xcoder -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Xcoder AI"
+            echo "::warning::no XCODER_KEYSTORE_B64 secret: built with a one-off key (updates won't install over this build)"; fi
+      - name: Build
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon 2>&1 | tee build.log
+          mkdir -p out && cp app/build/outputs/apk/release/*.apk out/XcoderAI.apk && ls -la out
+          echo "VERSION=$(grep -m1 versionName app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/')" >> "$GITHUB_ENV"
+      - name: Report errors
+        if: failure()
+        run: |
+          grep -E "^e: |What went wrong|Could not (find|resolve)|AAPT|error:" build.log | head -40 > errs.txt || true
+          sed -i 's/%/%25/g' errs.txt
+          for chunk in 0 20; do
+            msg=$(sed -n "$((chunk+1)),$((chunk+20))p" errs.txt | awk 'BEGIN{ORS="%0A"}{print}')
+            [ -n "$msg" ] && echo "::error title=Build errors $chunk::$msg"
+          done
+      - name: Release (pre-release, never "latest": Xstream's updater reads the latest release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: xcoder-ai-${{ github.run_number }}
+          name: Xcoder AI ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          body: "Xcoder AI ${{ env.VERSION }} — owner-only app. Install XcoderAI.apk."
+          files: xcoder-ai/out/XcoderAI.apk
