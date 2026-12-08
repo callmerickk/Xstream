@@ -299,6 +299,7 @@ object MusicPlayer {
             mc.duration.takeIf { it > 0 } ?: (t?.durationMs ?: 0), i, mc.shuffleModeEnabled, mc.repeatMode,
             if (t?.id == prev) now.value.error else null)
         saveSession(t?.id != prev || playing != lastSavedPlaying)
+        if (t != null && t.id != prev && !isAlbumArt(t.artworkURL)) appCtx?.let { upgradeArt(it, i) }
         if (t != null && t.id != prev) {
             remember(t); appCtx?.let { MusicWidget.update(it, t.title, t.artist, t.artworkURL); ensureMoreRadio(it) }
             if (t.id.startsWith("yt:")) videoMode.value = t.format == "ytv"
@@ -314,6 +315,40 @@ object MusicPlayer {
             mc.setMediaItems(list.map(::item), index.coerceIn(0, list.lastIndex), 0)
             mc.prepare(); mc.play()
             publish()
+            upgradeArt(ctx, index)
+        }
+    }
+
+    // ───── 0.9.20: HD covers at the source ─────
+    // Root cause of the blurry FIRST poster: the tapped song's Track got its picture from the list item's thumbnail,
+    // which for songs is a YouTube VIDEO frame (i.ytimg). Songs have no big frames (maxres / hq720 404), so the
+    // notification, pill, ring and Now playing fell back to the small 480x360 letterboxed frame. Radio songs come
+    // from the "next" answer with album art (lh3), which is why everything after the first was sharp.
+    // Now every song in the queue around the current one gets its album art (1080 px) and its MediaItem is updated
+    // in place (same address = no interruption), so notification, lock screen and widget are HD too.
+    private val artDone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun isAlbumArt(u: String?) = u != null && (u.contains("googleusercontent") || u.contains("ggpht"))
+    fun upgradeArt(ctx: Context, around: Int) {
+        val q = queue.value
+        if (q.isEmpty()) return
+        val idx = (around.coerceIn(0, q.lastIndex) until (around + 6).coerceAtMost(q.size)).toList()
+        scope.launch {
+            for (i in idx) {
+                val t = queue.value.getOrNull(i) ?: continue
+                if (!t.id.startsWith("yt:") || isAlbumArt(t.artworkURL) || !artDone.add(t.id)) continue
+                val vid = t.id.removePrefix("yt:")
+                val art = runCatching { YtMusic.songArt(vid) }.getOrNull()?.let { MusicImages.hd(it, false, 1080) }
+                if (art == null) { if (t.format == "ytv") artDone.remove(t.id); continue }
+                val nt = t.copy(artworkURL = art)
+                val cur = queue.value
+                val at = cur.indexOfFirst { it.id == t.id }.takeIf { it >= 0 } ?: continue
+                queue.value = cur.toMutableList().also { it[at] = nt }
+                withController(ctx) { mc ->
+                    if (at < mc.mediaItemCount && mc.getMediaItemAt(at).mediaId == nt.id) runCatching { mc.replaceMediaItem(at, item(nt)) }
+                    publish()
+                }
+                MusicLog.add("cover: HD album art for \"${t.title}\" (was ${t.artworkURL?.substringAfterLast('/')?.take(40)})")
+            }
         }
     }
 
@@ -336,6 +371,7 @@ object MusicPlayer {
         val future = tracks.filterNot { it.id == cur?.id }
         if (future.isNotEmpty()) mc.addMediaItems(mc.mediaItemCount, future.map(::item))
         queue.value = listOfNotNull(cur) + future
+        upgradeArt(ctx, 0)
     }
 
     val radioLabel = MutableStateFlow("")
@@ -565,6 +601,7 @@ object MusicPlayer {
             mc.prepare()
             restoring = false
             publish()
+            upgradeArt(ctx, i)
             MusicLog.add("last session back: \"${s.queue[i].title}\" at ${MusicLog.t(s.posMs)}, ${s.queue.size} songs in the queue (paused)")
         }
     }

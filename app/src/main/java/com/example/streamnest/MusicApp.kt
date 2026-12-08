@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -528,17 +530,21 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
 /** Speed dial: your pinned and most played music, 3 × 3 per page. */
 @Composable
 private fun SpeedDial(profileName: String, items: List<YtmItem>, nav: MusicNav) {
-    val pages = items.chunked(9)
+    // 0.9.20: just the grid (like YouTube Music's first grid): no title above, shuffled on every Home open, and it
+    // moves to the next page by itself every 20 s (not while a finger is on it).
+    val shuffled = remember(items) { items.shuffled() }
+    val pages = shuffled.chunked(9)
     val pager = rememberPagerState { pages.size }
-    Column(Modifier.padding(top = 10.dp)) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF7C4DFF)), Alignment.Center) { Text(profileName.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            Column(Modifier.padding(start = 10.dp)) {
-                Text(profileName.uppercase(), fontSize = 11.sp, color = MSub, letterSpacing = 0.8.sp)
-                Text("Speed dial", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
+    val dragging by pager.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(pages.size, dragging) {
+        if (pages.size < 2 || dragging) return@LaunchedEffect
+        while (true) {
+            delay(20_000)
+            pager.animateScrollToPage((pager.currentPage + 1) % pages.size, animationSpec = tween(700))
         }
-        HorizontalPager(pager, Modifier.padding(top = 12.dp), contentPadding = PaddingValues(horizontal = 16.dp), pageSpacing = 12.dp) { pi ->
+    }
+    Column(Modifier.padding(top = 10.dp)) {
+        HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 16.dp), pageSpacing = 12.dp) { pi ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 pages[pi].chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -547,7 +553,7 @@ private fun SpeedDial(profileName: String, items: List<YtmItem>, nav: MusicNav) 
                             val tileShape = RoundedCornerShape(if (sp) 14.dp else 6.dp)
                             Box(Modifier.weight(1f).aspectRatio(1f).spatialPress(sp).then(if (sp) Modifier.shadow(14.dp, tileShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
                                 .clip(tileShape).background(MCard).clickable { nav.open(it, pages[pi], null) }) {
-                                if (it.coverUrl() != null) HdImage(it.coverUrl(), it.title, Modifier.fillMaxSize(), px = 544)
+                                if (it.coverUrl() != null) HdImage(it.coverUrl(), it.title, Modifier.fillMaxSize(), px = 720)
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color(0xCC000000))))
                                 Text(it.title, Modifier.align(Alignment.BottomStart).padding(6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -1059,7 +1065,9 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
     }.getOrDefault(false) }
     // The picture only downloads while it is on screen; Song = sound only.
-    LaunchedEffect(showVideo) { MusicPlayer.setVideo(showVideo, if (wifi) 720 else 480) }
+    // 0.9.20: Auto quality from the start (the stream adapts by itself to the best the connection allows), so turning
+    // to landscape changes nothing in the player: no reload, no buffering. Only picking a quality by hand re-selects.
+    LaunchedEffect(showVideo) { MusicPlayer.setVideo(showVideo, Int.MAX_VALUE) }
     DisposableEffect(Unit) { onDispose { MusicPlayer.setVideo(false) } }
     // Turning the phone sideways while the video shows = full screen.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1070,7 +1078,11 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
     Box(Modifier.fillMaxSize().background(if (sTilt != null) Brush.verticalGradient(listOf(SpatialColors.Void, SpatialColors.Void)) else Brush.verticalGradient(listOf(color, color.copy(alpha = 0.55f).compositeOverBlack(), MBg)))
         .pointerInput(Unit) { var total = 0f; detectVerticalDragGestures(onDragEnd = { if (total > 120f) onClose() else if (total < -120f && showVideo) onFull(); total = 0f }) { _, dy -> total += dy } }) {
         // 0.9.17 Spatial: the dark room, lit by the cover's colour.
-        if (sTilt != null) SpatialRoom(androidx.compose.ui.graphics.lerp(SpatialColors.Navy, color, 0.45f))
+        if (sTilt != null) {
+            // 0.9.20: the room takes the cover's colour, with a frosted glass layer over it.
+            SpatialRoom(androidx.compose.ui.graphics.lerp(SpatialColors.Navy, color, 0.7f))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x14FFFFFF), Color(0x05FFFFFF), Color(0x26000000)))))
+        }
         else if (Feature.musicLook2) MusicNowBackdrop(t?.artworkURL, MBg)   // Music prompt 5: slow blurred cover behind Now playing
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1168,8 +1180,13 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                 }
             }
         }
-        AnimatedVisibility(sheet != null, enter = slideInVertically(tween(300)) { it }, exit = slideOutVertically(tween(260)) { it }) {
-            NowSheet(sheet ?: 0, vid, t, color, nav, onTab = { sheet = it }, onClose = { sheet = null })
+        // 0.9.20 Spatial: the sheet opens with one smooth spring (slide up + fade + a slight grow) as a glass panel.
+        AnimatedVisibility(sheet != null,
+            enter = if (sTilt != null) slideInVertically(spring(dampingRatio = 0.82f, stiffness = 380f)) { it / 3 } + fadeIn(tween(220)) +
+                androidx.compose.animation.scaleIn(spring(dampingRatio = 0.82f, stiffness = 380f), initialScale = 0.94f) else slideInVertically(tween(300)) { it },
+            exit = if (sTilt != null) slideOutVertically(tween(240)) { it / 3 } + fadeOut(tween(200)) else slideOutVertically(tween(260)) { it }) {
+            if (sTilt != null) SpatialNowSheet(sheet ?: 0, vid, t, nav, onTab = { sheet = it }, onClose = { sheet = null })
+            else NowSheet(sheet ?: 0, vid, t, color, nav, onTab = { sheet = it }, onClose = { sheet = null })
         }
     }
 }
@@ -1245,6 +1262,52 @@ private fun clock(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); retu
 private fun VideoSurface(modifier: Modifier) {
     AndroidView(factory = { c -> TextureView(c).also { MusicPlayer.attachVideo(it) } }, modifier = modifier,
         onRelease = { MusicPlayer.detachVideo(it) })
+}
+
+/** 0.9.20 Spatial: Up next · Lyrics · Related as a floating glass panel over the dimmed room. */
+@Composable
+private fun SpatialNowSheet(tab: Int, vid: String?, t: LiveServer.Track?, nav: MusicNav, onTab: (Int) -> Unit, onClose: () -> Unit) {
+    val now by MusicPlayer.now.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Color(0x8005070C)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = onClose))
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.86f).navigationBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 8.dp).spatialGlass(RoundedCornerShape(28.dp), lifted = true)) {
+            Box(Modifier.fillMaxWidth().clickable(onClick = onClose).padding(top = 10.dp), Alignment.Center) {
+                Box(Modifier.size(42.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x4DFFFFFF)))
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(44.dp).shadow(10.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(MCard)) {
+                    t?.artworkURL?.let { HdImage(it, t.title, Modifier.fillMaxSize(), px = 544) }
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(t?.title.orEmpty(), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t?.artist.orEmpty(), fontSize = 12.sp, color = MSub, maxLines = 1)
+                }
+                Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White).spatialPress().clickable { MusicPlayer.toggle() }, Alignment.Center) {
+                    Icon(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", tint = Color.Black)
+                }
+            }
+            // Glass segmented pill; the white marker slides to the chosen tab.
+            val slide by androidx.compose.animation.core.animateFloatAsState(tab.toFloat(), spring(dampingRatio = 0.8f, stiffness = 420f), label = "tab")
+            BoxWithConstraints(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(44.dp).clip(RoundedCornerShape(50)).background(Color(0x14FFFFFF))
+                .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(50)).padding(4.dp)) {
+                val w = maxWidth / 3
+                Box(Modifier.offset(x = w * slide).width(w).fillMaxHeight().clip(RoundedCornerShape(50)).background(Color.White))
+                Row(Modifier.fillMaxSize()) {
+                    listOf("Up next", "Lyrics", "Related").forEachIndexed { i, l ->
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50)).clickable { onTab(i) }, Alignment.Center) {
+                            Text(l, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (i == tab) Color.Black else Color(0xCCDDE6F7))
+                        }
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).padding(top = 8.dp)) {
+                androidx.compose.animation.Crossfade(tab, label = "sheetTab") { tb ->
+                    when (tb) { 0 -> UpNext(nav); 1 -> Lyrics(vid, t); else -> Related(vid, nav) }
+                }
+            }
+        }
+    }
 }
 
 /** Up next · Lyrics · Related, over the player. */

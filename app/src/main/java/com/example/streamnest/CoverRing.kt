@@ -84,10 +84,12 @@ fun CoverRing(
     }
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         // 0.9.19: the front cover is big (70 % of the width, like the preview); the side covers peek in.
-        val slotDp = (maxWidth * 0.70f).coerceAtMost(340.dp)
-        val radiusPx = with(LocalDensity.current) { (slotDp * 0.62f).toPx() }
+        // 0.9.20: like the preview: the front cover sits inside the visualiser ring with air around it; the side
+        // covers peek in from the edges.
+        val slotDp = (maxWidth * 0.60f).coerceAtMost(320.dp)
+        val radiusPx = with(LocalDensity.current) { (slotDp * 0.78f).toPx() }
         val widthPx = constraints.maxWidth.toFloat()
-        Box(Modifier.fillMaxWidth().height(slotDp + 40.dp)
+        Box(Modifier.fillMaxWidth().height(slotDp + 110.dp)
             .pointerInput(count) {
                 val tracker = VelocityTracker()
                 detectHorizontalDragGestures(

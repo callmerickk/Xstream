@@ -53,6 +53,7 @@ class MusicWidget : AppWidgetProvider() {
 
     companion object {
         @Volatile private var art: android.graphics.Bitmap? = null
+        @Volatile private var tint: Int? = null
         @Volatile private var artUrl: String? = null
         @Volatile private var playing = false
         @Volatile private var progress = 0
@@ -80,6 +81,13 @@ class MusicWidget : AppWidgetProvider() {
                     val req = coil.request.ImageRequest.Builder(ctx).data(artwork).size(320).allowHardware(false).build()
                     val bmp = (coil.Coil.imageLoader(ctx).execute(req).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
                     art = bmp?.let { rounded(it) }
+                    // 0.9.20: the cover's colour, brightened a little, tints the widget's glow (dark yet colourful).
+                    tint = bmp?.let { b -> runCatching {
+                        val one = android.graphics.Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0)
+                        val hsv = FloatArray(3); android.graphics.Color.colorToHSV(one, hsv)
+                        hsv[1] = (hsv[1] * 1.3f).coerceIn(0.35f, 1f); hsv[2] = hsv[2].coerceIn(0.55f, 0.9f)
+                        android.graphics.Color.HSVToColor(hsv)
+                    }.getOrNull() }
                     refresh(ctx)
                 }
             }
@@ -125,6 +133,8 @@ class MusicWidget : AppWidgetProvider() {
             v.setTextViewText(R.id.wm_next1, "")
             v.setTextViewText(R.id.wm_next2, "")
             art?.let { v.setImageViewBitmap(R.id.wm_art, it) }
+            v.setInt(R.id.wm_glow, "setColorFilter", tint ?: 0xFF7FA6FF.toInt())
+            v.setInt(R.id.wm_glow, "setImageAlpha", 150)
             v.setProgressBar(R.id.wm_progress, 1000, progress, false)
             v.setImageViewResource(R.id.wm_play, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
             val open = PendingIntent.getActivity(ctx, 77, musicIntent(ctx), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

@@ -43,10 +43,25 @@
         android:textColor="#FFE6EAF1"
         android:textSize="10sp" />
 
+    <!-- 0.9.20: the navy glass card, then a glow tinted with the cover's colour, then the content (no background). -->
+    <ImageView
+        android:id="@+id/wm_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:background="@drawable/widget_music_bg" />
+
+    <ImageView
+        android:id="@+id/wm_glow"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_glow" />
+
     <LinearLayout     android:id="@+id/wm_root"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/widget_music_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="12dp">
