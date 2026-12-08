@@ -133,6 +133,8 @@ object MusicLook {
         Look("Forest", Color(0xFF0C140F), Color(0xFF34D17A), Color(0xFF123222)),
         Look("Plum", Color(0xFF140C16), Color(0xFFC86BFF), Color(0xFF2E1636)),
         Look("Sunset", Color(0xFF140B07), Color(0xFFFF7A1A), Color(0xFF3A1E0C)),
+        // 0.9.17: visionOS-like 3D look (black, graphite, navy): see SpatialTheme.kt.
+        Look(Spatial.NAME, Color(0xFF070A12), Color(0xFF7FA6FF), Color(0xFF14213D)),
     )
     val current = kotlinx.coroutines.flow.MutableStateFlow(all[0])
     fun load(ctx: android.content.Context) {

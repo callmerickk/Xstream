@@ -71,6 +71,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -207,9 +208,14 @@ fun MusicApp(
 
     // Music prompt 5 (musicLook2): page colour from the look (or the cover with Follow the song) + Glass backdrop.
     val theme = if (Feature.musicLook2) rememberMusicTheme(now.track?.artworkURL) else null
-    Box(Modifier.fillMaxSize().background(theme?.bg ?: MBg)) {
-        if (theme?.glass == true) MusicGlassBackdrop(now.track?.artworkURL, theme.bg)
-        Column(Modifier.fillMaxSize()) {
+    val lookNow by MusicLook.current.collectAsStateWithLifecycle()
+    val spatial = Spatial.on(lookNow)
+    val tilt = if (spatial) rememberSpatialTilt() else null
+    Box(Modifier.fillMaxSize().background(if (spatial) SpatialColors.Void else theme?.bg ?: MBg)) {
+        if (spatial) SpatialRoom(theme?.accent?.copy(alpha = 1f)?.let { androidx.compose.ui.graphics.lerp(SpatialColors.Navy, it, 0.35f) } ?: SpatialColors.Navy)
+        else if (theme?.glass == true) MusicGlassBackdrop(now.track?.artworkURL, theme.bg)
+        CompositionLocalProvider(LocalSpatialTilt provides tilt) {
+        Column(Modifier.fillMaxSize().then(if (tilt != null) Modifier.spatialTilt(tilt, 0.25f) else Modifier)) {
             Box(Modifier.weight(1f)) {
                 if (Feature.musicFix1) {
                     // The tab under the pages stays alive (not drawn), and so does every page under the top one:
@@ -287,10 +293,17 @@ fun MusicApp(
         if (fullVideo) FullVideo { fullVideo = false }
         if (Feature.listenTogether) ListenRoomLayer(visible = nowOpen && !fullVideo)
         menuFor?.let { m -> ItemMenu(m, nav, onDone = { menuFor = null; libVersion++ }) }
+        }   // LocalSpatialTilt
     }
 }
 
+/** 0.9.17: the Spatial look's tilt for the pages under it (null = another look). */
+private val LocalSpatialTilt = androidx.compose.runtime.compositionLocalOf<State<androidx.compose.ui.geometry.Offset>?> { null }
+
 // ─────────────────────────── building blocks ───────────────────────────
+
+/** Spatial ring colour: the cover's colour pushed towards the cool accent, so it always reads on the dark room. */
+private fun lerpColor(a: Color, b: Color) = androidx.compose.ui.graphics.lerp(a, b, 0.5f)
 
 @Composable
 private fun Art(url: String?, size: Dp, round: Boolean = false, corner: Dp = 6.dp, modifier: Modifier = Modifier) {
@@ -335,26 +348,35 @@ private fun Shelf(shelf: YtmShelf, nav: MusicNav, currentId: String?) {
     val listLike = shelf.style == YtmStyle.QUICK_PICKS || (shelf.style == YtmStyle.LIST && songs.size >= 4)
     SectionTitle(shelf.title, shelf.strapline, if (songs.size >= 3) "Play all" else null) { MusicPlayer.playList(ctx, songs, 0, shelf.title) }
     val w = LocalConfiguration.current.screenWidthDp.dp
+    val spatial = LocalSpatialTilt.current != null
+    val rowState = rememberLazyListState()
     when {
-        listLike -> LazyHorizontalGrid(GridCells.Fixed(4), Modifier.height(256.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+        listLike -> LazyHorizontalGrid(GridCells.Fixed(4), Modifier.then(if (spatial) Modifier.padding(horizontal = 12.dp, vertical = 4.dp).spatialGlass(RoundedCornerShape(26.dp)).padding(vertical = 6.dp) else Modifier)
+            .height(256.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
             items(shelf.items.size) { i ->
                 val it = shelf.items[i]
                 Box(Modifier.width(w * 0.88f)) { SongRow(it, it.id == currentId, { nav.menu(it) }) { nav.open(it, shelf.items, null) } }
             }
         }
-        shelf.style == YtmStyle.LIST -> Column { shelf.items.forEach { SongRow(it, it.id == currentId, { nav.menu(it) }) { nav.open(it, shelf.items, null) } } }
-        else -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            itemsIndexed(shelf.items, key = { i, it -> "$i${it.id}" }) { _, it ->
+        shelf.style == YtmStyle.LIST -> Column(if (spatial) Modifier.padding(horizontal = 12.dp, vertical = 4.dp).spatialGlass(RoundedCornerShape(26.dp)).padding(vertical = 6.dp) else Modifier) {
+            shelf.items.forEach { SongRow(it, it.id == currentId, { nav.menu(it) }) { nav.open(it, shelf.items, null) } } }
+        else -> LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (spatial) 10.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            itemsIndexed(shelf.items, key = { i, it -> "$i${it.id}" }) { idx, it ->
                 val wide = it.kind == YtmKind.VIDEO || shelf.style == YtmStyle.WIDE_VIDEO_CAROUSEL
                 val big = shelf.style == YtmStyle.BIG_DISCOVER || shelf.style == YtmStyle.COMMUNITY_PLAYLIST
                 val cw = when { big -> 280.dp; wide -> 260.dp; else -> 150.dp }
                 val ch = when { big -> 280.dp; wide -> 146.dp; else -> 150.dp }
-                Column(Modifier.width(cw).combinedClickableCompat({ nav.open(it, shelf.items, null) }, { nav.menu(it) })) {
-                    Box(Modifier.width(cw).height(ch).clip(if (it.kind == YtmKind.ARTIST) CircleShape else RoundedCornerShape(if (big) 14.dp else 6.dp)).background(MCard)) {
+                Column(Modifier.width(cw).then(if (spatial) Modifier.coverFlow(rowState, idx) else Modifier)
+                    .combinedClickableCompat({ nav.open(it, shelf.items, null) }, { nav.menu(it) })) {
+                    val coverShape = if (it.kind == YtmKind.ARTIST) CircleShape else RoundedCornerShape(if (spatial) 18.dp else if (big) 14.dp else 6.dp)
+                    Box(Modifier.width(cw).height(ch).then(if (spatial) Modifier.shadow(18.dp, coverShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+                        .clip(coverShape).background(MCard)) {
                         // Community / user playlists: a mosaic of four of their songs' covers (YouTube Music style),
                         // never the uploader's photo.
                         if (it.kind == YtmKind.PLAYLIST && (big || it.id.startsWith("VLPL") || it.id.startsWith("PL"))) PlaylistMosaic(it, Modifier.fillMaxSize())
                         else if (it.thumb != null) HdImage(it.thumb, it.title, Modifier.fillMaxSize(), wide = wide, px = 544)
+                        if (spatial) Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(0x2EFFFFFF), Color.Transparent, Color.Transparent)))
+                            .border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x0AFFFFFF))), coverShape))
                         if (big) Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(44.dp).clip(CircleShape).background(Color(0xCCFFFFFF)), Alignment.Center) {
                             Icon(Icons.Default.PlayArrow, "Play", tint = Color.Black)
                         }
@@ -1013,9 +1035,12 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
     LaunchedEffect(landscape, showVideo) { if (landscape && showVideo) onFull() }
     val item = t?.let { YtmItem(if (isVideo) YtmKind.VIDEO else YtmKind.SONG, vid ?: it.id, it.title, it.artist, it.artworkURL) }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(color, color.copy(alpha = 0.55f).compositeOverBlack(), MBg)))
+    val sTilt = LocalSpatialTilt.current
+    Box(Modifier.fillMaxSize().background(if (sTilt != null) Brush.verticalGradient(listOf(SpatialColors.Void, SpatialColors.Void)) else Brush.verticalGradient(listOf(color, color.copy(alpha = 0.55f).compositeOverBlack(), MBg)))
         .pointerInput(Unit) { var total = 0f; detectVerticalDragGestures(onDragEnd = { if (total > 120f) onClose() else if (total < -120f && showVideo) onFull(); total = 0f }) { _, dy -> total += dy } }) {
-        if (Feature.musicLook2) MusicNowBackdrop(t?.artworkURL, MBg)   // Music prompt 5: slow blurred cover behind Now playing
+        // 0.9.17 Spatial: the dark room, lit by the cover's colour.
+        if (sTilt != null) SpatialRoom(androidx.compose.ui.graphics.lerp(SpatialColors.Navy, color, 0.45f))
+        else if (Feature.musicLook2) MusicNowBackdrop(t?.artworkURL, MBg)   // Music prompt 5: slow blurred cover behind Now playing
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClose) { Icon(Icons.Default.KeyboardArrowDown, "Close", Modifier.size(30.dp), tint = Color.White) }
@@ -1036,6 +1061,14 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                         VideoSurface(Modifier.fillMaxSize())
                         if (MusicPlayer.videoSize().width == 0) CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
                         IconButton(onFull, Modifier.align(Alignment.BottomEnd)) { Icon(Icons.Default.Fullscreen, "Full screen", tint = Color.White) }
+                    }
+                } else if (sTilt != null) {
+                    // Spatial: the cover floats in front, turns with the phone, ringed by the visualiser.
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f).spatialTilt(sTilt, 1.4f), Alignment.Center) {
+                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.fillMaxSize())
+                        SpatialCover(Modifier.fillMaxWidth(0.74f).aspectRatio(1f), corner = 22.dp) {
+                            Box(Modifier.fillMaxSize().background(MCard)) { if (t?.artworkURL != null) HdImage(t.artworkURL, t.title, Modifier.fillMaxSize(), px = 1080) }
+                        }
                     }
                 } else {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MCard)) {

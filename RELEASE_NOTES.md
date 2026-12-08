@@ -1,9 +1,6 @@
-Xstream 0.9.16
+Xstream 0.9.17
 
 Music:
-• Signed in with YouTube Music: Home now loads all your sections as you scroll (it stopped after the first two), plus your Liked songs and Your playlists.
-• Library brings your YouTube Music account: liked songs, playlists, albums, artists and history (refreshed in the background).
-• Signing in: YouTube Music's own page no longer shows; a "Connecting" screen fades smoothly into your Home.
-• Tapping a song opens the playing screen and stays there; songs on Home are prepared ahead so they start faster.
-• Opening the app again brings back your last song, paused, with its whole queue — like YouTube Music.
-• Sharp covers on the first card, the pill and the browse pages (they could stay blurry).
+• New look: Spatial. A dark 3D room in black, graphite and navy; frosted glass panels with depth; rows of covers that turn like a cover flow; the whole page tilts gently as you move your phone.
+• In Spatial, the playing cover floats in front of the room, turns with your phone and is ringed by a live visualiser in the song's colour.
+• Pick it under Music › look › Spatial.
