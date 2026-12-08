@@ -13,6 +13,7 @@ import { getProvider, listProviders, parseCustom } from './providers/index.js';
 import { addDiscoveredModels, discoverAll } from './models.js';
 import { testAllInBackground } from './testall.js';
 import { keyHash, rebalanceReserves } from './scale.js';
+import { filesText, modeModels } from './appapi2.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_requests (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, provider TEXT, model TEXT, ok INTEGER, ms INTEGER)`);
 
@@ -123,7 +124,10 @@ export function mountAppApi(app) {
       .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 60000) })) : [];
     if (!msgs.length) { res.status(400).json({ error: 'no messages' }); return; }
     const mode = req.body?.mode === 'code' ? 'code' : 'chat';
-    let order = rankedModels();
+    // 0.2: attached files (uploaded in pieces) go to the model as text where they can.
+    const ft = filesText(req.body?.files);
+    if (ft) msgs[msgs.length - 1].content = `${ft}\n\n${msgs[msgs.length - 1].content}`;
+    let order = mode === 'code' ? modeModels('code') : rankedModels();
     const wanted = Number(req.body?.modelId);
     if (wanted) { const i = order.findIndex((m) => m.id === wanted); if (i > 0) order = [order[i], ...order.slice(0, i), ...order.slice(i + 1)]; }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
