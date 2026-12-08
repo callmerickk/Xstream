@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,7 +104,9 @@ fun MusicSearchScreen(
         page = p; loading = false
     }
 
-    Column(modifier.fillMaxSize().background(Color(0xFF030303))) {
+    // 0.9.19: in Spatial the room shows through (edge to edge, no black page).
+    val spatialBg = MusicLook.current.collectAsState().value.name == Spatial.NAME
+    Column(modifier.fillMaxSize().background(if (spatialBg) Color.Transparent else Color(0xFF030303))) {
         MusicSearchBar(q, { q = it }, { go(it) }, onBack, focus)
         when {
             typed.isEmpty() -> {

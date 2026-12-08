@@ -110,7 +110,7 @@ fun SpatialRoom(tint: Color = SpatialColors.Navy, modifier: Modifier = Modifier)
         drawRect(Brush.radialGradient(listOf(Color(0x261E2533), Color.Transparent), Offset(w, h * 0.3f), m * 0.5f))
         // floor
         val floor = h * 0.72f
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)), floor, h), Offset(0f, floor), Size(w, h - floor))
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0x40000000)), floor, h), Offset(0f, floor), Size(w, h - floor))
         drawOval(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.045f), Color.Transparent), Offset(cx, h * 0.86f), w * 0.6f),
             Offset(cx - w * 0.6f, h * 0.74f), Size(w * 1.2f, h * 0.24f))
         val line = Color.White.copy(alpha = 0.03f); val sw = 1.dp.toPx()

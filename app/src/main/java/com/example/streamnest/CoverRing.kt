@@ -82,10 +82,12 @@ fun CoverRing(
         val nearest = (0 until slots).filter { it % count == current }.minByOrNull { abs(targetFor(it) - angle.value) } ?: slot
         angle.animateTo(targetFor(nearest), spring(dampingRatio = 0.8f, stiffness = 300f))
     }
-    BoxWithConstraints(modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
-        val radiusPx = with(LocalDensity.current) { 130.dp.toPx() }
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        // 0.9.19: the front cover is big (70 % of the width, like the preview); the side covers peek in.
+        val slotDp = (maxWidth * 0.70f).coerceAtMost(340.dp)
+        val radiusPx = with(LocalDensity.current) { (slotDp * 0.62f).toPx() }
         val widthPx = constraints.maxWidth.toFloat()
-        Box(Modifier.fillMaxSize()
+        Box(Modifier.fillMaxWidth().height(slotDp + 40.dp)
             .pointerInput(count) {
                 val tracker = VelocityTracker()
                 detectHorizontalDragGestures(
@@ -113,7 +115,7 @@ fun CoverRing(
                         val a = ((s * step + angle.value) % 360f + 540f) % 360f - 180f
                         val front = cos(a * PI / 180).toFloat()
                         if (front < 0.1f) null else Triple(s, cx + sin(a * PI / 180).toFloat() * radiusPx * 1.3f, front)
-                    }.filter { abs(it.second - o.x) < 100.dp.toPx() * (0.68f + 0.32f * it.third) }.maxByOrNull { it.third }
+                    }.filter { abs(it.second - o.x) < slotDp.toPx() / 2f * (0.68f + 0.32f * it.third) }.maxByOrNull { it.third }
                     if (hit != null) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         scope.launch { angle.animateTo(targetFor(hit.first), spring(dampingRatio = 0.8f, stiffness = 300f)) }
@@ -127,7 +129,7 @@ fun CoverRing(
             val front = cos(rad).toFloat()
             if (front < -0.2f) continue
             val shape = RoundedCornerShape(22.dp)
-            Box(Modifier.size(200.dp).zIndex(front)
+            Box(Modifier.size(slotDp).zIndex(front)
                 .graphicsLayer {
                     translationX = sin(rad).toFloat() * radiusPx * 1.3f
                     val sc = 0.68f + 0.32f * max(0f, front)

@@ -66,14 +66,20 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
         chain != null -> chain[step.coerceIn(0, chain.lastIndex)]
         else -> ytHd(url, wide, px)
     }
-    // 0.9.18: every video picture missing (songs often have none): the song's own album art from YouTube Music.
+    // 0.9.18/0.9.19: a song whose big video pictures are missing (maxres and hq720 not found) would end on hqdefault,
+    // a small 480×360 frame with black bars, blown up = the blurry posters. Square covers then use the song's own
+    // album art from YouTube Music at full size instead (also when every size failed = the black tiles).
     var albumArt by remember(url) { mutableStateOf<String?>(null) }
-    if (givenUp && chain != null) androidx.compose.runtime.LaunchedEffect(url) {
+    val wantArt = chain != null && (givenUp || (!wide && step >= 2))
+    if (wantArt) androidx.compose.runtime.LaunchedEffect(url, wantArt) {
         val id = url.substringAfter("/vi/").substringAfter("/vi_webp/").substringBefore('/')
         albumArt = runCatching { YtMusic.songArt(id) }.getOrNull()?.let { MusicImages.hd(it, wide, px.coerceAtLeast(544)) }
     }
-    val model = albumArt ?: if (tries > 0) "$base#r$tries" else base   // the part after # never reaches the server
+    // A picture that isn't a video frame and fails: try the address exactly as given once (never stay black).
+    var raw by remember(url) { mutableStateOf(false) }
+    val model = albumArt ?: if (raw) url else if (tries > 0) "$base#r$tries" else base   // the part after # never reaches the server
     AsyncImage(model, description, modifier, contentScale = ContentScale.Crop, onError = {
+        if (chain == null && !raw && base != url) { raw = true; MusicLog.add("cover: sized picture failed, using the original address") }
         if (chain != null && !givenUp) {
             // Only a real "not found" marks a size as missing for good. A network hiccup (slow first load, the
             // first song picked) used to mark every size bad, so that song stayed on the small blurry picture.

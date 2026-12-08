@@ -141,14 +141,15 @@ fun MusicHeroCard(
         MusicLog.add("Hero card colours: " + if (cover.found) "taken from the cover" else "cover has no clear colour, using the ${look.name} look")
     }
 
-    val shape = RoundedCornerShape(24.dp)
+    // 0.9.19 Spatial: frosted glass card with a white Play pill (like the preview); the card reacts to touch.
+    val spatial = look.name == Spatial.NAME
+    val shape = RoundedCornerShape(if (spatial) 28.dp else 24.dp)
     Box(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(deep, dark)))
-            .glassEdge(shape)
+            .spatialPress(spatial)
+            .then(if (spatial) Modifier.spatialGlass(shape) else Modifier.clip(shape).background(Brush.linearGradient(listOf(deep, dark))).glassEdge(shape))
             .clickable(onClick = onOpen)
             .padding(18.dp)
     ) {
@@ -169,15 +170,15 @@ fun MusicHeroCard(
                 Row(
                     Modifier
                         .clip(CircleShape)
-                        .background(accent)
+                        .background(if (spatial) Color.White else accent)
                         .clickable(onClick = onPlay)
                         .semantics { contentDescription = "Play the ${slot.title}" }
                         .padding(start = 12.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = onAccent, modifier = Modifier.size(22.dp))
-                    Text("Play", color = onAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Rounded.PlayArrow, null, tint = if (spatial) Color(0xFF05070C) else onAccent, modifier = Modifier.size(22.dp))
+                    Text("Play", color = if (spatial) Color(0xFF05070C) else onAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.width(16.dp))

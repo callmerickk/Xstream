@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -216,7 +217,8 @@ fun MusicApp(
         else if (theme?.glass == true) MusicGlassBackdrop(now.track?.artworkURL, theme.bg)
         CompositionLocalProvider(LocalSpatialTilt provides tilt) {
         Column(Modifier.fillMaxSize().then(if (tilt != null) Modifier.spatialTilt(tilt, 0.25f) else Modifier)) {
-            Box(Modifier.weight(1f)) {
+            // 0.9.19 Spatial: the pages run on under the floating pill (no band behind it; the pill floats on the room).
+            Box(Modifier.weight(1f).then(if (spatial && Feature.musicOrbit) Modifier.extendUnder(110.dp) else Modifier)) {
                 if (Feature.musicFix1) {
                     // The tab under the pages stays alive (not drawn), and so does every page under the top one:
                     // Back finds Home, a playlist or the search results as they were.
@@ -299,6 +301,13 @@ fun MusicApp(
     }
 }
 
+/** 0.9.19: lays a page out [extra] taller than its slot, so it continues under what is drawn below it (the pill). */
+private fun Modifier.extendUnder(extra: androidx.compose.ui.unit.Dp): Modifier = this.layout { m, c ->
+    val e = extra.roundToPx()
+    val p = m.measure(if (c.hasBoundedHeight) c.copy(minHeight = c.maxHeight + e, maxHeight = c.maxHeight + e) else c)
+    layout(p.width, if (c.hasBoundedHeight) c.maxHeight else p.height) { p.place(0, 0) }
+}
+
 /** 0.9.17: the Spatial look's tilt for the pages under it (null = another look). */
 private val LocalSpatialTilt = androidx.compose.runtime.compositionLocalOf<State<androidx.compose.ui.geometry.Offset>?> { null }
 
@@ -320,7 +329,7 @@ private fun Art(url: String?, size: Dp, round: Boolean = false, corner: Dp = 6.d
 private fun SongRow(item: YtmItem, current: Boolean, onMenu: (() -> Unit)?, number: Int? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         if (number != null) Text("$number", Modifier.width(28.dp), color = MSub, fontSize = 14.sp, textAlign = TextAlign.Center)
-        Art(item.thumb, 50.dp, round = item.kind == YtmKind.ARTIST)
+        Art(item.coverUrl(), 50.dp, round = item.kind == YtmKind.ARTIST)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(item.title, color = if (current) Color(0xFFFF4E45) else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(item.subtitle, color = MSub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -347,7 +356,8 @@ private fun SectionTitle(title: String, strap: String? = null, action: String? =
 private fun Shelf(shelf: YtmShelf, nav: MusicNav, currentId: String?) {
     val songs = shelf.items.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }
     val ctx = LocalContext.current
-    val listLike = shelf.style == YtmStyle.QUICK_PICKS || (shelf.style == YtmStyle.LIST && songs.size >= 4)
+    val ranked = shelf.style == YtmStyle.RANKED
+    val listLike = ranked || shelf.style == YtmStyle.QUICK_PICKS || (shelf.style == YtmStyle.LIST && songs.size >= 4)
     SectionTitle(shelf.title, shelf.strapline, if (songs.size >= 3) "Play all" else null) { MusicPlayer.playList(ctx, songs, 0, shelf.title) }
     val w = LocalConfiguration.current.screenWidthDp.dp
     val spatial = LocalSpatialTilt.current != null
@@ -357,7 +367,11 @@ private fun Shelf(shelf: YtmShelf, nav: MusicNav, currentId: String?) {
             .height(256.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
             items(shelf.items.size) { i ->
                 val it = shelf.items[i]
-                Box(Modifier.width(w * 0.88f).spatialPress(spatial)) { SongRow(it, it.id == currentId, { nav.menu(it) }) { nav.open(it, shelf.items, null) } }
+                Row(Modifier.width(w * 0.88f).spatialPress(spatial), verticalAlignment = Alignment.CenterVertically) {
+                    // 0.9.19: "Trending" lists are numbered like YouTube Music.
+                    if (ranked) Text("${i + 1}", Modifier.width(30.dp).padding(start = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = SpatialColors.Steel)
+                    Box(Modifier.weight(1f)) { SongRow(it, it.id == currentId, { nav.menu(it) }) { nav.open(it, shelf.items, null) } }
+                }
             }
         }
         shelf.style == YtmStyle.LIST -> Column(if (spatial) Modifier.padding(horizontal = 12.dp, vertical = 4.dp).spatialGlass(RoundedCornerShape(26.dp)).padding(vertical = 6.dp) else Modifier) {
@@ -376,7 +390,7 @@ private fun Shelf(shelf: YtmShelf, nav: MusicNav, currentId: String?) {
                         // Community / user playlists: a mosaic of four of their songs' covers (YouTube Music style),
                         // never the uploader's photo.
                         if (it.kind == YtmKind.PLAYLIST && (big || it.id.startsWith("VLPL") || it.id.startsWith("PL"))) PlaylistMosaic(it, Modifier.fillMaxSize())
-                        else if (it.thumb != null) HdImage(it.thumb, it.title, Modifier.fillMaxSize(), wide = wide, px = 544)
+                        else if (it.coverUrl() != null) HdImage(it.coverUrl(), it.title, Modifier.fillMaxSize(), wide = wide, px = 544)
                         if (spatial) Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color(0x2EFFFFFF), Color.Transparent, Color.Transparent)))
                             .border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x0AFFFFFF))), coverShape))
                         if (big) Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(44.dp).clip(CircleShape).background(Color(0xCCFFFFFF)), Alignment.Center) {
@@ -443,6 +457,16 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
         page = null; more = emptyList()
         val p = runCatching { YtMusic.home(params = chip) }.getOrNull() ?: YtmPage(emptyList())
         page = p; cont = p.continuation
+        // 0.9.19: the rest of Home comes in right away (it used to wait for scrolling to the very end, so most
+        // YouTube Music sections never appeared). Up to 8 more parts.
+        var c = p.continuation; var n = 0
+        while (c != null && n < 8) {
+            n++
+            val nx = runCatching { YtMusic.home(continuation = c) }.getOrNull() ?: break
+            more = (more + nx.shelves).distinctBy { it.title + it.items.firstOrNull()?.id }
+            c = nx.continuation?.takeIf { it != c }
+        }
+        cont = c
         // 0.9.16: the first songs on Home get their address ready (a tap then starts at once).
         YtDirect.prefetchMusic(p.shelves.take(2).flatMap { s -> s.items.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.take(2) }.map { it.id.removePrefix("yt:") })
         if (chip == null && p.chips.isNotEmpty()) chips = p.chips
@@ -459,7 +483,7 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
         loadingMore = false
     }
     val curId = now.track?.id?.removePrefix("yt:")
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = if (LocalSpatialTilt.current != null) 126.dp else 16.dp)) {
         item { TopBar(null, null, nav, profileName) }
         // Music prompt 5 (musicLook2): "For you now" hero mix from this time of day's plays.
         if (Feature.musicLook2 && chip == null) item {
@@ -475,7 +499,8 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(chips) { _, (label, params) ->
                     val on = chip == params
-                    Text(label, Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Color.White else Color(0x1FFFFFFF))
+                    val sp = LocalSpatialTilt.current != null
+                    Text(label, Modifier.spatialPress(sp).then(if (sp && !on) Modifier.spatialGlass(RoundedCornerShape(14.dp)) else Modifier.clip(RoundedCornerShape(if (sp) 14.dp else 8.dp)).background(if (on) Color.White else Color(0x1FFFFFFF)))
                         .clickable { chip = if (on) null else params }.padding(horizontal = 13.dp, vertical = 8.dp),
                         fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = if (on) Color.Black else Color.White)
                 }
@@ -518,8 +543,11 @@ private fun SpeedDial(profileName: String, items: List<YtmItem>, nav: MusicNav) 
                 pages[pi].chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { it ->
-                            Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(MCard).clickable { nav.open(it, pages[pi], null) }) {
-                                if (it.thumb != null) HdImage(it.thumb, it.title, Modifier.fillMaxSize(), px = 544)
+                            val sp = LocalSpatialTilt.current != null
+                            val tileShape = RoundedCornerShape(if (sp) 14.dp else 6.dp)
+                            Box(Modifier.weight(1f).aspectRatio(1f).spatialPress(sp).then(if (sp) Modifier.shadow(14.dp, tileShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+                                .clip(tileShape).background(MCard).clickable { nav.open(it, pages[pi], null) }) {
+                                if (it.coverUrl() != null) HdImage(it.coverUrl(), it.title, Modifier.fillMaxSize(), px = 544)
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color(0xCC000000))))
                                 Text(it.title, Modifier.align(Alignment.BottomStart).padding(6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -643,7 +671,7 @@ private fun BrowsePage(p: MPage.Browse, nav: MusicNav, onBack: () -> Unit) {
         if (artist) item {
             Box(Modifier.fillMaxWidth().height(330.dp)) {
                 if (art != null) HdImage(art, title, Modifier.fillMaxSize(), wide = true)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color(0x33000000), 1f to MBg)))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color(0x33000000), 1f to if (LocalSpatialTilt.current != null) Color(0xFF070A12) else MBg)))
                 Box(Modifier.statusBarsPadding()) { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) } }
                 Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                     Text(title, fontSize = 38.sp, fontWeight = FontWeight.Bold, maxLines = 2)
@@ -915,7 +943,7 @@ private fun SamplesTab(nav: MusicNav, onPlayed: () -> Unit) {
                 SideAction(Icons.Default.PlayArrow, "Play") { nav.open(it, items, null); onPlayed() }
             }
             Row(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 80.dp, bottom = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                Art(it.thumb, 44.dp)
+                Art(it.coverUrl(), 44.dp)
                 Column(Modifier.padding(start = 10.dp)) {
                     Text(it.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(it.subtitle, fontSize = 12.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1070,7 +1098,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                     // chooses; tapping a cover plays it. The ring turns a little with the phone.
                     val q by MusicPlayer.queue.collectAsStateWithLifecycle()
                     Box(Modifier.fillMaxWidth().spatialTilt(sTilt, 0.8f), Alignment.Center) {
-                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.size(300.dp))
+                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.fillMaxWidth(0.98f).aspectRatio(1f))
                         if (q.isNotEmpty()) CoverRing(q.size, now.index.coerceIn(0, q.lastIndex), onPick = { i ->
                             if (i != now.index) { MusicLog.add("Cover ring: tapped \"${q.getOrNull(i)?.title}\""); MusicPlayer.jumpTo(i) }
                         }) { i, focused ->
@@ -1123,7 +1151,17 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                         tint = if (now.repeat == androidx.media3.common.Player.REPEAT_MODE_OFF) Color(0x99FFFFFF) else Color.White)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            if (sTilt != null) {
+                // 0.9.19 Spatial: Up next · Lyrics · Related in one floating glass pill (like the preview).
+                Box(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp), Alignment.Center) {
+                    SpatialOrnament {
+                        listOf("Up next", "Lyrics", "Related").forEachIndexed { i, l ->
+                            Text(l, Modifier.clip(RoundedCornerShape(50)).spatialPress().clickable { sheet = i }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xE6DDE6F7))
+                        }
+                    }
+                }
+            } else Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 listOf("UP NEXT", "LYRICS", "RELATED").forEachIndexed { i, l ->
                     Text(l, Modifier.weight(1f).clickable { sheet = i }.padding(vertical = 12.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center, color = Color(0xFFDDDDDD), letterSpacing = 0.8.sp)
@@ -1433,7 +1471,7 @@ private fun ItemMenu(item: YtmItem, nav: MusicNav, onDone: () -> Unit) {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).background(Color(0xFF212121))
             .clickable(enabled = false) {}.navigationBarsPadding().padding(bottom = 8.dp)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Art(item.thumb, 48.dp, round = item.kind == YtmKind.ARTIST)
+                Art(item.coverUrl(), 48.dp, round = item.kind == YtmKind.ARTIST)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(item.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(item.subtitle, fontSize = 12.5.sp, color = MSub, maxLines = 1, overflow = TextOverflow.Ellipsis)

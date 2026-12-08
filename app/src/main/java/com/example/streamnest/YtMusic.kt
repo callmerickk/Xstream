@@ -11,13 +11,17 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
 
 @Serializable enum class YtmKind { SONG, VIDEO, ALBUM, SINGLE, PLAYLIST, ARTIST, PODCAST, EPISODE }
-enum class YtmStyle { SPEED_DIAL_GRID, QUICK_PICKS, SQUARE_CAROUSEL, WIDE_VIDEO_CAROUSEL, LIST, COMMUNITY_PLAYLIST, BIG_DISCOVER, EXPLORE_TILES }
+enum class YtmStyle { SPEED_DIAL_GRID, QUICK_PICKS, SQUARE_CAROUSEL, WIDE_VIDEO_CAROUSEL, LIST, COMMUNITY_PLAYLIST, BIG_DISCOVER, EXPLORE_TILES, RANKED }
 
 @Serializable data class YtmItem(
     val kind: YtmKind, val id: String, val title: String, val subtitle: String, val thumb: String?,
     val playlistId: String? = null, val params: String? = null, val durationMs: Long = 0,
     val explicit: Boolean = false, val hasVideo: Boolean = false, val counterpartId: String? = null,
 )
+/** 0.9.19: a cover for any song even when the answer had no picture (the video frame; HdImage then finds the album art). */
+fun YtmItem.coverUrl(): String? = thumb?.takeIf { it.isNotBlank() }
+    ?: if (kind == YtmKind.SONG || kind == YtmKind.VIDEO) "https://i.ytimg.com/vi/${id.removePrefix("yt:")}/hqdefault.jpg" else null
+
 data class YtmShelf(val title: String, val strapline: String?, val style: YtmStyle, val items: List<YtmItem>, val moreBrowseId: String?)
 data class YtmPage(val shelves: List<YtmShelf>, val items: List<YtmItem> = emptyList(), val continuation: String? = null, val title: String? = null,
     /** Mood chips (label, browse params) on Home. */ val chips: List<Pair<String, String>> = emptyList(), val header: YtmItem? = null)
@@ -243,6 +247,8 @@ object YtMusic {
         return out.distinctBy { it.first }
     }
 
+    /** 0.9.19: the last page's sections and how each is drawn (logged once per load, to see what YouTube Music sent). */
+    private val shapes = java.util.Collections.synchronizedList(mutableListOf<String>())
     private fun extractShelves(root: JsonObject): List<YtmShelf> {
         val shelves = mutableListOf<YtmShelf>()
         walk(root) { wrapper ->
@@ -257,15 +263,22 @@ object YtMusic {
             val items = extractItems(o).distinctBy { it.id }
             if (items.isEmpty()) return@walk
             val wide = items.any { it.kind == YtmKind.VIDEO }
+            // 0.9.19: draw each the way YouTube Music does: rows of songs in a carousel = paged 4-row grid (Song mixes,
+            // Covers and remixes, Quick picks), "Trending" = numbered list, mixes for you = big cards.
+            val rows = o.arr("contents")?.count { it.obj()?.obj("musicResponsiveListItemRenderer") != null || it.obj()?.obj("musicMultiRowListItemRenderer") != null } ?: 0
+            val strap = o.obj("header")?.obj("musicCarouselShelfBasicHeaderRenderer")?.obj("strapline")?.let(::textOf)
+            val songsOnly = items.all { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }
             val style = when {
-                title.contains("quick pick", true) -> YtmStyle.QUICK_PICKS
+                title.contains("trending", true) && songsOnly -> YtmStyle.RANKED
+                title.contains("quick pick", true) || (key == "musicCarouselShelfRenderer" && rows >= 4) -> YtmStyle.QUICK_PICKS
                 title.contains("community", true) -> YtmStyle.COMMUNITY_PLAYLIST
-                title.contains("discover", true) -> YtmStyle.BIG_DISCOVER
+                title.contains("discover", true) || title.contains("mixed for you", true) -> YtmStyle.BIG_DISCOVER
                 wide -> YtmStyle.WIDE_VIDEO_CAROUSEL
-                key.contains("Shelf") -> YtmStyle.LIST
+                key.contains("Shelf") && key != "musicCarouselShelfRenderer" -> YtmStyle.LIST
                 else -> YtmStyle.SQUARE_CAROUSEL
             }
-            shelves += YtmShelf(title, null, style, items, browseId(o.obj("header") ?: o))
+            shapes += "$title ($key${if (rows > 0) ", $rows rows" else ""} → ${style.name.lowercase()})"
+            shelves += YtmShelf(title, strap?.uppercase(), style, items, browseId(o.obj("header") ?: o))
         }
         return shelves.distinctBy { it.title }
     }
@@ -303,7 +316,10 @@ object YtMusic {
             if (continuation != null) endpoint("browse", buildJsonObject { }, "&ctoken=$continuation&continuation=$continuation&type=next")
             else endpoint("browse", buildJsonObject { put("browseId", "FEmusic_home"); if (params != null) put("params", params) })
         } ?: return@cached YtmPage(emptyList())
-        YtmPage(extractShelves(r), extractItems(r), continuation(r), chips = chips(r))
+        shapes.clear()
+        val sh = extractShelves(r); val next = continuation(r)
+        MusicLog.add("home ${if (continuation == null) "first part" else "next part"}: ${shapes.size} sections — ${shapes.joinToString("; ").take(900)} · more: ${if (next != null) "yes" else "no"}")
+        YtmPage(sh, extractItems(r), next, chips = chips(r))
     }
     suspend fun explore(): YtmPage = browsePage("FEmusic_explore", "explore")
     suspend fun newReleases(): YtmPage = browsePage("FEmusic_new_releases", "new")
