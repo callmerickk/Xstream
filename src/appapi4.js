@@ -21,6 +21,7 @@ import { keyHash, rebalanceReserves } from './scale.js';
 import { createChatJob, cancelChatJob, continueChatJob, subscribe, isLive, jobOut } from './appjobs.js';
 import { cliStatus, startCliLogin, cliLoginInput, cliLoginSession, cancelCliLogin, checkCliAccount, agyUseGeminiKey, CLI_KINDS } from './clis.js';
 import { rolesView, options as roleOptions, setRoleList, setOff, isOff, roleList, WEB_CLAUDE } from './roles.js';
+import { buildPreview, getPreview, chatPreviews, chatName } from './preview.js';
 import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
 const REPO = 'callmerickk/Xcoder-AI';
@@ -328,18 +329,37 @@ export function mountAppApi4(app) {
     fs.writeFileSync(AVATAR, req.body);
     setSetting('app_avatar_mime', mime);
     setSetting('app_avatar_at', String(Date.now()));
+    // 0.5.1: a picture set from a link keeps its link too (the cached copy survives the link dying).
+    setSetting('app_avatar_url', /^https?:\/\//.test(String(req.query.url || '')) ? String(req.query.url).slice(0, 2000) : '');
     res.json({ ok: true, at: Number(setting('app_avatar_at', '0')) });
   });
   app.get('/api/app/avatar', (req, res) => {
     if (!fs.existsSync(AVATAR)) { res.status(404).json({ error: 'none' }); return; }
     res.setHeader('content-type', setting('app_avatar_mime', 'image/jpeg'));
     res.setHeader('x-avatar-at', setting('app_avatar_at', '0'));
+    if (setting('app_avatar_url', '')) res.setHeader('x-avatar-url', encodeURI(setting('app_avatar_url', '')));
     res.send(fs.readFileSync(AVATAR));
   });
   app.delete('/api/app/avatar', (req, res) => {
     try { fs.rmSync(AVATAR, { force: true }); } catch { /* gone */ }
     setSetting('app_avatar_at', String(Date.now()));
     res.json({ ok: true });
+  });
+
+  // ---------- 0.5.1: website previews and chat names ----------
+  app.post('/api/app/previews', (req, res) => {
+    const text = String(req.body?.text || '');
+    if (!/```/.test(text)) { res.status(400).json({ error: 'No code in this reply.' }); return; }
+    res.json(buildPreview({ chatId: safeId(req.body?.chatId), text: text.slice(0, 400_000), request: String(req.body?.request || '').slice(0, 2000) }));
+  });
+  app.get('/api/app/previews', (req, res) => res.json({ previews: chatPreviews(safeId(req.query.chat)) }));
+  app.get('/api/app/previews/:id', (req, res) => {
+    const p = getPreview(safeId(req.params.id));
+    if (!p) { res.status(404).json({ error: 'not found' }); return; }
+    res.json(p);
+  });
+  app.post('/api/app/chatname', async (req, res) => {
+    res.json({ name: await chatName(req.body?.text, req.body?.reply) });
   });
 
   // ---------- Work mode: plate count ----------

@@ -20,9 +20,12 @@ db.exec('CREATE INDEX IF NOT EXISTS app_chat_jobs_chat ON app_chat_jobs(chat_id,
 // 0.5 Work mode: the job follows a hub task (manager → workers) instead of one model.
 for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0']) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
 
+const WEBSITE_RULE = 'For a website or web page request, unless the owner asks for a framework project, deliver ONE standalone, preview-ready index.html '
+  + '(inline CSS and JS; Tailwind via its CDN script and React 18 UMD + Babel standalone are fine) in a single ```html block, so it opens directly in the in-app browser.';
 const SYSTEM = {
   chat: 'You are Xcoder AI, the owner\'s personal assistant. Be clear and concise. Use Markdown; put code in fenced blocks.',
-  code: 'You are Xcoder AI in Code mode: a senior engineer. Give complete, working code in fenced blocks with the file path on the first line as a comment, then a one-line summary.',
+  code: 'You are Xcoder AI in Code mode: a senior engineer. Give complete, working code in fenced blocks with the file path on the first line as a comment, then a one-line summary. '
+    + WEBSITE_RULE,
 };
 const CONTINUE = 'Your previous answer was cut off. Continue exactly where it stopped. Do not repeat anything already written and do not add a preface: start with the very next character.';
 const PAUSED_NOTE = 'Every model is out of limits right now. Saved: tap Continue, or it carries on by itself when a model frees up.';
@@ -192,7 +195,7 @@ export function createChatJob({ chatId, messages, mode, modelId, files, work = f
     // Work mode: the owner's rules (handbook, memory, bank) + the conversation become a planned hub task.
     const ask = msgs[msgs.length - 1].content;
     const convo = msgs.slice(-8, -1).map((m) => `${m.role === 'assistant' ? 'ASSISTANT' : 'OWNER'}: ${m.content.slice(0, 4000)}`).join('\n\n');
-    const instructions = `${workContext()}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}`;
+    const instructions = `${workContext()}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}\n\n${WEBSITE_RULE}`;
     taskId = createTask(ask.replace(/\s+/g, ' ').slice(0, 80) || 'Work request', instructions, true, [], 'fast').taskId;
   }
   run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

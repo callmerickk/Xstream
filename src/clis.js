@@ -105,7 +105,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     if (secret) env.CLAUDE_CODE_OAUTH_TOKEN = secret;
   } else if (kind === 'geminicli') {
     // Antigravity CLI: prompt as an argument, run through the keyring wrapper. A key account uses GEMINI_API_KEY.
-    args = ['-p', full.slice(0, 120_000)]; stdin = '';
+    args = ['-p', full.slice(0, 120_000), '--print-timeout', '300s']; stdin = '';
     if (secret) env.GEMINI_API_KEY = secret;
   } else if (kind === 'chatgpt') {
     outFile = path.join(work, 'last.txt');
