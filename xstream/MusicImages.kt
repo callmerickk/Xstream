@@ -1,0 +1,98 @@
+package com.example.streamnest
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import java.util.concurrent.ConcurrentHashMap
+
+/** musicFix1 · the accent colour of the Music look. Default #E50914; the look code can set it. */
+object MusicFix1 {
+    val accent: Color get() = MusicLook.current.value.accent
+}
+
+/** musicFix1 · sharp YouTube pictures: address rules and the video-frame fallback chain. */
+object MusicImages {
+    // i.ytimg.com, i1..i9.ytimg.com, /vi/ and /vi_webp/, with or without "?sqp=..."
+    private val frame = Regex("^https?://i[1-9]?\\.ytimg\\.com/vi(?:_webp)?/([^/?#]+)/")
+    /** Frame addresses that already answered "not found" (so a scrolled-back card doesn't ask again). */
+    val bad: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** The chain for a video frame: maxresdefault -> hq720 -> sddefault -> hqdefault. Null when [url] is not a video frame. */
+    fun frames(url: String?): List<String>? {
+        val id = url?.let { frame.find(it)?.groupValues?.get(1) } ?: return null
+        return listOf("maxresdefault", "hq720", "sddefault", "hqdefault").map { "https://i.ytimg.com/vi/$id/$it.jpg" }
+    }
+
+    fun startStep(chain: List<String>): Int {
+        val i = chain.indexOfFirst { it !in bad }
+        return if (i < 0) chain.lastIndex else i
+    }
+
+    /** What ytHd() / hd() return. Video frames stay at hq720 here (notification and widget pictures); [HdImage] walks the chain. */
+    fun hd(url: String?, wide: Boolean, px: Int): String? {
+        if (url.isNullOrBlank()) return url
+        frames(url)?.let { return it[1] }
+        if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com"))
+            return url.substringBefore("=") + if (wide) "=w1280-h720" else "=w$px-h$px-l90-rj"
+        return url
+    }
+}
+
+/**
+ * A YouTube picture at display time: the address goes through ytHd() (so old saved small addresses become sharp), and a
+ * video frame that is missing (404) falls back maxresdefault -> hq720 -> sddefault -> hqdefault. Crops the middle.
+ * With the switch off it is the plain image, as before.
+ */
+@Composable
+fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, wide: Boolean = false, px: Int = 1080) {
+    val chain = remember(url) { if (Feature.musicFix1) MusicImages.frames(url) else null }
+    var step by remember(url) { mutableIntStateOf(chain?.let { MusicImages.startStep(it) } ?: 0) }
+    // All sizes failed: show the address we were given (never an empty, blurry placeholder).
+    var givenUp by remember(url) { mutableStateOf(false) }
+    // 0.9.16: a size that failed for a network reason (the very first pictures, many at once) is tried again twice
+    // before the next, smaller size. Stepping down at once is why the first poster stayed blurry.
+    var tries by remember(url) { mutableIntStateOf(0) }
+    if (url.isNullOrBlank()) return
+    val base = when {
+        !Feature.musicFix1 -> url
+        givenUp -> url
+        chain != null -> chain[step.coerceIn(0, chain.lastIndex)]
+        else -> ytHd(url, wide, px)
+    }
+    // 0.9.18/0.9.19: a song whose big video pictures are missing (maxres and hq720 not found) would end on hqdefault,
+    // a small 480×360 frame with black bars, blown up = the blurry posters. Square covers then use the song's own
+    // album art from YouTube Music at full size instead (also when every size failed = the black tiles).
+    var albumArt by remember(url) { mutableStateOf<String?>(null) }
+    val wantArt = chain != null && (givenUp || (!wide && step >= 2))
+    if (wantArt) androidx.compose.runtime.LaunchedEffect(url, wantArt) {
+        val id = url.substringAfter("/vi/").substringAfter("/vi_webp/").substringBefore('/')
+        albumArt = runCatching { YtMusic.songArt(id) }.getOrNull()?.let { MusicImages.hd(it, wide, px.coerceAtLeast(544)) }
+    }
+    // A picture that isn't a video frame and fails: try the address exactly as given once (never stay black).
+    var raw by remember(url) { mutableStateOf(false) }
+    val model = albumArt ?: if (raw) url else if (tries > 0) "$base#r$tries" else base   // the part after # never reaches the server
+    AsyncImage(model, description, modifier, contentScale = ContentScale.Crop, onError = {
+        if (chain == null && !raw && base != url) { raw = true; MusicLog.add("cover: sized picture failed, using the original address") }
+        if (chain != null && !givenUp) {
+            // Only a real "not found" marks a size as missing for good. A network hiccup (slow first load, the
+            // first song picked) used to mark every size bad, so that song stayed on the small blurry picture.
+            val notFound = (it.result.throwable as? coil.network.HttpException)?.response?.code == 404
+            if (notFound) { if (MusicImages.bad.size > 500) MusicImages.bad.clear(); MusicImages.bad.add(chain[step.coerceIn(0, chain.lastIndex)]) }
+            if (!notFound && tries < 2) { tries++; MusicLog.add("cover: ${base.orEmpty().substringAfterLast('/')} failed (network), trying it again") }
+            else {
+                tries = 0
+                if (step < chain.lastIndex) {
+                    MusicLog.add("cover: ${base.orEmpty().substringAfterLast('/')} ${if (notFound) "not found" else "failed"}, trying the next size")
+                    step++
+                } else { givenUp = true; MusicLog.add("cover: no size found for ${base.orEmpty().substringAfter("/vi/").substringBefore('/')}, using the original") }
+            }
+        }
+    })
+}

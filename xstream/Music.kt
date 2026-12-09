@@ -1,0 +1,670 @@
+package com.example.streamnest
+
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionToken
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Music (64-bit app): songs from the Live server's music addon, played in the background with the phone's media
+ * notification and lock-screen controls. A queue holds "xlive://track/<id>" placeholders; each song's real address is
+ * asked for only when it's about to play (the next one is fetched ahead by the player), so a long queue costs nothing.
+ */
+@OptIn(UnstableApi::class)
+class MusicService : MediaSessionService() {
+    private var session: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val ctx = applicationContext
+        // googlevideo songs are read in pieces (YtChunked), Live server songs straight from this phone.
+        val ok = OkHttpDataSource.Factory(LiveServer.http)
+        val upstream = DefaultDataSource.Factory(ctx, androidx.media3.datasource.DataSource.Factory { YtChunked(ok.createDataSource()) })
+        val resolving = ResolvingDataSource.Factory(upstream) { spec ->
+            val uri = spec.uri
+            if (uri.scheme == "ytm") {
+                // Xstream Music (SimpMusic): the song's audio in the quality the connection can carry right now.
+                val vid = uri.lastPathSegment.orEmpty()
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                val m = runBlocking { YtDirect.music(vid) } ?: run { MusicLog.add("song address failed · $vid · nothing from YouTube in ${android.os.SystemClock.elapsedRealtime() - t0} ms"); throw IOException("This song isn't available right now") }
+                val url = (if (MusicQuality.hi) m.hi ?: m.lo else m.lo ?: m.hi) ?: run { MusicLog.add("song address failed · $vid · no audio file"); throw IOException("This song isn't available right now") }
+                MusicLog.add("song address · $vid in ${android.os.SystemClock.elapsedRealtime() - t0} ms · ${if (MusicQuality.hi && m.hi != null) "high" else "low"} quality")
+                return@Factory spec.withUri(Uri.parse(url)).withRequestHeaders(mapOf("User-Agent" to m.ua))
+            }
+            // DASH pieces of a music video: the client's user agent.
+            if (uri.host?.contains("googlevideo") == true && spec.httpRequestHeaders["User-Agent"] == null)
+                return@Factory spec.withAdditionalHeaders(mapOf("User-Agent" to YtDirect.musicUa))
+            if (uri.scheme != "xlive") return@Factory spec
+            val id = uri.lastPathSegment.orEmpty()
+            val url = MusicPlayer.resolved[id] ?: runBlocking { LiveServer.trackUrl(ctx, LiveServer.Track(id = id)) }
+                ?.also { MusicPlayer.resolved[id] = it } ?: run { MusicLog.add("song address failed · Live server · $id"); throw IOException("This song isn't available right now") }
+            spec.withUri(Uri.parse(url))
+        }
+        // FFmpeg audio decoders too (FLAC / ALAC / Opus files play on every phone).
+        val renderers = FfRenderers(ctx)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val player = ExoPlayer.Builder(ctx, renderers)
+            // "ytmpd://track/<id>": a song with a video, as one DASH manifest made on the spot (see YtDirect.dashManifest).
+            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }))
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        // 0.9.7: the notification opens Music in its own task (MusicActivity); the main app's task is never turned into
+        // Music, so the Xstream icon always shows Xstream. Without Music (StreamX) = as before, in a new task.
+        val openI = if (Feature.music) Intent(ctx, MusicActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("skipIntro", true).putExtra("openNow", true).apply { MusicLibraryStore.currentProfileId()?.let { putExtra("profileId", it) } }
+            else Intent(ctx, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("openMusic", true)
+        val open = PendingIntent.getActivity(ctx, 41, openI, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+        MusicLog.attach(player)   // 0.9.8: every song, pause, jump, buffering and error in the log
+        // Auto quality: a song that stops to load for more than 1.5 s drops to 128 kbps at the same second; after a
+        // minute of smooth play the next songs go back to 160 kbps.
+        MusicQuality.start(ctx)
+        // Home-screen widget: play state and progress every 3 s while playing; title and cover on each new song.
+        val widgetTick = object : Runnable {
+            override fun run() {
+                MusicWidget.push(ctx, player.isPlaying, player.currentPosition, player.duration)
+                // At 90 % of a song the next one's address is fetched, so it starts the moment this one ends.
+                val d = player.duration
+                if (d > 0 && player.currentPosition > d * 0.85 && player.hasNextMediaItem()) {
+                    player.getMediaItemAt(player.nextMediaItemIndex).localConfiguration?.uri?.let { u -> MusicPrefetch.ahead(u) }
+                }
+                if (player.isPlaying) android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this, 3_000)
+            }
+        }
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { widgetTick.run() }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mediaItem?.mediaMetadata?.let { m -> MusicWidget.update(ctx, m.title?.toString(), m.artist?.toString(), m.artworkUri?.toString()) }
+                widgetUpNext()
+            }
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) { widgetUpNext() }
+            private fun widgetUpNext() = runCatching {
+                val names = (1..2).mapNotNull { k ->
+                    val i = player.currentMediaItemIndex + k
+                    if (i < player.mediaItemCount) player.getMediaItemAt(i).mediaMetadata.let { md ->
+                        listOfNotNull(md.title?.toString(), md.artist?.toString()).joinToString(" — ").ifBlank { null }
+                    } else null
+                }
+                MusicWidget.upNext(ctx, names)
+            }
+        })
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        var stallCheck: Runnable? = null
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                stallCheck?.let(main::removeCallbacks); stallCheck = null
+                if (state == Player.STATE_BUFFERING && player.playWhenReady && player.currentPosition > 1_000 && MusicQuality.hi && !MusicQuality.wifi(ctx) &&
+                    player.currentMediaItem?.localConfiguration?.uri?.scheme == "ytm") {
+                    stallCheck = Runnable {
+                        if (player.playbackState != Player.STATE_BUFFERING) return@Runnable
+                        MusicQuality.hi = false; MusicQuality.smoothSince = System.currentTimeMillis()
+                        MusicLog.add("quality → low (128 kbps): stuck loading for 1.5 s at ${MusicLog.t(player.currentPosition)}")
+                        val i = player.currentMediaItemIndex; val pos = player.currentPosition
+                        player.currentMediaItem?.let { cur ->
+                            // Same song again at 128 kbps (a new address makes the player load it afresh).
+                            val u = cur.localConfiguration?.uri?.buildUpon()?.encodedFragment("lo${System.currentTimeMillis()}")?.build()
+                            player.replaceMediaItem(i, cur.buildUpon().setUri(u).build()); player.seekTo(i, pos)
+                        }
+                    }.also { main.postDelayed(it, 1_500) }
+                }
+                if (state == Player.STATE_READY && !MusicQuality.hi && System.currentTimeMillis() - MusicQuality.smoothSince > 60_000) { MusicQuality.hi = true; MusicLog.add("quality → high again (smooth for a minute)") }
+            }
+        })
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val p = session?.player
+        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        session?.run { player.release(); release() }
+        session = null
+        super.onDestroy()
+    }
+}
+
+/** The app's side of the music player: the queue, what's playing, and the controls. */
+object MusicPlayer {
+    data class Now(
+        val track: LiveServer.Track? = null, val playing: Boolean = false, val buffering: Boolean = false,
+        val posMs: Long = 0, val durMs: Long = 0, val index: Int = 0, val shuffle: Boolean = false,
+        val repeat: Int = Player.REPEAT_MODE_OFF, val error: String? = null,
+    )
+
+    val now = MutableStateFlow(Now())
+    val queue = MutableStateFlow<List<LiveServer.Track>>(emptyList())
+    val recent = MutableStateFlow<List<LiveServer.Track>>(emptyList())
+    /** Full-screen music page / now-playing page requests (from Home, the mini bar or the notification). */
+    val openLibrary = MutableStateFlow(false)
+    val openNow = MutableStateFlow(false)
+    /** 0.9.13: bumped when the notification / live pill is tapped while Music is already open = show Now playing. */
+    val openNowTick = MutableStateFlow(0)
+    /** Opened from the Xstream Music icon / widget: the "Xstream Music" opening, then the music page. */
+    val splash = MutableStateFlow(false)
+    internal val resolved = ConcurrentHashMap<String, String>()
+
+    private var controller: MediaController? = null
+    private var connecting = false
+    private var pending: (() -> Unit)? = null
+    private var appCtx: Context? = null
+    /** listenTogether: true while a "Listen together" room is playing. */
+    private fun inRoom() = Feature.listenTogether && ListenRoom.isMusicRoom.value
+    /**
+     * listenTogether: [list] holds the song playing now at [index]. Rebuild the queue around it (songs before and after)
+     * without touching the song itself, so nothing restarts when a friend adds a song or the order changes.
+     */
+    private fun keepPlaying(mc: MediaController, list: List<LiveServer.Track>, index: Int): Boolean {
+        val at = index.coerceIn(0, list.lastIndex)
+        if (mc.mediaItemCount == 0 || mc.currentMediaItem?.mediaId != list[at].id) return false
+        val cur = mc.currentMediaItemIndex
+        if (cur < mc.mediaItemCount - 1) mc.removeMediaItems(cur + 1, mc.mediaItemCount)
+        if (cur > 0) mc.removeMediaItems(0, cur)
+        if (at > 0) mc.addMediaItems(0, list.subList(0, at).map(::item))
+        if (at < list.lastIndex) mc.addMediaItems(mc.mediaItemCount, list.subList(at + 1, list.size).map(::item))
+        MusicLog.add("room: queue rebuilt around \"${list[at].title}\" without a restart (${list.size} songs)")
+        return true
+    }
+
+    private fun item(t: LiveServer.Track): MediaItem = MediaItem.Builder().setMediaId(t.id)
+        .setUri(when {
+            t.id.startsWith("yt:") && t.format == "ytv" -> "ytmpd://track/${t.id.removePrefix("yt:")}"
+            t.id.startsWith("yt:") -> "ytm://track/${t.id.removePrefix("yt:")}"
+            else -> "xlive://track/${t.id}"
+        })
+        .apply { if (t.format == "ytv") setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD) }
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
+            .setArtworkUri((MusicImages.hd(t.artworkURL, false, 544) ?: t.artworkURL)?.let(Uri::parse)).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("music", Context.MODE_PRIVATE)
+
+    fun init(ctx: Context) {
+        if (appCtx != null) return
+        appCtx = ctx.applicationContext
+        recent.value = runCatching {
+            Api.json.decodeFromString(ListSerializer(LiveServer.Track.serializer()), prefs(ctx).getString("recent", null) ?: "[]")
+        }.getOrDefault(emptyList())
+    }
+
+    private fun remember(t: LiveServer.Track) {
+        val ctx = appCtx ?: return
+        recent.value = (listOf(t) + recent.value.filter { it.id != t.id }).take(40)
+        prefs(ctx).edit().putString("recent", Api.json.encodeToString(ListSerializer(LiveServer.Track.serializer()), recent.value)).apply()
+    }
+
+    private fun withController(ctx: Context, then: (MediaController) -> Unit) {
+        init(ctx)
+        controller?.let { then(it); return }
+        pending = { controller?.let(then) }
+        if (connecting) return
+        connecting = true
+        val c = ctx.applicationContext
+        val future = MediaController.Builder(c, SessionToken(c, ComponentName(c, MusicService::class.java))).buildAsync()
+        future.addListener({
+            connecting = false
+            val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller = mc
+            var retried: String? = null
+            // Resume by itself the moment the internet is back.
+            runCatching {
+                val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+                cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) {
+                        if (!waitingForNet) return
+                        waitingForNet = false
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            MusicLog.add("internet is back: continuing")
+                            now.value = now.value.copy(error = null)
+                            mc.prepare(); mc.play()
+                        }
+                    }
+                })
+            }
+            mc.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) = publish()
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    val id = mc.currentMediaItem?.mediaId.orEmpty()
+                    val vid = id.substringAfterLast('/')
+                    MusicLog.add("play error · $vid · ${error.errorCodeName} · ${error.cause?.message?.take(120) ?: error.message}")
+                    // First error on a song: its saved address is often stale (network changed, link expired), so
+                    // forget it and try the same song again once. Only a second error skips to the next song.
+                    // No internet: don't burn through the queue. Pause, say so, and carry on by itself when it's back.
+                    if (!online(c)) {
+                        now.value = now.value.copy(error = "No internet · waiting to continue")
+                        MusicLog.add("no internet: paused at ${vid}, will continue when the connection is back")
+                        YtDirect.forget(vid)
+                        waitingForNet = true
+                        return
+                    }
+                    if (retried != id) {
+                        retried = id
+                        YtDirect.forget(vid)
+                        val at = mc.currentPosition
+                        MusicLog.add("retrying the same song with a fresh address")
+                        mc.seekTo(mc.currentMediaItemIndex, at); mc.prepare(); mc.play()
+                        return
+                    }
+                    now.value = now.value.copy(error = "Couldn't play this song")
+                    MusicLog.add(if (mc.hasNextMediaItem()) "skipping to the next song after the error" else "stopped: error on the last song in the queue")
+                    if (mc.hasNextMediaItem()) { mc.seekToNextMediaItem(); mc.prepare(); mc.play() }
+                }
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) { if (mediaItem?.mediaId != retried) retried = null }
+            })
+            pending?.invoke(); pending = null
+            publish()
+        }, ContextCompat.getMainExecutor(c))
+    }
+
+    /** Keeps [now] fresh (call every half second while a music screen is visible). */
+    fun publish() {
+        val mc = controller ?: return
+        val i = mc.currentMediaItemIndex
+        val t = queue.value.getOrNull(i) ?: mc.currentMediaItem?.let { m ->
+            LiveServer.Track(m.mediaId, m.mediaMetadata.title?.toString().orEmpty(), m.mediaMetadata.artist?.toString().orEmpty(),
+                artworkURL = m.mediaMetadata.artworkUri?.toString())
+        }
+        val prev = now.value.track?.id
+        val buffering = mc.playbackState == Player.STATE_BUFFERING
+        val playing = mc.isPlaying || (inRoom() && buffering && mc.playWhenReady)
+        now.value = Now(t, playing, buffering, mc.currentPosition.coerceAtLeast(0),
+            mc.duration.takeIf { it > 0 } ?: (t?.durationMs ?: 0), i, mc.shuffleModeEnabled, mc.repeatMode,
+            if (t?.id == prev) now.value.error else null)
+        saveSession(t?.id != prev || playing != lastSavedPlaying)
+        if (t != null && t.id != prev && !isAlbumArt(t.artworkURL)) appCtx?.let { upgradeArt(it, i) }
+        if (t != null && t.id != prev) {
+            remember(t); appCtx?.let { MusicWidget.update(it, t.title, t.artist, t.artworkURL); ensureMoreRadio(it) }
+            if (t.id.startsWith("yt:")) videoMode.value = t.format == "ytv"
+        }
+    }
+
+    /** Plays [list] from [index] (the list becomes the queue). */
+    fun play(ctx: Context, list: List<LiveServer.Track>, index: Int) {
+        if (list.isEmpty()) return
+        queue.value = list
+        withController(ctx) { mc ->
+            if (inRoom() && keepPlaying(mc, list, index)) { publish(); return@withController }
+            mc.setMediaItems(list.map(::item), index.coerceIn(0, list.lastIndex), 0)
+            mc.prepare(); mc.play()
+            publish()
+            upgradeArt(ctx, index)
+        }
+    }
+
+    // ───── 0.9.20: HD covers at the source ─────
+    // Root cause of the blurry FIRST poster: the tapped song's Track got its picture from the list item's thumbnail,
+    // which for songs is a YouTube VIDEO frame (i.ytimg). Songs have no big frames (maxres / hq720 404), so the
+    // notification, pill, ring and Now playing fell back to the small 480x360 letterboxed frame. Radio songs come
+    // from the "next" answer with album art (lh3), which is why everything after the first was sharp.
+    // Now every song in the queue around the current one gets its album art (1080 px) and its MediaItem is updated
+    // in place (same address = no interruption), so notification, lock screen and widget are HD too.
+    private val artDone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun isAlbumArt(u: String?) = u != null && (u.contains("googleusercontent") || u.contains("ggpht"))
+    fun upgradeArt(ctx: Context, around: Int) {
+        val q = queue.value
+        if (q.isEmpty()) return
+        val idx = (around.coerceIn(0, q.lastIndex) until (around + 6).coerceAtMost(q.size)).toList()
+        scope.launch {
+            for (i in idx) {
+                val t = queue.value.getOrNull(i) ?: continue
+                if (!t.id.startsWith("yt:") || isAlbumArt(t.artworkURL) || !artDone.add(t.id)) continue
+                val vid = t.id.removePrefix("yt:")
+                val art = runCatching { YtMusic.songArt(vid) }.getOrNull()?.let { MusicImages.hd(it, false, 1080) }
+                if (art == null) { if (t.format == "ytv") artDone.remove(t.id); continue }
+                val nt = t.copy(artworkURL = art)
+                val cur = queue.value
+                val at = cur.indexOfFirst { it.id == t.id }.takeIf { it >= 0 } ?: continue
+                queue.value = cur.toMutableList().also { it[at] = nt }
+                withController(ctx) { mc ->
+                    if (at < mc.mediaItemCount && mc.getMediaItemAt(at).mediaId == nt.id) runCatching { mc.replaceMediaItem(at, item(nt)) }
+                    publish()
+                }
+                MusicLog.add("cover: HD album art for \"${t.title}\" (was ${t.artworkURL?.substringAfterLast('/')?.take(40)})")
+            }
+        }
+    }
+
+    /** Add radio results behind the current item without interrupting playback. */
+    fun appendRadio(ctx: Context, tracks: List<LiveServer.Track>) = withController(ctx) { mc ->
+        if (inRoom()) { MusicLog.add("room: radio songs not added (the room has its own queue)"); return@withController }
+        val seen = (queue.value.map { it.id } + listOfNotNull(mc.currentMediaItem?.mediaId)).toMutableSet()
+        val add = tracks.filter { seen.add(it.id) }
+        if (add.isEmpty()) return@withController
+        mc.addMediaItems(mc.mediaItemCount, add.map(::item))
+        queue.value = (queue.value + add).ifEmpty { add }
+    }
+
+    /** Replace future radio items; the song already playing and its position remain intact. */
+    fun replaceRadio(ctx: Context, tracks: List<LiveServer.Track>) = withController(ctx) { mc ->
+        if (inRoom()) return@withController
+        val at = mc.currentMediaItemIndex.coerceAtLeast(0)
+        if (mc.mediaItemCount > at + 1) mc.removeMediaItems(at + 1, mc.mediaItemCount)
+        val cur = queue.value.getOrNull(at) ?: now.value.track
+        val future = tracks.filterNot { it.id == cur?.id }
+        if (future.isNotEmpty()) mc.addMediaItems(mc.mediaItemCount, future.map(::item))
+        queue.value = listOfNotNull(cur) + future
+        upgradeArt(ctx, 0)
+    }
+
+    val radioLabel = MutableStateFlow("")
+
+    // ───── Xstream Music: radio, Song ↔ Video ─────
+    /** song id ↔ its other version (from YouTube Music's queue): a Song with a music video, or the reverse. */
+    val counterparts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** The Now playing page shows the picture (Video) or the cover (Song). */
+    val videoMode = MutableStateFlow(false)
+    private var radioJob: kotlinx.coroutines.Job? = null
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+
+    fun ytTrack(i: YtmItem, from: String? = null) = LiveServer.Track(id = "yt:" + i.id, title = i.title, artist = i.subtitle.substringAfter("Song • ").substringAfter("Video • ").substringBefore(" • "),
+        album = from, durationMs = i.durationMs, format = if (i.kind == YtmKind.VIDEO) "ytv" else "yt", artworkURL = ytHd(i.thumb))
+
+    /** Plays [i] and fills the queue with its YouTube Music radio (like tapping a song in YouTube Music). */
+    fun startRadio(ctx: Context, i: YtmItem) {
+        MusicLog.add("play ${if (i.kind == YtmKind.VIDEO) "video" else "song"} \"${i.title}\" · ${i.subtitle.take(60)} · with its radio")
+        videoMode.value = i.kind == YtmKind.VIDEO
+        play(ctx, listOf(ytTrack(i)), 0)
+        radioLabel.value = i.title + " mix"
+        radioJob?.cancel()
+        radioJob = scope.launch {
+            val r0 = android.os.SystemClock.elapsedRealtime()
+            val n = runCatching { YtMusic.next(i.id, "RDAMVM" + i.id) }.getOrNull() ?: run { MusicLog.add("radio failed for \"${i.title}\" (no answer)"); return@launch }
+            MusicLog.add("radio: ${n.queue.size} songs in ${android.os.SystemClock.elapsedRealtime() - r0} ms")
+            counterparts.putAll(n.counterparts)
+            radioChips.value = n.chips; radioChip.value = n.chips.firstOrNull()?.first
+            n.title?.let { radioLabel.value = it }
+            if (Feature.musicFix1) {
+                val mix = RadioMix.build(i.id, n)
+                mix.extra?.let { counterparts.putAll(it.counterparts) }
+                MusicLog.add("radio: ${mix.songs.size} songs, shuffled from #4, flavour: ${mix.flavour}")
+                replaceRadio(ctx, mix.songs.map { ytTrack(it) })
+            } else {
+                replaceRadio(ctx, n.queue.filter { it.id != i.id }.map { ytTrack(it) })
+            }
+        }
+    }
+
+    /** Up next chips of the radio playing (label → "playlistId|params") and the one picked. */
+    val radioChips = kotlinx.coroutines.flow.MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    val radioChip = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** A chip tapped: the songs after this one become that version of the radio. */
+    fun pickChip(ctx: Context, label: String) {
+        if (inRoom()) { Snack.show("Mixes are off in a shared room"); return }
+        val v = radioChips.value.firstOrNull { it.first == label }?.second ?: return
+        MusicLog.add("radio chip: $label")
+        val cur = now.value.track?.id?.removePrefix("yt:") ?: return
+        radioChip.value = label
+        radioJob?.cancel()
+        radioJob = scope.launch {
+            val n = runCatching { YtMusic.next(cur, v.substringBefore('|'), v.substringAfter('|').ifBlank { null }) }.getOrNull() ?: return@launch
+            counterparts.putAll(n.counterparts)
+            dismissQueue()
+            appendRadio(ctx, n.queue.filter { it.id != cur }.map { ytTrack(it) })
+        }
+    }
+
+    /** Plays an album / playlist as it is (Play all / Shuffle / a song in it). */
+    fun playList(ctx: Context, list: List<YtmItem>, index: Int, label: String) {
+        val songs = list.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }
+        if (songs.isEmpty()) return
+        val at = songs.indexOf(list.getOrNull(index)).coerceAtLeast(0)
+        videoMode.value = false
+        radioLabel.value = label
+        MusicLog.add("play list \"$label\" · song ${at + 1} of ${songs.size}")
+        play(ctx, songs.map { ytTrack(it, label) }, at)
+    }
+
+    /** Adds the radio's next songs when the queue is about to end. */
+    fun ensureMoreRadio(ctx: Context) {
+        if (inRoom()) return
+        val mc = controller ?: return
+        if (mc.mediaItemCount - mc.currentMediaItemIndex > 3 || radioJob?.isActive == true) return
+        val last = queue.value.lastOrNull()?.id?.removePrefix("yt:") ?: return
+        radioJob = scope.launch {
+            val n = runCatching { YtMusic.next(last, "RDAMVM$last") }.getOrNull() ?: run { MusicLog.add("radio: more songs failed (no answer)"); return@launch }
+            // this list starts with the last queued song (position 1), so keep 3 and shuffle from #4
+            val more = if (Feature.musicFix1) RadioMix.shuffleFrom(n.queue, 3) else n.queue
+            MusicLog.add(
+                if (Feature.musicFix1) "radio: ${more.size} more songs, shuffled from #4, flavour: none"
+                else "radio: ${n.queue.size} more songs added"
+            )
+            counterparts.putAll(n.counterparts)
+            appendRadio(ctx, more.map { ytTrack(it) })
+        }
+    }
+
+    fun addNext(ctx: Context, i: YtmItem) {
+        if (inRoom()) { addToQueue(ctx, i); return }
+        MusicLog.add("play next: \"${i.title}\""); playNext(ctx, ytTrack(i))
+    }
+    fun addToQueue(ctx: Context, i: YtmItem) {
+        if (inRoom()) {
+            MusicLog.add("room: \"${i.title}\" goes to the shared queue")
+            scope.launch { ListenRoom.addTrack(ytTrack(i)) }
+            return
+        }
+        withController(ctx) { mc ->
+            MusicLog.add("added to queue: \"${i.title}\"")
+            val t = ytTrack(i); mc.addMediaItem(item(t)); queue.value = queue.value + t
+        }
+    }
+    fun removeAt(i: Int) { MusicLog.add("removed queue item ${i + 1}"); controller?.let { if (i in 0 until it.mediaItemCount && i != it.currentMediaItemIndex) { it.removeMediaItem(i); queue.value = queue.value.toMutableList().apply { if (i < size) removeAt(i) } } } }
+    fun dismissQueue() { MusicLog.add("up next cleared"); controller?.let { mc -> val at = mc.currentMediaItemIndex; if (mc.mediaItemCount > at + 1) mc.removeMediaItems(at + 1, mc.mediaItemCount); queue.value = queue.value.take(at + 1) } }
+
+    /**
+     * The picture: on (inline: at most [maxHeight] px tall; full screen: any size the connection carries) or off (Song:
+     * only the sound is downloaded). Track selection only: the song never stops.
+     */
+    private var lastVideo: Pair<Boolean, Int>? = null
+    private var lastVideoMc: Any? = null
+    // 0.9.13: only change tracks when something really changed — every change re-buffers (the pause when a video opened).
+    fun setVideo(on: Boolean, maxHeight: Int = Int.MAX_VALUE) {
+        val mc = controller ?: return
+        val want = on to maxHeight
+        if (want == lastVideo && mc === lastVideoMc) return
+        lastVideo = want; lastVideoMc = mc
+        mc.trackSelectionParameters = mc.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, !on)
+            .apply { if (maxHeight == Int.MAX_VALUE) clearVideoSizeConstraints() else setMaxVideoSize(Int.MAX_VALUE, maxHeight) }
+            .build()
+    }
+
+    /** Switches the song playing to its other version (Song → its music video, Video → the song) at the same second. */
+    fun swapVersion(ctx: Context, toId: String, asVideo: Boolean) = withController(ctx) { mc ->
+        val i = mc.currentMediaItemIndex; val pos = mc.currentPosition
+        val cur = queue.value.getOrNull(i) ?: return@withController
+        val t = cur.copy(id = "yt:$toId", format = if (asVideo) "ytv" else "yt")
+        MusicLog.add("switched to the ${if (asVideo) "video" else "song"} version at ${MusicLog.t(pos)}")
+        mc.replaceMediaItem(i, item(t)); mc.seekTo(i, pos); mc.play()
+        queue.value = queue.value.toMutableList().apply { set(i, t) }
+        publish()
+    }
+
+    private val sleepHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Sleep timer: music pauses after [ms]. */
+    fun sleepIn(ms: Long) { MusicLog.add("sleep timer: ${ms / 60_000} min"); sleepHandler.removeCallbacksAndMessages(null); sleepHandler.postDelayed({ MusicLog.add("sleep timer: music paused"); controller?.pause() }, ms) }
+
+    // 0.9.13: the newest picture view owns the video. Full screen closing used to clear the surface AFTER the small
+    // player had attached its own view, so portrait kept the last frame from when full screen opened.
+    private val videoViews = ArrayList<java.lang.ref.WeakReference<android.view.TextureView>>()
+    fun attachVideo(tv: android.view.TextureView) {
+        videoViews.removeAll { it.get() == null || it.get() === tv }
+        videoViews.add(java.lang.ref.WeakReference(tv)); controller?.setVideoTextureView(tv)
+    }
+    /** A view goes away: if it was showing the video, the one under it (the small player) gets the picture back. */
+    fun detachVideo(tv: android.view.TextureView) {
+        val top = videoViews.lastOrNull()?.get()
+        videoViews.removeAll { it.get() == null || it.get() === tv }
+        if (top !== tv) return
+        val below = videoViews.lastOrNull()?.get()
+        if (below != null) controller?.setVideoTextureView(below) else controller?.clearVideoTextureView(tv)
+    }
+    fun videoSize(): androidx.media3.common.VideoSize = controller?.videoSize ?: androidx.media3.common.VideoSize.UNKNOWN
+    fun hasVideoTrack(): Boolean = controller?.currentTracks?.groups?.any { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO } == true
+
+    /** Adds a song to play right after the current one. */
+    fun playNext(ctx: Context, t: LiveServer.Track) = withController(ctx) { mc ->
+        if (mc.mediaItemCount == 0) { play(ctx, listOf(t), 0); return@withController }
+        val at = (mc.currentMediaItemIndex + 1).coerceAtMost(mc.mediaItemCount)
+        mc.addMediaItem(at, item(t)); queue.value = queue.value.toMutableList().apply { add(at.coerceAtMost(size), t) }
+    }
+
+    fun toggle() { MusicLog.add("tap: ${if (controller?.isPlaying == true) "pause" else "play"}"); controller?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }; publish() }
+    @Volatile private var waitingForNet = false
+    private fun online(ctx: android.content.Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    }.getOrDefault(true)
+
+    fun next() { MusicLog.add("tap: next (skipped at ${MusicLog.t(controller?.currentPosition ?: 0)})"); controller?.seekToNextMediaItem(); publish() }
+    fun previous() { MusicLog.add("tap: previous"); controller?.let { if (it.currentPosition > 4_000) it.seekTo(0) else it.seekToPreviousMediaItem() }; publish() }
+    fun seekTo(ms: Long) { MusicLog.add("tap: seek ${MusicLog.t(controller?.currentPosition ?: 0)} → ${MusicLog.t(ms)}"); controller?.seekTo(ms); publish() }
+    fun jumpTo(i: Int) { MusicLog.add("tap: queue item ${i + 1}"); controller?.let { it.seekTo(i, 0); it.play() }; publish() }
+    fun shuffle() {
+        if (inRoom()) { Snack.show("Shuffle is off in a shared room"); return }
+        MusicLog.add("tap: shuffle"); controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }; publish()
+    }
+    fun cycleRepeat() {
+        if (inRoom()) { Snack.show("Repeat is off in a shared room"); return }
+        MusicLog.add("tap: repeat")
+        controller?.let { it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF } }
+        publish()
+    }
+    fun stop() { MusicLog.add("stopped (queue cleared)"); controller?.let { it.stop(); it.clearMediaItems() }; queue.value = emptyList(); now.value = Now(); clearSession() }
+
+    // ───── 0.9.16: the last session comes back (paused, whole queue) when the app opens again, like YouTube Music ─────
+    @kotlinx.serialization.Serializable
+    private data class Session(val queue: List<LiveServer.Track> = emptyList(), val index: Int = 0, val posMs: Long = 0, val label: String = "", val at: Long = 0)
+    private var lastSaveAt = 0L
+    private var lastSavedPlaying = false
+    @Volatile private var restoring = false
+    private fun sessionFile(): java.io.File? = appCtx?.let { java.io.File(java.io.File(it.filesDir, "music").apply { mkdirs() }, "session.json") }
+    private fun saveSession(force: Boolean) {
+        if (restoring) return
+        val q = queue.value
+        val n = now.value
+        if (q.isEmpty() || n.track == null) return
+        val t = System.currentTimeMillis()
+        if (!force && t - lastSaveAt < 5_000) return
+        lastSaveAt = t; lastSavedPlaying = n.playing
+        val s = Session(q.take(300), n.index.coerceIn(0, q.lastIndex.coerceAtMost(299)), n.posMs, radioLabel.value, t)
+        val f = sessionFile() ?: return
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching { f.writeText(Api.json.encodeToString(Session.serializer(), s)) }
+        }
+    }
+    private fun clearSession() { runCatching { sessionFile()?.delete() } }
+
+    /** App opened with nothing playing: put the last queue back, paused where it was (no sound until you press play). */
+    fun restoreSession(ctx: Context) {
+        init(ctx)
+        if (queue.value.isNotEmpty() || now.value.track != null) return
+        val f = sessionFile() ?: return
+        val s = runCatching { if (f.isFile) Api.json.decodeFromString(Session.serializer(), f.readText()) else null }.getOrNull() ?: return
+        if (s.queue.isEmpty()) return
+        val i = s.index.coerceIn(0, s.queue.lastIndex)
+        withController(ctx) { mc ->
+            if (mc.mediaItemCount > 0) return@withController   // something started meanwhile
+            restoring = true
+            queue.value = s.queue
+            radioLabel.value = s.label
+            mc.setMediaItems(s.queue.map(::item), i, s.posMs.coerceAtLeast(0))
+            mc.playWhenReady = false
+            mc.prepare()
+            restoring = false
+            publish()
+            upgradeArt(ctx, i)
+            MusicLog.add("last session back: \"${s.queue[i].title}\" at ${MusicLog.t(s.posMs)}, ${s.queue.size} songs in the queue (paused)")
+        }
+    }
+    /** A movie starts: music pauses (audio focus does it too; this also covers players that don't ask for it). */
+    /** Widget buttons: "prev", "toggle", "next" ([done] is called once it's sent). */
+    fun control(ctx: Context, action: String, done: () -> Unit) {
+        MusicLog.add("widget: $action")
+        val timeout = android.os.Handler(android.os.Looper.getMainLooper())
+        timeout.postDelayed({ done() }, 8_000)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            withController(ctx) { mc ->
+                when (action) {
+                    "prev" -> if (mc.currentPosition > 4_000) mc.seekTo(0) else mc.seekToPreviousMediaItem()
+                    "next" -> mc.seekToNextMediaItem()
+                    else -> if (mc.isPlaying) mc.pause() else { if (mc.playbackState == Player.STATE_IDLE) mc.prepare(); mc.play() }
+                }
+                timeout.removeCallbacksAndMessages(null); done()
+            }
+        }
+    }
+
+    fun pauseForVideo() { if (controller?.isPlaying == true) MusicLog.add("paused for a movie"); controller?.takeIf { it.isPlaying }?.pause() }
+    /** Position of the song playing now (for "Video": the music video starts at the same second). */
+    fun positionMs(): Long = controller?.currentPosition ?: 0L
+    /** 0.9.15: Listen together plays a little faster / slower for a moment to stay with the room (1 = normal). */
+    fun syncSpeed(f: Float) { controller?.setPlaybackSpeed(f) }
+}
+
+
+/** Serves "ytmpd://track/<id>" (the DASH manifest made by [YtDirect.dashManifest]); everything else goes upstream. */
+@OptIn(UnstableApi::class)
+private class MpdOrUpstream(private val up: androidx.media3.datasource.DataSource) : androidx.media3.datasource.DataSource {
+    private var mem: androidx.media3.datasource.ByteArrayDataSource? = null
+    override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = up.addTransferListener(transferListener)
+    override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+        if (dataSpec.uri.scheme == "ytmpd") {
+            val id = dataSpec.uri.lastPathSegment.orEmpty()
+            val xml = runBlocking { YtDirect.dashManifest(id, MusicQuality.hi) } ?: throw IOException("This video isn't available right now")
+            return androidx.media3.datasource.ByteArrayDataSource(xml.toByteArray()).also { mem = it }.open(dataSpec)
+        }
+        mem = null
+        return up.open(dataSpec)
+    }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = mem?.read(buffer, offset, length) ?: up.read(buffer, offset, length)
+    override fun getUri(): Uri? = mem?.uri ?: up.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = if (mem != null) emptyMap() else up.responseHeaders
+    override fun close() { mem?.close(); mem = null; up.close() }
+}
+
+
+/** The next song's stream address, fetched ahead (no wait between songs). */
+object MusicPrefetch {
+    private val done = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    fun ahead(u: android.net.Uri) {
+        val id = u.lastPathSegment ?: return
+        if (!done.add(u.scheme + id)) return
+        io.launch {
+            when (u.scheme) {
+                "ytm" -> runCatching { YtDirect.music(id) }
+                "ytmpd" -> runCatching { YtDirect.musicStreams(id) }
+            }
+        }
+        if (done.size > 300) done.clear()
+    }
+}
