@@ -51,7 +51,7 @@ class MusicService : MediaSessionService() {
                 // Xstream Music (SimpMusic): the song's audio in the quality the connection can carry right now.
                 val vid = uri.lastPathSegment.orEmpty()
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                val m = runBlocking { YtDirect.music(vid, force = true) } ?: run { MusicLog.add("song address failed · $vid · nothing from YouTube in ${android.os.SystemClock.elapsedRealtime() - t0} ms"); throw IOException("This song isn't available right now") }
+                val m = runBlocking { YtDirect.music(vid, force = true) ?: SimpMusic.audio(vid) } ?: run { MusicLog.add("song address failed · $vid · nothing from YouTube in ${android.os.SystemClock.elapsedRealtime() - t0} ms"); throw IOException("This song isn't available right now") }
                 val url = (if (MusicQuality.hi) m.hi ?: m.lo else m.lo ?: m.hi) ?: run { MusicLog.add("song address failed · $vid · no audio file"); throw IOException("This song isn't available right now") }
                 MusicLog.add("song address · $vid in ${android.os.SystemClock.elapsedRealtime() - t0} ms · ${if (MusicQuality.hi && m.hi != null) "high" else "low"} quality")
                 return@Factory spec.withUri(Uri.parse(url)).withRequestHeaders(mapOf("User-Agent" to m.ua))
@@ -318,6 +318,7 @@ object MusicPlayer {
             if (t?.id == prev) now.value.error else null)
         saveSession(t?.id != prev || playing != lastSavedPlaying)
         if (t != null && t.id != prev && !isAlbumArt(t.artworkURL)) appCtx?.let { upgradeArt(it, i) }
+        if (playing) warmNext(mc)
         if (t != null && t.id != prev) {
             remember(t); appCtx?.let { MusicWidget.update(it, t.title, t.artist, t.artworkURL); ensureMoreRadio(it) }
             if (t.id.startsWith("yt:")) videoMode.value = t.format == "ytv"
@@ -346,6 +347,35 @@ object MusicPlayer {
     // in place (same address = no interruption), so notification, lock screen and widget are HD too.
     private val artDone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var failStreak = 0
+    // 0.9.22: ~30 s before a song ends, get the NEXT song's audio ready (only that one). Our way first, then the
+    // SimpMusic plugin; if both fail the song is quietly taken out of the queue and the one after is readied,
+    // so a song that can't play is never seen.
+    private val warmed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var warming = false
+    private fun warmNext(mc: MediaController) {
+        val dur = mc.duration; val pos = mc.currentPosition
+        if (dur <= 0 || dur - pos > 30_000L || warming || YtDirect.blocked()) return
+        val ni = mc.currentMediaItemIndex + 1
+        if (ni >= mc.mediaItemCount) return
+        val id = mc.getMediaItemAt(ni).mediaId
+        if (!id.startsWith("yt:") || !warmed.add(id)) return
+        val vid = id.removePrefix("yt:")
+        if (YtDirect.cached(vid)) return
+        warming = true
+        scope.launch {
+            try {
+                val ok = (runCatching { YtDirect.music(vid) }.getOrNull() ?: runCatching { SimpMusic.audio(vid) }.getOrNull()) != null
+                if (ok) MusicLog.add("next song ready · $vid")
+                else if (!YtDirect.blocked()) appCtx?.let { ctx -> withController(ctx) { c ->
+                    val at = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == id && it > c.currentMediaItemIndex } ?: return@withController
+                    c.removeMediaItem(at)
+                    queue.value = queue.value.filterIndexed { k, tr -> !(k == at && tr.id == id) }
+                    MusicLog.add("next song can't play · $vid · taken out of the queue quietly")
+                    warmed.remove(id)
+                } }
+            } finally { warming = false }
+        }
+    }
     private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private fun isAlbumArt(u: String?) = u != null && (u.contains("googleusercontent") || u.contains("ggpht"))
     fun upgradeArt(ctx: Context, around: Int) {

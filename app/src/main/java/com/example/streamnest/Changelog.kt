@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.22", "9 Dec 2026", "Music: no more visible skips", listOf(
+        "The next song gets ready about 30 s before the current one ends",
+        "If YouTube won't give a song, the SimpMusic plugin is asked as a backup",
+        "A song that can't play at all is quietly taken out of the queue before its turn",
+    )),
     Release("0.9.21", "9 Dec 2026", "Music: fewer skips, sharper covers", listOf(
         "Music no longer skips a whole run of songs when YouTube limits for a moment: it waits 30 s and plays the same song",
         "A song you tap is always tried again (no instant \"couldn't play\")",

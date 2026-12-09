@@ -289,6 +289,9 @@ object YtDirect {
     /** Songs that just failed: asked again only after 40 s, so the player skips them at once instead of retrying ~85 s. */
     private val musicFailed = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** Drop a song's saved address (it can stop working when the network changes); the next play asks again. */
+    /** 0.9.22: keep an address found elsewhere (the SimpMusic plugin) so the player uses it. */
+    fun keep(videoId: String, m: MusicSrc) { musicCache[videoId] = System.currentTimeMillis() to m; musicFailed.remove(videoId) }
+    fun cached(videoId: String) = musicCache[videoId]?.let { (at, _) -> System.currentTimeMillis() - at < 3 * 3600_000L } == true
     fun forget(videoId: String) { musicCache.remove(videoId); musicFailed.remove(videoId) }
     /** 0.9.16: songs on screen get their address ready one by one, so a tap starts at once (at most 4 at a time). */
     private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)

@@ -112,6 +112,27 @@ object SimpMusic {
     }
 
     /** The songs of an album / playlist / artist (or the one song). */
+    /** 0.9.22: backup when our own way gets no audio: ask the SimpMusic plugin for the song's link (at most 20 s). */
+    suspend fun audio(videoId: String): YtDirect.MusicSrc? = withContext(Dispatchers.IO) {
+        val a = api() ?: return@withContext null
+        val t0 = System.currentTimeMillis()
+        val got = withTimeoutOrNull(20_000L) {
+            val url = "https://music.youtube.com/watch?v=$videoId"
+            val data = when (val r = runCatching { a.load(url) }.getOrNull()) {
+                is MovieLoadResponse -> r.dataUrl
+                is TvSeriesLoadResponse -> r.episodes.firstOrNull()?.data
+                else -> null
+            } ?: url
+            val links = java.util.concurrent.CopyOnWriteArrayList<com.lagradost.cloudstream3.utils.ExtractorLink>()
+            runCatching { a.loadLinks(data, false, { }, { l -> if (l !is com.lagradost.cloudstream3.utils.DrmExtractorLink) links += l }) }
+            links.firstOrNull()
+        }
+        if (got == null) { MusicLog.add("backup: SimpMusic had no audio for $videoId (${System.currentTimeMillis() - t0} ms)"); return@withContext null }
+        val ua = got.headers["User-Agent"] ?: got.headers["user-agent"] ?: "Mozilla/5.0"
+        MusicLog.add("backup: SimpMusic gave audio for $videoId in ${System.currentTimeMillis() - t0} ms")
+        YtDirect.MusicSrc(got.url, got.url, ua).also { YtDirect.keep(videoId, it) }
+    }
+
     suspend fun songs(it: Item): List<LiveServer.Track> = withContext(Dispatchers.IO) {
         if (it.isSong) return@withContext listOf(it.track())
         val directId = it.url.substringAfter("music.youtube.com/browse/", "").takeIf { id -> id.isNotBlank() }
