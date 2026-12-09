@@ -160,8 +160,13 @@ function fromEvent(kind, o) {
     if (/error/.test(o.type || '')) return { error: String(o.message || o.error?.message || it.message || 'error') };
     return {};
   }
-  if (kind === 'mistral') {   // vibe --output streaming: one message per line
-    if (o.role === 'assistant' && typeof o.content === 'string') return { message: o.content };
+  if (kind === 'mistral') {   // vibe --output streaming: one message per line (content may be a string or parts)
+    const m = o.message && typeof o.message === 'object' ? o.message : o;
+    const role = m.role || o.role || '';
+    const parts = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('') : typeof c?.text === 'string' ? c.text : '');
+    if (/delta|chunk/i.test(o.type || '')) { const d = parts(o.delta ?? o.content ?? o.text); if (d) return { delta: d }; }
+    if (role === 'assistant') { const c = parts(m.content ?? m.text); if (c.trim()) return { message: c }; }
+    if (/error/i.test(o.type || '')) return { error: String(o.message || o.error?.message || o.error || 'error') };
     return {};
   }
   // Antigravity (stream-json): take text deltas / chunks, and the final result.
@@ -207,7 +212,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
   return new Promise((resolve, reject) => {
     const exe = kind === 'geminicli' ? AGY_WRAPPER : bin;
     if (!child) child = spawn(exe, args, { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
-    let raw = ''; let errText = ''; let buf = ''; let streamed = ''; let final = null; let lastMessage = ''; let errorMsg = ''; let jsonLines = 0;
+    let raw = ''; let errText = ''; let buf = ''; let streamed = ''; let final = null; let lastMessage = ''; let errorMsg = ''; let jsonLines = 0; let lastJson = '';
     const kill = () => { try { child.kill('SIGTERM'); setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 3000); } catch { /* gone */ } };
     const timer = setTimeout(kill, (kind === 'geminicli' ? 6 : 15) * 60_000);
     signal?.addEventListener?.('abort', kill, { once: true });
@@ -221,7 +226,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
         const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
         if (!line.startsWith('{')) continue;
         let o; try { o = JSON.parse(line); } catch { continue; }
-        jsonLines += 1;
+        jsonLines += 1; lastJson = line;
         const e = fromEvent(kind, o);
         if (e.delta) { streamed += e.delta; show(); }
         if (e.message) { lastMessage = lastMessage && kind === 'chatgpt' ? `${lastMessage}\n\n${e.message}` : e.message; show(); }
@@ -241,7 +246,8 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
       if (ok || (code === 0 && text)) { resolve({ text, model }); return; }
       const e = new Error(`${CLI_KINDS[kind].bin} exited ${code}`);
       const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !l.trim().startsWith('{') && !/^\s*(Warning:|Loaded cached credentials|Data collection|Ripgrep is not available|.*Falling back to GrepTool)/i.test(l)).join('\n');
-      e.output = scrub(`${errorMsg}\n${quiet(errText)}\n${code === 0 ? '' : quiet(raw)}`).trim().slice(-1500) || `exited ${code} with no message`;
+      e.output = scrub(`${errorMsg}\n${quiet(errText)}\n${code === 0 ? '' : quiet(raw)}`).trim().slice(-1500)
+        || (lastJson ? `no answer found in the output; last line: ${scrub(lastJson).slice(0, 220)}` : `exited ${code} with no message`);
       reject(e);
     });
     if (stdin) child.stdin.write(stdin);
