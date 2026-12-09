@@ -51,7 +51,7 @@ function ownerAuth(req, res, next) {
 }
 /** Announce every successful write, so the phone and the web app refresh each other. */
 function busTap(req, res, next) {
-  if (req.method !== 'GET') res.on('finish', () => { if (res.statusCode < 400) { const k = kindOf(req.path); if (k) notify(k.type, k); } });
+  if (req.method !== 'GET') res.on('finish', () => { if (res.statusCode < 400) { const k = kindOf(req.path); if (k) notify(k.type, { ...k, id: k.id || (typeof req.body?.id === 'string' ? req.body.id : '') }); } });
   next();
 }
 
