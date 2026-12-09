@@ -71,13 +71,21 @@ object YtMusic {
     suspend fun songArt(videoId: String): String? {
         artCache[videoId]?.let { return it.ifBlank { null } }
         val r = endpoint("next", buildJsonObject { put("videoId", videoId); put("isAudioOnly", true) }) ?: return null
+        // 0.9.21: only this song's own square album art (lh3), largest size; never artist avatars (yt3/ggpht)
+        // and never another song's picture from elsewhere in the answer.
         var best: String? = null
+        var bestW = -1
         walk(r) { o ->
             if (best == null && o.str("videoId") == videoId) o.obj("thumbnail")?.let { t ->
-                walk(t) { x -> if (best == null) x.str("url")?.takeIf { it.contains("googleusercontent") || it.contains("ggpht") }?.let { best = it } }
+                walk(t) { x ->
+                    val u = x.str("url") ?: return@walk
+                    if (!u.contains("lh3.googleusercontent")) return@walk
+                    val w = x.str("width")?.toIntOrNull() ?: 0
+                    if (w > bestW) { bestW = w; best = u }
+                }
             }
         }
-        if (best == null) walk(r) { o -> if (best == null) o.str("url")?.takeIf { it.contains("lh3.googleusercontent") }?.let { best = it } }
+        best = best?.let { Regex("=w\\d+-h\\d+.*$").replace(it, "") + "=w1200-h1200-l90-rj" }
         artCache[videoId] = best.orEmpty()
         MusicLog.add("cover: album art for $videoId ${if (best != null) "found" else "not found"}")
         return best
@@ -311,7 +319,13 @@ object YtMusic {
         return page
     }
 
-    suspend fun home(continuation: String? = null, params: String? = null): YtmPage = cached("home:" + continuation.orEmpty() + ":" + params.orEmpty()) {
+    /** 0.9.21: songs YouTube said are removed (Video unavailable) are left out of Home and its hero card. */
+    suspend fun home(continuation: String? = null, params: String? = null): YtmPage = homeAll(continuation, params).let { p ->
+        if (YtDirect.removed.isEmpty()) p
+        else p.copy(shelves = p.shelves.map { sh -> sh.copy(items = sh.items.filter { it.id !in YtDirect.removed }) }.filter { it.items.isNotEmpty() },
+            items = p.items.filter { it.id !in YtDirect.removed })
+    }
+    private suspend fun homeAll(continuation: String? = null, params: String? = null): YtmPage = cached("home:" + continuation.orEmpty() + ":" + params.orEmpty()) {
         val r = withContext(Dispatchers.IO) {
             if (continuation != null) endpoint("browse", buildJsonObject { }, "&ctoken=$continuation&continuation=$continuation&type=next")
             else endpoint("browse", buildJsonObject { put("browseId", "FEmusic_home"); if (params != null) put("params", params) })

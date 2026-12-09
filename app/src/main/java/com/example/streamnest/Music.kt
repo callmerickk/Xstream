@@ -51,7 +51,7 @@ class MusicService : MediaSessionService() {
                 // Xstream Music (SimpMusic): the song's audio in the quality the connection can carry right now.
                 val vid = uri.lastPathSegment.orEmpty()
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                val m = runBlocking { YtDirect.music(vid) } ?: run { MusicLog.add("song address failed · $vid · nothing from YouTube in ${android.os.SystemClock.elapsedRealtime() - t0} ms"); throw IOException("This song isn't available right now") }
+                val m = runBlocking { YtDirect.music(vid, force = true) } ?: run { MusicLog.add("song address failed · $vid · nothing from YouTube in ${android.os.SystemClock.elapsedRealtime() - t0} ms"); throw IOException("This song isn't available right now") }
                 val url = (if (MusicQuality.hi) m.hi ?: m.lo else m.lo ?: m.hi) ?: run { MusicLog.add("song address failed · $vid · no audio file"); throw IOException("This song isn't available right now") }
                 MusicLog.add("song address · $vid in ${android.os.SystemClock.elapsedRealtime() - t0} ms · ${if (MusicQuality.hi && m.hi != null) "high" else "low"} quality")
                 return@Factory spec.withUri(Uri.parse(url)).withRequestHeaders(mapOf("User-Agent" to m.ua))
@@ -273,11 +273,29 @@ object MusicPlayer {
                         mc.seekTo(mc.currentMediaItemIndex, at); mc.prepare(); mc.play()
                         return
                     }
+                    // 0.9.21: YouTube's bot-check comes in bursts. After 2 failures in a row (or when it's
+                    // limiting) don't burn through the queue: wait 30 s and try the same song again.
+                    failStreak++
+                    if (YtDirect.blocked() || failStreak >= 2) {
+                        val idx = mc.currentMediaItemIndex
+                        now.value = now.value.copy(error = "YouTube is limiting for a moment · retrying in 30 s")
+                        MusicLog.add("limited: $failStreak failures in a row, retrying $vid in 30 s instead of skipping")
+                        retryHandler.removeCallbacksAndMessages(null)
+                        retryHandler.postDelayed({
+                            YtDirect.forget(vid); retried = null
+                            if (idx < mc.mediaItemCount) { mc.seekTo(idx, 0); mc.prepare(); mc.play() }
+                        }, 30_000L)
+                        return
+                    }
                     now.value = now.value.copy(error = "Couldn't play this song")
                     MusicLog.add(if (mc.hasNextMediaItem()) "skipping to the next song after the error" else "stopped: error on the last song in the queue")
                     if (mc.hasNextMediaItem()) { mc.seekToNextMediaItem(); mc.prepare(); mc.play() }
                 }
-                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) { if (mediaItem?.mediaId != retried) retried = null }
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                    if (mediaItem?.mediaId != retried) retried = null
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) { failStreak = 0; retryHandler.removeCallbacksAndMessages(null) }
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { failStreak = 0; retryHandler.removeCallbacksAndMessages(null) } }
             })
             pending?.invoke(); pending = null
             publish()
@@ -327,11 +345,15 @@ object MusicPlayer {
     // Now every song in the queue around the current one gets its album art (1080 px) and its MediaItem is updated
     // in place (same address = no interruption), so notification, lock screen and widget are HD too.
     private val artDone = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var failStreak = 0
+    private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private fun isAlbumArt(u: String?) = u != null && (u.contains("googleusercontent") || u.contains("ggpht"))
     fun upgradeArt(ctx: Context, around: Int) {
         val q = queue.value
         if (q.isEmpty()) return
-        val idx = (around.coerceIn(0, q.lastIndex) until (around + 6).coerceAtMost(q.size)).toList()
+        if (YtDirect.blocked()) return
+        // 0.9.21: only the current song (was the next 6: too many requests).
+        val idx = listOf(around.coerceIn(0, q.lastIndex))
         scope.launch {
             for (i in idx) {
                 val t = queue.value.getOrNull(i) ?: continue

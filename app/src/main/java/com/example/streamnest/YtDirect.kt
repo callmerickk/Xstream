@@ -261,10 +261,25 @@ object YtDirect {
             .post(body.toString().toRequestBody(JSONT)).build()
         val text = quick.newCall(req).execute().use { r -> if (!r.isSuccessful) return null; r.body?.string() } ?: return null
         val root = Api.json.parseToJsonElement(text).jsonObject
-        val status = ((root["playabilityStatus"] as? JsonObject)?.get("status") as? JsonPrimitive)?.contentOrNull
-        if (status != "OK") return null
+        val ps = root["playabilityStatus"] as? JsonObject
+        val status = (ps?.get("status") as? JsonPrimitive)?.contentOrNull
+        if (status != "OK") {
+            val reason = (ps?.get("reason") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            ActLog.add("MUSIC", "$videoId · ${c.name} · $status · ${reason.take(80)}")
+            when (status) {
+                "LOGIN_REQUIRED" -> if (reason.contains("bot", true) || reason.contains("confirm", true)) blockedUntil = System.currentTimeMillis() + 30_000L
+                "UNPLAYABLE", "ERROR" -> if (reason.contains("unavailable", true) || reason.contains("removed", true) || reason.contains("deleted", true)) removed.add(videoId)
+            }
+            return null
+        }
         return root["streamingData"] as? JsonObject
     }
+
+    /** 0.9.21: YouTube's "confirm you're not a bot" block: no extra requests until this time. */
+    @Volatile var blockedUntil = 0L
+    fun blocked() = System.currentTimeMillis() < blockedUntil
+    /** Songs YouTube says are gone (deleted / unavailable); hidden from Home. */
+    val removed: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
 
     /** A song's audio: [hi] ≈ 160 kbps (Opus), [lo] ≈ 128 kbps (AAC). [ua] must be sent along. */
     data class MusicSrc(val hi: String?, val lo: String?, val ua: String)
@@ -279,19 +294,21 @@ object YtDirect {
     private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private var prefetchJob: kotlinx.coroutines.Job? = null
     fun prefetchMusic(ids: List<String>) {
-        val todo = ids.distinct().filter { musicCache[it]?.let { (at, _) -> System.currentTimeMillis() - at < 3 * 3600_000L } != true }.take(4)
-        if (todo.isEmpty()) return
+        val todo = ids.distinct().filter { musicCache[it]?.let { (at, _) -> System.currentTimeMillis() - at < 3 * 3600_000L } != true }.take(2)
+        if (todo.isEmpty() || blocked()) return
         prefetchJob?.cancel()
-        prefetchJob = prefetchScope.launch { todo.forEach { runCatching { music(it) } } }
+        prefetchJob = prefetchScope.launch { todo.forEach { if (!blocked()) runCatching { music(it) } } }
     }
 
-    suspend fun music(videoId: String): MusicSrc? = withContext(Dispatchers.IO) {
+    /** 0.9.21: clients are asked one at a time (not 4 at once) so YouTube doesn't see a burst; a tap ([force]) ignores the failed-memory. */
+    suspend fun music(videoId: String, force: Boolean = false): MusicSrc? = withContext(Dispatchers.IO) {
         musicCache[videoId]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3 * 3600_000L) return@withContext m }
-        musicFailed[videoId]?.let { if (System.currentTimeMillis() - it < 40_000L) return@withContext null }
+        if (!force) musicFailed[videoId]?.let { if (System.currentTimeMillis() - it < 40_000L) return@withContext null }
         val (key, visitor) = watchConfig(videoId)
-        val got = coroutineScope { clients.map { c -> async { c to runCatching { streamingData(c, videoId, key, visitor) }.getOrNull() } }.awaitAll() }
-        for ((c, sd) in got) {
-            sd ?: continue
+        for (c in clients) {
+            if (blocked()) break
+            val sd = runCatching { streamingData(c, videoId, key, visitor) }.getOrNull()
+            if (sd == null) { if (blocked() || videoId in removed) break else continue }
             fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
             fun i(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.intOrNull ?: 0
             fun def(o: JsonObject) = ((o["audioTrack"] as? JsonObject)?.get("audioIsDefault") as? JsonPrimitive)?.contentOrNull != "false"
@@ -308,8 +325,8 @@ object YtDirect {
             ActLog.add("MUSIC", "$videoId · ${c.name} · ${if (h != null) "160" else "-"}/${if (l != null) "128" else "-"} kbps")
             return@withContext m
         }
-        ActLog.add("MUSIC", "$videoId · no audio")
-        musicFailed[videoId] = System.currentTimeMillis()
+        ActLog.add("MUSIC", "$videoId · no audio" + if (blocked()) " (limited)" else "")
+        if (!blocked()) musicFailed[videoId] = System.currentTimeMillis()
         null
     }
 

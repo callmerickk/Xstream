@@ -13,6 +13,12 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.21", "9 Dec 2026", "Music: fewer skips, sharper covers", listOf(
+        "Music no longer skips a whole run of songs when YouTube limits for a moment: it waits 30 s and plays the same song",
+        "A song you tap is always tried again (no instant \"couldn't play\")",
+        "Sharper covers: each song's own album art, video pictures cropped without black bars",
+        "Removed songs are left out of Home",
+    )),
     Release("0.9.10", "25 Nov 2026", "Faster starts", listOf(
         "Videos that start with a black screen now recover on their own",
         "Episodes you pick by hand start faster, and the next ones are prepared while you browse",

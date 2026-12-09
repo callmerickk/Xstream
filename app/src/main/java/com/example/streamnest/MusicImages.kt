@@ -1,5 +1,8 @@
 package com.example.streamnest
 
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,7 +81,11 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
     // A picture that isn't a video frame and fails: try the address exactly as given once (never stay black).
     var raw by remember(url) { mutableStateOf(false) }
     val model = albumArt ?: if (raw) url else if (tries > 0) "$base#r$tries" else base   // the part after # never reaches the server
-    AsyncImage(model, description, modifier, contentScale = ContentScale.Crop, onError = {
+    // 0.9.21: sd/hq frames are 4:3 with black bars above and below the 16:9 picture. In a square cover, zoom 4/3 so
+    // the square is cut from the picture itself (no bars). Wide covers already cut them with Crop.
+    val barred = albumArt == null && !wide && (model?.contains("/sddefault") == true || model?.contains("/hqdefault") == true)
+    androidx.compose.foundation.layout.Box(modifier.then(androidx.compose.ui.Modifier.clipToBounds())) {
+    AsyncImage(model, description, androidx.compose.ui.Modifier.matchParentSize().then(if (barred) androidx.compose.ui.Modifier.graphicsLayer { scaleX = 1.34f; scaleY = 1.34f } else androidx.compose.ui.Modifier), contentScale = ContentScale.Crop, onError = {
         if (chain == null && !raw && base != url) { raw = true; MusicLog.add("cover: sized picture failed, using the original address") }
         if (chain != null && !givenUp) {
             // Only a real "not found" marks a size as missing for good. A network hiccup (slow first load, the
@@ -95,4 +102,5 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
             }
         }
     })
+    }
 }
