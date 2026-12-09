@@ -90,7 +90,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     if (/opus/.test(model || '')) args.push('--model', 'opus'); else if (/sonnet/.test(model || '')) args.push('--model', 'sonnet');
     if (secret) env.CLAUDE_CODE_OAUTH_TOKEN = secret;
   } else if (kind === 'geminicli') {
-    args = ['-p', 'Answer the request given above. Reply with the answer only.'];
+    args = ['--skip-trust', '-p', 'Answer the request given above. Reply with the answer only.'];
     if (model && /^gemini-/.test(model)) args.push('-m', model);
   } else if (kind === 'chatgpt') {
     outFile = path.join(work, 'last.txt');
