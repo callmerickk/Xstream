@@ -44,7 +44,7 @@ export function binPath(kind) {
 
 const stripAnsi = (s) => String(s || '').replace(/\x1b\[\d*[CG]/g, ' ').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '').replace(/\x1b[()][0-9A-Za-z]/g, '').replace(/\r/g, '\n');
 /** Never let a token or key reach a log, an event or the app. */
-export const scrub = (s) => String(s || '').replace(/sk-ant-[A-Za-z0-9_-]{10,}/g, 'sk-ant-••••').replace(/\b(sk|ya29|AIza)[A-Za-z0-9._-]{16,}/g, '$1••••')
+export const scrub = (s) => String(s || '').replace(/sk-ant-[A-Za-z0-9_-]{10,}/g, 'sk-ant-••••').replace(/\b(sk|ya29|AIza)[A-Za-z0-9._-]{16,}/g, '$1••••').replace(/\bAQ\.[A-Za-z0-9._-]{16,}/g, 'AQ.••••')
   .replace(/"(access_token|refresh_token|id_token)"\s*:\s*"[^"]+"/g, '"$1":"••••"');
 
 function homeFor(account) {

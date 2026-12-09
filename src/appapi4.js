@@ -117,7 +117,7 @@ async function gpost(url, key, body, ms = 60_000) {
   const j = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, j };
 }
-const errOf = (x) => `${x.status || 'network'}: ${String(x.j?.error?.message || 'error').replace(/AIza[\w-]+/g, 'AIza••••').slice(0, 140)}`;
+const errOf = (x) => `${x.status || 'network'}: ${String(x.j?.error?.message || 'error').replace(/AIza[\w-]+|AQ\.[\w.-]+/g, '••••').slice(0, 140)}`;
 
 async function testChat(key) {
   for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest']) {
@@ -160,7 +160,7 @@ function liveTry(key, model) {
       let s = ev.data; if (typeof s !== 'string') s = Buffer.from(await (s.arrayBuffer ? s.arrayBuffer() : s)).toString('utf8');
       if (s.includes('setupComplete')) { clearTimeout(t); end({ ok: true, detail: model }); }
     };
-    ws.onclose = (ev) => { clearTimeout(t); end({ ok: false, detail: `closed ${ev.code} ${String(ev.reason || '').replace(/AIza[\w-]+/g, '').slice(0, 120)}` }); };
+    ws.onclose = (ev) => { clearTimeout(t); end({ ok: false, detail: `closed ${ev.code} ${String(ev.reason || '').replace(/AIza[\w-]+|AQ\.[\w.-]+/g, '').slice(0, 120)}` }); };
     ws.onerror = () => {};
   });
 }
@@ -267,7 +267,7 @@ export function mountAppApi4(app) {
   });
   app.post('/api/app/gemini', async (req, res) => {
     const key = String(req.body?.key || '').trim();
-    if (!/^AIza[\w-]{20,}$/.test(key)) { res.status(400).json({ error: 'That doesn\'t look like a Gemini key (it starts with AIza).' }); return; }
+    if (!/^(AIza[\w-]{20,}|AQ\.[\w.-]{20,})$/.test(key)) { res.status(400).json({ error: 'That doesn\'t look like a Gemini key (it starts with AIza or AQ.).' }); return; }
     const hash = keyHash(key);
     const dup = get("SELECT alias FROM accounts WHERE provider = 'gemini' AND key_hash = ?", hash);
     if (dup) { run("UPDATE accounts SET status = 'ready' WHERE provider = 'gemini' AND key_hash = ? AND status = 'disabled'", hash); res.json({ ok: true, alias: dup.alias, already: true }); return; }

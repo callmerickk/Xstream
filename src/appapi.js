@@ -93,7 +93,7 @@ function detect(key, host) {
   if (k.startsWith('sk-ant-')) return { provider: 'anthropic' };
   if (k.startsWith('sk-or-')) return { provider: 'openrouter' };
   if (k.startsWith('gsk_')) return { provider: 'groq' };
-  if (k.startsWith('AIza')) return { provider: 'gemini' };
+  if (k.startsWith('AIza') || k.startsWith('AQ.')) return { provider: 'gemini' };
   if (k.startsWith('sk-proj-') || k.startsWith('sk-svcacct-')) return { provider: 'openai' };
   if (/^sk-[a-f0-9]{32}$/.test(k)) return { provider: 'deepseek' };
   if (k.startsWith('sk-')) return { provider: 'openai' };
