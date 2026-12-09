@@ -20,7 +20,8 @@ import { addDiscoveredModels } from './models.js';
 import { keyHash, rebalanceReserves } from './scale.js';
 import { createChatJob, cancelChatJob, continueChatJob, subscribe, isLive, jobOut } from './appjobs.js';
 import { cliStatus, startCliLogin, cliLoginInput, cliLoginSession, cancelCliLogin, checkCliAccount, agyUseGeminiKey, CLI_KINDS } from './clis.js';
-import { rolesView, options as roleOptions, setRoleList, setOff, isOff, roleList, WEB_CLAUDE } from './roles.js';
+import { rolesView, options as roleOptions, setRoleList, setOff, isOff, roleList, WEB_CLAUDE, planRoles, setLocked, plannedAt } from './roles.js';
+import { parseKaggleSecret } from './providers/kaggle.js';
 import { buildPreview, getPreview, chatPreviews, chatName } from './preview.js';
 import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
@@ -394,7 +395,24 @@ export function mountAppApi4(app) {
     const role = String(req.body?.role || ''); const key = String(req.body?.key || '');
     try { setOff(role, key, req.body?.on === false); res.json({ ok: true, roles: rolesView() }); } catch (e) { res.status(400).json({ error: e.message }); }
   });
-  app.get('/api/app/roles', (req, res) => res.json({ roles: rolesView(), options: roleOptions() }));
+  app.get('/api/app/roles', (req, res) => res.json({ roles: rolesView(), options: roleOptions(), plannedAt: plannedAt() }));
+  app.post('/api/app/roles/replan', (req, res) => { planRoles('owner asked'); res.json({ ok: true, roles: rolesView(), plannedAt: plannedAt() }); });
+  app.post('/api/app/roles/lock', (req, res) => {
+    const role = String(req.body?.role || '');
+    try { setLocked(role, req.body?.locked !== false); res.json({ ok: true, roles: rolesView(), plannedAt: plannedAt() }); } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
+  // ---------- OmniRouter (the 'kaggle' provider: OmniRoute running in a Kaggle notebook) ----------
+  // Its settings page lives on the notebook's own tunnel; only the owner gets the address.
+  app.get('/api/app/omnirouter', (req, res) => {
+    const accounts = all("SELECT * FROM accounts WHERE provider = 'kaggle' ORDER BY id ASC").map((a) => {
+      let base = ''; try { base = parseKaggleSecret(decrypt(a.secret_enc)).base; } catch { base = ''; }
+      let dashboard = '';
+      try { if (base) { const u = new URL(base); dashboard = `${u.origin}/dashboard`; } } catch { dashboard = ''; }
+      return { id: a.id, alias: a.alias, status: a.status, dashboard };
+    });
+    res.json({ accounts });
+  });
   app.post('/api/app/roles', (req, res) => {
     try { setRoleList(String(req.body?.role || ''), req.body?.list); res.json({ ok: true, roles: rolesView() }); }
     catch (e) { res.status(400).json({ error: e.message }); }

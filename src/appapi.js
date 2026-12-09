@@ -136,7 +136,7 @@ function keyOut(a) {
 }
 function hostOf(id) {
   return ({ anthropic: 'api.anthropic.com', openai: 'api.openai.com', groq: 'api.groq.com', deepseek: 'api.deepseek.com',
-    openrouter: 'openrouter.ai', gemini: 'generativelanguage.googleapis.com', freellmapi: 'local', kaggle: 'notebook' })[id] || '';
+    openrouter: 'openrouter.ai', gemini: 'generativelanguage.googleapis.com', freellmapi: 'local', kaggle: 'OmniRouter (Kaggle notebook)' })[id] || '';
 }
 
 function readStatus() { try { return fs.readFileSync('/home/ubuntu/cloud-android.status', 'utf8').trim(); } catch { return ''; } }

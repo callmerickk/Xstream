@@ -6,16 +6,18 @@
 import { all, get, logEvent, setting, setSetting } from './db.js';
 import { getProvider } from './providers/index.js';
 import { strength } from './appapi.js';
+import { bus } from './bus.js';
 
 export const ROLES = [
   { id: 'manager', label: 'Manager', stages: ['plan'], about: 'Plans the work and splits it into parts.' },
   { id: 'assistant', label: 'Assistant', stages: ['assemble', 'fix'], about: 'Merges the parts, runs the checks and fixes what fails.' },
-  { id: 'supervisor', label: 'Supervisor', stages: ['review', 'supervise'], about: 'Reviews every piece and signs off the final version.' },
+  { id: 'supervisor', label: 'Supervisor', stages: ['supervise'], about: 'Signs off the final version of every piece.' },
+  { id: 'reviewer', label: 'Reviewer', stages: ['review'], about: 'Reviews each piece and fixes what is wrong.' },
   { id: 'workers', label: 'Workers', stages: ['write'], about: 'Write the code and text. Empty = every healthy model, best first.' },
 ];
 export const roleOfStage = (stage) => ROLES.find((r) => r.stages.includes(String(stage)))?.id || null;
 
-const CLI_NAMES = { claude: 'Claude', geminicli: 'Gemini', chatgpt: 'ChatGPT', mistral: 'Mistral' };
+const CLI_NAMES = { claude: 'Claude', geminicli: 'Antigravity', chatgpt: 'ChatGPT', mistral: 'Mistral' };
 
 function cliLabel(account) {
   if (!account || !CLI_NAMES[account.provider]) return account?.alias || '';
@@ -57,7 +59,7 @@ export function describe(key, role = '') {
   }
   const d = describeModel(key);
   const off = role && isOff(role, key);
-  return { ...d, on: !off, available: d.available && !off, why: off ? 'switched off' : d.why, health: off ? 'off' : d.available ? 'ok' : (d.why === 'last check failed' || d.why === 'signed out' ? 'bad' : 'warn') };
+  return { ...d, on: !off, available: d.available && !off, why: off ? 'switched off' : d.why, reason: reasonOf(role, key), health: off ? 'off' : d.available ? 'ok' : (d.why === 'last check failed' || d.why === 'signed out' ? 'bad' : 'warn') };
 }
 
 function describeModel(key) {
@@ -131,8 +133,10 @@ export function roleList(role) {
   }
   return out;
 }
-export function setRoleList(role, keys) {
+export function setRoleList(role, keys, { auto = false } = {}) {
   if (!ROLES.some((r) => r.id === role)) throw new Error('unknown role');
+  // 0.6: a list the owner edits is locked, so the auto-planner leaves it alone (unlock to hand it back).
+  if (!auto) setSetting(`role_lock_${role}`, '1');
   const clean = [...new Set((Array.isArray(keys) ? keys : []).map(String).filter((k) => (/^\d+(@\d+)?$/.test(k) || k === WEB_CLAUDE) && allowed(role, k)))].slice(0, 20);
   setSetting(`role_list_${role}`, JSON.stringify(clean));
   lastActive.delete(role);
@@ -150,7 +154,7 @@ export function rolesView() {
   return ROLES.map((r) => {
     const list = roleList(r.id).map((k) => describe(k, r.id));
     const act = activeOf(r.id);
-    return { id: r.id, label: r.label, about: r.about, list, active: act, options: options(r.id).filter((o) => !list.some((e) => e.key === o.key)),
+    return { id: r.id, label: r.label, about: r.about, list, active: act, locked: isLocked(r.id), options: options(r.id).filter((o) => !list.some((e) => e.key === o.key)),
       line: `${r.label}: ${act.name}${act.backup ? ' (backup)' : ''}` };
   });
 }
@@ -187,3 +191,98 @@ function heartbeat() {
 }
 setInterval(heartbeat, 60_000).unref();
 setTimeout(heartbeat, 5_000).unref();
+
+
+// ---------- 0.6: auto-assign planner ----------
+// Fills every unlocked role from all accounts and models: strongest to Manager backups and Assistant, the next tier
+// to Supervisor and Reviewer, everything else (and every free provider) to Workers. Many accounts of one CLI are
+// spread over the roles so their limits are used evenly. Re-runs when accounts change and every 10 minutes.
+const FREE = new Set(['openrouter', 'freellmapi', 'nara', 'kaggle', 'freemodel', 'duck', 'v0', 'arena', 'freebuff', 'freebuffweb']);
+const CLI_TITLE = { geminicli: 'Antigravity', chatgpt: 'Codex', mistral: 'Mistral' };
+
+export const isLocked = (role) => setting(`role_lock_${role}`, '') === '1';
+export function setLocked(role, on) { setSetting(`role_lock_${role}`, on ? '1' : ''); if (!on) planRoles('unlocked'); }
+function reasonOf(role, key) { try { return (JSON.parse(setting(`role_why_${role}`, '{}')) || {})[key] || ''; } catch { return ''; } }
+
+function freeAccounts(provider) {
+  const now = Date.now();
+  return all("SELECT status, cooldown_until FROM accounts WHERE provider = ? AND status NOT IN ('disabled','needs_check')", provider)
+    .filter((a) => !(Number(a.cooldown_until) > now)).length;
+}
+
+export function planRoles(why = 'manual') {
+  const lists = { manager: [], assistant: [], supervisor: [], reviewer: [], workers: [] };
+  const reasons = { manager: {}, assistant: {}, supervisor: {}, reviewer: {}, workers: {} };
+  const put = (role, key, reason, score) => { if (!lists[role].some((e) => e.key === key)) { lists[role].push({ key, score }); reasons[role][key] = reason; } };
+  const opts = options('workers').filter((o) => o.key !== WEB_CLAUDE);
+  // CLI accounts, grouped per CLI (its strongest model), spread over the roles.
+  const groups = new Map();
+  for (const o of opts.filter((x) => x.accountId)) {
+    const m = get('SELECT provider FROM models WHERE id = ?', o.modelId);
+    const g = groups.get(m.provider) || new Map();
+    const cur = g.get(o.accountId);
+    if (!cur || o.strength > cur.strength) g.set(o.accountId, o);
+    groups.set(m.provider, g);
+  }
+  for (const [prov, g] of groups) {
+    const accs = [...g.values()].sort((a, b) => b.available - a.available || a.accountId - b.accountId);
+    const n = accs.length; const title = CLI_TITLE[prov] || prov;
+    const nA = n >= 8 ? 2 : n >= 3 ? 1 : 0; const nS = n >= 4 ? 1 : 0; const nR = n >= 4 ? 1 : 0;
+    accs.forEach((o, i) => {
+      const tag = `${title} account ${i + 1} of ${n}${o.available ? '' : ` (${o.why})`}`;
+      const sc = o.strength + (o.available ? 3 : -20);
+      if (n <= 2) {
+        const tier = o.strength >= 90 ? 'assistant' : o.strength >= 80 ? 'supervisor' : 'workers';
+        put(tier, o.key, `strong (${o.strength}), ${tag}`, sc);
+        if (tier === 'supervisor') put('reviewer', o.key, `strong (${o.strength}), ${tag}`, sc);
+        put('workers', o.key, `${tag}: also writes so its limit is used`, sc - 10);
+      } else if (i < nA) put('assistant', o.key, `${tag}: spread for even limits`, sc);
+      else if (i < nA + nS) put('supervisor', o.key, `${tag}: spread for even limits`, sc);
+      else if (i < nA + nS + nR) put('reviewer', o.key, `${tag}: spread for even limits`, sc);
+      else put('workers', o.key, `${tag}: spread for even limits`, sc);
+    });
+  }
+  // API models: by strength and how many accounts are free.
+  for (const o of opts.filter((x) => !x.accountId)) {
+    const m = get('SELECT provider FROM models WHERE id = ?', o.modelId);
+    const free = freeAccounts(m.provider);
+    const sc = o.strength + Math.min(free, 5) + (o.available ? 0 : -30);
+    const note = `${o.strength >= 90 ? 'strong' : o.strength >= 80 ? 'good' : 'light'} (${o.strength}), ${free} account${free === 1 ? '' : 's'} free`;
+    if (FREE.has(m.provider)) { put('workers', o.key, `free model (${o.provider}) → Workers`, sc); continue; }
+    if (o.strength >= 90) { put('assistant', o.key, note, sc); put('manager', o.key, `${note}: Manager backup`, sc); put('supervisor', o.key, `${note}: fallback`, sc - 15); put('reviewer', o.key, `${note}: fallback`, sc - 15); }
+    else if (o.strength >= 80) { put('supervisor', o.key, note, sc); put('reviewer', o.key, note, sc); put('workers', o.key, `${note}: fallback`, sc - 15); }
+    else put('workers', o.key, note, sc);
+  }
+  const sorted = (r, max) => lists[r].sort((a, b) => b.score - a.score).slice(0, max).map((e) => e.key);
+  const changed = [];
+  for (const r of ['assistant', 'supervisor', 'reviewer', 'workers']) {
+    if (isLocked(r)) continue;
+    setRoleList(r, sorted(r, r === 'workers' ? 20 : 8), { auto: true });
+    setSetting(`role_why_${r}`, JSON.stringify(reasons[r]));
+    changed.push(r);
+  }
+  if (!isLocked('manager')) {
+    // Manager: Claude CLI (Opus) accounts first, the browser Claude, then the strongest backups.
+    const opus = get("SELECT id FROM models WHERE provider = 'claude' AND model = 'claude-opus'");
+    const claude = opus ? all("SELECT id FROM accounts WHERE provider = 'claude' ORDER BY id ASC").map((a) => `${opus.id}@${a.id}`) : [];
+    const why = Object.fromEntries(claude.map((k, i) => [k, i ? 'Claude Pro backup' : 'Claude Pro (Opus)']));
+    for (const k of sorted('manager', 3)) why[k] = reasons.manager[k];
+    setRoleList('manager', [...claude, WEB_CLAUDE, ...sorted('manager', 3)], { auto: true });
+    setSetting('role_why_manager', JSON.stringify(why));
+    changed.push('manager');
+  }
+  setSetting('roles_planned_at', String(Date.now()));
+  if (changed.length) logEvent('info', `roles: auto-planned ${changed.join(', ')} (${why})`);
+  return changed;
+}
+export const plannedAt = () => Number(setting('roles_planned_at', '0')) || 0;
+
+// One-time: lists the owner saved before 0.6 count as the owner's choice (locked); the new Reviewer and Workers are planned.
+if (!setting('roles_lock_migrated', '')) {
+  for (const r of ['manager', 'assistant', 'supervisor']) if (setting(`role_list_${r}`, null)) setSetting(`role_lock_${r}`, '1');
+  setSetting('roles_lock_migrated', '1');
+}
+let planTimer = null;
+bus.on('ev', (ev) => { if (ev.type === 'accounts') { clearTimeout(planTimer); planTimer = setTimeout(() => { try { planRoles('accounts changed'); } catch (e) { logEvent('warn', `roles plan: ${e.message}`); } }, 10_000); } });
+setInterval(() => { try { planRoles('limits check'); } catch (e) { logEvent('warn', `roles plan: ${e.message}`); } }, 10 * 60_000).unref();
+setTimeout(() => { try { planRoles('start'); } catch (e) { logEvent('warn', `roles plan: ${e.message}`); } }, 20_000).unref();

@@ -24,7 +24,7 @@ export function encodeKaggleSecret(base, key) {
 export default {
   id: 'kaggle',
   kind: 'api',
-  label: 'Kaggle notebook',
+  label: 'OmniRouter',   // OmniRoute running in a Kaggle notebook (id stays 'kaggle')
   short: 'kg',
   needsSecret: true,
   wired: true,
