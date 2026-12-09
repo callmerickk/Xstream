@@ -320,7 +320,11 @@ export async function checkCliAccount(accountId) {
   } catch (err) {
     const kind = classify(err);
     // The real reason is at the end of the output (start-up notes come first).
-    detail = `${kind}: ${scrub(err.output || err.message).trim().slice(-260)}`;
+    const outText = String(err.output || err.message || '');
+    // The CLI printed a Google sign-in link instead of answering: the sign-in never finished.
+    detail = /accounts\.google\.com|continue=https|oauth2|sign in at|login required|not authenticated/i.test(outText)
+      ? 'needs sign-in: tap Sign in and finish it (the earlier sign-in did not complete or expired)'
+      : `${kind}: ${scrub(outText).trim().slice(-260)}`;
     ok = kind === 'limit' || kind === 'rate';   // logged in, just resting
     run('UPDATE accounts SET last_error = ? WHERE id = ?', detail, a.id);
   }
