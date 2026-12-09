@@ -408,6 +408,12 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
     if (urls.length) s.url = urls.find((u) => /oauth|auth|device|login|accounts\.google/i.test(u)) || urls[0];
     const code = text.match(CODE_RE); if (code && kind === 'chatgpt') s.code = code[1];
     s.needsInput = /paste|enter the (authorization )?code|authorization code|enter code/i.test(text.slice(-600));
+    // Antigravity shows a terms / data-collection screen after the code ([Previous] [Done]): move to Done and press
+    // Enter for the owner, otherwise the sign-in sits there until it's killed.
+    if (kind === 'geminicli' && /\[Done\]/.test(text.slice(-1500)) && (s.doneTries || 0) < 4 && Date.now() - (s.doneAt || 0) > 2500) {
+      s.doneTries = (s.doneTries || 0) + 1; s.doneAt = Date.now();
+      try { child.stdin.write('\x1b[B'.repeat(12)); setTimeout(() => { try { child.stdin.write('\x1b[C'); setTimeout(() => { try { child.stdin.write('\r'); } catch { /* ended */ } }, 300); } catch { /* ended */ } }, 300); } catch { /* ended */ }
+    }
     // agy may first ask how to sign in: take the Google option (the first) once.
     if (kind === 'geminicli' && !s.url && !s.pressed && /google/i.test(text) && /(sign|log) ?in|auth/i.test(text)) {
       s.pressed = true; setTimeout(() => { try { child.stdin.write('\r'); } catch { /* ended */ } }, 900);
