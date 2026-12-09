@@ -37,8 +37,8 @@ export const CLI_KINDS = {
     note: 'Sign in with a ChatGPT account (Plus or higher for steady use).',
     models: [['gpt-5-codex', 'supervisor', 97]] },
   mistral: { label: 'Mistral Vibe CLI', short: 'ms', bin: 'vibe', name: 'Mistral',
-    note: 'Uses a Mistral API key (free key from console.mistral.ai works).',
-    models: [['devstral', 'reviewer', 80]] },
+    note: 'Uses a Vibe CLI key from console.mistral.ai › Code › Vibe CLI (works on the free plan; a normal Studio API key does not).',
+    models: [['mistral-medium-3.5', 'reviewer', 80]] },
 };
 
 const EXTRA_BIN = ['/usr/local/bin', '/usr/bin', '/bin', path.join(os.homedir(), '.local/bin'), path.join(os.homedir(), '.npm-global/bin'),
@@ -189,6 +189,8 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
   } else if (kind === 'mistral') {
     args = ['--prompt', full.slice(0, 120_000), '--output', 'streaming']; stdin = '';
     if (secret) env.MISTRAL_API_KEY = secret;
+    // Vibe's catalog picks GLM 5.3 Flash, which free plans can't use ("requires a plan upgrade"). Pin Mistral Medium 3.5.
+    env.VIBE_ACTIVE_MODEL = process.env.VIBE_MODEL || 'mistral-medium-3.5';
   }
   const t0 = Date.now(); let ttft = null;
   return new Promise((resolve, reject) => {
