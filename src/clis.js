@@ -68,17 +68,12 @@ function homeFor(account) {
 }
 
 function writeVibeConfig(home) {
+  // Vibe's own catalog/provider is what the free Vibe allowance covers; custom [[models]] blocks went through the
+  // plain API (refused on free). Remove the file the hub wrote earlier and let Vibe choose.
   try {
-    const dir = path.join(home, '.vibe'); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const f = path.join(dir, 'config.toml');
-    const want = ['# written by the hub', 'active_model = "flash"', '',
-      '[[models]]', 'name = "zai-glm-5-3-flash"', 'provider = "mistral"', 'alias = "flash"', '',
-      '[[models]]', 'name = "zai-glm-5-3"', 'provider = "mistral"', 'alias = "glm-5.3"', '',
-      '[[models]]', 'name = "mistral-medium-latest"', 'provider = "mistral"', 'alias = "medium"', '',
-      '[[models]]', 'name = "mistral-large-4-0"', 'provider = "mistral"', 'alias = "large"', ''].join('\n');
-    let cur = ''; try { cur = fs.readFileSync(f, 'utf8'); } catch { /* none */ }
-    if (cur !== want) fs.writeFileSync(f, want, { mode: 0o600 });
-  } catch { /* vibe falls back to its defaults */ }
+    const f = path.join(home, '.vibe', 'config.toml');
+    if (fs.existsSync(f) && fs.readFileSync(f, 'utf8').startsWith('# written by the hub')) fs.rmSync(f);
+  } catch { /* fine */ }
 }
 
 function baseEnv(home) {
@@ -206,7 +201,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     // Vibe's catalog picks GLM 5.3 Flash, which free plans can't use ("requires a plan upgrade"). Define the models
     // ourselves and pin GLM 5.3 (works on free Vibe); VIBE_MODEL in .env can override (e.g. 'medium').
     writeVibeConfig(home);
-    env.VIBE_ACTIVE_MODEL = process.env.VIBE_MODEL || 'flash';
+    if (process.env.VIBE_MODEL) env.VIBE_ACTIVE_MODEL = process.env.VIBE_MODEL;
   }
   const t0 = Date.now(); let ttft = null;
   return new Promise((resolve, reject) => {
