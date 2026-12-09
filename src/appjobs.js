@@ -10,11 +10,15 @@ import { decrypt } from './secrets.js';
 import { getProvider } from './providers/index.js';
 import { rankedModels } from './appapi.js';
 import { modeModels, filesText } from './appapi2.js';
+import { createTask, batchStatus } from './pipeline.js';
+import { workContext } from './context.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id TEXT, mode TEXT, status TEXT NOT NULL, text TEXT DEFAULT '',
   model TEXT, notes TEXT DEFAULT '[]', messages TEXT, model_id INTEGER, error TEXT, tries INTEGER DEFAULT 0, retry_at INTEGER DEFAULT 0,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
 db.exec('CREATE INDEX IF NOT EXISTS app_chat_jobs_chat ON app_chat_jobs(chat_id, created_at)');
+// 0.5 Work mode: the job follows a hub task (manager → workers) instead of one model.
+for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0']) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
 
 const SYSTEM = {
   chat: 'You are Xcoder AI, the owner\'s personal assistant. Be clear and concise. Use Markdown; put code in fenced blocks.',
@@ -65,10 +69,43 @@ export function jobOut(row, from = 0) {
     text: text.slice(Math.max(0, Number(from) || 0)), len: text.length, error: row.error || '' };
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Work mode: follow the hub task until it is ready, then put its summary (and the result) in the chat. */
+async function runWorkJob(id, row) {
+  const st = { ac: new AbortController(), listeners: live.get(id)?.listeners || new Set(), text: String(row.text || ''), model: 'Team · Manager → Workers', notes: [], cancelled: false };
+  live.set(id, st);
+  save(id, { status: 'running', error: null, model: st.model });
+  emit(id, { status: 'running' }); emit(id, { model: st.model });
+  const taskId = Number(row.task_id);
+  let last = '';
+  while (!st.cancelled) {
+    const t = get('SELECT * FROM tasks WHERE id = ?', taskId);
+    if (!t) { st.text = `Task #${taskId} is gone.`; break; }
+    if (t.status !== 'working') {
+      const final = String(t.final || '');
+      st.text = t.status === 'failed'
+        ? `**Task #${taskId} failed.** ${t.summary || ''}\n\nAny finished files were kept in staging.`
+        : `**Task #${taskId} is ready** · it's on the plate.\n\n${t.summary || ''}${final && final !== t.summary ? `\n\n---\n\n${final.slice(0, 30_000)}` : ''}`;
+      break;
+    }
+    const line = `Working as task #${taskId} (Manager plans, Workers write, Supervisor checks).\n\n${batchStatus(taskId) || ''}`;
+    if (line !== last) { last = line; st.text = line; emit(id, { sync: line }); save(id, { text: line }); }
+    await sleep(4000);
+  }
+  const status = st.cancelled ? 'cancelled' : 'done';
+  emit(id, { sync: st.text });
+  save(id, { status, text: st.text });
+  emit(id, { status, done: true });
+  live.delete(id);
+  patchChat(get('SELECT * FROM app_chat_jobs WHERE id = ?', id));
+}
+
 async function runJob(id) {
   if (live.has(id)) return;
   const row = get('SELECT * FROM app_chat_jobs WHERE id = ?', id);
   if (!row) return;
+  if (Number(row.work) && Number(row.task_id)) { await runWorkJob(id, row); return; }
   const mode = row.mode === 'code' ? 'code' : 'chat';
   let messages; try { messages = JSON.parse(row.messages || '[]'); } catch { messages = []; }
   let notes; try { notes = JSON.parse(row.notes || '[]'); } catch { notes = []; }
@@ -142,7 +179,7 @@ async function runJob(id) {
   patchChat(get('SELECT * FROM app_chat_jobs WHERE id = ?', id));
 }
 
-export function createChatJob({ chatId, messages, mode, modelId, files }) {
+export function createChatJob({ chatId, messages, mode, modelId, files, work = false }) {
   const msgs = (Array.isArray(messages) ? messages : []).slice(-30)
     .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 60000) }));
   if (!msgs.length) throw new Error('no messages');
@@ -150,8 +187,16 @@ export function createChatJob({ chatId, messages, mode, modelId, files }) {
   if (ft) msgs[msgs.length - 1].content = `${ft}\n\n${msgs[msgs.length - 1].content}`;
   const id = crypto.randomBytes(10).toString('hex');
   const now = Date.now();
-  run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', '', JSON.stringify(msgs), Number(modelId) || null, now, now);
+  let taskId = null;
+  if (work) {
+    // Work mode: the owner's rules (handbook, memory, bank) + the conversation become a planned hub task.
+    const ask = msgs[msgs.length - 1].content;
+    const convo = msgs.slice(-8, -1).map((m) => `${m.role === 'assistant' ? 'ASSISTANT' : 'OWNER'}: ${m.content.slice(0, 4000)}`).join('\n\n');
+    const instructions = `${workContext()}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}`;
+    taskId = createTask(ask.replace(/\s+/g, ' ').slice(0, 80) || 'Work request', instructions, true, [], 'fast').taskId;
+  }
+  run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', taskId ? `Sent to the team as task #${taskId}. The Manager is planning…` : '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0);
   void runJob(id).catch((e) => { logEvent('error', `app chat job ${id} crashed: ${e.message}`); save(id, { status: 'paused', error: PAUSED_NOTE, retry_at: Date.now() + 60_000 }); live.delete(id); });
   return id;
 }

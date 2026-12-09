@@ -359,6 +359,7 @@ function promptTokens(chars) {
 function routeFor(model, avoid, skip, promptChars, routing = {}) {
   const provider = getProvider(model.provider);
   if (!provider || !provider.wired) return null;
+  if (provider.id === 'claude') return null;   // 0.5: only as a pinned Manager entry (pinnedRoute)
   if (Number(model.enabled) === 0) return null;
   if (avoid.has(provider.id) || skip.has(provider.id)) return null;
   if (modelCooling(model)) return null;

@@ -12,13 +12,27 @@ import { spawn } from 'node:child_process';
 import { all, get, run, logEvent, insertAccount, randomAlias, HOMES_DIR } from './db.js';
 import { encrypt, decrypt } from './secrets.js';
 
+const AGY_WRAPPER = path.join(path.dirname(HOMES_DIR), '..', 'bin', 'agy-session.sh');
+const agyEnvFile = (home) => path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
+function agySettings(home, patch) {
+  const f = agyEnvFile(home);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  let cur = {}; try { cur = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { cur = {}; }
+  const next = { ...cur, ...patch };
+  for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+  fs.writeFileSync(f, JSON.stringify(next, null, 2));
+}
+
 export const CLI_KINDS = {
   claude: { label: 'Claude Code CLI', short: 'cl', bin: 'claude', name: 'Claude',
     note: 'Needs a Claude Pro or Max plan (or an API key). The free plan is not supported.',
-    models: [['claude-opus', 'supervisor', 99], ['claude-sonnet', 'supervisor', 96]] },
-  geminicli: { label: 'Gemini CLI', short: 'gc', bin: 'gemini', name: 'Gemini',
-    note: 'Sign in with a Google account (free tier works).',
-    models: [['gemini-2.5-pro', 'supervisor', 95], ['gemini-2.5-flash', 'reviewer', 82]] },
+    // 0.5: Claude Pro works only as the Manager, and only with Opus.
+    models: [['claude-opus', 'supervisor', 99]] },
+  // 0.5: Antigravity CLI (agy) replaced Gemini CLI for personal Google sign-ins (June 2026). Same provider id, so
+  // existing gc-* accounts stay; they sign in again. A saved Gemini key also works (modelProvider "gemini").
+  geminicli: { label: 'Antigravity CLI', short: 'gc', bin: 'agy', name: 'Antigravity',
+    note: 'Sign in with a personal Google account, or use your saved Gemini key.',
+    models: [['gemini-3-pro', 'supervisor', 95]] },
   chatgpt: { label: 'Codex CLI', short: 'cg', bin: 'codex', name: 'ChatGPT',
     note: 'Sign in with a ChatGPT account (Plus or higher for steady use).',
     models: [['gpt-5-codex', 'supervisor', 97]] },
@@ -90,8 +104,9 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     if (/opus/.test(model || '')) args.push('--model', 'opus'); else if (/sonnet/.test(model || '')) args.push('--model', 'sonnet');
     if (secret) env.CLAUDE_CODE_OAUTH_TOKEN = secret;
   } else if (kind === 'geminicli') {
-    args = ['--skip-trust', '-p', 'Answer the request given above. Reply with the answer only.'];
-    if (model && /^gemini-/.test(model)) args.push('-m', model);
+    // Antigravity CLI: prompt as an argument, run through the keyring wrapper. A key account uses GEMINI_API_KEY.
+    args = ['-p', full.slice(0, 120_000)]; stdin = '';
+    if (secret) env.GEMINI_API_KEY = secret;
   } else if (kind === 'chatgpt') {
     outFile = path.join(work, 'last.txt');
     args = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--output-last-message', outFile, '-'];
@@ -101,10 +116,11 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
   }
   return new Promise((resolve, reject) => {
     env.COLORTERM = 'truecolor';   // stops Gemini CLI's "true color not detected" warning hiding the real message
-    const child = spawn(bin, args, { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const exe = kind === 'geminicli' ? AGY_WRAPPER : bin;
+    const child = spawn(exe, args, { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; let errText = '';
     const kill = () => { try { child.kill('SIGTERM'); setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 3000); } catch { /* gone */ } };
-    const timer = setTimeout(kill, 15 * 60_000);
+    const timer = setTimeout(kill, (kind === 'geminicli' ? 6 : 15) * 60_000);
     signal?.addEventListener?.('abort', kill, { once: true });
     child.stdout.on('data', (d) => { out += d.toString('utf8'); if (out.length > 4_000_000) out = out.slice(-4_000_000); if (kind !== 'chatgpt') onProgress?.(stripAnsi(out)); });
     child.stderr.on('data', (d) => { errText = (errText + d.toString('utf8')).slice(-20_000); });
@@ -146,6 +162,17 @@ export function ensureCliModels(kind) {
 
 run(`CREATE TABLE IF NOT EXISTS app_cli (account_id INTEGER PRIMARY KEY, last_check INTEGER, ok INTEGER, detail TEXT)`);
 
+// 0.5 one-time: Gemini CLI accounts → Antigravity CLI (sign in again); Claude keeps Opus only.
+if (!get("SELECT value FROM settings WHERE key = 'cli_migration_v5'")) {
+  for (const a of all("SELECT id FROM accounts WHERE provider = 'geminicli'")) {
+    run("UPDATE accounts SET status = 'disabled', secret_enc = NULL, last_error = 'Sign in again: Antigravity CLI replaced Gemini CLI' WHERE id = ?", a.id);
+    run('DELETE FROM app_cli WHERE account_id = ?', a.id);
+  }
+  run("UPDATE models SET enabled = 0 WHERE provider = 'geminicli' AND model <> 'gemini-3-pro'");
+  run("UPDATE models SET enabled = 0 WHERE provider = 'claude' AND model <> 'claude-opus'");
+  run("INSERT INTO settings (key, value) VALUES ('cli_migration_v5', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", String(Date.now()));
+}
+
 export function cliStatus() {
   return Object.entries(CLI_KINDS).map(([kind, k]) => {
     const rows = all("SELECT * FROM accounts WHERE provider = ? ORDER BY id ASC", kind);
@@ -154,8 +181,13 @@ export function cliStatus() {
       accounts: rows.map((a, i) => {
         const c = get('SELECT * FROM app_cli WHERE account_id = ?', a.id) || {};
         const cooling = a.status === 'cooling' && Number(a.cooldown_until) > Date.now();
-        return { id: a.id, alias: a.alias, label: `${k.name} ${i + 1}`, status: a.status, loggedIn: a.status !== 'disabled',
-          cooling, lastCheck: Number(c.last_check) || 0, checkOk: c.ok == null ? null : Boolean(c.ok), detail: scrub(c.detail || a.last_error || '').slice(0, 200) };
+        const loggedIn = a.status !== 'disabled';
+        const checkOk = c.ok == null ? null : Boolean(c.ok);
+        // 0.5: colour from the real check: green only when the last check passed.
+        const health = !loggedIn ? 'bad' : checkOk === false ? (/^auth/.test(String(c.detail || '')) ? 'bad' : 'warn') : cooling ? 'warn' : checkOk ? 'ok' : 'warn';
+        return { id: a.id, alias: a.alias, label: `${k.name} ${i + 1}`, status: a.status, loggedIn,
+          cooling, lastCheck: Number(c.last_check) || 0, checkOk, health, mode: kind === 'geminicli' && a.secret_enc ? 'key' : 'account',
+          detail: scrub(c.detail || a.last_error || '').slice(0, 200) };
       }),
     };
   });
@@ -198,7 +230,7 @@ function finishLogin(s, ok, why) {
     run("UPDATE accounts SET status = 'ready', last_error = NULL WHERE id = ?", s.accountId);
     ensureCliModels(s.kind);
     logEvent('info', `cli: ${s.alias} (${s.kind}) signed in from the app`);
-    void checkCliAccount(s.accountId).catch(() => {});
+    if (s.kind !== 'geminicli') void checkCliAccount(s.accountId).catch(() => {});
   } else {
     run('UPDATE accounts SET last_error = ? WHERE id = ?', `login: ${why}`.slice(0, 300), s.accountId);
     logEvent('warn', `cli: ${s.alias} (${s.kind}) login ${why}`);
@@ -206,7 +238,7 @@ function finishLogin(s, ok, why) {
 }
 
 function loggedInOnDisk(kind, home) {
-  if (kind === 'geminicli') return fs.existsSync(path.join(home, '.gemini', 'oauth_creds.json'));
+  if (kind === 'geminicli') return false;   // agy keeps its sign-in in the keyring: confirmed by a real check instead
   if (kind === 'chatgpt') return fs.existsSync(path.join(home, '.codex', 'auth.json'));
   return false;
 }
@@ -234,16 +266,14 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
     return publicSession(s);
   }
   if (kind === 'geminicli') {
-    // Pick "Login with Google" up front so the CLI goes straight to the link.
-    fs.mkdirSync(path.join(home, '.gemini'), { recursive: true });
-    const f = path.join(home, '.gemini', 'settings.json');
-    let cur = {}; try { cur = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { cur = {}; }
-    cur.selectedAuthType = 'oauth-personal';
-    cur.security = { ...(cur.security || {}), auth: { ...((cur.security || {}).auth || {}), selectedType: 'oauth-personal' } };
-    fs.writeFileSync(f, JSON.stringify(cur, null, 2));
+    // Google sign-in (not the key mode): drop a saved modelProvider so agy asks for the account.
+    agySettings(home, { modelProvider: undefined });
+    run('UPDATE accounts SET secret_enc = NULL WHERE id = ?', account.id);
   }
-  const cmd = { claude: `${bin} setup-token`, geminicli: `${bin}`, chatgpt: `${bin} login --device-auth` }[kind];
+  const cmd = { claude: `${bin} setup-token`, geminicli: `${AGY_WRAPPER}`, chatgpt: `${bin} login --device-auth` }[kind];
   const env = { ...baseEnv(home), NO_BROWSER: 'true', BROWSER: '/bin/true', COLUMNS: '1000', NO_COLOR: '' };
+  // agy prints a sign-in link (instead of opening a browser) when it sees a remote session.
+  if (kind === 'geminicli') Object.assign(env, { SSH_CONNECTION: '10.0.0.2 50000 10.0.0.1 22', SSH_CLIENT: '10.0.0.2 50000 22', SSH_TTY: '/dev/pts/0' });
   delete env.CI;
   // `script` gives the CLI a terminal; a very wide one keeps long links on one line.
   const child = spawn('script', ['-qfec', `stty cols 1000 rows 60 2>/dev/null; exec ${cmd}`, '/dev/null'], { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -260,7 +290,11 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
     const urls = [...text.matchAll(URL_RE)].map((m) => m[0]).filter((u) => !/localhost|127\.0\.0\.1/.test(u));
     if (urls.length) s.url = urls.find((u) => /oauth|auth|device|login|accounts\.google/i.test(u)) || urls[0];
     const code = text.match(CODE_RE); if (code && kind === 'chatgpt') s.code = code[1];
-    s.needsInput = /paste|enter the (authorization )?code|authorization code/i.test(text.slice(-600));
+    s.needsInput = /paste|enter the (authorization )?code|authorization code|enter code/i.test(text.slice(-600));
+    // agy may first ask how to sign in: take the Google option (the first) once.
+    if (kind === 'geminicli' && !s.url && !s.pressed && /google/i.test(text) && /(sign|log) ?in|auth/i.test(text)) {
+      s.pressed = true; setTimeout(() => { try { child.stdin.write('\r'); } catch { /* ended */ } }, 900);
+    }
     s.tail = scrub(text).split('\n').map((l) => l.trim()).filter(Boolean).slice(-8).join('\n').slice(-900);
     if (loggedInOnDisk(kind, home)) finishLogin(s, true, 'signed in');
   };
@@ -268,7 +302,7 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
   child.stderr.on('data', onData);
   child.on('error', (e) => finishLogin(s, false, `could not start: ${e.message}`));
   child.on('close', (code) => {
-    if (s.state !== 'waiting') return;
+    if (s.state !== 'waiting' || s.verifying) return;
     if (code === 0 || loggedInOnDisk(kind, home)) finishLogin(s, true, 'signed in');
     else finishLogin(s, false, `the sign-in ended (exit ${code})`);
   });
@@ -290,6 +324,21 @@ function saveMistralKey(s, key) {
   finishLogin(s, true, 'key saved');
 }
 
+/** Antigravity with the saved Gemini key (no Google sign-in): modelProvider "gemini" + GEMINI_API_KEY. */
+export async function agyUseGeminiKey(accountId = 0) {
+  const g = get("SELECT * FROM accounts WHERE provider = 'gemini' AND status <> 'disabled' AND secret_enc IS NOT NULL ORDER BY id ASC LIMIT 1");
+  if (!g) throw new Error('Save a Gemini key in Settings first.');
+  if (!binPath('geminicli')) throw new Error('Antigravity CLI is still being installed on the server.');
+  let a = accountId ? get("SELECT * FROM accounts WHERE id = ? AND provider = 'geminicli'", Number(accountId)) : null;
+  if (!a) { const alias = randomAlias('gc'); a = insertAccount({ provider: 'geminicli', alias, kind: 'cli', channel: 'cli', homeDir: path.join(HOMES_DIR, alias), status: 'disabled' }); }
+  agySettings(homeFor(a), { modelProvider: 'gemini' });
+  run("UPDATE accounts SET secret_enc = ?, status = 'ready', last_error = NULL WHERE id = ?", g.secret_enc, a.id);
+  const r = await checkCliAccount(a.id);
+  if (!r.ok) run("UPDATE accounts SET status = 'disabled' WHERE id = ?", a.id);
+  logEvent('info', `cli: ${a.alias} (Antigravity) uses the saved Gemini key ${g.alias}: ${r.ok ? 'ok' : 'check failed'}`);
+  return { ok: r.ok, alias: a.alias, detail: r.detail };
+}
+
 /** Text the owner pastes back (the code from the browser page, or the Mistral key). */
 export function cliLoginInput(id, text) {
   const s = sessions.get(String(id));
@@ -303,6 +352,20 @@ export function cliLoginInput(id, text) {
   setTimeout(() => { try { s.child?.stdin.write('\r'); } catch { /* ended */ } }, 500);
   setTimeout(() => { if (s.state === 'waiting') try { s.child?.stdin.write('\r'); } catch { /* ended */ } }, 8000);
   s.needsInput = false;
+  if (s.kind === 'geminicli') {
+    // agy keeps the sign-in in its keyring: give it time to save, then confirm with a real prompt.
+    setTimeout(async () => {
+      if (s.state !== 'waiting') return;
+      s.verifying = true;
+      try { s.child?.kill('SIGTERM'); } catch { /* ended */ }
+      await new Promise((r) => setTimeout(r, 2000));
+      run("UPDATE accounts SET status = 'ready' WHERE id = ?", s.accountId);
+      const r = await checkCliAccount(s.accountId).catch((e) => ({ ok: false, detail: e.message }));
+      if (!r.ok) run("UPDATE accounts SET status = 'disabled' WHERE id = ?", s.accountId);
+      s.verifying = false;
+      finishLogin(s, r.ok, r.ok ? 'signed in' : `the check after sign-in failed: ${r.detail}`);
+    }, 20_000);
+  }
   return publicSession(s);
 }
 

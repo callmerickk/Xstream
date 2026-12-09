@@ -19,8 +19,9 @@ import { getProvider } from './providers/index.js';
 import { addDiscoveredModels } from './models.js';
 import { keyHash, rebalanceReserves } from './scale.js';
 import { createChatJob, cancelChatJob, continueChatJob, subscribe, isLive, jobOut } from './appjobs.js';
-import { cliStatus, startCliLogin, cliLoginInput, cliLoginSession, cancelCliLogin, checkCliAccount, CLI_KINDS } from './clis.js';
-import { rolesView, options as roleOptions, setRoleList } from './roles.js';
+import { cliStatus, startCliLogin, cliLoginInput, cliLoginSession, cancelCliLogin, checkCliAccount, agyUseGeminiKey, CLI_KINDS } from './clis.js';
+import { rolesView, options as roleOptions, setRoleList, setOff, isOff, roleList, WEB_CLAUDE } from './roles.js';
+import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
 const REPO = 'callmerickk/Xcoder-AI';
 const UPD = path.join(DATA_DIR, 'app-update');
@@ -227,7 +228,8 @@ export function mountAppApi4(app) {
   // ---------- chat jobs ----------
   app.post('/api/app/chatjobs', (req, res) => {
     try {
-      const id = createChatJob({ chatId: req.body?.chatId, messages: req.body?.messages, mode: req.body?.mode, modelId: req.body?.modelId, files: req.body?.files });
+      const id = createChatJob({ chatId: req.body?.chatId, messages: req.body?.messages, mode: req.body?.mode, modelId: req.body?.modelId, files: req.body?.files,
+        work: req.body?.work === true });
       res.json({ ok: true, id });
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
@@ -340,7 +342,38 @@ export function mountAppApi4(app) {
     res.json({ ok: true });
   });
 
+  // ---------- Work mode: plate count ----------
+  app.get('/api/app/plate/count', (req, res) => {
+    res.json({ ready: Number(get('SELECT COUNT(*) AS c FROM plate WHERE collected = 0')?.c || 0) });
+  });
+
+  // ---------- Antigravity CLI with the saved Gemini key ----------
+  app.post('/api/app/cli/geminicli/usekey', async (req, res) => {
+    try { res.json(await agyUseGeminiKey(Number(req.body?.accountId) || 0)); } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+
+  // ---------- Claude (backup) handoffs: the owner presses send in the app's browser ----------
+  app.get('/api/app/claude/handoff', (req, res) => {
+    const on = !isOff('manager', WEB_CLAUDE);
+    res.json({ enabled: on, handoff: currentHandoff() });
+  });
+  app.post('/api/app/claude/handoff', async (req, res) => {
+    const on = !isOff('manager', WEB_CLAUDE);
+    try {
+      const h = await createHandoff({ chatId: req.body?.chatId, messages: req.body?.messages, note: req.body?.note });
+      // Switched off in the role tree: straight to the next Manager.
+      res.json({ enabled: on, handoff: on ? h : handOver(h.id, 'Claude (backup) is switched off') });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/app/claude/handoff/:id/limit', (req, res) => res.json({ handoff: handOver(safeId(req.params.id), 'marked "limit reached" by the owner') }));
+  app.post('/api/app/claude/handoff/:id/done', (req, res) => { closeHandoff(safeId(req.params.id)); res.json({ ok: true }); });
+  app.get('/api/app/claude/handoff/:id', (req, res) => res.json({ handoff: handoffOut(get('SELECT * FROM app_claude WHERE id = ?', safeId(req.params.id))) }));
+
   // ---------- role tree ----------
+  app.post('/api/app/roles/toggle', (req, res) => {
+    const role = String(req.body?.role || ''); const key = String(req.body?.key || '');
+    try { setOff(role, key, req.body?.on === false); res.json({ ok: true, roles: rolesView() }); } catch (e) { res.status(400).json({ error: e.message }); }
+  });
   app.get('/api/app/roles', (req, res) => res.json({ roles: rolesView(), options: roleOptions() }));
   app.post('/api/app/roles', (req, res) => {
     try { setRoleList(String(req.body?.role || ''), req.body?.list); res.json({ ok: true, roles: rolesView() }); }

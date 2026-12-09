@@ -39,6 +39,7 @@ async function testOne(model) {
     markModel(model.id, { healthy: false, error: 'not wired yet' });
     return;
   }
+  if (provider.id === 'claude') return;   // 0.5: the Manager's Claude Pro is checked from the app, never by the sweep
   if (provider.kind === 'remote') {
     // No local execution path: a PC worker answers for this provider.
     return;

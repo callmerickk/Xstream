@@ -55,7 +55,7 @@ export function rankedModels() {
   const now = Date.now();
   return all('SELECT * FROM models WHERE enabled = 1').filter((m) => {
     const p = getProvider(m.provider);
-    return p && p.wired && !['freebuff', 'freebuffweb', 'arena'].includes(m.provider);   // paused providers never offered
+    return p && p.wired && !['freebuff', 'freebuffweb', 'arena', 'claude'].includes(m.provider);   // 0.5: Claude CLI = Manager only   // paused providers never offered
   }).map((m) => {
     const accs = all('SELECT status, cooldown_until FROM accounts WHERE provider = ?', m.provider);
     const usable = accountsFor(m.provider, m.model).length;
