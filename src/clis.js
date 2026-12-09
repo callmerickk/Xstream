@@ -338,6 +338,22 @@ const sessions = new Map();   // id -> session
 const URL_RE = /https:\/\/[^\s"'<>\]\)]+/g;
 const CODE_RE = /\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/;
 
+/** agy is signed in and at its prompt: quit it cleanly (so the keyring is saved), then confirm with a real prompt. */
+async function agyVerify(s) {
+  if (s.verifying || s.state !== 'waiting') return;
+  s.verifying = true;
+  await new Promise((r) => setTimeout(r, 3000));
+  try { s.child?.stdin.write('/quit\r'); } catch { /* ended */ }
+  const exited = await new Promise((r) => { const t = setTimeout(() => r(false), 10_000); s.child?.once('close', () => { clearTimeout(t); r(true); }); });
+  if (!exited) { try { s.child?.stdin.write('\x04'); } catch { /* ended */ } await new Promise((r) => setTimeout(r, 4000)); try { s.child?.kill('SIGTERM'); } catch { /* ended */ } }
+  await new Promise((r) => setTimeout(r, 2000));
+  run("UPDATE accounts SET status = 'ready' WHERE id = ?", s.accountId);
+  const r = await checkCliAccount(s.accountId).catch((e) => ({ ok: false, detail: e.message }));
+  if (!r.ok) run("UPDATE accounts SET status = 'disabled' WHERE id = ?", s.accountId);
+  s.verifying = false;
+  finishLogin(s, r.ok, r.ok ? 'signed in' : `the check after sign-in failed: ${r.detail}`);
+}
+
 function finishLogin(s, ok, why) {
   if (s.state !== 'waiting') return;
   s.state = ok ? 'done' : 'failed';
@@ -408,6 +424,9 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
     if (urls.length) s.url = urls.find((u) => /oauth|auth|device|login|accounts\.google/i.test(u)) || urls[0];
     const code = text.match(CODE_RE); if (code && kind === 'chatgpt') s.code = code[1];
     s.needsInput = /paste|enter the (authorization )?code|authorization code|enter code/i.test(text.slice(-600));
+    // Signed in and at agy's ready prompt: save and confirm.
+    if (kind === 'geminicli' && s.trusted !== undefined && /for shortcuts/i.test(text.slice(-600)) && !s.verifying) void agyVerify(s);
+    if (kind === 'geminicli' && /for shortcuts/i.test(text.slice(-600)) && !s.verifying && s.codeSent) void agyVerify(s);
     // Then it asks whether to trust the work folder ("> Yes, I trust this folder" is already selected): press Enter.
     if (kind === 'geminicli' && /Do you trust the contents|I trust this folder/i.test(text.slice(-800)) && !s.trusted) {
       s.trusted = true;
@@ -480,19 +499,10 @@ export function cliLoginInput(id, text) {
   setTimeout(() => { try { s.child?.stdin.write('\r'); } catch { /* ended */ } }, 500);
   setTimeout(() => { if (s.state === 'waiting') try { s.child?.stdin.write('\r'); } catch { /* ended */ } }, 8000);
   s.needsInput = false;
+  s.codeSent = true;
   if (s.kind === 'geminicli') {
-    // agy keeps the sign-in in its keyring: give it time to save, then confirm with a real prompt.
-    setTimeout(async () => {
-      if (s.state !== 'waiting') return;
-      s.verifying = true;
-      try { s.child?.kill('SIGTERM'); } catch { /* ended */ }
-      await new Promise((r) => setTimeout(r, 2000));
-      run("UPDATE accounts SET status = 'ready' WHERE id = ?", s.accountId);
-      const r = await checkCliAccount(s.accountId).catch((e) => ({ ok: false, detail: e.message }));
-      if (!r.ok) run("UPDATE accounts SET status = 'disabled' WHERE id = ?", s.accountId);
-      s.verifying = false;
-      finishLogin(s, r.ok, r.ok ? 'signed in' : `the check after sign-in failed: ${r.detail}`);
-    }, 20_000);
+    // Fallback only: normally the verify starts when agy reaches its ready prompt (see agyVerify in the login).
+    setTimeout(() => { if (s.state === 'waiting' && !s.verifying) agyVerify(s); }, 120_000);
   }
   return publicSession(s);
 }
