@@ -408,6 +408,11 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
     if (urls.length) s.url = urls.find((u) => /oauth|auth|device|login|accounts\.google/i.test(u)) || urls[0];
     const code = text.match(CODE_RE); if (code && kind === 'chatgpt') s.code = code[1];
     s.needsInput = /paste|enter the (authorization )?code|authorization code|enter code/i.test(text.slice(-600));
+    // Then it asks whether to trust the work folder ("> Yes, I trust this folder" is already selected): press Enter.
+    if (kind === 'geminicli' && /Do you trust the contents|I trust this folder/i.test(text.slice(-800)) && !s.trusted) {
+      s.trusted = true;
+      setTimeout(() => { try { child.stdin.write('\r'); } catch { /* ended */ } }, 400);
+    }
     // Antigravity shows a terms / data-collection screen after the code ([Previous] [Done]): move to Done and press
     // Enter for the owner, otherwise the sign-in sits there until it's killed.
     if (kind === 'geminicli' && /\[Done\]/.test(text.slice(-1500)) && (s.doneTries || 0) < 4 && Date.now() - (s.doneAt || 0) > 2500) {
