@@ -117,7 +117,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
       if (signal?.aborted) { reject(new Error('cancelled')); return; }
       if (code === 0 && text) { resolve({ text, model }); return; }
       const e = new Error(`${CLI_KINDS[kind].bin} exited ${code}`);
-      const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !/^\s*(Warning:|Loaded cached credentials|Data collection)/i.test(l)).join('\n');
+      const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !/^\s*(Warning:|Loaded cached credentials|Data collection|Ripgrep is not available|.*Falling back to GrepTool)/i.test(l)).join('\n');
       e.output = scrub(`${quiet(errText)}\n${code === 0 ? '' : quiet(text)}`).slice(-1500) || `exited ${code} with no message`;
       reject(e);
     });
@@ -174,7 +174,8 @@ export async function checkCliAccount(accountId) {
     ensureCliModels(a.provider);
   } catch (err) {
     const kind = classify(err);
-    detail = `${kind}: ${scrub(err.output || err.message)}`.slice(0, 300);
+    // The real reason is at the end of the output (start-up notes come first).
+    detail = `${kind}: ${scrub(err.output || err.message).trim().slice(-260)}`;
     ok = kind === 'limit' || kind === 'rate';   // logged in, just resting
     run('UPDATE accounts SET last_error = ? WHERE id = ?', detail, a.id);
   }
@@ -297,7 +298,10 @@ export function cliLoginInput(id, text) {
   if (!t) throw new Error('Nothing to send.');
   if (s.kind === 'mistral') { saveMistralKey(s, t); return publicSession(s); }
   if (!s.child || s.state !== 'waiting') throw new Error('This sign-in is not waiting for a code.');
-  s.child.stdin.write(`${t}\r`);
+  // Type the code, then press Enter separately: the CLI treats one big chunk as a paste and can miss the Enter.
+  s.child.stdin.write(t);
+  setTimeout(() => { try { s.child?.stdin.write('\r'); } catch { /* ended */ } }, 500);
+  setTimeout(() => { if (s.state === 'waiting') try { s.child?.stdin.write('\r'); } catch { /* ended */ } }, 8000);
   s.needsInput = false;
   return publicSession(s);
 }
