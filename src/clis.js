@@ -415,7 +415,7 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
     }
     // Antigravity shows a terms / data-collection screen after the code ([Previous] [Done]): move to Done and press
     // Enter for the owner, otherwise the sign-in sits there until it's killed.
-    if (kind === 'geminicli' && /\[Done\]/.test(text.slice(-1500)) && (s.doneTries || 0) < 4 && Date.now() - (s.doneAt || 0) > 2500) {
+    if (kind === 'geminicli' && !s.trusted && !/trust/i.test(text.slice(-600)) && /\[Done\]/.test(text.slice(-400)) && (s.doneTries || 0) < 4 && Date.now() - (s.doneAt || 0) > 2500) {
       s.doneTries = (s.doneTries || 0) + 1; s.doneAt = Date.now();
       try { child.stdin.write('\x1b[B'.repeat(12)); setTimeout(() => { try { child.stdin.write('\x1b[C'); setTimeout(() => { try { child.stdin.write('\r'); } catch { /* ended */ } }, 300); } catch { /* ended */ } }, 300); } catch { /* ended */ }
     }
