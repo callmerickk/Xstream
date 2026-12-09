@@ -8,6 +8,7 @@ import { decrypt } from './secrets.js';
 import { ring, ringOnce } from './notify.js';
 import { onStageDone, failTaskForJob, STAGE_SYSTEM } from './pipeline.js';
 import { stageTiers, tierModels, routerModels } from './models.js';
+import { roleCandidates } from './roles.js';
 import { playbookPrompt } from './playbook.js';
 import { promptWithPartial, partialText, lastCheckpointId, makeProgressWriter } from './checkpoints.js';
 import { promptForJob, hasTaskFiles } from './files.js';
@@ -293,6 +294,7 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
     if (provider) {
       if (!tried.has(job.id)) tried.set(job.id, new Set());
       tried.get(job.id).add(provider.id);
+      if (account) tried.get(job.id).add(`acct:${account.id}`);
     }
     logEvent('warn', `job #${job.id}: ${provider?.id || 'provider'} failed (${reason}) -> next route`);
   }
@@ -371,6 +373,24 @@ function routeFor(model, avoid, skip, promptChars, routing = {}) {
   return { provider, account, model, channel };
 }
 
+/** A role entry pinned to one account: only that account, and a failure of that account doesn't block its siblings. */
+function pinnedRoute(model, accountId, skip, promptChars, routing = {}) {
+  const provider = getProvider(model.provider);
+  if (!provider || !provider.wired || Number(model.enabled) === 0 || modelCooling(model)) return null;
+  if (skip.has(`acct:${accountId}`)) return null;
+  const perProvider = routing.providerRunning || new Map();
+  if (Number(perProvider.get(provider.id) || 0) >= providerOptions(provider.id).maxParallel) return null;
+  if (promptTokens(promptChars) > (Number(model.ctx || 0) || 16000)) return null;
+  const account = accountsByProvider(provider.id).find((a) => Number(a.id) === Number(accountId));
+  if (!account) return null;
+  const now = Date.now();
+  if (account.status === 'cooling' && Number(account.cooldown_until || 0) > now) return null;
+  if (account.status !== 'ready' && account.status !== 'cooling') return null;
+  if ((routing.busy || new Set()).has(Number(account.id))) return null;
+  if (pairCoolingFor(account.id, provider.id, model.model)) return null;
+  return { provider, account, model, channel: account.channel || account.kind };
+}
+
 function choose(job, routing = {}) {
   const avoid = new Set(parseAvoid(job.avoid_providers));
   const skip = tried.get(job.id) || new Set();
@@ -380,7 +400,17 @@ function choose(job, routing = {}) {
   } catch { /* fall back to the raw prompt length */ }
 
   // `avoid_providers` is a preference, not a ban: try without it before giving up.
+  let roles = [];
+  try { roles = roleCandidates(job.stage); } catch { roles = []; }
   for (const avoidSet of [avoid, new Set()]) {
+    // 0.4 role tree: the role's own ordered list goes first (an entry can pin one account, e.g. "Claude 2").
+    for (const c of roles) {
+      if (avoidSet.has(c.model.provider)) continue;
+      const route = c.accountId
+        ? pinnedRoute(c.model, c.accountId, skip, promptChars, routing)
+        : routeFor(c.model, avoidSet, skip, promptChars, routing);
+      if (route) return route;
+    }
     for (const tier of stageTiers(job.stage)) {
       for (const model of tierModels(tier)) {
         const route = routeFor(model, avoidSet, skip, promptChars, routing);

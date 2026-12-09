@@ -7,6 +7,7 @@ import {
 import freebuff from './freebuff_cli.js';
 import { arena, duck, v0, freebuffweb } from './remote.js';
 import kaggle from './kaggle.js';
+import { makeCliProvider } from '../clis.js';
 
 function pendingCli(id, label, short) {
   return {
@@ -86,10 +87,11 @@ export const PROVIDERS = {
   v0,
   freebuffweb,
 
-  geminicli: pendingCli('geminicli', 'Gemini CLI', 'gc'),
-  chatgpt: pendingCli('chatgpt', 'Codex CLI', 'cg'),
-  mistral: pendingCli('mistral', 'Mistral Vibe CLI', 'ms'),
-  claude: pendingCli('claude', 'Claude Code CLI', 'cl'),
+  // Command-line accounts (0.4): wired as soon as the CLI is installed on the server (see clis.js).
+  geminicli: makeCliProvider('geminicli'),
+  chatgpt: makeCliProvider('chatgpt'),
+  mistral: makeCliProvider('mistral'),
+  claude: makeCliProvider('claude'),
 
   kaggle,
 

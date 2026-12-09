@@ -381,12 +381,46 @@ export async function onStageDone(job) {
   }
 }
 
+/** Keep the files of every finished write stage in staging, so a later failing check never loses the work (task #72). */
+function keepWrittenWork(task) {
+  try {
+    const writes = all("SELECT sub, result FROM jobs WHERE task_id = ? AND stage = 'write' AND status = 'done' ORDER BY sub ASC, id ASC", task.id);
+    const latest = new Map(writes.map((w) => [w.sub, w]));
+    const text = [...latest.values()].map((w) => String(w.result || '')).filter((t) => /^\s*\/\/\s*(file|edit):/m.test(t)).join('\n\n');
+    if (!text) return 0;
+    const out = stageTask(task.id, text);
+    if (out.staged) logEvent('info', `task #${task.id}: kept ${out.staged} staged file(s) from finished write stages`);
+    return out.staged || 0;
+  } catch (err) {
+    logEvent('warn', `task #${task.id}: could not keep written work: ${err.message}`);
+    return 0;
+  }
+}
+
 /** Router calls this when a stage job hits MAX_ATTEMPTS. */
 export async function failTaskForJob(job) {
   const taskId = Number(job?.task_id || 0);
   if (!taskId) return;
   const task = get('SELECT * FROM tasks WHERE id = ?', taskId);
   if (!task || task.status !== 'working') return;
+  // 0.4: a check stage (review / supervise / fix) that failed on every model in its role never sinks the task:
+  // the earlier stage's work goes on as if the check passed, marked as unchecked.
+  const sub = Number(job.sub || 0);
+  let carry = null;
+  if (job.stage === 'review') carry = get("SELECT result FROM jobs WHERE task_id = ? AND stage = 'write' AND sub = ? AND status = 'done' ORDER BY id DESC LIMIT 1", taskId, sub);
+  else if (job.stage === 'supervise') carry = get("SELECT result FROM jobs WHERE task_id = ? AND stage = 'review' AND sub = ? AND status = 'done' ORDER BY id DESC LIMIT 1", taskId, sub)
+    || get("SELECT result FROM jobs WHERE task_id = ? AND stage = 'write' AND sub = ? AND status = 'done' ORDER BY id DESC LIMIT 1", taskId, sub);
+  else if (job.stage === 'fix') carry = get("SELECT result FROM jobs WHERE task_id = ? AND stage IN ('fix', 'assemble') AND status = 'done' ORDER BY id DESC LIMIT 1", taskId);
+  if (carry?.result) {
+    const note = `${job.stage} failed on every model (${String(job.error || 'unknown error').slice(0, 120)}) -> kept the earlier work, unchecked`;
+    run("UPDATE jobs SET status = 'done', result = ?, error = ?, updated_at = ? WHERE id = ?", carry.result, note.slice(0, 400), Date.now(), Number(job.id));
+    logEvent('warn', `task #${taskId}${sub ? ` sub ${sub}` : ''}: ${note}`);
+    if (job.stage === 'fix') { finalizeTask(task, carry.result, { verified: false }); return; }
+    const fresh = get('SELECT * FROM jobs WHERE id = ?', Number(job.id));
+    await onStageDone(fresh || { ...job, result: carry.result, status: 'done' });
+    return;
+  }
+  keepWrittenWork(task);
   const reason = `${job.stage || 'stage'} failed: ${String(job.error || 'unknown error').slice(0, 200)}`;
   updateTask(taskId, { status: 'failed', summary: reason });
   logEvent('error', `task #${taskId} failed (${reason})`);
