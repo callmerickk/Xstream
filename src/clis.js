@@ -38,7 +38,7 @@ export const CLI_KINDS = {
     models: [['gpt-5-codex', 'supervisor', 97]] },
   mistral: { label: 'Mistral Vibe CLI', short: 'ms', bin: 'vibe', name: 'Mistral',
     note: 'Uses a Vibe CLI key from console.mistral.ai › Code › Vibe CLI (works on the free plan; a normal Studio API key does not).',
-    models: [['mistral-medium-3.5', 'reviewer', 80]] },
+    models: [['glm-5.3', 'reviewer', 84]] },
 };
 
 const EXTRA_BIN = ['/usr/local/bin', '/usr/bin', '/bin', path.join(os.homedir(), '.local/bin'), path.join(os.homedir(), '.npm-global/bin'),
@@ -65,6 +65,19 @@ function homeFor(account) {
   const h = account?.home_dir || path.join(HOMES_DIR, String(account?.alias || 'cli'));
   fs.mkdirSync(h, { recursive: true, mode: 0o700 });
   return h;
+}
+
+function writeVibeConfig(home) {
+  try {
+    const dir = path.join(home, '.vibe'); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const f = path.join(dir, 'config.toml');
+    const want = ['# written by the hub', 'active_model = "glm-5.3"', '',
+      '[[models]]', 'name = "zai-glm-5-3"', 'provider = "mistral"', 'alias = "glm-5.3"', '',
+      '[[models]]', 'name = "mistral-medium-latest"', 'provider = "mistral"', 'alias = "medium"', '',
+      '[[models]]', 'name = "mistral-large-4-0"', 'provider = "mistral"', 'alias = "large"', ''].join('\n');
+    let cur = ''; try { cur = fs.readFileSync(f, 'utf8'); } catch { /* none */ }
+    if (cur !== want) fs.writeFileSync(f, want, { mode: 0o600 });
+  } catch { /* vibe falls back to its defaults */ }
 }
 
 function baseEnv(home) {
@@ -189,8 +202,10 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
   } else if (kind === 'mistral') {
     args = ['--prompt', full.slice(0, 120_000), '--output', 'streaming']; stdin = '';
     if (secret) env.MISTRAL_API_KEY = secret;
-    // Vibe's catalog picks GLM 5.3 Flash, which free plans can't use ("requires a plan upgrade"). Pin Mistral Medium 3.5.
-    env.VIBE_ACTIVE_MODEL = process.env.VIBE_MODEL || 'mistral-medium-3.5';
+    // Vibe's catalog picks GLM 5.3 Flash, which free plans can't use ("requires a plan upgrade"). Define the models
+    // ourselves and pin GLM 5.3 (works on free Vibe); VIBE_MODEL in .env can override (e.g. 'medium').
+    writeVibeConfig(home);
+    env.VIBE_ACTIVE_MODEL = process.env.VIBE_MODEL || 'glm-5.3';
   }
   const t0 = Date.now(); let ttft = null;
   return new Promise((resolve, reject) => {
