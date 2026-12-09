@@ -254,6 +254,7 @@ export function mountAppApi4(app) {
     const first = jobOut(row, 0);
     const from = Math.min(Number(req.query.from) || 0, first.len);
     if (first.model) send(res, { model: first.model });
+    send(res, { steps: first.steps || [] });
     send(res, { sync: first.text, from: 0, have: from });
     if (!isLive(id)) { send(res, { status: row.status, error: row.error || '', done: true }); res.end(); return; }
     send(res, { status: 'running' });

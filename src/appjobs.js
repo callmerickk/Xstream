@@ -19,7 +19,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id 
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
 db.exec('CREATE INDEX IF NOT EXISTS app_chat_jobs_chat ON app_chat_jobs(chat_id, created_at)');
 // 0.5 Work mode: the job follows a hub task (manager → workers) instead of one model.
-for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0']) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
+for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0', "steps TEXT DEFAULT '[]'"]) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
 
 const WEBSITE_RULE = 'For a website or web page request, unless the owner asks for a framework project, deliver ONE standalone, preview-ready index.html '
   + '(inline CSS and JS; Tailwind via its CDN script and React 18 UMD + Babel standalone are fine) in a single ```html block, so it opens directly in the in-app browser.';
@@ -70,16 +70,32 @@ export function jobOut(row, from = 0) {
   const l = live.get(row.id);
   const text = l ? l.text : String(row.text || '');
   let notes = []; try { notes = JSON.parse(row.notes || '[]'); } catch { notes = []; }
-  return { id: row.id, chatId: row.chat_id, mode: row.mode, status: row.status, model: l?.model || row.model || '', notes: l?.notes || notes,
+  return { id: row.id, chatId: row.chat_id, mode: row.mode, status: row.status, model: l?.model || row.model || '', notes: l?.notes || notes, steps: l?.steps || parseSteps(row),
     text: text.slice(Math.max(0, Number(from) || 0)), len: text.length, error: row.error || '' };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 0.6.1: live activity ("Reading files… app/page.tsx") from real events, kept with the job (max 60 steps).
+const parseSteps = (row) => { try { return JSON.parse(row?.steps || '[]') || []; } catch { return []; } };
+function activity(id, st, a) {
+  const last = st.steps[st.steps.length - 1];
+  if (last && last.text === a.text && (last.detail || '') === (a.detail || '')) return;
+  const step = { phase: a.phase || 'think', text: a.text, ...(a.detail ? { detail: String(a.detail).slice(0, 140) } : {}), at: Date.now() };
+  st.steps.push(step); if (st.steps.length > 60) st.steps.shift();
+  emit(id, { act: step });
+  save(id, { steps: JSON.stringify(st.steps) });
+}
+const STAGE_ACT = {
+  plan: { phase: 'plan', text: 'Planning…' }, write: { phase: 'hand', text: 'Handing to a worker…' }, review: { phase: 'review', text: 'Reviewing…' },
+  supervise: { phase: 'review', text: 'Checking the final version…' }, assemble: { phase: 'build', text: 'Building…' }, fix: { phase: 'fix', text: 'Fixing…' },
+};
+
 /** Work mode: follow the hub task until it is ready, then put its summary (and the result) in the chat. */
 async function runWorkJob(id, row) {
-  const st = { ac: new AbortController(), listeners: live.get(id)?.listeners || new Set(), text: String(row.text || ''), model: 'Team · Manager → Workers', notes: [], cancelled: false };
+  const st = { ac: new AbortController(), listeners: live.get(id)?.listeners || new Set(), text: String(row.text || ''), model: 'Team · Manager → Workers', notes: [], cancelled: false, steps: parseSteps(row) };
   live.set(id, st);
+  if (!st.steps.length) activity(id, st, { phase: 'plan', text: 'Planning…', detail: `task #${row.task_id}` });
   save(id, { status: 'running', error: null, model: st.model });
   emit(id, { status: 'running' }); emit(id, { model: st.model });
   const taskId = Number(row.task_id);
@@ -94,8 +110,15 @@ async function runWorkJob(id, row) {
         : `**Task #${taskId} is ready** · it's on the plate.\n\n${t.summary || ''}${final && final !== t.summary ? `\n\n---\n\n${final.slice(0, 30_000)}` : ''}`;
       break;
     }
-    const line = `Working as task #${taskId} (Manager plans, Workers write, Supervisor checks).\n\n${batchStatus(taskId) || ''}`;
-    if (line !== last) { last = line; st.text = line; emit(id, { sync: line }); save(id, { text: line }); }
+    // What the team is doing right now (stage, worker and model).
+    const runningJob = get("SELECT stage, provider, model FROM jobs WHERE task_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1", taskId);
+    if (runningJob) {
+      const a = STAGE_ACT[runningJob.stage] || { phase: 'think', text: 'Working…' };
+      activity(id, st, { ...a, detail: `${String(runningJob.model || '').split('|').pop()}${runningJob.provider ? ` · ${runningJob.provider}` : ''}` });
+    } else if (get("SELECT 1 AS x FROM jobs WHERE task_id = ? AND status = 'queued' LIMIT 1", taskId)) activity(id, st, { phase: 'wait', text: 'Waiting for a free model…' });
+    // 0.6.1: progress shows in the activity row; the reply text stays empty until the result is in.
+    const line = batchStatus(taskId) || '';
+    if (line !== last) { last = line; if (/\d+\/[1-9]\d* done/.test(line)) activity(id, st, { phase: 'hand', text: 'Workers are writing…', detail: line.replace(/^(task|batch) #\d+ /, '') }); }
     await sleep(4000);
   }
   const status = st.cancelled ? 'cancelled' : 'done';
@@ -114,7 +137,7 @@ async function runJob(id) {
   const mode = row.mode === 'code' ? 'code' : 'chat';
   let messages; try { messages = JSON.parse(row.messages || '[]'); } catch { messages = []; }
   let notes; try { notes = JSON.parse(row.notes || '[]'); } catch { notes = []; }
-  const st = { ac: new AbortController(), listeners: live.get(id)?.listeners || new Set(), text: String(row.text || ''), model: row.model || '', notes, cancelled: false };
+  const st = { ac: new AbortController(), listeners: live.get(id)?.listeners || new Set(), text: String(row.text || ''), model: row.model || '', notes, cancelled: false, steps: parseSteps(row) };
   live.set(id, st);
   save(id, { status: 'running', error: null });
   emit(id, { status: 'running' });
@@ -139,6 +162,7 @@ async function runJob(id) {
     const account = usableAccount(m.provider, m.model);
     if (!provider || !account) continue;
     if (prev) { const n = `${prev.name} reached its limit — continued on ${m.name}`; st.notes.push(n); emit(id, { note: n }); }
+    activity(id, st, prev ? { phase: 'switch', text: `Switching to ${m.name}…` } : { phase: 'think', text: st.text ? 'Picking up where it stopped…' : 'Thinking…', detail: m.name });
     st.model = `${m.name}${m.providerLabel ? ` · ${m.providerLabel}` : ''}`;
     emit(id, { model: st.model });
     const base = st.text;
@@ -150,6 +174,7 @@ async function runJob(id) {
       const out = await provider.run({
         messages: msgs, prompt: msgs[msgs.length - 1].content, system: SYSTEM[mode], account, secret, model: m.model, signal: st.ac.signal,
         jobId: `chat-${id}`, fast,
+        onActivity: (a) => activity(id, st, a),
         onProgress: (full) => {
           const t = String(full || ''); if (t.length <= part.length) return;
           const before = st.text; part = t; st.text = base + (base ? stripOverlap(base, part) : part);
@@ -172,6 +197,7 @@ async function runJob(id) {
       const kind = provider.classify ? provider.classify(err) : 'other';
       run('INSERT INTO app_requests (at, provider, model, ok, ms) VALUES (?, ?, ?, 0, ?)', Date.now(), m.provider, m.model, Date.now() - t0);
       if (['rate', 'limit', 'quota'].includes(kind)) run('UPDATE models SET cooldown_until = ? WHERE id = ?', Date.now() + 15 * 60_000, m.id);
+      activity(id, st, { phase: 'wait', text: 'Waiting for a free model…', detail: `${m.name}: ${kind}` });
       logEvent('warn', `app chat job ${id}: ${m.provider}/${m.name} ${kind} (${String(err?.message || '').slice(0, 100)}) → next model, ${st.text.length} chars kept`);
       flush(true);
       prev = m;
@@ -183,6 +209,7 @@ async function runJob(id) {
   else if (finished) status = 'done';
   else {
     status = 'paused'; error = PAUSED_NOTE;
+    activity(id, st, { phase: 'wait', text: 'Waiting for a free model…', detail: 'every model is out of limits' });
     const tries = Number(get('SELECT tries FROM app_chat_jobs WHERE id = ?', id)?.tries || 0) + 1;
     save(id, { tries, retry_at: Date.now() + Math.min(30, 2 ** tries) * 60_000 });
   }
@@ -209,7 +236,7 @@ export function createChatJob({ chatId, messages, mode, modelId, files, work = f
     taskId = createTask(ask.replace(/\s+/g, ' ').slice(0, 80) || 'Work request', instructions, true, [], 'fast').taskId;
   }
   run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', taskId ? `Sent to the team as task #${taskId}. The Manager is planning…` : '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0);
+    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0);
   void runJob(id).catch((e) => { logEvent('error', `app chat job ${id} crashed: ${e.message}`); save(id, { status: 'paused', error: PAUSED_NOTE, retry_at: Date.now() + 60_000 }); live.delete(id); });
   return id;
 }

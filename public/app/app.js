@@ -162,11 +162,50 @@ function msgHtml(m, i) {
   else if (m.mediaKind === 'video' && m.media) body = `<video src="/api/app/media/${esc(m.media)}" controls loop style="max-width:420px;border-radius:14px"></video>`;
   else body = m.text ? md(m.text) : (m.jobStatus === 'running' || !m.job ? '<span class="sub">Thinking…</span>' : '');
   const paused = m.job && (m.jobStatus === 'paused' || m.jobStatus === 'cancelled');
-  return `<div class="msg ai" data-i="${i}"><div class="who">● ${esc(m.model || 'Xcoder')}</div><div class="body md">${body}</div>
+  const working = m.jobStatus === 'running' && !m.text;
+  if (working) body = '';
+  return `<div class="msg ai" data-i="${i}"><div class="who">● ${esc(m.model || 'Xcoder')}</div><div class="actrow" data-i="${i}">${actHtml(m, i)}</div><div class="body md">${body}</div>
    ${paused ? `<div class="cont sub">${m.jobStatus === 'paused' ? 'Paused: every model is out of limits. It carries on by itself when one frees up.' : 'Stopped.'} <button class="btn sm white" data-act="cont">▶ Continue</button></div>` : ''}
    ${m.jobStatus !== 'running' && m.text ? `<div class="acts"><button data-act="copyall">Copy</button>${isWebReply(m.text) ? '<button data-act="eye">👁 Preview</button>' : ''}<button data-act="claude">Send to Claude</button></div>` : ''}</div>`;
 }
+// 0.6.1 live activity: a shimmering verb + detail + timer while working; "Worked for 38s · 6 steps" after.
+const GENERIC = ['Thinking…', 'Sleuthing…', 'Pondering…', 'Working on it…', 'Connecting the dots…'];
+const ICON = { think: '✦', plan: '☰', read: '📄', search: '🔎', run: '⌘', write: '✎', build: '⚙', review: '✓', fix: '🔧', hand: '➜', wait: '⏳', switch: '⇄', tool: '🛠' };
+const openActs = new Set();
+const secs = (ms) => (ms < 60000 ? `${Math.max(0, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`);
+function actHtml(m, i) {
+  const steps = m.steps || [];
+  if (!m.job || (!steps.length && m.jobStatus !== 'running')) return '';
+  const start = steps[0]?.at || m.at || Date.now();
+  const working = m.jobStatus === 'running' && !m.text;
+  const list = openActs.has(m.job) ? `<div class="steps">${steps.map((x) => `<div><span>${ICON[x.phase] || '•'}</span> ${esc(x.text)}${x.detail ? ` <i>${esc(x.detail)}</i>` : ''} <em>${secs(x.at - start)}</em></div>`).join('')}</div>` : '';
+  if (working) {
+    const last = steps[steps.length - 1] || { phase: 'think', text: 'Thinking…' };
+    const idle = Date.now() - (last.at || start);
+    const verb = last.phase === 'think' && idle > 3000 ? GENERIC[Math.floor(Date.now() / 3000) % GENERIC.length] : last.text;
+    return `<div class="act live" data-job="${esc(m.job)}"><span class="verb" data-v="${esc(verb)}">${esc(verb)}</span>${last.detail ? `<span class="det">${esc(last.detail)}</span>` : ''}<span class="tm" data-start="${start}">${secs(Date.now() - start)}</span></div>${list}`;
+  }
+  const end = m.workedMs ? start + m.workedMs : (steps[steps.length - 1]?.at || start);
+  return `<div class="act done" data-job="${esc(m.job)}">Worked for ${secs(end - start)} · ${steps.length} step${steps.length === 1 ? '' : 's'} ▾</div>${list}`;
+}
+function updateAct(m) {
+  const i = S.msgs.indexOf(m); const row = document.querySelector(`.actrow[data-i="${i}"]`);
+  if (!row) return renderMsgs();
+  const old = row.querySelector('.verb')?.dataset.v;
+  row.innerHTML = actHtml(m, i);
+  const v = row.querySelector('.verb'); if (v && v.dataset.v !== old) v.classList.add('swap');
+  row.querySelectorAll('.act').forEach((a) => { a.onclick = () => { const j = a.dataset.job; openActs.has(j) ? openActs.delete(j) : openActs.add(j); updateAct(m); }; });
+}
+setInterval(() => {
+  document.querySelectorAll('.act.live').forEach((a) => {
+    const t = a.querySelector('.tm'); if (t) t.textContent = secs(Date.now() - Number(t.dataset.start));
+    const m = S.msgs.find((x) => x.job === a.dataset.job); const last = m?.steps?.[m.steps.length - 1];
+    if (m && (!last || last.phase === 'think') && Date.now() - (last?.at || m.at) > 3000) updateAct(m);
+  });
+}, 1000);
+
 function bindMsgs(el) {
+  el.querySelectorAll('.act').forEach((a) => { a.onclick = () => { const j = a.dataset.job; openActs.has(j) ? openActs.delete(j) : openActs.add(j); const m = S.msgs.find((x) => x.job === j); if (m) updateAct(m); }; });
   el.querySelectorAll('.msg.ai').forEach((d) => {
     const m = S.msgs[Number(d.dataset.i)];
     d.querySelectorAll('[data-act]').forEach((b) => {
@@ -231,6 +270,9 @@ function follow(jobId) {
   src.onmessage = async (e) => {
     const ev = JSON.parse(e.data || '{}'); const m = msg(); if (!m) return;
     if (ev.model) m.model = ev.model;
+    if (ev.steps) { m.steps = ev.steps; }
+    if (ev.act) { (m.steps ||= []).push(ev.act); if (m.steps.length > 60) m.steps.shift(); if (!ev.t && ev.sync == null && !ev.status && !ev.note) { updateAct(m); return; } }
+    if ((ev.t || ev.sync) && !m.text && !m.workedMs && m.steps?.length) m.workedMs = Date.now() - m.steps[0].at;
     if (ev.note) { const i = S.msgs.indexOf(m); S.msgs.splice(i, 0, { role: 'note', text: ev.note, at: Date.now() }); }
     if (ev.sync != null) m.text = ev.sync;
     if (ev.t) m.text += ev.t;

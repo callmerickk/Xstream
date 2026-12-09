@@ -180,7 +180,50 @@ function fromEvent(kind, o) {
 }
 
 /** Run one prompt through a CLI account, streaming its text. Resolves { text }. */
-function runCli(kind, { prompt, system, messages, account, secret, model, signal, onProgress, fast = false }) {
+// ---------- 0.6.1: live activity from the CLIs' own tool events ----------
+const short = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+const firstStr = (o) => { if (!o || typeof o !== 'object') return typeof o === 'string' ? o : ''; for (const k of ['file_path', 'path', 'command', 'cmd', 'query', 'pattern', 'url', 'filePath', 'file']) if (typeof o[k] === 'string') return o[k]; const v = Object.values(o).find((x) => typeof x === 'string'); return v || ''; };
+/** A tool name (any CLI) → what the owner sees. */
+export function toolActivity(name, input) {
+  const n = String(name || '').toLowerCase(); const d = short(firstStr(input));
+  if (/websearch|web_search|google|search_web/.test(n)) return { phase: 'search', text: 'Searching the web…', detail: d };
+  if (/webfetch|fetch|browse|url|read_url/.test(n)) return { phase: 'read', text: 'Reading a page…', detail: d };
+  if (/bash|shell|command|exec|run|terminal/.test(n)) return { phase: 'run', text: 'Running a command…', detail: d };
+  if (/grep|glob|search|find|ls|list/.test(n)) return { phase: 'search', text: 'Sleuthing…', detail: d };
+  if (/read|view|open|cat/.test(n)) return { phase: 'read', text: 'Reading files…', detail: d };
+  if (/edit|write|replace|patch|create|apply|file_change/.test(n)) return { phase: 'write', text: 'Writing code…', detail: d };
+  if (/todo|plan/.test(n)) return { phase: 'plan', text: 'Planning…', detail: d };
+  if (/task|agent|delegate/.test(n)) return { phase: 'hand', text: 'Handing to a helper…', detail: d };
+  return { phase: 'tool', text: 'Using a tool…', detail: short(name) + (d ? ` · ${d}` : '') };
+}
+function activityOf(kind, o) {
+  if (!o || typeof o !== 'object') return null;
+  if (kind === 'claude') {
+    const cb = o.type === 'stream_event' && o.event?.type === 'content_block_start' ? o.event.content_block : null;
+    if (cb?.type === 'thinking') return { phase: 'think', text: 'Thinking…' };
+    if (o.type === 'assistant') { const u = (o.message?.content || []).find((c) => c.type === 'tool_use'); if (u) return toolActivity(u.name, u.input); }
+    return null;
+  }
+  if (kind === 'chatgpt') {
+    const it = o.item || {};
+    if (!/started|completed/.test(o.type || '')) return null;
+    if (it.type === 'command_execution') return { phase: 'run', text: 'Running a command…', detail: short(it.command) };
+    if (it.type === 'file_change') return { phase: 'write', text: 'Writing code…', detail: short((it.changes || []).map((c) => c.path).join(', ')) };
+    if (it.type === 'reasoning') return { phase: 'think', text: 'Thinking…', detail: short(String(it.text || '').split('\n')[0]) };
+    if (it.type === 'web_search') return { phase: 'search', text: 'Searching the web…', detail: short(it.query) };
+    if (it.type === 'mcp_tool_call') return toolActivity(it.tool || it.name, it.arguments);
+    return null;
+  }
+  const calls = o.tool_calls || o.message?.tool_calls;
+  if (Array.isArray(calls) && calls.length) { const c = calls[0]; let a = c.function?.arguments; try { a = JSON.parse(a); } catch { /* text */ } return toolActivity(c.function?.name || c.name, a); }
+  const t = String(o.type || o.event || '');
+  if (/tool/i.test(t) && !/result|output|response/i.test(t)) return toolActivity(o.name || o.tool || o.toolName || o.tool_name || o.function?.name, o.args || o.input || o.parameters || o.arguments);
+  if (o.role === 'tool' && o.name) return toolActivity(o.name, o.content);
+  if (/thought|thinking|reasoning/i.test(t)) return { phase: 'think', text: 'Thinking…' };
+  return null;
+}
+
+function runCli(kind, { prompt, system, messages, account, secret, model, signal, onProgress, onActivity, fast = false }) {
   const bin = binPath(kind);
   if (!bin) return Promise.reject(new Error(`${CLI_KINDS[kind].label} is not installed on the server yet`));
   const home = homeFor(account);
@@ -228,6 +271,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
         let o; try { o = JSON.parse(line); } catch { continue; }
         jsonLines += 1; lastJson = line;
         const e = fromEvent(kind, o);
+        if (onActivity) { const a = activityOf(kind, o); if (a) { try { onActivity(a); } catch { /* listener */ } } }
         if (e.delta) { streamed += e.delta; show(); }
         if (e.message) { lastMessage = lastMessage && kind === 'chatgpt' ? `${lastMessage}\n\n${e.message}` : e.message; show(); }
         if (e.final != null) final = e.final;
