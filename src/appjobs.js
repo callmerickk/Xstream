@@ -12,6 +12,7 @@ import { rankedModels } from './appapi.js';
 import { modeModels, filesText } from './appapi2.js';
 import { createTask, batchStatus } from './pipeline.js';
 import { workContext } from './context.js';
+import { notify } from './bus.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id TEXT, mode TEXT, status TEXT NOT NULL, text TEXT DEFAULT '',
   model TEXT, notes TEXT DEFAULT '[]', messages TEXT, model_id INTEGER, error TEXT, tries INTEGER DEFAULT 0, retry_at INTEGER DEFAULT 0,
@@ -46,7 +47,8 @@ function stripOverlap(base, add) {
   return a;
 }
 
-function emit(id, ev) { const l = live.get(id); if (l) for (const fn of l.listeners) { try { fn(ev); } catch { /* listener gone */ } } }
+function emit(id, ev) {
+  if (ev.status) notify('job', { id, status: ev.status }); const l = live.get(id); if (l) for (const fn of l.listeners) { try { fn(ev); } catch { /* listener gone */ } } }
 
 function save(id, fields) {
   const keys = Object.keys(fields);
@@ -60,7 +62,7 @@ function patchChat(job) {
   let body; try { body = JSON.parse(c.body); } catch { return; }
   let hit = false;
   for (const m of body) if (m && m.job === job.id) { m.text = job.text; m.model = job.model || m.model; m.jobStatus = job.status; hit = true; }
-  if (hit) run('UPDATE app_chats SET body = ?, updated_at = ? WHERE id = ?', JSON.stringify(body).slice(0, 900_000), Date.now(), job.chat_id);
+  if (hit) { run('UPDATE app_chats SET body = ?, updated_at = ? WHERE id = ?', JSON.stringify(body).slice(0, 900_000), Date.now(), job.chat_id); notify('chats', { id: job.chat_id }); }
 }
 
 export function jobOut(row, from = 0) {
@@ -118,6 +120,14 @@ async function runJob(id) {
   emit(id, { status: 'running' });
 
   let order = mode === 'code' ? modeModels('code') : rankedModels();
+  // 0.6 Casual: the quickest good API model first (CLIs last); Code keeps the strongest first.
+  const fast = mode !== 'code';
+  if (fast) {
+    const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
+    const good = (m) => m.strength >= 70;
+    order = [...order].sort((a, b) => isCli(a) - isCli(b) || good(b) - good(a) || (b.health === 'ok') - (a.health === 'ok')
+      || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
+  }
   const wanted = Number(row.model_id);
   if (wanted) { const i = order.findIndex((m) => m.id === wanted); if (i > 0) order = [order[i], ...order.slice(0, i), ...order.slice(i + 1)]; }
   let lastFlush = 0; let prev = null; let finished = false;
@@ -139,7 +149,7 @@ async function runJob(id) {
       const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
       const out = await provider.run({
         messages: msgs, prompt: msgs[msgs.length - 1].content, system: SYSTEM[mode], account, secret, model: m.model, signal: st.ac.signal,
-        jobId: `chat-${id}`,
+        jobId: `chat-${id}`, fast,
         onProgress: (full) => {
           const t = String(full || ''); if (t.length <= part.length) return;
           const before = st.text; part = t; st.text = base + (base ? stripOverlap(base, part) : part);

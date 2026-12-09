@@ -90,51 +90,145 @@ function promptOf({ prompt, system, messages }) {
   return system ? `${system}\n\n${prompt}` : String(prompt || '');
 }
 
-/** Run one prompt through a CLI account. Resolves { text }. */
-function runCli(kind, { prompt, system, messages, account, secret, model, signal, onProgress }) {
+// ---------- 0.6: faster CLIs: streaming output, a warm Claude process, quiet start-up, time-to-first-token ----------
+run(`CREATE TABLE IF NOT EXISTS app_cli_ttft (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, provider TEXT, alias TEXT, ttft_ms INTEGER, total_ms INTEGER, ok INTEGER, warm INTEGER, fast INTEGER)`);
+export function cliSpeed() {
+  const since = Date.now() - 7 * 24 * 3600_000;
+  return Object.keys(CLI_KINDS).map((kind) => {
+    const rows = all('SELECT ttft_ms, total_ms, warm FROM app_cli_ttft WHERE provider = ? AND at >= ? AND ok = 1 ORDER BY id DESC LIMIT 50', kind, since);
+    const med = (a) => { const v = a.filter((x) => x != null).sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : null; };
+    return { kind, label: CLI_KINDS[kind].label, runs: rows.length, ttftMs: med(rows.map((r) => r.ttft_ms)), totalMs: med(rows.map((r) => r.total_ms)),
+      warmRuns: rows.filter((r) => r.warm).length };
+  });
+}
+
+const QUIET_ENV = { DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  NO_UPDATE_NOTIFIER: '1', CODEX_DISABLE_UPDATE_CHECK: '1', GEMINI_CLI_NO_RELAUNCH: '1', DO_NOT_TRACK: '1', COLORTERM: 'truecolor' };
+const CLAUDE_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+  '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--model', 'opus'];
+
+function workDir(home) { const w = path.join(home, 'work'); fs.mkdirSync(w, { recursive: true }); return w; }
+
+// One ready Claude process per account: it waits on stdin (stream-json input), so a request skips the start-up.
+const warm = new Map();   // accountId -> { child, at }
+function spawnClaude(account, secret) {
+  const home = homeFor(account);
+  const env = { ...baseEnv(home), ...QUIET_ENV };
+  if (secret) env.CLAUDE_CODE_OAUTH_TOKEN = secret;
+  return spawn(binPath('claude'), CLAUDE_ARGS, { cwd: workDir(home), env, stdio: ['pipe', 'pipe', 'pipe'] });
+}
+function takeWarm(account, secret) {
+  const w = warm.get(account.id);
+  warm.delete(account.id);
+  const fresh = w && w.child.exitCode === null && !w.child.killed && Date.now() - w.at < 9 * 60_000;
+  if (w && !fresh) { try { w.child.kill(); } catch { /* gone */ } }
+  // Refill for the next request (kept 10 minutes).
+  setTimeout(() => {
+    if (warm.has(account.id)) return;
+    try {
+      const child = spawnClaude(account, secret);
+      child.on('error', () => warm.delete(account.id));
+      child.on('exit', () => { if (warm.get(account.id)?.child === child) warm.delete(account.id); });
+      warm.set(account.id, { child, at: Date.now() });
+      setTimeout(() => { const x = warm.get(account.id); if (x?.child === child) { warm.delete(account.id); try { child.kill(); } catch { /* gone */ } } }, 10 * 60_000).unref();
+    } catch { /* not installed */ }
+  }, 1500).unref();
+  return fresh ? w.child : null;
+}
+
+/** Text out of one streamed JSON line, for every CLI's stream format. */
+function fromEvent(kind, o) {
+  if (!o || typeof o !== 'object') return {};
+  if (kind === 'claude') {
+    if (o.type === 'stream_event' && o.event?.delta?.type === 'text_delta') return { delta: o.event.delta.text };
+    if (o.type === 'result') return o.is_error ? { error: String(o.result || o.error || 'error') } : { final: String(o.result || '') };
+    return {};
+  }
+  if (kind === 'chatgpt') {   // codex exec --json
+    const it = o.item || o.msg || {};
+    if (/agent_message/.test(it.type || o.type || '') && typeof (it.text ?? it.message) === 'string') return { message: it.text ?? it.message };
+    if (/delta/.test(o.type || '') && typeof (o.delta ?? it.delta) === 'string') return { delta: o.delta ?? it.delta };
+    if (/error/.test(o.type || '')) return { error: String(o.message || o.error?.message || it.message || 'error') };
+    return {};
+  }
+  if (kind === 'mistral') {   // vibe --output streaming: one message per line
+    if (o.role === 'assistant' && typeof o.content === 'string') return { message: o.content };
+    return {};
+  }
+  // Antigravity (stream-json): take text deltas / chunks, and the final result.
+  const t = o.type || o.event || '';
+  const txt = (x) => (typeof x === 'string' ? x : typeof x?.text === 'string' ? x.text : Array.isArray(x) ? x.map((p) => p?.text || '').join('') : null);
+  if (/delta|chunk/i.test(t)) { const d = txt(o.delta) ?? txt(o.text) ?? txt(o.content) ?? txt(o.chunk); if (d) return { delta: d }; }
+  if (/^result$|final|done|complete/i.test(t)) { const f = txt(o.result) ?? txt(o.text) ?? txt(o.response); if (f) return { final: f }; }
+  if ((o.role === 'assistant' || /assistant|message/i.test(t)) && !/user/i.test(o.role || '')) { const m = txt(o.content) ?? txt(o.message?.content) ?? txt(o.text); if (m) return { message: m }; }
+  if (/error/i.test(t)) return { error: String(o.message || o.error?.message || o.error || 'error') };
+  return {};
+}
+
+/** Run one prompt through a CLI account, streaming its text. Resolves { text }. */
+function runCli(kind, { prompt, system, messages, account, secret, model, signal, onProgress, fast = false }) {
   const bin = binPath(kind);
   if (!bin) return Promise.reject(new Error(`${CLI_KINDS[kind].label} is not installed on the server yet`));
   const home = homeFor(account);
-  const work = fs.mkdtempSync(path.join(home, 'run-'));
-  const env = baseEnv(home);
+  const work = workDir(home);
+  const env = { ...baseEnv(home), ...QUIET_ENV };
   const full = promptOf({ prompt, system, messages });
-  let args = []; let stdin = full; let outFile = null;
+  let args = []; let stdin = full; let child = null; let warmUsed = false;
   if (kind === 'claude') {
-    args = ['-p', '--output-format', 'text'];
-    if (/opus/.test(model || '')) args.push('--model', 'opus'); else if (/sonnet/.test(model || '')) args.push('--model', 'sonnet');
     if (secret) env.CLAUDE_CODE_OAUTH_TOKEN = secret;
+    stdin = `${JSON.stringify({ type: 'user', message: { role: 'user', content: full } })}\n`;
+    child = takeWarm(account, secret);
+    warmUsed = Boolean(child);
+    args = CLAUDE_ARGS;
   } else if (kind === 'geminicli') {
-    // Antigravity CLI: prompt as an argument, run through the keyring wrapper. A key account uses GEMINI_API_KEY.
-    args = ['-p', full.slice(0, 120_000), '--print-timeout', '300s']; stdin = '';
+    // Antigravity CLI: prompt as an argument, streamed JSON out, low effort for quick chat. A key account uses GEMINI_API_KEY.
+    args = ['-p', full.slice(0, 120_000), '--output-format', 'stream-json', '--print-timeout', '300s', ...(fast ? ['--effort', 'low'] : [])]; stdin = '';
     if (secret) env.GEMINI_API_KEY = secret;
   } else if (kind === 'chatgpt') {
-    outFile = path.join(work, 'last.txt');
-    args = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--output-last-message', outFile, '-'];
+    args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...(fast ? ['-c', 'model_reasoning_effort="low"'] : []), '-'];
   } else if (kind === 'mistral') {
-    args = ['--prompt', full.slice(0, 120_000)]; stdin = '';
+    args = ['--prompt', full.slice(0, 120_000), '--output', 'streaming']; stdin = '';
     if (secret) env.MISTRAL_API_KEY = secret;
   }
+  const t0 = Date.now(); let ttft = null;
   return new Promise((resolve, reject) => {
-    env.COLORTERM = 'truecolor';   // stops Gemini CLI's "true color not detected" warning hiding the real message
     const exe = kind === 'geminicli' ? AGY_WRAPPER : bin;
-    const child = spawn(exe, args, { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = ''; let errText = '';
+    if (!child) child = spawn(exe, args, { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let raw = ''; let errText = ''; let buf = ''; let streamed = ''; let final = null; let lastMessage = ''; let errorMsg = ''; let jsonLines = 0;
     const kill = () => { try { child.kill('SIGTERM'); setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 3000); } catch { /* gone */ } };
     const timer = setTimeout(kill, (kind === 'geminicli' ? 6 : 15) * 60_000);
     signal?.addEventListener?.('abort', kill, { once: true });
-    child.stdout.on('data', (d) => { out += d.toString('utf8'); if (out.length > 4_000_000) out = out.slice(-4_000_000); if (kind !== 'chatgpt') onProgress?.(stripAnsi(out)); });
+    const show = () => { const t = streamed || lastMessage; if (t) { if (ttft == null) ttft = Date.now() - t0; onProgress?.(t); } };
+    child.stdout.on('data', (d) => {
+      const s = d.toString('utf8');
+      raw = (raw + s).slice(-4_000_000);
+      buf += s;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+        if (!line.startsWith('{')) continue;
+        let o; try { o = JSON.parse(line); } catch { continue; }
+        jsonLines += 1;
+        const e = fromEvent(kind, o);
+        if (e.delta) { streamed += e.delta; show(); }
+        if (e.message) { lastMessage = lastMessage && kind === 'chatgpt' ? `${lastMessage}\n\n${e.message}` : e.message; show(); }
+        if (e.final != null) final = e.final;
+        if (e.error) errorMsg = e.error;
+      }
+      if (!jsonLines && kind !== 'chatgpt') { const t = stripAnsi(raw); if (t.trim()) { if (ttft == null) ttft = Date.now() - t0; onProgress?.(t); } }
+    });
     child.stderr.on('data', (d) => { errText = (errText + d.toString('utf8')).slice(-20_000); });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer);
-      let text = stripAnsi(out).trim();
-      if (outFile) { try { text = fs.readFileSync(outFile, 'utf8').trim() || text; } catch { /* stdout it is */ } }
-      try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* fine */ }
+      const text = String(final || streamed || lastMessage || (jsonLines ? '' : stripAnsi(raw))).trim();
+      const ok = code === 0 && Boolean(text) && !errorMsg;
+      try { run('INSERT INTO app_cli_ttft (at, provider, alias, ttft_ms, total_ms, ok, warm, fast) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', Date.now(), kind, account?.alias || '', ttft, Date.now() - t0, ok ? 1 : 0, warmUsed ? 1 : 0, fast ? 1 : 0); } catch { /* stats only */ }
       if (signal?.aborted) { reject(new Error('cancelled')); return; }
-      if (code === 0 && text) { resolve({ text, model }); return; }
+      if (ok || (code === 0 && text)) { resolve({ text, model }); return; }
       const e = new Error(`${CLI_KINDS[kind].bin} exited ${code}`);
-      const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !/^\s*(Warning:|Loaded cached credentials|Data collection|Ripgrep is not available|.*Falling back to GrepTool)/i.test(l)).join('\n');
-      e.output = scrub(`${quiet(errText)}\n${code === 0 ? '' : quiet(text)}`).slice(-1500) || `exited ${code} with no message`;
+      const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !l.trim().startsWith('{') && !/^\s*(Warning:|Loaded cached credentials|Data collection|Ripgrep is not available|.*Falling back to GrepTool)/i.test(l)).join('\n');
+      e.output = scrub(`${errorMsg}\n${quiet(errText)}\n${code === 0 ? '' : quiet(raw)}`).trim().slice(-1500) || `exited ${code} with no message`;
       reject(e);
     });
     if (stdin) child.stdin.write(stdin);

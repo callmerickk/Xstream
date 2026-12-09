@@ -14,6 +14,8 @@ import { addDiscoveredModels, discoverAll } from './models.js';
 import { testAllInBackground } from './testall.js';
 import { keyHash, rebalanceReserves } from './scale.js';
 import { filesText, modeModels } from './appapi2.js';
+import { bus, notify, kindOf } from './bus.js';
+import { cliSpeed } from './clis.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_requests (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, provider TEXT, model TEXT, ok INTEGER, ms INTEGER)`);
 
@@ -22,10 +24,35 @@ function safeEq(a, b) {
   const hb = crypto.createHash('sha256').update(String(b || '')).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
+// 0.6: the web app at /app signs in once with the owner key and then uses a session cookie (HttpOnly, SameSite=Strict).
+db.exec('CREATE TABLE IF NOT EXISTS app_sessions (hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, last_at INTEGER NOT NULL)');
+const SESSION_DAYS = 30;
+const sidHash = (sid) => crypto.createHash('sha256').update(`xapp:${sid}`).digest('hex');
+function cookieOf(req, name) {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('='); if (i < 0) continue;
+    if (part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return '';
+}
+function sessionOk(req) {
+  const sid = cookieOf(req, 'xapp');
+  if (!sid) return false;
+  const row = get('SELECT * FROM app_sessions WHERE hash = ?', sidHash(sid));
+  if (!row || Date.now() - row.last_at > SESSION_DAYS * 86400_000) return false;
+  if (Date.now() - row.last_at > 3600_000) run('UPDATE app_sessions SET last_at = ? WHERE hash = ?', Date.now(), row.hash);
+  return true;
+}
 function ownerAuth(req, res, next) {
   const got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (got && process.env.MCP_TOKEN && safeEq(got, process.env.MCP_TOKEN)) return next();
+  if (sessionOk(req)) return next();
   res.status(401).json({ error: 'unauthorized' });
+}
+/** Announce every successful write, so the phone and the web app refresh each other. */
+function busTap(req, res, next) {
+  if (req.method !== 'GET') res.on('finish', () => { if (res.statusCode < 400) { const k = kindOf(req.path); if (k) notify(k.type, k); } });
+  next();
 }
 
 // Strength by model family (higher = stronger); unknown models keep the hub's own brain score.
@@ -115,7 +142,35 @@ function hostOf(id) {
 function readStatus() { try { return fs.readFileSync('/home/ubuntu/cloud-android.status', 'utf8').trim(); } catch { return ''; } }
 
 export function mountAppApi(app) {
-  app.use('/api/app', ownerAuth);
+  // Web app sign-in (outside /api/app): the owner key or the connector link → a session cookie.
+  app.post('/api/app-login', (req, res) => {
+    let key = String(req.body?.key || '').trim();
+    if (key.includes('/mcp/')) key = key.split('/mcp/')[1].split(/[?#/]/)[0];
+    if (!key || !process.env.MCP_TOKEN || !safeEq(key, process.env.MCP_TOKEN)) { res.status(401).json({ error: 'That key wasn\'t accepted.' }); return; }
+    const sid = crypto.randomBytes(32).toString('base64url');
+    run('INSERT INTO app_sessions (hash, created_at, last_at) VALUES (?, ?, ?)', sidHash(sid), Date.now(), Date.now());
+    res.setHeader('set-cookie', `xapp=${sid}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}`);
+    logEvent('info', 'web app: signed in');
+    res.json({ ok: true });
+  });
+  app.post('/api/app-logout', (req, res) => {
+    const sid = cookieOf(req, 'xapp');
+    if (sid) run('DELETE FROM app_sessions WHERE hash = ?', sidHash(sid));
+    res.setHeader('set-cookie', 'xapp=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+    res.json({ ok: true });
+  });
+
+  app.use('/api/app', ownerAuth, busTap);
+
+  // Live updates for the phone and the web app (Server-Sent Events).
+  app.get('/api/app/live', (req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+    res.write(`data: ${JSON.stringify({ type: 'hello', at: Date.now() })}\n\n`);
+    const on = (ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
+    bus.on('ev', on);
+    const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+    req.on('close', () => { clearInterval(ping); bus.off('ev', on); });
+  });
 
   app.get('/api/app/models', (req, res) => res.json({ models: rankedModels() }));
 
@@ -241,6 +296,7 @@ export function mountAppApi(app) {
       limits: [...providers.values()].slice(0, 8),
       health: models.slice(0, 8).map((m) => ({ name: m.name, health: m.health, ms: m.ms })),
       tasks: all('SELECT id, title, status FROM tasks ORDER BY id DESC LIMIT 5'),
+      cliSpeed: cliSpeed(),
     });
   });
 
