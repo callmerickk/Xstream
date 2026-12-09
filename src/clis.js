@@ -100,6 +100,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     if (secret) env.MISTRAL_API_KEY = secret;
   }
   return new Promise((resolve, reject) => {
+    env.COLORTERM = 'truecolor';   // stops Gemini CLI's "true color not detected" warning hiding the real message
     const child = spawn(bin, args, { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; let errText = '';
     const kill = () => { try { child.kill('SIGTERM'); setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 3000); } catch { /* gone */ } };
@@ -116,7 +117,8 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
       if (signal?.aborted) { reject(new Error('cancelled')); return; }
       if (code === 0 && text) { resolve({ text, model }); return; }
       const e = new Error(`${CLI_KINDS[kind].bin} exited ${code}`);
-      e.output = scrub(`${errText}\n${code === 0 ? '' : text}`).slice(-1500);
+      const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !/^\s*(Warning:|Loaded cached credentials|Data collection)/i.test(l)).join('\n');
+      e.output = scrub(`${quiet(errText)}\n${code === 0 ? '' : quiet(text)}`).slice(-1500) || `exited ${code} with no message`;
       reject(e);
     });
     if (stdin) child.stdin.write(stdin);
