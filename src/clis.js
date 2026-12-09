@@ -425,7 +425,6 @@ export function startCliLogin(kind, { key = '', accountId = 0 } = {}) {
     const code = text.match(CODE_RE); if (code && kind === 'chatgpt') s.code = code[1];
     s.needsInput = /paste|enter the (authorization )?code|authorization code|enter code/i.test(text.slice(-600));
     // Signed in and at agy's ready prompt: save and confirm.
-    if (kind === 'geminicli' && s.trusted !== undefined && /for shortcuts/i.test(text.slice(-600)) && !s.verifying) void agyVerify(s);
     if (kind === 'geminicli' && /for shortcuts/i.test(text.slice(-600)) && !s.verifying && s.codeSent) void agyVerify(s);
     // Then it asks whether to trust the work folder ("> Yes, I trust this folder" is already selected): press Enter.
     if (kind === 'geminicli' && /Do you trust the contents|I trust this folder/i.test(text.slice(-800)) && !s.trusted) {
