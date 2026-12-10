@@ -10,6 +10,7 @@ import { decrypt } from './secrets.js';
 import { getProvider } from './providers/index.js';
 import { rankedModels } from './appapi.js';
 import { busyCount } from './slots.js';
+import { keyAllowed } from './keymodels.js';
 import { modeModels, filesText } from './appapi2.js';
 import { createTask, batchStatus } from './pipeline.js';
 import { workContext } from './context.js';
@@ -39,6 +40,7 @@ function usableAccounts(provider, model) {
   const now = Date.now();
   let rows = all("SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled','needs_check') AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY uses_today ASC, id ASC", provider, now);
   if (provider === 'custom') { const alias = String(model || '').split('|')[0]; rows = rows.filter((a) => a.alias === alias); }
+  rows = rows.filter((a) => keyAllowed(a.id, provider, model));   // 0.6.8: a non-free OpenRouter model only on keys where it passed
   return leastBusy(rows);
 }
 
@@ -52,6 +54,7 @@ function usableAccount(provider, model) {
   const now = Date.now();
   let rows = all("SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled','needs_check') AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY uses_today ASC, id ASC", provider, now);
   if (provider === 'custom') { const alias = String(model || '').split('|')[0]; rows = rows.filter((a) => a.alias === alias); }
+  rows = rows.filter((a) => keyAllowed(a.id, provider, model));
   return leastBusy(rows)[0] || null;
 }
 

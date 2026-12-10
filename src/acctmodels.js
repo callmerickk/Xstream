@@ -16,6 +16,7 @@ import { strength } from './appapi.js';
 import { CLI_KINDS, binPath } from './clis.js';
 import { notify } from './bus.js';
 import { setCap } from './caps.js';
+import { perKey } from './keymodels.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_acct_models (account_id INTEGER NOT NULL, model TEXT NOT NULL, status TEXT DEFAULT 'untested', reason TEXT,
   last_test INTEGER, ms INTEGER, seen_at INTEGER, free INTEGER DEFAULT 0, ctx INTEGER, PRIMARY KEY (account_id, model))`);
@@ -188,6 +189,11 @@ function register(a, model, ctx, asWorker = false) {
 export async function testModel(accountId, model, { quick = false, asWorker = false } = {}) {
   const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
   if (!a) throw new Error('Account not found.');
+  // 0.6.8: a non-free OpenRouter model is tested only on a key that has credit; an empty key says nothing about it.
+  if (perKey(a.provider, model)) {
+    const left = await refreshCredit(a).catch(() => null);
+    if (left != null && Number(left) <= 0) return { model, status: 'skip', reason: 'no credit on this key', ms: 0 };
+  }
   const p = getProvider(a.provider);
   if (!p?.wired) throw new Error('This provider is not set up on the hub.');
   const t0 = Date.now();
@@ -246,6 +252,7 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
 /** A model's result holds for every account of the same API provider (same catalogue): copy it over. */
 function shareResult(a, model) {
   if (a.kind === 'cli') return;
+  if (perKey(a.provider, model)) return;   // 0.6.8: a non-free OpenRouter result belongs to this key only (credit is per key)
   const r = get('SELECT * FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model);
   if (!r || r.status === 'untested') return;
   for (const o of all("SELECT id FROM accounts WHERE provider = ? AND id <> ? AND kind <> 'cli'", a.provider, a.id)) {
@@ -480,3 +487,21 @@ async function retestPaid() {
   logEvent('info', `models: OpenRouter re-test done · ${counts.ok} green, ${counts.paid} need credit (yellow), ${counts.other} other`);
 }
 setTimeout(() => { void retestPaid().catch((e) => logEvent('warn', `models: re-test ${String(e.message).slice(0, 120)}`)); }, 90_000).unref();
+
+// 0.6.8: undo the 0.6.6 sharing of non-free OpenRouter results across keys (credit is per key): every non-free row
+// goes back to untested, then each key WITH credit tests its own; keys without credit are left alone (hidden, not red).
+async function perKeyRetest() {
+  if (setting('or_perkey_068', '')) return;
+  setSetting('or_perkey_068', String(Date.now()));
+  run("UPDATE app_acct_models SET status = 'untested', reason = NULL WHERE free = 0 AND model NOT LIKE '%:free' AND account_id IN (SELECT id FROM accounts WHERE provider = 'openrouter')");
+  const counts = {};
+  for (const a of all("SELECT * FROM accounts WHERE provider = 'openrouter' AND status NOT IN ('disabled','needs_check')")) {
+    const left = await refreshCredit(a, true).catch(() => null);
+    if (left != null && Number(left) <= 0) { counts[a.alias] = 'no credit'; continue; }
+    const models = all("SELECT model FROM app_acct_models WHERE account_id = ? AND free = 0 AND model NOT LIKE '%:free' AND status = 'untested' ORDER BY model", a.id).map((r) => r.model);
+    const res = await runQueue(a, models, { done: 0, total: models.length, at: Date.now() }, { quick: true, asWorker: true });
+    counts[a.alias] = `${res.counts.ok || 0} ok / ${models.length}`;
+  }
+  logEvent('info', `models: per-key OpenRouter test · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}`);
+}
+setTimeout(() => { void perKeyRetest().catch((e) => logEvent('warn', `models: per-key test ${String(e.message).slice(0, 120)}`)); }, 60_000).unref();

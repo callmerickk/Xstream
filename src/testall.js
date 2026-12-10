@@ -7,6 +7,7 @@ import { all, get, run, logEvent, setting, setSetting } from './db.js';
 import { getProvider } from './providers/index.js';
 import { decrypt } from './secrets.js';
 import { markModel } from './models.js';
+import { perKey } from './keymodels.js';
 
 const TEST_TIMEOUT_MS = 30_000;
 const MAX_REQUESTS = 30;
@@ -40,7 +41,8 @@ async function testOne(model) {
     return;
   }
   if (provider.id === 'claude') return;
-  if (Number(model.paid)) return;   // 0.6.5: never spend credit on health checks   // 0.5: the Manager's Claude Pro is checked from the app, never by the sweep
+  if (Number(model.paid)) return;
+  if (perKey(provider.id, model.model)) return;   // 0.6.8: tested per key by the model browser (credit is per key)   // 0.6.5: never spend credit on health checks   // 0.5: the Manager's Claude Pro is checked from the app, never by the sweep
   if (provider.kind === 'remote') {
     // No local execution path: a PC worker answers for this provider.
     return;

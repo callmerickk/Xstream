@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
+import { keyAllowed, keysFor } from './keymodels.js';
 import { all, get, run, db, logEvent, insertAccount, getAccount, deleteAccount, randomAlias } from './db.js';
 import { encrypt, decrypt, mask } from './secrets.js';
 import { getProvider, listProviders, parseCustom } from './providers/index.js';
@@ -75,7 +76,7 @@ function accountsFor(provider, model) {
   const now = Date.now();
   let rows = all("SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled','needs_check') AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY uses_today ASC, id ASC", provider, now);
   if (provider === 'custom') { const alias = String(model || '').split('|')[0]; rows = rows.filter((a) => a.alias === alias); }
-  return rows;
+  return rows.filter((a) => keyAllowed(a.id, provider, model));   // 0.6.8: per-key OpenRouter models
 }
 
 // 0.6.6: a model that tested green (working, free) in an account's model browser is green everywhere. Before, the
@@ -125,6 +126,7 @@ export function rankedModels({ listAll = false } = {}) {
       limitPct: accs.length ? Math.round(100 * cooling / accs.length) : 0,
       paid: Boolean(Number(m.paid)), cap: capOf(m.provider, m.model) || null, outMod: m.out_mod || 'text',
       priceIn: null, priceOut: null,   // 0.6.8 (owner): no price / credit labels
+      keys: keysFor(m.provider, m.model),   // 0.6.8: the keys a non-free OpenRouter model works on ("works on or-…")
     };
   // 0.6.5: failing (red) models are never listed; paid ones come last (used only when picked or after free ones fail).
   // 0.6.6 (owner): only what really works now — its last real test passed and an account is ready. Resting,

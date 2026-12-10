@@ -2,6 +2,7 @@
 // failover that continues instead of restarting.
 
 import { busyCount } from './slots.js';
+import { keyAllowed } from './keymodels.js';
 import { all, get, run, logEvent, resetUsesToday, deleteOldEvents, pruneCheckpoints } from './db.js';
 import { getProvider } from './providers/index.js';
 import { remoteAlive } from './providers/remote.js';
@@ -360,6 +361,7 @@ function pickFrom(provider, model, taken, now, reserves) {
     if (channel === 'remote' && !remoteAlive(account.alias)) continue;
     if (model && pairCoolingFor(account.id, provider.id, model.model)) continue;
     if (taken(account)) continue;
+    if (model && !keyAllowed(account.id, provider.id, model.model)) continue;   // 0.6.8: per-key OpenRouter models
     return account;
   }
   return null;
@@ -407,6 +409,7 @@ function pinnedRoute(model, accountId, skip, promptChars, routing = {}) {
   if (account.status === 'cooling' && Number(account.cooldown_until || 0) > now) return null;
   if (account.status !== 'ready' && account.status !== 'cooling') return null;
   if ((routing.busy || new Set()).has(Number(account.id)) || busyCount(account.id) > 0) return null;
+  if (!keyAllowed(account.id, provider.id, model.model)) return null;
   if (pairCoolingFor(account.id, provider.id, model.model)) return null;
   return { provider, account, model, channel: account.channel || account.kind };
 }

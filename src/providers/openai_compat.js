@@ -1,6 +1,7 @@
 import { capOf } from '../caps.js';
 import { get } from '../db.js';
 import { withSlot } from '../slots.js';
+import { perKey, markKeyLimited } from '../keymodels.js';
 // Generic OpenAI-compatible chat adapter (streaming) plus model discovery.
 
 const TIMEOUT_MS = 180_000;
@@ -19,6 +20,7 @@ export function classifyError(err, extra = '') {
   }
   // OpenRouter "fewer max_tokens … can only afford N": that model on this key asked for too much; not the account.
   if (/fewer max_tokens|can only afford/i.test(text)) return 'rate';
+  if (err?.keyModel) return 'rate';   // 0.6.8: credit refusal of one key for one model: that pair rests, not the key
   // Exhausted quota/credits: the account itself rests.
   if (status === 402 || /quota|credit|insufficient|exceed.*(daily|monthly)/i.test(text)) {
     return 'limit';
@@ -268,6 +270,12 @@ export function makeOpenAI({
         try { return await once(budget); } catch (err) {
           // The model refused that many output tokens: remember it and ask again with the old safe 4000.
           const body = String(err?.body || '');
+          // 0.6.8: this key has no credit for a non-free model: park only this key+model; the router moves on.
+          if (id === 'openrouter' && perKey(id, modelId) && (err?.status === 402 || /insufficient credits|settings\/credits|requires more credits/i.test(body)) && !/fewer max_tokens/i.test(body)) {
+            if (account) markKeyLimited(account, modelId, body);
+            err.keyModel = true;
+            throw err;
+          }
           // OpenRouter: "requires more credits, or fewer max_tokens … can only afford N" → ask for what it affords.
           const afford = /fewer max_tokens/i.test(body) && Number((body.match(/can only afford (\d+)/i) || [])[1]);
           if (afford && afford >= 60 && afford < budget) return once(Math.min(4000, afford - 30));
