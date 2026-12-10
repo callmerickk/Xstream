@@ -13,7 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import express from 'express';
 
-import { all, get, run, logEvent, insertAccount, randomAlias, setting, setSetting, DATA_DIR } from './db.js';
+import { all, get, run, db, logEvent, insertAccount, randomAlias, setting, setSetting, DATA_DIR } from './db.js';
 import { encrypt, decrypt, mask } from './secrets.js';
 import { getProvider } from './providers/index.js';
 import { addDiscoveredModels } from './models.js';
@@ -181,6 +181,13 @@ async function testVoice(key) {
 function sseHead(res) { res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' }); }
 const send = (res, o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
 
+db.exec('CREATE TABLE IF NOT EXISTS app_notices (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, title TEXT, text TEXT, kind TEXT)');
+/** One notice for the phone (and an ntfy ring if configured). */
+export function addNotice(title, text, kind = 'info') {
+  run('INSERT INTO app_notices (at, title, text, kind) VALUES (?, ?, ?, ?)', Date.now(), String(title).slice(0, 120), String(text).slice(0, 300), kind);
+  logEvent('info', `notice: ${title}`);
+}
+
 export function mountAppApi4(app) {
   // ---------- CI upload (outside /api/app: GitHub's OIDC token instead of the owner key) ----------
   app.post('/api/ci/xcoder-apk', express.raw({ type: '*/*', limit: '300mb' }), async (req, res) => {
@@ -194,11 +201,21 @@ export function mountAppApi4(app) {
       writeMeta({ version, tag, notes: cleanNotes(Buffer.from(String(req.query.notes || ''), 'base64').toString('utf8')), size: req.body.length,
         sha256: crypto.createHash('sha256').update(req.body).digest('hex'), at: Date.now(), from: `ci run ${claims.run_number || ''}`.trim() });
       logEvent('info', `app update: Xcoder AI ${version} (${tag}) uploaded by the build`);
+      // 0.7.1: ONE phone notification when a release is finished (build passed, APK on the hub) — not one per task.
+      const notes = cleanNotes(Buffer.from(String(req.query.notes || ''), 'base64').toString('utf8'));
+      const items = notes.split('\n').filter((l) => /^\s*[-*•]/.test(l)).length;
+      addNotice(`✅ All done: Xcoder AI ${version} ready to install`, `${items ? `${items} change${items === 1 ? '' : 's'}, ` : ''}build passed. Open the app to update.`, 'release');
       res.json({ ok: true });
     } catch (err) {
       logEvent('warn', `app update upload refused: ${err.message}`);
       res.status(401).json({ error: 'refused' });
     }
+  });
+
+  // ---------- 0.7.1: notices for the phone (checked by the app in the background every 15 min) ----------
+  app.get('/api/app/notices', (req, res) => {
+    const since = Number(req.query.since) || 0;
+    res.json({ now: Date.now(), notices: all('SELECT id, at, title, text, kind FROM app_notices WHERE at > ? ORDER BY at ASC LIMIT 20', since) });
   });
 
   // ---------- update ----------
