@@ -16,13 +16,15 @@ import { createTask, batchStatus } from './pipeline.js';
 import { workContext } from './context.js';
 import { setting } from './db.js';
 import { notify } from './bus.js';
+import { classify, isEdit, contextBlock, chatFiles, applyEdits, saveReplyFiles, updateChatState, noteTiming, ttftOf, tripped, noteFail, noteOk } from './fastchat.js';
+import { buildPreview } from './preview.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id TEXT, mode TEXT, status TEXT NOT NULL, text TEXT DEFAULT '',
   model TEXT, notes TEXT DEFAULT '[]', messages TEXT, model_id INTEGER, error TEXT, tries INTEGER DEFAULT 0, retry_at INTEGER DEFAULT 0,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
 db.exec('CREATE INDEX IF NOT EXISTS app_chat_jobs_chat ON app_chat_jobs(chat_id, created_at)');
 // 0.5 Work mode: the job follows a hub task (manager → workers) instead of one model.
-for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0', "steps TEXT DEFAULT '[]'"]) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
+for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0', "steps TEXT DEFAULT '[]'", 'strong INTEGER DEFAULT 0', 'legacy INTEGER DEFAULT 0', 'ttft_ms INTEGER', 'total_ms INTEGER']) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
 
 const WEBSITE_RULE = 'For a website or web page request, unless the owner asks for a framework project, deliver ONE standalone, preview-ready index.html '
   + '(inline CSS and JS; Tailwind via its CDN script and React 18 UMD + Babel standalone are fine) in a single ```html block, so it opens directly in the in-app browser.';
@@ -147,6 +149,64 @@ async function runWorkJob(id, row) {
   patchChat(get('SELECT * FROM app_chat_jobs WHERE id = ?', id));
 }
 
+/** Run two models at once; the first to produce text streams to the app, the other is cancelled. Returns the winner. */
+async function hedge(id, st, pair, msgs, sysText, mode, onFirst) {
+  let winner = null; const t0 = Date.now();
+  const tries = pair.map(({ m, acc }) => {
+    const ac = new AbortController();
+    const stop = () => ac.abort(new Error('hedge: other model won'));
+    st.ac.signal.addEventListener('abort', stop, { once: true });
+    const provider = getProvider(m.provider);
+    let secret = null; try { secret = acc.secret_enc ? decrypt(acc.secret_enc) : null; } catch { /* none */ }
+    let first = null;
+    const p = provider.run({ messages: msgs, prompt: msgs[msgs.length - 1].content, system: sysText, account: acc, secret, model: m.model, signal: ac.signal, jobId: `chat-${id}`, fast: true,
+      onProgress: (full) => {
+        const t = String(full || ''); if (!t) return;
+        if (first == null) first = Date.now();
+        if (!winner) { winner = { m, acc, ac }; for (const o of tries) if (o !== me) o.ac.abort(new Error('hedge: other model won')); st.model = `${m.name}${m.providerLabel ? ` · ${m.providerLabel}` : ''}`; emit(id, { model: st.model }); onFirst(); }
+        if (winner?.m !== m || t.length <= st.text.length) return;
+        const before = st.text; st.text = t;
+        if (st.text.startsWith(before)) emit(id, { t: st.text.slice(before.length) }); else emit(id, { sync: st.text });
+        onFirst();
+      } }).then((out) => ({ ok: true, out }), (err) => ({ ok: false, err }));
+    const me = { m, acc, ac, p, get first() { return first; } };
+    return me;
+  });
+  activity(id, st, { phase: 'think', text: 'Thinking…', detail: pair.map((x) => x.m.name).join(' + ') });
+  const results = await Promise.all(tries.map((t) => t.p));
+  for (let i = 0; i < tries.length; i += 1) {
+    const t = tries[i]; const r = results[i];
+    if (winner && winner.m === t.m) {
+      if (r.ok && String(r.out?.text || '').trim()) {
+        const text = String(r.out.text); if (text.length > st.text.length) { const before = st.text; st.text = text; emit(id, st.text.startsWith(before) ? { t: st.text.slice(before.length) } : { sync: st.text }); }
+        noteTiming(t.m.id, t.first ? t.first - t0 : null, Date.now() - t0, true); noteOk(t.m, t.acc);
+        run('UPDATE accounts SET uses_today = uses_today + 1, last_used = ? WHERE id = ?', Date.now(), t.acc.id);
+        run('INSERT INTO app_requests (at, provider, model, ok, ms) VALUES (?, ?, ?, 1, ?)', Date.now(), t.m.provider, t.m.model, Date.now() - t0);
+        return t.m;
+      }
+      noteFail(t.m, t.acc); logEvent('warn', `app chat job ${id}: hedge winner ${t.m.name} broke off (${String(r.err?.message || 'empty').slice(0, 80)}) → next model, ${st.text.length} chars kept`);
+    } else if (!r.ok && !/hedge: other model won|abort/i.test(String(r.err?.message || ''))) noteFail(t.m, t.acc);
+  }
+  return null;
+}
+
+/** A fast cheap API model for small background jobs (chat state). */
+async function runCheap({ system, prompt }) {
+  const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
+  const speed = (m) => ttftOf(m.id) ?? (m.ms || 6000);
+  const order = rankedModels().filter((m) => !isCli(m) && !tripped(m) && m.strength >= 55).sort((a, b) => speed(a) - speed(b)).slice(0, 4);
+  for (const m of order) {
+    const acc = usableAccount(m.provider, m.model); const provider = getProvider(m.provider);
+    if (!acc || !provider) continue;
+    try {
+      const secret = acc.secret_enc ? decrypt(acc.secret_enc) : null;
+      const out = await provider.run({ prompt, system, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], account: acc, secret, model: m.model, signal: AbortSignal.timeout(60_000), jobId: 'chat-state', fast: true });
+      if (String(out?.text || '').trim()) return out.text;
+    } catch { noteFail(m, acc); }
+  }
+  return '';
+}
+
 async function runJob(id) {
   if (live.has(id)) return;
   const row = get('SELECT * FROM app_chat_jobs WHERE id = ?', id);
@@ -160,19 +220,36 @@ async function runJob(id) {
   save(id, { status: 'running', error: null });
   emit(id, { status: 'running' });
 
-  let order = mode === 'code' ? modeModels('code') : rankedModels();
-  // 0.6 Casual: the quickest good API model first (CLIs last); Code keeps the strongest first.
-  const fast = mode !== 'code';
-  if (fast) {
-    const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
-    const good = (m) => m.strength >= 70;
-    order = [...order].sort((a, b) => a.paid - b.paid || isCli(a) - isCli(b) || good(b) - good(a) || (b.health === 'ok') - (a.health === 'ok')
-      || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
-  }
+  const legacy = Number(row.legacy) === 1;   // 0.7.0 bench: the 0.6 path, for before/after numbers
+  const ask = String(messages[messages.length - 1]?.content || '');
+  const kind = classify(ask);
   const wanted = Number(row.model_id);
+  // 0.7.0 fast lane: casual chats and plain questions (Code and Work too) → the fastest healthy API model by measured
+  // time-to-first-token, hedged on the two fastest. CLIs only for heavy code.
+  const fastLane = !legacy && !wanted && (mode === 'chat' || kind === 'question');
+  const editing = !legacy && kind === 'build' && isEdit(ask) && chatFiles(row.chat_id).length > 0;
+  const fast = mode !== 'code' || fastLane;
+  let order;
+  if (legacy) {
+      order = mode === 'code' ? modeModels('code') : rankedModels();
+    // 0.6 Casual: the quickest good API model first (CLIs last); Code keeps the strongest first.
+    const fast = mode !== 'code';
+    if (fast) {
+      const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
+      const good = (m) => m.strength >= 70;
+      order = [...order].sort((a, b) => a.paid - b.paid || isCli(a) - isCli(b) || good(b) - good(a) || (b.health === 'ok') - (a.health === 'ok')
+        || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
+    }
+  } else if (fastLane) {
+    const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
+    const floor = Number(row.strong) ? 75 : 55;
+    const speed = (m) => ttftOf(m.id) ?? (m.ms ? m.ms * 0.6 : 6000);
+    order = rankedModels().filter((m) => !isCli(m) && m.strength >= floor && !tripped(m))
+      .sort((x, y) => speed(x) - speed(y) || y.strength - x.strength);
+  } else {
+    order = (mode === 'code' ? modeModels('code') : rankedModels()).filter((m) => !tripped(m));
+  }
   if (wanted) {
-    // 0.6.6: the model picked in the app always goes first. Before, a picked model that wasn't in this job's own
-    // list (e.g. its account was resting a moment, or it was filtered as paid) was silently ignored and Auto answered.
     const i = order.findIndex((m) => m.id === wanted);
     if (i > 0) order = [order[i], ...order.slice(0, i), ...order.slice(i + 1)];
     else if (i < 0) {
@@ -181,37 +258,52 @@ async function runJob(id) {
     }
     logEvent('info', `app chat job ${id}: picked model ${order[0]?.provider}/${order[0]?.model}${i < 0 ? ' (added to the list)' : ''}`);
   }
+  // 0.7.0 light full context: chat state + projects + matching memory (+ current files for edits) + the last 6 messages.
+  const sysText = legacy ? SYSTEM[mode] : `${SYSTEM[mode]}\n\n${contextBlock({ chatId: row.chat_id, ask, withFiles: editing })}`;
+  const recent = legacy ? messages : messages.slice(-6);
+  const t0job = Date.now(); let firstAt = null;
   let lastFlush = 0; let prev = null; let finished = false;
   const flush = (force) => { if (force || Date.now() - lastFlush > 1000) { lastFlush = Date.now(); save(id, { text: st.text, model: st.model, notes: JSON.stringify(st.notes) }); } };
 
   // 0.6.2 swarm: a bigger Code request is split into parts that free workers write at the same time, then merged.
-  const ask = String(messages[messages.length - 1]?.content || '');
-  if (mode === 'code' && !wanted && !st.text && (setting('app_swarm', 'auto') || 'auto') !== 'off' && isBig(ask)) {
+  if (mode === 'code' && !editing && kind === 'build' && !wanted && !st.text && (setting('app_swarm', 'auto') || 'auto') !== 'off' && isBig(ask)) {
     try { finished = await runSwarm(id, st, messages, order, flush); } catch (e) { logEvent('warn', `swarm ${id}: ${e.message}`); }
+  }
+
+  // 0.7.0 hedge: the two fastest at once; the first to stream wins, the other is cancelled.
+  if (fastLane && !finished && !st.text) {
+    const pair = [];
+    for (const m of order) { const acc = usableAccount(m.provider, m.model); if (acc && getProvider(m.provider) && !tripped(m, acc)) pair.push({ m, acc }); if (pair.length === 2) break; }
+    if (pair.length === 2) {
+      const r = await hedge(id, st, pair, [{ role: 'system', content: sysText }, ...recent], sysText, mode, () => { if (firstAt == null) firstAt = Date.now(); flush(false); });
+      if (r) { finished = true; order = order.filter((x) => x.id !== r.id); }
+      else order = order.filter((x) => !pair.some((p) => p.m.id === x.id));
+    }
   }
 
   for (const m of (finished ? [] : order.slice(0, 14))) {
     if (st.cancelled) break;
     const provider = getProvider(m.provider);
     const account = usableAccount(m.provider, m.model);
-    if (!provider || !account) continue;
+    if (!provider || !account || tripped(m, account)) continue;
     if (prev) { const n = `${prev.name} reached its limit — continued on ${m.name}`; st.notes.push(n); emit(id, { note: n }); }
     activity(id, st, prev ? { phase: 'switch', text: `Switching to ${m.name}…` } : { phase: 'think', text: st.text ? 'Picking up where it stopped…' : 'Thinking…', detail: m.name });
     st.model = `${m.name}${m.providerLabel ? ` · ${m.providerLabel}` : ''}`;
     emit(id, { model: st.model });
     const base = st.text;
-    const msgs = [{ role: 'system', content: SYSTEM[mode] }, ...messages,
+    const msgs = [{ role: 'system', content: sysText }, ...recent,
       ...(base ? [{ role: 'assistant', content: base }, { role: 'user', content: CONTINUE }] : [])];
     let part = ''; const t0 = Date.now();
     try {
       const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
       const out = await provider.run({
-        messages: msgs, prompt: msgs[msgs.length - 1].content, system: SYSTEM[mode], account, secret, model: m.model, signal: st.ac.signal,
+        messages: msgs, prompt: msgs[msgs.length - 1].content, system: sysText, account, secret, model: m.model, signal: st.ac.signal,
         jobId: `chat-${id}`, fast,
         onActivity: (a) => activity(id, st, a),
         onProgress: (full) => {
           const t = String(full || ''); if (t.length <= part.length) return;
           const before = st.text; part = t; st.text = base + (base ? stripOverlap(base, part) : part);
+          if (firstAt == null) firstAt = Date.now();
           if (st.text.startsWith(before)) emit(id, { t: st.text.slice(before.length) }); else emit(id, { sync: st.text });
           flush(false);
         },
@@ -224,6 +316,7 @@ async function runJob(id) {
       if (!part.trim()) throw new Error('empty answer');
       run('UPDATE accounts SET uses_today = uses_today + 1, last_used = ? WHERE id = ?', Date.now(), account.id);
       run('INSERT INTO app_requests (at, provider, model, ok, ms) VALUES (?, ?, ?, 1, ?)', Date.now(), m.provider, m.model, Date.now() - t0);
+      noteTiming(m.id, firstAt ? firstAt - t0 : null, Date.now() - t0, true); noteOk(m, account);
       finished = true;
       break;
     } catch (err) {
@@ -231,12 +324,31 @@ async function runJob(id) {
       const kind = provider.classify ? provider.classify(err) : 'other';
       run('INSERT INTO app_requests (at, provider, model, ok, ms) VALUES (?, ?, ?, 0, ?)', Date.now(), m.provider, m.model, Date.now() - t0);
       if (['rate', 'limit', 'quota'].includes(kind)) run('UPDATE models SET cooldown_until = ? WHERE id = ?', Date.now() + 15 * 60_000, m.id);
+      noteFail(m, account);
       activity(id, st, { phase: 'wait', text: 'Waiting for a free model…', detail: `${m.name}: ${kind}` });
       logEvent('warn', `app chat job ${id}: ${m.provider}/${m.name} ${kind} (${String(err?.message || '').slice(0, 100)}) → next model, ${st.text.length} chars kept`);
       flush(true);
       prev = m;
     }
   }
+
+  if (finished && !legacy && !st.cancelled) {
+    // 0.7.0: edits are applied to the chat's files (design kept); new full files are saved; the chat state refreshes.
+    try {
+      if (editing) {
+        const r = applyEdits(row.chat_id, st.text);
+        if (r.edited.length) {
+          const add = `\n\n**Edited ${r.edited.length} file${r.edited.length === 1 ? '' : 's'}:** ${r.edited.join(', ')}${r.failed.length ? ` · couldn't apply to ${r.failed.join(', ')}` : ''}\n\n\`\`\`diff\n${r.diff}\n\`\`\``;
+          st.text += add; emit(id, { t: add });
+          const html = r.files.get('index.html');
+          if (html && !String(row.chat_id).startsWith('bench-')) buildPreview({ chatId: row.chat_id, text: `\`\`\`html\n${html}\n\`\`\``, request: ask });
+        }
+      } else saveReplyFiles(row.chat_id, st.text);
+    } catch (e) { logEvent('warn', `chat files ${id}: ${e.message}`); }
+    const reply = st.text;
+    void updateChatState(row.chat_id, ask, reply, runCheap);
+  }
+  save(id, { ttft_ms: firstAt ? firstAt - t0job : null, total_ms: Date.now() - t0job });
 
   let status; let error = null;
   if (st.cancelled) status = 'cancelled';
@@ -330,7 +442,7 @@ async function runSwarm(id, st, messages, order, flush) {
   return true;
 }
 
-export function createChatJob({ chatId, messages, mode, modelId, files, work = false }) {
+export function createChatJob({ chatId, messages, mode, modelId, files, work = false, legacy = false }) {
   const msgs = (Array.isArray(messages) ? messages : []).slice(-30)
     .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 60000) }));
   if (!msgs.length) throw new Error('no messages');
@@ -338,7 +450,9 @@ export function createChatJob({ chatId, messages, mode, modelId, files, work = f
   if (ft) msgs[msgs.length - 1].content = `${ft}\n\n${msgs[msgs.length - 1].content}`;
   const id = crypto.randomBytes(10).toString('hex');
   const now = Date.now();
-  let taskId = null;
+  let taskId = null; let strong = 0;
+  // 0.7.0: in Work mode only real build/fix jobs go to the team; questions and discussion are answered directly by a strong fast model.
+  if (work && classify(msgs[msgs.length - 1].content) === 'question') { work = false; strong = 1; }
   if (work) {
     // Work mode: the owner's rules (handbook, memory, bank) + the conversation become a planned hub task.
     const ask = msgs[msgs.length - 1].content;
@@ -346,8 +460,8 @@ export function createChatJob({ chatId, messages, mode, modelId, files, work = f
     const instructions = `${workContext()}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}\n\n${WEBSITE_RULE}`;
     taskId = createTask(ask.replace(/\s+/g, ' ').slice(0, 80) || 'Work request', instructions, true, [], 'fast').taskId;
   }
-  run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0);
+  run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work, strong, legacy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0, strong, legacy ? 1 : 0);
   void runJob(id).catch((e) => { logEvent('error', `app chat job ${id} crashed: ${e.message}`); save(id, { status: 'paused', error: PAUSED_NOTE, retry_at: Date.now() + 60_000 }); live.delete(id); });
   return id;
 }
@@ -390,3 +504,45 @@ setInterval(() => {
     for (const r of due) { logEvent('info', `app chat job ${r.id}: a model is free again → resuming`); continueChatJob(r.id); }
   } catch (e) { logEvent('warn', `app chat retry: ${e.message}`); }
 }, 60_000).unref();
+
+// ---------- 0.7.0: before/after measurement (runs once after the deploy; results in the events) ----------
+async function waitJob(id, maxMs = 240_000) {
+  const t0 = Date.now();
+  for (;;) {
+    const r = get('SELECT status, ttft_ms, total_ms, text, model FROM app_chat_jobs WHERE id = ?', id);
+    if (r && r.status !== 'running') return r;
+    if (Date.now() - t0 > maxMs) { cancelChatJob(id); return { ...(r || {}), status: 'timeout' }; }
+    await sleep(1500);
+  }
+}
+const med = (a) => { const l = a.filter((x) => Number.isFinite(x)).sort((x, y) => x - y); return l.length ? l[Math.floor(l.length / 2)] : null; };
+const sec = (ms) => (ms == null ? '?' : `${(ms / 1000).toFixed(1)}s`);
+export async function benchFast() {
+  const qs = ['What is the difference between TCP and UDP?', 'Give me 3 name ideas for a music streaming app.', 'How do I center a div in CSS?',
+    'What is a good way to cache API responses on Android?', 'Explain what a webhook is in two sentences.'];
+  const res = { before: [], after: [] };
+  for (const q of qs) {
+    for (const lane of ['before', 'after']) {
+      const id = createChatJob({ chatId: `bench-${lane}-${Date.now()}`, messages: [{ role: 'user', content: q }], mode: 'chat', legacy: lane === 'before' });
+      const r = await waitJob(id);
+      res[lane].push({ ttft: r.ttft_ms ?? null, total: r.total_ms ?? null, ok: r.status === 'done', model: r.model });
+    }
+  }
+  const line = (k) => `TTFT median ${sec(med(res[k].map((x) => x.ttft)))}, total median ${sec(med(res[k].map((x) => x.total)))}, ${res[k].filter((x) => x.ok).length}/5 ok`;
+  logEvent('info', `bench 0.7.0 questions · before: ${line('before')} · after: ${line('after')} · after models: ${res.after.map((x) => String(x.model || '?').split(' · ')[0]).join(', ')}`.slice(0, 900));
+  // the edit: one site, then "add a search bar" the old way (full rewrite) and the new way (search/replace on the saved files)
+  const chat = `bench-nf-${Date.now()}`;
+  const build = 'Build a Netflix-style homepage as ONE standalone index.html: dark theme, red accents, a top bar with the logo, a hero banner and 3 rows of movie posters (coloured placeholder boxes with titles).';
+  const b = await waitJob(createChatJob({ chatId: chat, messages: [{ role: 'user', content: build }], mode: 'code' }), 420_000);
+  if (b.status !== 'done') { logEvent('warn', `bench 0.7.0 edit: the site didn't build (${b.status})`); return; }
+  const msgs = [{ role: 'user', content: build }, { role: 'assistant', content: b.text }, { role: 'user', content: 'Add a search bar to the Netflix site' }];
+  const e1 = await waitJob(createChatJob({ chatId: `${chat}-old`, messages: msgs, mode: 'code', legacy: true }), 420_000);
+  const e2 = await waitJob(createChatJob({ chatId: chat, messages: msgs, mode: 'code' }), 420_000);
+  const edited = (String(e2.text || '').match(/\*\*Edited (\d+) file/) || [])[1] || 0;
+  logEvent('info', `bench 0.7.0 edit "add a search bar" · before (full rewrite): TTFT ${sec(e1.ttft_ms)}, total ${sec(e1.total_ms)}, ${String(e1.text || '').length} chars, ${e1.status} · after (search/replace): TTFT ${sec(e2.ttft_ms)}, total ${sec(e2.total_ms)}, ${String(e2.text || '').length} chars, edited ${edited} file(s), ${e2.status}`);
+}
+setTimeout(() => {
+  if (setting('bench_070', '')) return;
+  import('./db.js').then(({ setSetting }) => setSetting('bench_070', String(Date.now())));
+  void benchFast().catch((e) => logEvent('warn', `bench 0.7.0: ${e.message}`));
+}, 3 * 60_000).unref();
