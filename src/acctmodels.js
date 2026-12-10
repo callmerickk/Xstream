@@ -322,7 +322,7 @@ export function accountModels(accountId) {
   const reg = new Set(all('SELECT model FROM models WHERE provider = ? AND enabled = 1 AND healthy = 1', a.provider).map((r) => r.model));
   return {
     account: { id: a.id, alias: a.alias, provider: a.provider, label: getProvider(a.provider)?.label || a.provider,
-      credit: get('SELECT remaining, at FROM app_acct_credit WHERE account_id = ?', a.id) || null },
+      credit: null },
     scannedAt: Math.max(0, ...rows.map((r) => Number(r.seen_at) || 0)),
     testing: testing.get(a.id) || null,
     models: rows.map((r) => {
