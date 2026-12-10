@@ -100,7 +100,11 @@ export async function discoverMedia() {
   }
   // Free fallbacks (no account).
   upsert(0, 'image', 'flux', { provider: 'pollinations', via: 'flux', name: 'FLUX (free)', free: true });
-  upsert(0, 'image', 'freellmapi-image', { provider: 'freellmapi', via: 'freellm', name: 'FLUX / SD (FreeLLMAPI)', free: true });
+  // FreeLLMAPI images with each FreeLLMAPI account's own key (the hub-wide key alone was refused: 401).
+  const fl = accountsOf('freellmapi');
+  if (fl.length) { run("DELETE FROM app_media_models WHERE account_id = 0 AND model = 'freellmapi-image'"); for (const a of fl) upsert(a.id, 'image', 'freellmapi-image', { provider: 'freellmapi', via: 'freellm', name: 'FLUX / SD (FreeLLMAPI)', free: true }); }
+  else upsert(0, 'image', 'freellmapi-image', { provider: 'freellmapi', via: 'freellm', name: 'FLUX / SD (FreeLLMAPI)', free: true });
+  run("UPDATE app_media_models SET status = 'untested' WHERE model = 'freellmapi-image' AND status = 'fail' AND reason LIKE '%Invalid API key%'");
   logEvent('info', `media: found ${found.image} image and ${found.video} video model entries`);
   return found;
 }
@@ -160,7 +164,7 @@ export async function genImage(row, account, prompt, { small = false } = {}) {
     case 'freellm': {
       const base = process.env.FREELLMAPI_BASE || 'http://127.0.0.1:3001/v1';
       const j = await post(`${base}/images/generations`, { prompt, n: 1, size: small ? '256x256' : '1024x1024', response_format: 'b64_json' },
-        process.env.FREELLMAPI_KEY ? { authorization: `Bearer ${process.env.FREELLMAPI_KEY}` } : {}, 90_000);
+        (secret || process.env.FREELLMAPI_KEY) ? { authorization: `Bearer ${secret || process.env.FREELLMAPI_KEY}` } : {}, 90_000);
       const d = j.data?.[0];
       if (d?.b64_json) return { b64: d.b64_json, mime: 'image/png' };
       if (d?.url) return { url: d.url };
