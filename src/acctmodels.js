@@ -29,6 +29,7 @@ db.exec('CREATE TABLE IF NOT EXISTS app_acct_credit (account_id INTEGER PRIMARY 
 // the normal 4000 (and the afford-retry), so the ones that really work come back green.
 try {
   db.exec('CREATE TABLE IF NOT EXISTS app_flags (k TEXT PRIMARY KEY, v TEXT)');
+  db.exec("UPDATE app_acct_models SET status = 'untested', reason = NULL WHERE status = 'paid'");   // no 'paid' status any more
   if (!db.prepare("SELECT 1 FROM app_flags WHERE k = 'retest_paid_068'").get()) {
     db.exec("UPDATE app_acct_models SET status = 'untested' WHERE status IN ('paid', 'limited')");
     db.prepare("INSERT INTO app_flags (k, v) VALUES ('retest_paid_068', '1')").run();
@@ -70,6 +71,7 @@ export function affordable(model) {
 
 /** Paid OpenRouter models: in the registry as paid (never automatic), capped to what the credit affords, hidden below 500 tokens. */
 export function syncPaid() {
+  if (true) { try { run("UPDATE models SET paid = 0 WHERE paid = 1"); } catch { /* fine */ } return; }   // 0.6.8: no paid category
   // 0.6.6: passed models (status ok) are normal green models, only capped to what the credit affords.
   for (const r of all("SELECT am.model FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0 AND am.status = 'ok' GROUP BY am.model")) {
     setCap('openrouter', r.model, 0);   // it answered a real test: no estimated cap (the request clamps itself on 402)
@@ -217,8 +219,9 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
       run('UPDATE models SET ctx = ? WHERE provider = ? AND model = ?', n, a.provider, model);
       status = 'ok'; reason = `works up to ${n} tokens`;
     } else if (/can only afford|more credits|insufficient credits|settings\/credits|requires a paid|payment required|402/i.test(msg)) {
-      status = 'paid';
-      const n = msg.match(/afford (\d+)/i); if (n) setCap(a.provider, model, Number(n[1]));
+      // 0.6.8 (owner): no "paid / uses credit" category any more — it is just a limit.
+      status = 'limited';
+      const n = msg.match(/afford (\d+)/i); reason = n ? `limit: up to ${n[1]} tokens on this key` : `limit: ${msg.slice(-120)}`;
     }
     else if (kind === 'rate' && !/limit exceeded: free-models/i.test(msg)) return { model, status: 'retry', reason, ms: Date.now() - t0 };   // per-minute: try again
     else if (kind === 'limit' || perModel) status = 'limited';
@@ -234,10 +237,7 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
     ON CONFLICT(account_id, model) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_test = excluded.last_test, ms = excluded.ms`,
   a.id, model, status, reason || null, Date.now(), ms, Date.now());
   // Paid models answer while the key has credit, but they cost money: never added for everyone (shown under "Paid").
-  if (status === 'paid') {
-    run("UPDATE app_acct_models SET reason = ? WHERE account_id = ? AND model = ?", `uses credit: ${reason}`.slice(0, 300), a.id, model);
-    void refreshCredit(a).then(() => syncPaid()).catch(() => {});
-  }
+
   if (status === 'ok') register(a, model, ctx, asWorker);
   shareResult(a, model);
   return { model, status, reason, ms, reply: text.slice(0, 200) };
@@ -328,8 +328,8 @@ export function accountModels(accountId) {
     models: rows.map((r) => {
       const paid = r.status === 'paid';   // 0.6.6: yellow = the test failed for credit; a paid model that answers is green
       return { model: String(r.model).split('|').pop(), id: r.model, status: r.status || 'untested', reason: r.reason || '',
-        lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid, ctx: r.ctx || null, inHub: reg.has(r.model),
-        priceIn: r.price_in ?? null, priceOut: r.price_out ?? null, outMod: r.out_mod || 'text',
+        lastTest: r.last_test || 0, ms: r.ms || null, free: true, paid: false, ctx: r.ctx || null, inHub: reg.has(r.model),
+        priceIn: null, priceOut: null, outMod: r.out_mod || 'text',
         affordable: paid ? (Number.isFinite(affordable(r.model)) ? affordable(r.model) : null) : null };
     }),
     counts: {

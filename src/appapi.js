@@ -124,7 +124,7 @@ export function rankedModels({ listAll = false } = {}) {
       strength: strength(m), health, ms: m.last_ms || null, available: usable > 0,
       limitPct: accs.length ? Math.round(100 * cooling / accs.length) : 0,
       paid: Boolean(Number(m.paid)), cap: capOf(m.provider, m.model) || null, outMod: m.out_mod || 'text',
-      priceIn: priceOf(m, 'price_in'), priceOut: priceOf(m, 'price_out'),
+      priceIn: null, priceOut: null,   // 0.6.8 (owner): no price / credit labels
     };
   // 0.6.5: failing (red) models are never listed; paid ones come last (used only when picked or after free ones fail).
   // 0.6.6 (owner): only what really works now — its last real test passed and an account is ready. Resting,
