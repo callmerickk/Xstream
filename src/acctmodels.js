@@ -190,10 +190,8 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
   const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
   if (!a) throw new Error('Account not found.');
   // 0.6.8: a non-free OpenRouter model is tested only on a key that has credit; an empty key says nothing about it.
-  if (perKey(a.provider, model)) {
-    const left = await refreshCredit(a).catch(() => null);
-    if (left != null && Number(left) <= 0) return { model, status: 'skip', reason: 'no credit on this key', ms: 0 };
-  }
+  // 0.6.9: always really test it. The credit number OpenRouter reports was negative on keys that still answer.
+
   const p = getProvider(a.provider);
   if (!p?.wired) throw new Error('This provider is not set up on the hub.');
   const t0 = Date.now();
@@ -316,7 +314,15 @@ export async function askModel(accountId, model, text) {
   const t0 = Date.now();
   const out = await p.run({ prompt: String(text || '').slice(0, 20_000), system: 'You are a helpful assistant.', account: a, secret: secretOf(a), model,
     signal: AbortSignal.timeout(a.kind === 'cli' ? 300_000 : 120_000), jobId: `mask-${a.id}` });
-  return { text: String(out?.text || ''), ms: Date.now() - t0 };
+  const answer = String(out?.text || '');
+  // 0.6.9: a model that answered the owner's own message works on this key: record it green like a passed test.
+  if (answer.trim()) {
+    run(`INSERT INTO app_acct_models (account_id, model, status, reason, last_test, ms, seen_at) VALUES (?, ?, 'ok', NULL, ?, ?, ?)
+      ON CONFLICT(account_id, model) DO UPDATE SET status = 'ok', reason = NULL, last_test = excluded.last_test, ms = excluded.ms`,
+    a.id, model, Date.now(), Date.now() - t0, Date.now());
+    try { register(a, model, get('SELECT ctx FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.ctx, false); shareResult(a, model); } catch { /* listed anyway */ }
+  }
+  return { text: answer, ms: Date.now() - t0 };
 }
 
 export function accountModels(accountId) {
