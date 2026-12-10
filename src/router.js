@@ -108,7 +108,9 @@ function parseAvoid(value) {
 }
 
 function shortError(err) {
-  const text = String(err?.body || err?.output || err?.message || 'unknown error').replace(/\s+/g, ' ').trim();
+  // 0.6.6: a detail that is already a string is the message (it used to become "unknown error", hiding every reason).
+  const raw = typeof err === 'string' ? err : (err?.body || err?.output || err?.message);
+  const text = String(raw || 'unknown error').replace(/\s+/g, ' ').trim();
   return text.slice(0, 300);
 }
 
@@ -291,6 +293,12 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
     logEvent('warn', `job #${job.id}: ${account ? account.alias : provider?.id} auth failed -> disabled`);
   } else {
     if (account) run("UPDATE accounts SET status = 'ready' WHERE id = ?", account.id);
+    // 0.6.6: a CLI account that fails for an unclear reason rests 10 minutes (cooling, not failed) so other work
+    // doesn't keep landing on it; it comes back by itself.
+    if (account && provider?.kind === 'cli') {
+      run("UPDATE accounts SET status = 'cooling', cooldown_until = ?, last_error = ? WHERE id = ?", Date.now() + 10 * 60_000, message, account.id);
+      invalidateAccounts();
+    }
     if (provider) {
       if (!tried.has(job.id)) tried.set(job.id, new Set());
       tried.get(job.id).add(provider.id);

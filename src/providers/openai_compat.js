@@ -1,4 +1,6 @@
 import { capOf } from '../caps.js';
+import { get } from '../db.js';
+import { withSlot } from '../slots.js';
 // Generic OpenAI-compatible chat adapter (streaming) plus model discovery.
 
 const TIMEOUT_MS = 180_000;
@@ -119,7 +121,7 @@ export async function streamChat({
             { role: 'system', content: String(system || '') },
             { role: 'user', content: String(prompt || '') },
           ],
-        max_tokens: maxTokens > 0 ? Math.min(4000, maxTokens) : 4000,
+        max_tokens: maxTokens > 0 ? maxTokens : 4000,
         stream: true,
       }),
       signal: ac.signal,
@@ -213,6 +215,23 @@ export async function streamChat({
  * `base` and `model` may be values or async ({ account, secret, signal }) => value.
  * The router's chosen model (from the models table) wins over the default.
  */
+const API_SLOTS = 3;
+const smallOut = new Set();   // provider|model pairs that refused a bigger output budget
+/**
+ * 0.6.6: the output budget for one answer. A fixed 4000 cut long code answers short ("incomplete answer (length)")
+ * and set off continuation loops. Now: a quarter of the model's context, between 4000 and 16000 (8000 when the
+ * context is unknown), never above a free model's measured cap or what a paid model's credit affords.
+ */
+export function outputBudget(providerId, modelId) {
+  if (smallOut.has(`${providerId}|${modelId}`)) return 4000;
+  let ctx = 0;
+  try { ctx = Number(get('SELECT ctx FROM models WHERE provider = ? AND model = ?', providerId, modelId)?.ctx) || 0; } catch { /* no table in tests */ }
+  let out = ctx ? Math.max(4000, Math.min(16000, Math.round(ctx / 4))) : 8000;
+  const cap = capOf(providerId, modelId);
+  if (cap > 0) out = Math.min(out, cap);
+  return out;
+}
+
 export function makeOpenAI({
   id, label, short, base, model, extraHeaders = {}, fallbackSecret = null, discover = null, phase = 1, router = false,
 }) {
@@ -237,17 +256,20 @@ export function makeOpenAI({
       }
       const modelId = chosenModel
         || (typeof model === 'function' ? await model({ account, secret: key, signal }) : model);
-      return streamChat({
-        base: baseUrl,
-        model: modelId,
-        key,
-        prompt,
-        system,
-        messages,
-        extraHeaders,
-        signal,
-        onProgress,
-        maxTokens: capOf(id, modelId),   // 0.6.5: a free model's token cap, or what a paid model's credit affords
+      const once = (maxTokens) => streamChat({
+        base: baseUrl, model: modelId, key, prompt, system, messages, extraHeaders, signal, onProgress, maxTokens,
+      });
+      // 0.6.6: at most API_SLOTS answers at once per key (more just trips the free per-minute limits); the rest wait.
+      return withSlot(account, API_SLOTS, async () => {
+        const budget = outputBudget(id, modelId);
+        try { return await once(budget); } catch (err) {
+          // The model refused that many output tokens: remember it and ask again with the old safe 4000.
+          if (budget > 4000 && err?.status === 400 && /max_tokens|max_completion|maximum.{0,40}tokens|output tokens|context length/i.test(String(err.body || ''))) {
+            smallOut.add(`${id}|${modelId}`);
+            return once(4000);
+          }
+          throw err;
+        }
       });
     },
 

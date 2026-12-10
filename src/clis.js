@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
+import { withSlot } from './slots.js';
 import { all, get, run, logEvent, insertAccount, randomAlias, HOMES_DIR } from './db.js';
 import { encrypt, decrypt } from './secrets.js';
 
@@ -296,6 +297,8 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
       const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !l.trim().startsWith('{') && !/^\s*(Warning:|Loaded cached credentials|Data collection|Ripgrep is not available|.*Falling back to GrepTool)/i.test(l)).join('\n');
       e.output = scrub(`${errorMsg}\n${quiet(errText)}\n${code === 0 ? '' : quiet(raw)}`).trim().slice(-1500)
         || (lastJson ? `no answer found in the output; last line: ${scrub(lastJson).slice(0, 220)}` : `exited ${code} with no message`);
+      // 0.6.6: keep the real reason (scrubbed last lines) in the events, not just "exited 1".
+      try { logEvent('warn', `${kind} ${account?.alias || ''} exited ${code}: ${e.output.replace(/\s+/g, ' ').slice(-300)}`); } catch { /* log only */ }
       reject(e);
     });
     if (stdin) child.stdin.write(stdin);
@@ -308,7 +311,9 @@ export function makeCliProvider(kind) {
   return {
     id: kind, kind: 'cli', label: k.label, short: k.short, needsSecret: false, channels: ['cli'], phase: 2,
     get wired() { return Boolean(binPath(kind)); },
-    run: (opts) => runCli(kind, opts),
+    // 0.6.6: one run at a time per CLI account. Two agy/claude/codex processes on the same HOME share one
+    // keyring, session and lock files, and the second one exits 1; now it waits its turn instead.
+    run: (opts) => withSlot(opts.account, 1, () => runCli(kind, opts)),
     classify,
   };
 }

@@ -78,10 +78,37 @@ function accountsFor(provider, model) {
   return rows;
 }
 
-export function rankedModels() {
+// 0.6.6: a model that tested green (working, free) in an account's model browser is green everywhere. Before, the
+// hub-wide health sweep marked a model red on any error, including OpenRouter's free per-minute/per-day limits,
+// so the working OpenRouter models (GLM and others) vanished from the home picker while the browser showed them green.
+let greenAt = 0;
+function syncGreen() {
+  if (Date.now() - greenAt < 60_000) return;
+  greenAt = Date.now();
+  try {
+    const rows = all(`SELECT a.provider, am.model, MAX(am.last_test) AS lt, MAX(am.ctx) AS ctx FROM app_acct_models am JOIN accounts a ON a.id = am.account_id
+      WHERE am.status = 'ok' AND (am.free = 1 OR a.kind = 'cli') AND a.status <> 'disabled' GROUP BY a.provider, am.model`);
+    for (const r of rows) {
+      const m = get('SELECT * FROM models WHERE provider = ? AND model = ?', r.provider, r.model);
+      if (!m) {
+        run("INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, out_mod) VALUES (?, ?, 'worker', 50, ?, 1, 1, ?, 'text')",
+          r.provider, r.model, Number(r.ctx) > 0 ? Number(r.ctx) : 32000, Number(r.lt) || Date.now());
+      } else if (!Number(m.paid) && !Number(m.healthy) && Number(r.lt || 0) >= Number(m.last_test || 0)) {
+        // the browser's test is newer than the sweep's failure: it works
+        run('UPDATE models SET healthy = 1, last_error = NULL WHERE id = ?', m.id);
+        if (!Number(m.enabled) && /auto-test|limit|429|rate|per[- ]day/i.test(String(m.last_error || ''))) run('UPDATE models SET enabled = 1 WHERE id = ?', m.id);
+      }
+    }
+  } catch { /* no browser table yet */ }
+}
+
+/** The models offered for chat. Only green, free ones: red never, paid (yellow) never — those live only in the
+ *  provider's "Uses credit" list. listAll keeps models whose accounts are all resting (shown, sorted after). */
+export function rankedModels({ listAll = false } = {}) {
+  syncGreen();
   const providers = new Map(listProviders().map((p) => [p.id, p]));
   const now = Date.now();
-  return all('SELECT * FROM models WHERE enabled = 1').filter((m) => {
+  return all('SELECT * FROM models WHERE enabled = 1 AND COALESCE(paid, 0) = 0').filter((m) => {
     const p = getProvider(m.provider);
     return p && p.wired && !['freebuff', 'freebuffweb', 'arena', 'claude'].includes(m.provider);   // 0.5: Claude CLI = Manager only   // paused providers never offered
   }).map((m) => {
@@ -96,8 +123,8 @@ export function rankedModels() {
       paid: Boolean(Number(m.paid)), cap: capOf(m.provider, m.model) || null, outMod: m.out_mod || 'text',
     };
   // 0.6.5: failing (red) models are never listed; paid ones come last (used only when picked or after free ones fail).
-  }).filter((m) => m.available && m.health !== 'down')
-    .sort((a, b) => a.paid - b.paid || (b.health === 'ok') - (a.health === 'ok') || b.strength - a.strength || (a.ms || 9e9) - (b.ms || 9e9));
+  }).filter((m) => (listAll || m.available) && m.health !== 'down')
+    .sort((a, b) => b.available - a.available || (b.health === 'ok') - (a.health === 'ok') || b.strength - a.strength || (a.ms || 9e9) - (b.ms || 9e9));
 }
 
 function sse(res, obj) { res.write(`data: ${JSON.stringify(obj)}\n\n`); }
@@ -175,7 +202,7 @@ export function mountAppApi(app) {
     req.on('close', () => { clearInterval(ping); bus.off('ev', on); });
   });
 
-  app.get('/api/app/models', (req, res) => res.json({ models: rankedModels() }));
+  app.get('/api/app/models', (req, res) => res.json({ models: rankedModels({ listAll: true }) }));
 
   app.post('/api/app/chat', async (req, res) => {
     const msgs = Array.isArray(req.body?.messages) ? req.body.messages.slice(-30)

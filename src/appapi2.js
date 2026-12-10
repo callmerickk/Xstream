@@ -35,13 +35,13 @@ function keysOf(provider) {
 
 // ---------- models per mode ----------
 const CODE_BOOST = [[/codex|coder|devstral/i, 6], [/sonnet|opus|claude/i, 4], [/deepseek/i, 3], [/gpt-5/i, 2]];
-export function modeModels(mode) {
+export function modeModels(mode, { listAll = false } = {}) {
   if (mode === 'image') {
     const out = [];
     if (keysOf('gemini').length) out.push({ id: 'img:gemini', name: 'Gemini 2.5 Flash Image', providerLabel: 'Google key', strength: 95, health: 'ok' });
     if (keysOf('openrouter').length || process.env.OPENROUTER_KEY) out.push({ id: 'img:openrouter', name: 'Gemini Flash Image', providerLabel: 'OpenRouter', strength: 90, health: 'ok' });
     // 0.6.5: every working OpenRouter model that can draw (output modality "image"); paid ones last, marked.
-    for (const m of rankedModels().filter((x) => x.provider === 'openrouter' && String(x.outMod || '').includes('image'))) {
+    for (const m of rankedModels({ listAll }).filter((x) => x.provider === 'openrouter' && String(x.outMod || '').includes('image'))) {
       out.push({ id: `img:or:${m.model}`, name: m.name, providerLabel: 'OpenRouter', strength: m.strength, health: m.health, paid: m.paid });
     }
     out.push({ id: 'img:freellm', name: 'FLUX / SD', providerLabel: 'FreeLLMAPI', strength: 80, health: 'untested' });
@@ -54,7 +54,7 @@ export function modeModels(mode) {
          { id: 'vid:veo2', name: 'Veo 2', providerLabel: 'Google key', strength: 85, health: 'untested' }]
       : [];
   }
-  const ranked = rankedModels();
+  const ranked = rankedModels({ listAll });
   const text = ranked.filter((m) => String(m.outMod || 'text').includes('text'));
   if (mode !== 'code') return text;
   const boost = (m) => CODE_BOOST.reduce((s, [re, b]) => s + (re.test(m.model) ? b : 0), 0);
@@ -160,7 +160,7 @@ async function veoStart(prompt, model) {
 
 export function mountAppApi2(app) {
   // models for a mode (chat stays on /api/app/models without ?mode for the 0.1.x app)
-  app.get('/api/app/models2', (req, res) => res.json({ mode: String(req.query.mode || 'chat'), models: modeModels(String(req.query.mode || 'chat')) }));
+  app.get('/api/app/models2', (req, res) => res.json({ mode: String(req.query.mode || 'chat'), models: modeModels(String(req.query.mode || 'chat'), { listAll: true }) }));
 
   app.post('/api/app/image', async (req, res) => {
     const prompt = String(req.body?.prompt || '').trim().slice(0, 4000);

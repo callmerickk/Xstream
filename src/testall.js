@@ -75,7 +75,12 @@ async function testOne(model) {
     markModel(model.id, { healthy: true, ms: Date.now() - started, error: null });
   } catch (err) {
     const detail = String(err?.body || err?.output || err?.message || 'error').slice(0, 200);
-    markModel(model.id, { healthy: false, ms: Date.now() - started, error: detail });
+    const kind = provider.classify ? provider.classify(err) : 'other';
+    if (['rate', 'limit', 'quota'].includes(kind) || /rate limit|per[- ]day|quota|429|too many requests/i.test(detail)) {
+      // 0.6.6: a limit says nothing about whether the model works — it rests, it doesn't turn red (this hid the
+      // working OpenRouter models from the picker once a key's free daily allowance was used up).
+      run('UPDATE models SET cooldown_until = ?, last_error = ? WHERE id = ?', Date.now() + 30 * 60_000, `resting: ${detail}`.slice(0, 300), model.id);
+    } else markModel(model.id, { healthy: false, ms: Date.now() - started, error: detail });
   } finally {
     clearTimeout(timer);
   }
