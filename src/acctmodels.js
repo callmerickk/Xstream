@@ -124,7 +124,9 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
     const msg = String(err?.output || err?.body || err?.message || 'error').replace(/\s+/g, ' ');
     reason = `${kind}: ${msg.slice(-180)}`;
     // 0.6.4: tell apart what the error is about.
-    if (/free-models-per-day|per[- ]day|daily (limit|quota)|requests per day/i.test(msg)) {
+    // Google's free tier counts per model ("…PerModel…", "model: gemini-…"): that model waits, the others are still tested.
+    const perModel = /PerModel|quotaValue.*model|model:\s*[\w.-]+/i.test(msg) && a.provider === 'gemini';
+    if (!perModel && /free-models-per-day|per[- ]day|daily (limit|quota)|requests per day/i.test(msg)) {
       // The ACCOUNT's free daily allowance is used up: the model is not judged; it waits for the next run.
       run(`INSERT INTO app_acct_models (account_id, model, reason, seen_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(account_id, model) DO UPDATE SET reason = excluded.reason`, a.id, model, 'waits: the free daily limit is used up — tested on a later run', Date.now());
@@ -140,7 +142,7 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
       status = 'ok'; reason = `works up to ${n} tokens`;
     } else if (/can only afford|more credits|insufficient credits|settings\/credits|requires a paid|payment required|402/i.test(msg)) status = 'paid';
     else if (kind === 'rate' && !/limit exceeded: free-models/i.test(msg)) return { model, status: 'retry', reason, ms: Date.now() - t0 };   // per-minute: try again
-    else if (kind === 'limit') status = 'limited';
+    else if (kind === 'limit' || perModel) status = 'limited';
     else status = 'fail';
   }
   const ms = Date.now() - t0;
@@ -316,7 +318,7 @@ async function autoTestProvider(provider) {
     }
   }
   void before;
-  const working = all("SELECT COUNT(*) AS c FROM app_acct_models WHERE account_id = ? AND status = 'ok' AND free = 1", a.id)[0]?.c || 0;
+  const working = all(`SELECT COUNT(*) AS c FROM app_acct_models WHERE account_id = ? AND status = 'ok' ${provider === 'openrouter' ? 'AND free = 1' : ''}`, a.id)[0]?.c || 0;
   run('UPDATE app_autotest SET last_run = ?, working = ?, total = ?, failed = ?, running = 0 WHERE provider = ?', Date.now(), working, models.length, bad, provider);
   logEvent('info', `auto-test ${provider} on ${a.alias}: tested ${st.done}/${st.total} · ${ok} ok, ${bad} failing, ${res.counts.paid || 0} paid${res.stopped === 'daily' ? ` · free daily limit reached, ${res.left} queued for the next run` : res.stopped ? ` · rate limited, ${res.left} queued` : ''} · ${working} working free`);
   if (ok || bad) notify('accounts', {});
