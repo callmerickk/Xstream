@@ -328,7 +328,7 @@ export function accountModels(accountId) {
     models: rows.map((r) => {
       const paid = r.status === 'paid';   // 0.6.6: yellow = the test failed for credit; a paid model that answers is green
       return { model: String(r.model).split('|').pop(), id: r.model, status: r.status || 'untested', reason: r.reason || '',
-        lastTest: r.last_test || 0, ms: r.ms || null, free: true, paid: false, ctx: r.ctx || null, inHub: reg.has(r.model),
+        lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid: false, ctx: r.ctx || null, inHub: reg.has(r.model),
         priceIn: null, priceOut: null, outMod: r.out_mod || 'text',
         affordable: paid ? (Number.isFinite(affordable(r.model)) ? affordable(r.model) : null) : null };
     }),
