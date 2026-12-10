@@ -505,3 +505,19 @@ async function perKeyRetest() {
   logEvent('info', `models: per-key OpenRouter test · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}`);
 }
 setTimeout(() => { void perKeyRetest().catch((e) => logEvent('warn', `models: per-key test ${String(e.message).slice(0, 120)}`)); }, 60_000).unref();
+
+// 0.6.8: a short per-key summary in the events (start-up and every 6 h): how many non-free OpenRouter models work on
+// each key, each key's credit as the hub reads it, and where GLM 5.3 Flash works.
+function perKeySummary() {
+  try {
+    const rows = all(`SELECT a.alias, c.remaining, SUM(CASE WHEN am.status = 'ok' AND am.free = 0 THEN 1 ELSE 0 END) AS ok
+      FROM accounts a LEFT JOIN app_acct_models am ON am.account_id = a.id LEFT JOIN app_acct_credit c ON c.account_id = a.id
+      WHERE a.provider = 'openrouter' GROUP BY a.id ORDER BY a.alias`);
+    const glm = all(`SELECT a.alias, am.status, am.free FROM app_acct_models am JOIN accounts a ON a.id = am.account_id
+      WHERE a.provider = 'openrouter' AND am.model = 'z-ai/glm-5.3-flash' ORDER BY a.alias`);
+    logEvent('info', `openrouter keys: ${rows.map((r) => `${r.alias} ${r.ok || 0} paid-ok, credit ${r.remaining == null ? '?' : Number(r.remaining).toFixed(2)}`).join(' · ')}`);
+    logEvent('info', `glm-5.3-flash: ${glm.length ? `${glm[0].free ? 'free (all keys)' : 'per key'} · ${glm.map((g) => `${g.alias}=${g.status}`).join(' ')}` : 'not listed'}`);
+  } catch (e) { logEvent('warn', `per-key summary: ${String(e.message).slice(0, 100)}`); }
+}
+setTimeout(perKeySummary, 120_000).unref();
+setInterval(perKeySummary, 6 * 3600_000).unref();
