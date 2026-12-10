@@ -15,6 +15,7 @@ async function api(path, opts = {}) {
   return j;
 }
 const post = (p, body = {}) => api(p, { method: 'POST', body });
+const autoLine = (t) => !t ? '' : t.paused ? 'Auto-test: paused' : `Auto-test: ${t.running ? 'running now' : t.lastRun ? `last run ${ago(t.lastRun)}` : 'not run yet'}${t.working != null ? ` · ${t.working} working` : ''} · next in ${Math.max(0, Math.round((t.nextAt - Date.now()) / 60000))} min`;
 const del = (p) => api(p, { method: 'DELETE' });
 
 // ---------------- markdown (light, safe) ----------------
@@ -339,11 +340,12 @@ async function pAccounts(m) {
   m.innerHTML = `<div class="page"><h2>Accounts</h2>
    <div class="glass card"><div class="lbl">Add an API key (any provider; the host is only needed for custom ones)</div>
     <div class="row wrap"><input id="kKey" type="password" placeholder="Key" style="flex:2;min-width:220px"><input id="kHost" placeholder="Host (optional, e.g. api.example.com/v1)" style="flex:1;min-width:180px"><button class="btn white" id="kAdd">Add</button></div><div id="kMsg" class="err"></div></div>
-   <div class="grid">${(j.providers || []).map((p) => `<div class="glass card"><div class="row"><b class="grow">${esc(p.label)}</b>${p.id === 'kaggle' ? '<button class="btn sm" id="omni">Open OmniRouter settings</button>' : ''}${p.inUse ? '<span class="chip"><span class="dot ok"></span>in use</span>' : ''}<span class="chip">${p.requestsToday} today</span></div>
+   <div class="grid">${(j.providers || []).map((p) => `<div class="glass card"><div class="row"><b class="grow">${esc(p.label)}</b>${p.id === 'kaggle' ? '<button class="btn sm" id="omni">Open OmniRouter settings</button>' : ''}${p.inUse ? '<span class="chip"><span class="dot ok"></span>in use</span>' : ''}<span class="chip">${p.requestsToday} today</span></div><div class="sub auto" data-prov="${esc(p.id)}" style="font-size:12px;margin-top:4px"></div>
      <div class="list" style="margin-top:8px">${p.accounts.map((a) => `<div class="item"><span class="dot ${a.status === 'ready' ? 'ok' : a.status === 'cooldown' ? 'warn' : a.status === 'disabled' ? 'off' : 'bad'}"></span><div class="grow" style="cursor:pointer" data-models="${a.id}" title="Models this account can use"><b>${esc(a.alias)}</b> <span class="chip" style="font-size:11px">models ›</span> <span class="sub">${esc(a.masked || '')}</span><div class="bar" style="margin-top:4px"><i style="width:${a.limitPct}%"></i></div></div>
        ${a.hasKey ? `<button class="btn sm" data-copy="${a.id}">Copy</button>` : ''}<button class="btn sm" data-test="${a.id}">Test</button><button class="btn sm" data-tog="${a.id}">${a.status === 'disabled' ? 'Enable' : 'Disable'}</button><button class="btn sm danger" data-del="${a.id}">✕</button></div>`).join('') || '<p class="sub">No accounts.</p>'}</div></div>`).join('')}</div></div>`;
   const om = $('#omni'); if (om) om.onclick = async () => { const r = await api('/omnirouter'); const a = (r.accounts || []).find((x) => x.dashboard); if (a) window.open(a.dashboard, '_blank', 'noopener'); else alert('No OmniRouter address saved yet.'); };
   $('#kAdd').onclick = async () => { $('#kMsg').textContent = 'Testing the key…'; try { await post('/keys', { key: $('#kKey').value.trim(), host: $('#kHost').value.trim() }); render(); } catch (e) { $('#kMsg').textContent = e.message; } };
+  m.querySelectorAll('.auto[data-prov]').forEach(async (d) => { if (!(j.providers.find((p) => p.id === d.dataset.prov)?.accounts || []).length) return; const t = await api(`/autotest?provider=${d.dataset.prov}`).catch(() => null); d.textContent = autoLine(t); });
   m.querySelectorAll('[data-models]').forEach((d) => { d.onclick = () => modelBrowser(Number(d.dataset.models)); });
   m.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => { const r = await post(`/keys/${b.dataset.copy}/reveal`); copy(r.key); b.textContent = 'Copied'; }; });
   m.querySelectorAll('[data-test]').forEach((b) => { b.onclick = async () => { b.textContent = '…'; const r = await post(`/accounts/${b.dataset.test}/test`).catch((e) => ({ ok: false, error: e.message })); b.textContent = r.ok ? '✅' : '❌'; b.title = r.error || ''; }; });
@@ -356,12 +358,13 @@ async function modelBrowser(id, rescan = false) {
   modal('<p class="sub">Loading the model list from the provider…</p>');
   let j; try { j = await api(`/accounts/${id}/models${rescan ? '?rescan=1' : ''}`); } catch (e) { return modal(`<p class="err">${esc(e.message)}</p>`); }
   const badge = (x) => x.status === 'ok' ? '<span class="dot ok"></span> working' : x.status === 'fail' ? '<span class="dot bad"></span> failing' : x.status === 'limited' ? '<span class="dot warn"></span> limited' : '<span class="dot off"></span> untested';
-  modal(`<h3>${esc(j.account.label)} · ${esc(j.account.alias)}</h3><p class="sub">${j.models.length} models${j.scannedAt ? ` · listed ${ago(j.scannedAt)}` : ''}${j.testing ? ` · testing ${j.testing.done}/${j.testing.total}…` : ''}${j.scanError ? ` · <span class="err">${esc(j.scanError)}</span>` : ''}</p>
+  modal(`<h3>${esc(j.account.label)} · ${esc(j.account.alias)}</h3><div class="row"><span class="sub grow" style="font-size:12.5px">${esc(autoLine(j.autotest))}</span><button class="sw ${j.autotest && !j.autotest.paused ? 'on' : ''}" id="mAuto" title="Automatic testing on / off"></button></div><p class="sub">${j.models.length} models${j.scannedAt ? ` · listed ${ago(j.scannedAt)}` : ''}${j.testing ? ` · testing ${j.testing.done}/${j.testing.total}…` : ''}${j.scanError ? ` · <span class="err">${esc(j.scanError)}</span>` : ''}</p>
    <div class="row wrap"><button class="btn white" id="mAll">Test all</button><button class="btn" id="mUntested">Test untested</button><button class="btn" id="mScan">Re-scan list</button><input id="mFilter" placeholder="Filter" style="max-width:180px"></div>
    <div class="list" id="mList" style="margin-top:10px">${j.models.map((x) => `<div class="item col" data-m="${esc(x.id)}" style="align-items:stretch"><div class="row"><div class="grow"><b>${esc(x.model)}</b> ${x.free ? '<span class="chip" style="font-size:11px">free</span>' : ''} ${x.inHub ? '<span class="chip" style="font-size:11px">in Xcoder</span>' : ''}
       <div class="sub" style="font-size:12px">${badge(x)}${x.ms ? ` · ${(x.ms / 1000).toFixed(1)} s` : ''}${x.lastTest ? ` · ${ago(x.lastTest)}` : ''}${x.reason ? ` · <span class="err">${esc(x.reason)}</span>` : ''}</div></div>
       <button class="btn sm" data-t="${esc(x.id)}">Test</button><button class="btn sm" data-ask="${esc(x.id)}">Ask</button></div></div>`).join('')}</div>`,
   (b) => {
+    $('#mAuto', b).onclick = async () => { await post('/autotest', { paused: !j.autotest?.paused === true ? true : false, provider: j.account.provider }); modelBrowser(id); };
     $('#mAll', b).onclick = async () => { await post(`/accounts/${id}/models/test`, { all: true }); setTimeout(() => modelBrowser(id), 1500); };
     $('#mUntested', b).onclick = async () => { await post(`/accounts/${id}/models/test`, { all: true, onlyUntested: true }); setTimeout(() => modelBrowser(id), 1500); };
     $('#mScan', b).onclick = () => modelBrowser(id, true);

@@ -23,7 +23,7 @@ import { cliStatus, startCliLogin, cliLoginInput, cliLoginSession, cancelCliLogi
 import { rolesView, options as roleOptions, setRoleList, setOff, isOff, roleList, WEB_CLAUDE, planRoles, setLocked, plannedAt } from './roles.js';
 import { parseKaggleSecret } from './providers/kaggle.js';
 import { buildPreview, getPreview, chatPreviews, chatName } from './preview.js';
-import { scanAccount, testModel, testAll, askModel, accountModels } from './acctmodels.js';
+import { scanAccount, testModel, testAll, askModel, accountModels, autoTestStatus, setAutoTestPaused } from './acctmodels.js';
 import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
 const REPO = 'callmerickk/Xcoder-AI';
@@ -353,10 +353,12 @@ export function mountAppApi4(app) {
   app.get('/api/app/accounts/:id/models', async (req, res) => {
     const id = Number(req.params.id);
     let out = accountModels(id);
+    if (out) out.autotest = autoTestStatus(out.account.provider);
     if (!out) { res.status(404).json({ error: 'Account not found.' }); return; }
     if (!out.models.length || req.query.rescan === '1') {
       try { await scanAccount(id); } catch (e) { out = { ...accountModels(id), scanError: String(e.message).slice(0, 200) }; res.json(out); return; }
       out = accountModels(id);
+      out.autotest = autoTestStatus(out.account.provider);
     }
     res.json(out);
   });
@@ -371,6 +373,10 @@ export function mountAppApi4(app) {
     try { res.json(await askModel(Number(req.params.id), String(req.body?.model || ''), String(req.body?.text || ''))); }
     catch (e) { res.status(400).json({ error: String(e?.output || e?.message || 'error').slice(-400) }); }
   });
+
+  // Automatic model testing: status per provider, and pause / resume.
+  app.get('/api/app/autotest', (req, res) => res.json(autoTestStatus(String(req.query.provider || ''))));
+  app.post('/api/app/autotest', (req, res) => { setAutoTestPaused(req.body?.paused === true); res.json(autoTestStatus(String(req.body?.provider || ''))); });
 
   // ---------- 0.6.2: parallel chat (swarm) setting ----------
   app.get('/api/app/settings/swarm', (req, res) => res.json({ mode: setting('app_swarm', 'auto') || 'auto' }));
