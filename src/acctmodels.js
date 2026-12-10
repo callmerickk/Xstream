@@ -341,15 +341,16 @@ export function accountModels(accountId) {
     models: rows.map((r) => {
       const paid = r.status === 'paid';   // 0.6.6: yellow = the test failed for credit; a paid model that answers is green
       return { model: String(r.model).split('|').pop(), id: r.model, status: r.status || 'untested', reason: r.reason || '',
-        lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid: false, ctx: r.ctx || null, inHub: reg.has(r.model),
+        lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid: perKey(a.provider, r.model),   // 0.7.2: OpenRouter non-free models sit under "Paid"
+        ctx: r.ctx || null, inHub: reg.has(r.model),
         priceIn: null, priceOut: null, outMod: r.out_mod || 'text',
         affordable: paid ? (Number.isFinite(affordable(r.model)) ? affordable(r.model) : null) : null };
     }),
     counts: {
-      working: rows.filter((r) => r.status === 'ok').length,
+      working: rows.filter((r) => r.status === 'ok' && !perKey(a.provider, r.model)).length,
       untested: rows.filter((r) => (r.status || 'untested') === 'untested').length,
       failing: rows.filter((r) => r.status === 'fail' || r.status === 'limited').length,
-      paid: rows.filter((r) => r.status === 'paid').length,
+      paid: rows.filter((r) => perKey(a.provider, r.model)).length,
     },
   };
 }

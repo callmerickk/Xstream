@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 
-import { keyAllowed, keysFor } from './keymodels.js';
+import { keyAllowed, keysFor, perKey } from './keymodels.js';
 import { all, get, run, db, logEvent, insertAccount, getAccount, deleteAccount, randomAlias } from './db.js';
 import { encrypt, decrypt, mask } from './secrets.js';
 import { getProvider, listProviders, parseCustom } from './providers/index.js';
@@ -112,7 +112,7 @@ export function rankedModels({ listAll = false } = {}) {
   syncGreen();
   const providers = new Map(listProviders().map((p) => [p.id, p]));
   const now = Date.now();
-  return all('SELECT * FROM models WHERE enabled = 1 AND COALESCE(paid, 0) = 0').filter((m) => {
+  return all('SELECT * FROM models WHERE enabled = 1 AND COALESCE(paid, 0) = 0').filter((m) => !perKey(m.provider, m.model)).filter((m) => {   // 0.7.2: OpenRouter: free models only
     const p = getProvider(m.provider);
     return p && p.wired && !['freebuff', 'freebuffweb', 'arena', 'claude'].includes(m.provider);   // 0.5: Claude CLI = Manager only   // paused providers never offered
   }).map((m) => {

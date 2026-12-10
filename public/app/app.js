@@ -373,7 +373,7 @@ async function modelBrowser(id, rescan = false) {
    <p class="sub">${groups.working.length} working${t ? ` · <b>Testing ${t.done}/${t.total}…</b>` : ''}${j.scannedAt ? ` · listed ${ago(j.scannedAt)}` : ''}${j.scanError ? ` · <span class="err">${esc(j.scanError)}</span>` : ''}</p>
    <div class="row wrap"><button class="btn white" id="mUntested">Test untested (${groups.untested.length})</button><button class="btn" id="mAll">Re-test all free</button><button class="btn" id="mScan">Re-scan list</button><input id="mFilter" placeholder="Filter" style="max-width:180px"></div>
    <div class="list" id="mList" style="margin-top:10px">${groups.working.map(rowHtml).join('') || '<p class="sub">No working models yet — tap "Test untested".</p>'}</div>
-   ${sect('untested', 'Show untested', groups.untested)}${sect('failing', 'Show failing', groups.failing)}${sect('paid', 'Paid (uses your credit) — never used automatically', groups.paid)}`,
+   ${sect('untested', 'Show untested', groups.untested)}${sect('failing', 'Show failing', groups.failing)}${sect('paid', 'Paid — not used (the keys have no credit)', groups.paid)}`,
   (b) => {
     $('#mAuto', b).onclick = async () => { await post('/autotest', { paused: !(j.autotest && j.autotest.paused) ? true : false, provider: j.account.provider }); modelBrowser(id); };
     $('#mAll', b).onclick = async () => { await post(`/accounts/${id}/models/test`, { all: true }); setTimeout(() => modelBrowser(id), 1500); };
