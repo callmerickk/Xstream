@@ -264,7 +264,8 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     if (model && !CLI_KINDS.geminicli.models.some(([m]) => m === model)) args.push('--model', String(model));
     if (secret) env.GEMINI_API_KEY = secret;
   } else if (kind === 'chatgpt') {
-    args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...(fast ? ['-c', 'model_reasoning_effort="low"'] : []),
+    // 0.6.9: never wait for an approval (exec has no one to ask; the saved auto-reviewer refused and codex exited 1).
+    args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', '-c', 'approval_policy="never"', '-c', 'approvals_reviewer="user"', ...(fast ? ['-c', 'model_reasoning_effort="low"'] : []),
       ...(model && !CLI_KINDS.chatgpt.models.some(([m]) => m === model) ? ['-m', String(model)] : []), '-'];
   } else if (kind === 'mistral') {
     args = ['--prompt', full.slice(0, 120_000), '--output', 'streaming']; stdin = '';

@@ -297,7 +297,11 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
     if (account) run("UPDATE accounts SET status = 'ready' WHERE id = ?", account.id);
     // 0.6.6: a CLI account that fails for an unclear reason rests 10 minutes (cooling, not failed) so other work
     // doesn't keep landing on it; it comes back by itself.
-    if (account && provider?.kind === 'cli') {
+    // 0.6.9: but a model the CLI doesn't know (agy: "invalid model selection … not recognized") is the MODEL's fault:
+    // that model goes red for this CLI and the account stays ready (this cooled every Antigravity account after 1-2 uses).
+    const badModel = /invalid model|not recognized as a known model|unknown model|model .{0,40}not (found|supported|available)/i.test(message);
+    if (badModel && model) run('UPDATE models SET healthy = 0, last_test = ?, last_error = ? WHERE id = ?', Date.now(), message.slice(0, 300), model.id);
+    else if (account && provider?.kind === 'cli') {
       run("UPDATE accounts SET status = 'cooling', cooldown_until = ?, last_error = ? WHERE id = ?", Date.now() + 10 * 60_000, message, account.id);
       invalidateAccounts();
     }

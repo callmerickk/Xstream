@@ -51,7 +51,9 @@ function inUseProvider() {
 
 function accountRow(a, now) {
   const st = statusOf(a, now);
-  const pct = st === 'cooldown' ? 100 : Math.min(100, Math.round(100 * (Number(a.uses_today) || 0) / capFor(a.provider)));
+  // 0.6.9: 100% only when the account really hit a limit; a failure cool-down is not "today's limit used up".
+  const limitHit = st === 'cooldown' && /^(limit|rate)\b|limit|quota|429|usage/i.test(String(a.last_error || '')) && !/^other:/i.test(String(a.last_error || ''));
+  const pct = limitHit ? 100 : Math.min(100, Math.round(100 * (Number(a.uses_today) || 0) / capFor(a.provider)));
   return {
     id: a.id, alias: a.alias, status: st, limitPct: pct, usesToday: Number(a.uses_today) || 0,
     lastError: a.last_error ? String(a.last_error).slice(0, 160) : '', masked: maskedKey(a), hasKey: Boolean(a.secret_enc),
