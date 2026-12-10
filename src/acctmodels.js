@@ -121,45 +121,98 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
     if (!text) { status = 'fail'; reason = 'empty answer'; }
   } catch (err) {
     const kind = p.classify ? p.classify(err) : 'other';
-    status = kind === 'rate' || kind === 'limit' ? 'limited' : 'fail';
-    reason = `${kind}: ${String(err?.output || err?.body || err?.message || 'error').replace(/\s+/g, ' ').slice(-180)}`;
+    const msg = String(err?.output || err?.body || err?.message || 'error').replace(/\s+/g, ' ');
+    reason = `${kind}: ${msg.slice(-180)}`;
+    // 0.6.4: tell apart what the error is about.
+    if (/free-models-per-day|per[- ]day|daily (limit|quota)|requests per day/i.test(msg)) {
+      // The ACCOUNT's free daily allowance is used up: the model is not judged; it waits for the next run.
+      run(`INSERT INTO app_acct_models (account_id, model, reason, seen_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(account_id, model) DO UPDATE SET reason = excluded.reason`, a.id, model, 'waits: the free daily limit is used up — tested on a later run', Date.now());
+      return { model, status: 'quota', reason, ms: Date.now() - t0 };
+    }
+    const isFree = Boolean(get('SELECT free FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.free);
+    const cap = msg.match(/maximum context length is (\d{3,7})|max(?:imum)?[ _]?(?:output[ _])?tokens?(?: limit)?(?: is| of|:)\s*(\d{3,7})/i);
+    if (isFree && cap) {
+      // A free model with a small token cap: it stays a worker, and the cap is recorded so only requests that fit go to it.
+      const n = Number(cap[1] || cap[2]);
+      run('UPDATE app_acct_models SET ctx = ? WHERE account_id = ? AND model = ?', n, a.id, model);
+      run('UPDATE models SET ctx = ? WHERE provider = ? AND model = ?', n, a.provider, model);
+      status = 'ok'; reason = `works up to ${n} tokens`;
+    } else if (/can only afford|more credits|insufficient credits|settings\/credits|requires a paid|payment required|402/i.test(msg)) status = 'paid';
+    else if (kind === 'rate' && !/limit exceeded: free-models/i.test(msg)) return { model, status: 'retry', reason, ms: Date.now() - t0 };   // per-minute: try again
+    else if (kind === 'limit') status = 'limited';
+    else status = 'fail';
   }
   const ms = Date.now() - t0;
+  const freeRow = get('SELECT free FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model);
+  if (status === 'ok' && freeRow && !freeRow.free && a.provider === 'openrouter') status = 'paid';
   const ctx = get('SELECT ctx FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.ctx;
   run(`INSERT INTO app_acct_models (account_id, model, status, reason, last_test, ms, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(account_id, model) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_test = excluded.last_test, ms = excluded.ms`,
   a.id, model, status, reason || null, Date.now(), ms, Date.now());
-  // Paid OpenRouter models answer when the key has credit, but they cost money: they're never added for everyone.
-  const paid = a.provider === 'openrouter' && !get('SELECT free FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.free;
-  if (status === 'ok' && paid) run("UPDATE app_acct_models SET reason = 'works, but paid: not added to Xcoder (it would spend credit)' WHERE account_id = ? AND model = ?", a.id, model);
-  if (status === 'ok' && !paid) register(a, model, ctx, asWorker);
+  // Paid models answer while the key has credit, but they cost money: never added for everyone (shown under "Paid").
+  if (status === 'paid') run("UPDATE app_acct_models SET reason = 'paid: uses this account''s credit — never used automatically' WHERE account_id = ? AND model = ?", a.id, model);
+  if (status === 'ok') register(a, model, ctx, asWorker);
+  shareResult(a, model);
   return { model, status, reason, ms, reply: text.slice(0, 200) };
 }
 
-/** Test every model of an account: a few at a time, and stop pushing when the provider says "slow down". */
-export function testAll(accountId, { onlyUntested = false, max = 400 } = {}) {
-  const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
-  if (!a) throw new Error('Account not found.');
-  if (testing.has(a.id)) return testing.get(a.id);
-  const rows = all(`SELECT model FROM app_acct_models WHERE account_id = ? ${onlyUntested ? "AND status = 'untested'" : ''} ORDER BY free DESC, model ASC`, a.id).slice(0, max);
-  const st = { done: 0, total: rows.length, at: Date.now() };
-  testing.set(a.id, st);
-  const width = a.kind === 'cli' ? 1 : 3;
-  let limited = 0; let i = 0;
+/** A model's result holds for every account of the same API provider (same catalogue): copy it over. */
+function shareResult(a, model) {
+  if (a.kind === 'cli') return;
+  const r = get('SELECT * FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model);
+  if (!r || r.status === 'untested') return;
+  for (const o of all("SELECT id FROM accounts WHERE provider = ? AND id <> ? AND kind <> 'cli'", a.provider, a.id)) {
+    run(`INSERT INTO app_acct_models (account_id, model, status, reason, last_test, ms, seen_at, free, ctx) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(account_id, model) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_test = excluded.last_test, ms = excluded.ms`,
+    o.id, model, r.status, r.reason, r.last_test, r.ms, r.seen_at, r.free, r.ctx);
+  }
+}
+
+/** Models still to test on an account: untested FREE ones (paid ones only when asked), in a stable order. */
+function untestedQueue(a, { includePaid = false } = {}) {
+  return all(`SELECT model FROM app_acct_models WHERE account_id = ? AND status = 'untested' ${includePaid ? '' : 'AND free = 1'} ORDER BY model ASC`, a.id).map((r) => r.model);
+}
+
+/** Test a queue to completion: per-minute rate limits are waited out and retried; when the account's free daily
+ *  allowance runs out the run stops and the rest stays queued for the next run. */
+async function runQueue(a, models, st, opts = {}) {
+  const queue = [...models];
+  const width = a.kind === 'cli' ? 1 : 2;
+  let backoff = 0; let stopped = ''; let retries = 0;
+  const counts = { ok: 0, fail: 0, paid: 0, limited: 0 };
   const worker = async () => {
-    while (i < rows.length) {
-      const m = rows[i++].model;
-      if (limited >= 3) { run("UPDATE app_acct_models SET reason = 'not tested yet: rate limited, try later' WHERE account_id = ? AND model = ? AND status = 'untested'", a.id, m); st.done += 1; continue; }
-      const r = await testModel(a.id, m).catch((e) => ({ status: 'fail', reason: e.message }));
-      if (r.status === 'limited') { limited += 1; await new Promise((z) => setTimeout(z, 4000 * limited)); } else limited = Math.max(0, limited - 1);
+    while (queue.length && !stopped) {
+      const m = queue.shift();
+      const r = await testModel(a.id, m, opts).catch((e) => ({ status: 'fail', reason: e.message }));
+      if (r.status === 'quota') { stopped = 'daily'; queue.unshift(m); break; }
+      if (r.status === 'retry') {
+        backoff = Math.min(60_000, (backoff || 4000) * 2); queue.push(m);
+        if ((retries += 1) > 40) { stopped = 'rate'; break; }
+        await new Promise((z) => setTimeout(z, backoff)); continue;
+      }
+      backoff = 0;
+      counts[r.status] = (counts[r.status] || 0) + 1;
       st.done += 1;
     }
   };
-  void Promise.all(Array.from({ length: width }, worker)).finally(() => {
-    testing.delete(a.id);
-    logEvent('info', `models: tested ${st.total} model(s) on ${a.alias}`);
-    notify('accounts', { id: String(a.id) });
-  });
+  await Promise.all(Array.from({ length: width }, worker));
+  st.stopped = stopped; st.left = queue.length;
+  return { counts, stopped, left: queue.length };
+}
+
+/** "Test all" / "Test untested": runs until every (free) model has an answer or the daily allowance runs out. */
+export function testAll(accountId, { onlyUntested = false } = {}) {
+  const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
+  if (!a) throw new Error('Account not found.');
+  if (testing.has(a.id)) return testing.get(a.id);
+  const models = onlyUntested ? untestedQueue(a)
+    : all("SELECT model FROM app_acct_models WHERE account_id = ? AND (free = 1 OR ? <> 'openrouter') ORDER BY (status = 'untested') DESC, model ASC", a.id, a.provider).map((r) => r.model);
+  const st = { done: 0, total: models.length, at: Date.now() };
+  testing.set(a.id, st);
+  void runQueue(a, models, st).then(({ counts, stopped, left }) => {
+    logEvent('info', `models: ${a.alias} tested ${st.done}/${st.total}: ${counts.ok} working, ${counts.fail} failing, ${counts.paid} paid${stopped === 'daily' ? ` · free daily limit reached, ${left} wait for the next run` : stopped ? ` · rate limited, ${left} wait` : ''}`);
+  }).finally(() => { testing.delete(a.id); notify('accounts', { id: String(a.id) }); });
   return st;
 }
 
@@ -177,15 +230,24 @@ export function accountModels(accountId) {
   const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
   if (!a) return null;
   const rows = all('SELECT * FROM app_acct_models WHERE account_id = ?', a.id);
-  const rank = { ok: 0, limited: 1, untested: 2, fail: 3 };
+  const rank = { ok: 0, limited: 1, untested: 2, paid: 3, fail: 4 };
   rows.sort((x, y) => (rank[x.status] ?? 2) - (rank[y.status] ?? 2) || y.free - x.free || x.model.localeCompare(y.model));
   const reg = new Set(all('SELECT model FROM models WHERE provider = ? AND enabled = 1 AND healthy = 1', a.provider).map((r) => r.model));
   return {
     account: { id: a.id, alias: a.alias, provider: a.provider, label: getProvider(a.provider)?.label || a.provider },
     scannedAt: Math.max(0, ...rows.map((r) => Number(r.seen_at) || 0)),
     testing: testing.get(a.id) || null,
-    models: rows.map((r) => ({ model: String(r.model).split('|').pop(), id: r.model, status: r.status || 'untested', reason: r.reason || '', lastTest: r.last_test || 0,
-      ms: r.ms || null, free: Boolean(r.free), ctx: r.ctx || null, inHub: reg.has(r.model) })),
+    models: rows.map((r) => {
+      const paid = !r.free && (a.provider === 'openrouter' || r.status === 'paid');
+      return { model: String(r.model).split('|').pop(), id: r.model, status: paid && r.status !== 'fail' ? 'paid' : (r.status || 'untested'), reason: r.reason || '',
+        lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid, ctx: r.ctx || null, inHub: reg.has(r.model) };
+    }),
+    counts: {
+      working: rows.filter((r) => r.status === 'ok' && (r.free || a.provider !== 'openrouter')).length,
+      untested: rows.filter((r) => (r.status || 'untested') === 'untested' && (r.free || a.provider !== 'openrouter')).length,
+      failing: rows.filter((r) => r.status === 'fail' || r.status === 'limited').length,
+      paid: rows.filter((r) => !r.free && (a.provider === 'openrouter' || r.status === 'paid')).length,
+    },
   };
 }
 
@@ -233,29 +295,30 @@ async function autoTestProvider(provider) {
     .map((m) => m.model)
     // never the ones the owner switched off by hand
     .filter((m) => { const row = get('SELECT enabled FROM models WHERE provider = ? AND model = ?', provider, m); return !row || Number(row.enabled) === 1 || autoOff(provider, m); });
-  const width = a.kind === 'cli' ? 1 : 2;
-  let i = 0; let limited = 0; let ok = 0; let bad = 0;
-  const worker = async () => {
-    while (i < models.length && limited < 3) {
-      const m = models[i++];
-      const r = await testModel(a.id, m, { quick: true, asWorker: true }).catch((e) => ({ status: 'fail', reason: e.message }));
-      if (r.status === 'ok') { ok += 1; limited = Math.max(0, limited - 1); continue; }
-      if (r.status === 'limited') { limited += 1; await new Promise((z) => setTimeout(z, 5000 * limited)); continue; }
-      bad += 1;
-      // Two failed runs in a row → off for every account of this provider (retried later, back on when it works).
-      run(`INSERT INTO app_auto_off (provider, model, fails) VALUES (?, ?, 1) ON CONFLICT(provider, model) DO UPDATE SET fails = fails + 1`, provider, m);
-      const f = get('SELECT fails FROM app_auto_off WHERE provider = ? AND model = ?', provider, m);
-      const row = get('SELECT * FROM models WHERE provider = ? AND model = ?', provider, m);
-      if (f.fails >= 2 && row && Number(row.enabled) === 1) {
-        run('UPDATE models SET enabled = 0, healthy = 0, last_error = ? WHERE id = ?', `auto-test: failed twice (${String(r.reason || '').slice(0, 120)})`, row.id);
-        run('UPDATE app_auto_off SET off = 1 WHERE provider = ? AND model = ?', provider, m);
-      }
+  // Untested free models first (they continue where the last run stopped), then re-checks of the rest.
+  const firstUntested = untestedQueue(a);
+  const rest = models.filter((m) => !firstUntested.includes(m));
+  const st = { done: 0, total: firstUntested.length + rest.length, at: Date.now() };
+  testing.set(a.id, st);
+  const before = new Map(all('SELECT model, status FROM app_acct_models WHERE account_id = ?', a.id).map((r) => [r.model, r.status]));
+  const res = await runQueue(a, [...firstUntested, ...rest], st, { quick: true, asWorker: true }).finally(() => testing.delete(a.id));
+  const ok = res.counts.ok; const bad = res.counts.fail; const limited = res.stopped ? 3 : 0;
+  // Two failed runs in a row → off for every account of this provider (retried later, back on when it works).
+  for (const r of all("SELECT model, status FROM app_acct_models WHERE account_id = ? AND last_test >= ?", a.id, st.at)) {
+    if (r.status !== 'fail') continue;
+    const m = r.model;
+    run(`INSERT INTO app_auto_off (provider, model, fails) VALUES (?, ?, 1) ON CONFLICT(provider, model) DO UPDATE SET fails = fails + 1`, provider, m);
+    const f = get('SELECT fails FROM app_auto_off WHERE provider = ? AND model = ?', provider, m);
+    const row = get('SELECT * FROM models WHERE provider = ? AND model = ?', provider, m);
+    if (f.fails >= 2 && row && Number(row.enabled) === 1) {
+      run("UPDATE models SET enabled = 0, healthy = 0, last_error = 'auto-test: failed twice' WHERE id = ?", row.id);
+      run('UPDATE app_auto_off SET off = 1 WHERE provider = ? AND model = ?', provider, m);
     }
-  };
-  await Promise.all(Array.from({ length: width }, worker));
-  const working = all("SELECT COUNT(*) AS c FROM app_acct_models WHERE account_id = ? AND status = 'ok'", a.id)[0]?.c || 0;
+  }
+  void before;
+  const working = all("SELECT COUNT(*) AS c FROM app_acct_models WHERE account_id = ? AND status = 'ok' AND free = 1", a.id)[0]?.c || 0;
   run('UPDATE app_autotest SET last_run = ?, working = ?, total = ?, failed = ?, running = 0 WHERE provider = ?', Date.now(), working, models.length, bad, provider);
-  logEvent('info', `auto-test ${provider} on ${a.alias}: ${ok} ok, ${bad} failing, ${models.length - ok - bad} not reached${limited >= 3 ? ' (rate limited, stopped early)' : ''} · ${working} working`);
+  logEvent('info', `auto-test ${provider} on ${a.alias}: tested ${st.done}/${st.total} · ${ok} ok, ${bad} failing, ${res.counts.paid || 0} paid${res.stopped === 'daily' ? ` · free daily limit reached, ${res.left} queued for the next run` : res.stopped ? ` · rate limited, ${res.left} queued` : ''} · ${working} working free`);
   if (ok || bad) notify('accounts', {});
 }
 
@@ -280,4 +343,10 @@ if (!setting('or_paid_cleanup', '')) {
   for (const m of paid) { const r = run("UPDATE models SET enabled = 0, healthy = 0, last_error = 'paid OpenRouter model: off' WHERE provider = 'openrouter' AND model = ? AND model NOT LIKE '%:free' AND enabled = 1", m); n += Number(r.changes || 0); }
   if (n) logEvent('warn', `models: switched off ${n} paid OpenRouter model(s) the model browser had added (they would spend credit)`);
   setSetting('or_paid_cleanup', '1');
+}
+
+// One-time (0.6.4): earlier "limited: … can only afford … credits" results are paid models.
+if (!setting('acct_models_paid_v1', '')) {
+  run("UPDATE app_acct_models SET status = 'paid' WHERE status IN ('limited','ok') AND free = 0 AND (reason LIKE '%afford%' OR reason LIKE '%credit%' OR account_id IN (SELECT id FROM accounts WHERE provider = 'openrouter'))");
+  setSetting('acct_models_paid_v1', '1');
 }

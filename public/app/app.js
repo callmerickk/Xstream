@@ -354,22 +354,30 @@ async function pAccounts(m) {
 }
 
 // 0.6.2: every model one account can use, with live tests and a "send your own text" box.
+const mOpen = { untested: false, failing: false, paid: false };
 async function modelBrowser(id, rescan = false) {
-  modal('<p class="sub">Loading the model list from the provider…</p>');
+  if (!$('#mList')) modal('<p class="sub">Loading the model list from the provider…</p>');
   let j; try { j = await api(`/accounts/${id}/models${rescan ? '?rescan=1' : ''}`); } catch (e) { return modal(`<p class="err">${esc(e.message)}</p>`); }
-  const badge = (x) => x.status === 'ok' ? '<span class="dot ok"></span> working' : x.status === 'fail' ? '<span class="dot bad"></span> failing' : x.status === 'limited' ? '<span class="dot warn"></span> limited' : '<span class="dot off"></span> untested';
-  modal(`<h3>${esc(j.account.label)} · ${esc(j.account.alias)}</h3><div class="row"><span class="sub grow" style="font-size:12.5px">${esc(autoLine(j.autotest))}</span><button class="sw ${j.autotest && !j.autotest.paused ? 'on' : ''}" id="mAuto" title="Automatic testing on / off"></button></div><p class="sub">${j.models.length} models${j.scannedAt ? ` · listed ${ago(j.scannedAt)}` : ''}${j.testing ? ` · testing ${j.testing.done}/${j.testing.total}…` : ''}${j.scanError ? ` · <span class="err">${esc(j.scanError)}</span>` : ''}</p>
-   <div class="row wrap"><button class="btn white" id="mAll">Test all</button><button class="btn" id="mUntested">Test untested</button><button class="btn" id="mScan">Re-scan list</button><input id="mFilter" placeholder="Filter" style="max-width:180px"></div>
-   <div class="list" id="mList" style="margin-top:10px">${j.models.map((x) => `<div class="item col" data-m="${esc(x.id)}" style="align-items:stretch"><div class="row"><div class="grow"><b>${esc(x.model)}</b> ${x.free ? '<span class="chip" style="font-size:11px">free</span>' : ''} ${x.inHub ? '<span class="chip" style="font-size:11px">in Xcoder</span>' : ''}
-      <div class="sub" style="font-size:12px">${badge(x)}${x.ms ? ` · ${(x.ms / 1000).toFixed(1)} s` : ''}${x.lastTest ? ` · ${ago(x.lastTest)}` : ''}${x.reason ? ` · <span class="err">${esc(x.reason)}</span>` : ''}</div></div>
-      <button class="btn sm" data-t="${esc(x.id)}">Test</button><button class="btn sm" data-ask="${esc(x.id)}">Ask</button></div></div>`).join('')}</div>`,
+  const groups = { working: j.models.filter((x) => x.status === 'ok' && !x.paid), untested: j.models.filter((x) => x.status === 'untested' && !x.paid),
+    failing: j.models.filter((x) => (x.status === 'fail' || x.status === 'limited') && !x.paid), paid: j.models.filter((x) => x.paid) };
+  const rowHtml = (x) => `<div class="item col" data-m="${esc(x.id)}" style="align-items:stretch"><div class="row"><div class="grow"><b>${esc(x.model)}</b> ${x.inHub ? '<span class="chip" style="font-size:11px">in Xcoder</span>' : ''}
+      <div class="sub" style="font-size:12px">${x.ms ? `${(x.ms / 1000).toFixed(1)} s` : ''}${x.lastTest ? ` · ${ago(x.lastTest)}` : ''}${x.ctx && x.status === 'ok' ? ` · up to ${x.ctx} tokens` : ''}${x.reason && x.status !== 'ok' ? ` · <span class="err">${esc(x.reason)}</span>` : ''}</div></div>
+      <button class="btn sm" data-t="${esc(x.id)}">Test</button><button class="btn sm" data-ask="${esc(x.id)}">Ask</button></div></div>`;
+  const sect = (key, label, list) => !list.length ? '' : `<div style="margin-top:10px"><a href="#" class="sub" data-sec="${key}" style="font-size:13px">${mOpen[key] ? '▾' : '▸'} ${label} (${list.length})</a>${mOpen[key] ? `<div class="list" style="margin-top:6px">${list.map(rowHtml).join('')}</div>` : ''}</div>`;
+  const t = j.testing;
+  modal(`<h3>${esc(j.account.label)} · ${esc(j.account.alias)}</h3><div class="row"><span class="sub grow" style="font-size:12.5px">${esc(autoLine(j.autotest))}</span><button class="sw ${j.autotest && !j.autotest.paused ? 'on' : ''}" id="mAuto" title="Automatic testing on / off"></button></div>
+   <p class="sub">${groups.working.length} working${t ? ` · <b>Testing ${t.done}/${t.total}…</b>` : ''}${j.scannedAt ? ` · listed ${ago(j.scannedAt)}` : ''}${j.scanError ? ` · <span class="err">${esc(j.scanError)}</span>` : ''}</p>
+   <div class="row wrap"><button class="btn white" id="mUntested">Test untested (${groups.untested.length})</button><button class="btn" id="mAll">Re-test all free</button><button class="btn" id="mScan">Re-scan list</button><input id="mFilter" placeholder="Filter" style="max-width:180px"></div>
+   <div class="list" id="mList" style="margin-top:10px">${groups.working.map(rowHtml).join('') || '<p class="sub">No working models yet — tap "Test untested".</p>'}</div>
+   ${sect('untested', 'Show untested', groups.untested)}${sect('failing', 'Show failing', groups.failing)}${sect('paid', 'Paid (uses your credit) — never used automatically', groups.paid)}`,
   (b) => {
-    $('#mAuto', b).onclick = async () => { await post('/autotest', { paused: !j.autotest?.paused === true ? true : false, provider: j.account.provider }); modelBrowser(id); };
+    $('#mAuto', b).onclick = async () => { await post('/autotest', { paused: !(j.autotest && j.autotest.paused) ? true : false, provider: j.account.provider }); modelBrowser(id); };
     $('#mAll', b).onclick = async () => { await post(`/accounts/${id}/models/test`, { all: true }); setTimeout(() => modelBrowser(id), 1500); };
     $('#mUntested', b).onclick = async () => { await post(`/accounts/${id}/models/test`, { all: true, onlyUntested: true }); setTimeout(() => modelBrowser(id), 1500); };
     $('#mScan', b).onclick = () => modelBrowser(id, true);
+    b.querySelectorAll('[data-sec]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); mOpen[a.dataset.sec] = !mOpen[a.dataset.sec]; modelBrowser(id); }; });
     $('#mFilter', b).oninput = (e) => { const q = e.target.value.toLowerCase(); b.querySelectorAll('[data-m]').forEach((r) => { r.style.display = r.dataset.m.toLowerCase().includes(q) ? '' : 'none'; }); };
-    b.querySelectorAll('[data-t]').forEach((x) => { x.onclick = async () => { x.textContent = '…'; const r = await post(`/accounts/${id}/models/test`, { model: x.dataset.t }).catch((e) => ({ status: 'fail', reason: e.message })); x.textContent = r.status === 'ok' ? `✅ ${(r.ms / 1000).toFixed(1)}s` : '❌'; x.title = r.reason || ''; }; });
+    b.querySelectorAll('[data-t]').forEach((x) => { x.onclick = async () => { x.textContent = '…'; const r = await post(`/accounts/${id}/models/test`, { model: x.dataset.t }).catch((e) => ({ status: 'fail', reason: e.message })); x.textContent = r.status === 'ok' ? `✅ ${(r.ms / 1000).toFixed(1)}s` : r.status === 'paid' ? '💳 paid' : r.status === 'quota' || r.status === 'retry' ? '⏳ limit' : '❌'; x.title = r.reason || ''; }; });
     b.querySelectorAll('[data-ask]').forEach((x) => { x.onclick = () => {
       const row = x.closest('[data-m]'); if (row.querySelector('.askbox')) return;
       row.insertAdjacentHTML('beforeend', '<div class="askbox col" style="margin-top:6px"><div class="row"><input placeholder="Send your own text to this model"><button class="btn sm white">Send</button></div><pre class="box hidden"></pre></div>');
@@ -377,7 +385,7 @@ async function modelBrowser(id, rescan = false) {
       box.querySelector('button').onclick = async () => { out.classList.remove('hidden'); out.textContent = 'Waiting for the reply…'; const r = await post(`/accounts/${id}/models/ask`, { model: x.dataset.ask, text: box.querySelector('input').value }).catch((e) => ({ text: `Error: ${e.message}` })); out.textContent = `${r.text}${r.ms ? `\n\n(${(r.ms / 1000).toFixed(1)} s)` : ''}`; };
     }; });
   });
-  if (j.testing) setTimeout(() => { if (!$('#modal').classList.contains('hidden') && $('#mList')) modelBrowser(id); }, 4000);
+  if (t) setTimeout(() => { if (!$('#modal').classList.contains('hidden') && $('#mList')) modelBrowser(id); }, 4000);
 }
 
 // ---------------- CLI ----------------
