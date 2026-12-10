@@ -264,7 +264,11 @@ export function makeOpenAI({
         const budget = outputBudget(id, modelId);
         try { return await once(budget); } catch (err) {
           // The model refused that many output tokens: remember it and ask again with the old safe 4000.
-          if (budget > 4000 && err?.status === 400 && /max_tokens|max_completion|maximum.{0,40}tokens|output tokens|context length/i.test(String(err.body || ''))) {
+          const body = String(err?.body || '');
+          // OpenRouter: "requires more credits, or fewer max_tokens … can only afford N" → ask for what it affords.
+          const afford = /fewer max_tokens/i.test(body) && Number((body.match(/can only afford (\d+)/i) || [])[1]);
+          if (afford && afford >= 200 && afford < budget) return once(Math.min(4000, afford - 50));
+          if (budget > 4000 && err?.status === 400 && /max_tokens|max_completion|maximum.{0,40}tokens|output tokens|context length/i.test(body)) {
             smallOut.add(`${id}|${modelId}`);
             return once(4000);
           }

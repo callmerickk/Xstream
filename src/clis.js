@@ -147,6 +147,22 @@ function takeWarm(account, secret) {
 }
 
 /** Text out of one streamed JSON line, for every CLI's stream format. */
+// 0.6.6: agy's final event is {"event":"result","result":{conversation_id, ...}} with the answer inside the object
+// (not a plain string), so the answer was missed and the run counted as "no answer". Take the longest text found
+// under answer-like keys.
+function deepAnswer(x, depth = 0) {
+  if (!x || typeof x !== 'object' || depth > 4) return null;
+  let best = null;
+  for (const [k, v] of Object.entries(x)) {
+    let cand = null;
+    if (typeof v === 'string' && /response|text|output|answer|content|message|final|reply/i.test(k) && !/id$|_id|type|role|status/i.test(k)) cand = v;
+    else if (Array.isArray(v)) cand = v.map((p) => (typeof p === 'string' ? p : p?.text || deepAnswer(p, depth + 1) || '')).join('') || null;
+    else if (v && typeof v === 'object') cand = deepAnswer(v, depth + 1);
+    if (cand && cand.trim() && (!best || cand.length > best.length)) best = cand;
+  }
+  return best;
+}
+
 function fromEvent(kind, o) {
   if (!o || typeof o !== 'object') return {};
   if (kind === 'claude') {
@@ -174,7 +190,7 @@ function fromEvent(kind, o) {
   const t = o.type || o.event || '';
   const txt = (x) => (typeof x === 'string' ? x : typeof x?.text === 'string' ? x.text : Array.isArray(x) ? x.map((p) => p?.text || '').join('') : null);
   if (/delta|chunk/i.test(t)) { const d = txt(o.delta) ?? txt(o.text) ?? txt(o.content) ?? txt(o.chunk); if (d) return { delta: d }; }
-  if (/^result$|final|done|complete/i.test(t)) { const f = txt(o.result) ?? txt(o.text) ?? txt(o.response); if (f) return { final: f }; }
+  if (/^result$|final|done|complete/i.test(t)) { const f = txt(o.result) ?? txt(o.text) ?? txt(o.response) ?? deepAnswer(o.result); if (f) return { final: f }; }
   if ((o.role === 'assistant' || /assistant|message/i.test(t)) && !/user/i.test(o.role || '')) { const m = txt(o.content) ?? txt(o.message?.content) ?? txt(o.text); if (m) return { message: m }; }
   if (/error/i.test(t)) return { error: String(o.message || o.error?.message || o.error || 'error') };
   return {};
@@ -299,7 +315,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
       const e = new Error(`${CLI_KINDS[kind].bin} exited ${code}`);
       const quiet = (t) => stripAnsi(t).split('\n').filter((l) => l.trim() && !l.trim().startsWith('{') && !/^\s*(Warning:|Loaded cached credentials|Data collection|Ripgrep is not available|.*Falling back to GrepTool)/i.test(l)).join('\n');
       e.output = scrub(`${errorMsg}\n${quiet(errText)}\n${code === 0 ? '' : quiet(raw)}`).trim().slice(-1500)
-        || (lastJson ? `no answer found in the output; last line: ${scrub(lastJson).slice(0, 220)}` : `exited ${code} with no message`);
+        || (lastJson ? `no answer found in the output; last line: ${scrub(lastJson).slice(0, 700)}` : `exited ${code} with no message`);
       // 0.6.6: keep the real reason (scrubbed last lines) in the events, not just "exited 1".
       try { logEvent('warn', `${kind} ${account?.alias || ''} exited ${code}: ${e.output.replace(/\s+/g, ' ').slice(-300)}`); } catch { /* log only */ }
       reject(e);
