@@ -117,7 +117,7 @@ function renderChat(m) {
    <div class="msgs" id="msgs"></div>
    <div class="composer glass"><textarea id="draft" placeholder="Ask Xcoder…" rows="2"></textarea><div class="row"><span class="sub grow" id="hint" style="font-size:12px">Enter to send · Shift+Enter for a new line</span><button class="send" id="sendBtn">➤</button></div></div></div></div>`;
   $('#newChat').onclick = () => { S.chatId = null; S.msgs = []; renderMsgs(); $('#chatTitle').textContent = 'New chat'; renderChatList(); };
-  $('#workSeg').onclick = (e) => { const w = e.target.dataset.w; if (w == null) return; S.work = w === '1'; localStorage.setItem('xwork', w); syncSeg(); };
+  $('#workSeg').onclick = (e) => { const w = e.target.dataset.w; if (w == null) return; S.work = w === '1'; localStorage.setItem('xwork', w); syncSeg(); renderChatList(); };
   $('#modeSel').value = S.chatMode; $('#modeSel').onchange = (e) => { S.chatMode = e.target.value; };
   $('#sites').onclick = sitesSheet;
   $('#draft').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
@@ -134,7 +134,8 @@ async function syncSeg() {
 }
 function renderChatList() {
   const el = $('#chatList'); if (!el) return;
-  el.innerHTML = S.chats.filter((c) => !c.archived).map((c) => `<div class="c ${c.id === S.chatId ? 'on' : ''}" data-id="${esc(c.id)}">${c.pinned ? '📌' : ''}<span>${esc(c.title)}</span><em>${ago(c.updated_at)}</em></div>`).join('') || '<p class="sub">No chats yet.</p>';
+  // 0.7.1: Casual chats in Casual, Work chats in Work
+  el.innerHTML = S.chats.filter((c) => !c.archived && Boolean(Number(c.work)) === S.work).map((c) => `<div class="c ${c.id === S.chatId ? 'on' : ''}" data-id="${esc(c.id)}">${c.pinned ? '📌' : ''}<span>${esc(c.title)}</span><em>${ago(c.updated_at)}</em></div>`).join('') || '<p class="sub">No chats yet.</p>';
   el.querySelectorAll('.c').forEach((d) => { d.onclick = () => openChat(d.dataset.id); });
 }
 async function openChat(id, quiet) {
@@ -159,7 +160,7 @@ function msgHtml(m, i) {
   if (m.role === 'user') return `<div class="msg user">${esc(m.text)}</div>`;
   if (m.role === 'note') return `<div class="msg note">${esc(m.text)}</div>`;
   let body = '';
-  if (m.mediaKind === 'image' && m.media) body = `<img src="/api/app/media/${esc(m.media)}" style="max-width:320px;border-radius:18px">`;
+  if (m.mediaKind === 'image' && m.media) body = `<img class="zoomable" data-src="/api/app/media/${esc(m.media)}" src="/api/app/media/${esc(m.media)}" style="max-width:320px;border-radius:18px;cursor:zoom-in">`;
   else if (m.mediaKind === 'video' && m.media) body = `<video src="/api/app/media/${esc(m.media)}" controls loop style="max-width:420px;border-radius:14px"></video>`;
   else body = m.text ? md(m.text) : (m.jobStatus === 'running' || !m.job ? '<span class="sub">Thinking…</span>' : '');
   const paused = m.job && (m.jobStatus === 'paused' || m.jobStatus === 'cancelled');
@@ -227,7 +228,9 @@ async function saveChat() {
   const old = S.chats.find((c) => c.id === S.chatId);
   const first = S.msgs.find((x) => x.role === 'user');
   const title = old?.title || (first?.text || 'New chat').replace(/\s+/g, ' ').slice(0, 48);
-  await post('/chats', { id: S.chatId, title, pinned: old?.pinned || 0, archived: old?.archived || 0, updated_at: Date.now(), body: S.msgs.map((x) => ({ ...x, mode: S.chatMode })) }).catch(() => {});
+  const work = old ? Boolean(Number(old.work)) : S.work;
+  if (!old) S.chats.unshift({ id: S.chatId, title, updated_at: Date.now(), work: work ? 1 : 0 });
+  await post('/chats', { id: S.chatId, title, work, pinned: old?.pinned || 0, archived: old?.archived || 0, updated_at: Date.now(), body: S.msgs.map((x) => ({ ...x, mode: S.chatMode })) }).catch(() => {});
 }
 async function send() {
   const q = $('#draft').value.trim(); if (!q || busy()) return;
@@ -509,3 +512,25 @@ async function pSettings(m) {
 }
 
 start();
+
+// ---------- 0.7.1: full-screen image viewer (wheel / pinch / double-click zoom, drag to pan, Download HD) ----------
+document.addEventListener('click', (e) => {
+  const img = e.target.closest('img.zoomable'); if (!img) return;
+  const src = img.dataset.src; const ov = document.createElement('div'); ov.className = 'viewer';
+  ov.innerHTML = `<div class="vbar"><button class="btn sm" data-x>✕</button><a class="btn sm red" href="${src}" download="xcoder-${Date.now()}">Download HD</a></div><img src="${src}" alt="">`;
+  document.body.appendChild(ov);
+  const im = ov.querySelector('img'); let s = 1; let x = 0; let y = 0; let drag = null;
+  const put = () => { im.style.transform = `translate(${x}px, ${y}px) scale(${s})`; };
+  ov.querySelector('[data-x]').onclick = () => ov.remove();
+  ov.addEventListener('keydown', (k) => { if (k.key === 'Escape') ov.remove(); });
+  im.addEventListener('wheel', (w) => { w.preventDefault(); s = Math.min(6, Math.max(1, s * (w.deltaY < 0 ? 1.15 : 0.87))); if (s === 1) { x = 0; y = 0; } put(); }, { passive: false });
+  im.addEventListener('dblclick', (d) => { if (s > 1) { s = 1; x = 0; y = 0; } else { s = 2.5; const r = im.getBoundingClientRect(); x = (r.width / 2 - (d.clientX - r.left)) * 1.5; y = (r.height / 2 - (d.clientY - r.top)) * 1.5; } put(); });
+  im.addEventListener('pointerdown', (p) => { drag = { px: p.clientX, py: p.clientY, x, y }; im.setPointerCapture(p.pointerId); });
+  im.addEventListener('pointermove', (p) => { if (!drag || s === 1) return; x = drag.x + p.clientX - drag.px; y = drag.y + p.clientY - drag.py; put(); });
+  im.addEventListener('pointerup', () => { drag = null; });
+});
+// ---------- 0.7.1: the background glows while a reply is being made (off with reduced motion) ----------
+(() => {
+  const g = document.createElement('div'); g.id = 'glow'; g.innerHTML = '<i></i><i></i><i></i>'; document.body.prepend(g);
+  setInterval(() => { g.classList.toggle('on', S.streams && S.streams.size > 0); }, 500);
+})();

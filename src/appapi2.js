@@ -23,6 +23,7 @@ fs.mkdirSync(MEDIA, { recursive: true });
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chats (id TEXT PRIMARY KEY, title TEXT, pinned INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
   updated_at INTEGER NOT NULL, body TEXT)`);
+try { db.exec('ALTER TABLE app_chats ADD COLUMN work INTEGER DEFAULT 0'); } catch { /* there */ }
 db.exec(`CREATE TABLE IF NOT EXISTS app_jobs (id TEXT PRIMARY KEY, kind TEXT, status TEXT, model TEXT, file TEXT, error TEXT, op TEXT, key_id INTEGER, at INTEGER)`);
 
 const safeId = (s) => String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
@@ -172,7 +173,7 @@ export function mountAppApi2(app) {
 
   // ---------- chats ----------
   app.get('/api/app/chats', (req, res) => {
-    res.json({ chats: all('SELECT id, title, pinned, archived, updated_at FROM app_chats ORDER BY pinned DESC, updated_at DESC LIMIT 500') });
+    res.json({ chats: all('SELECT id, title, pinned, archived, updated_at, COALESCE(work, 0) AS work FROM app_chats ORDER BY pinned DESC, updated_at DESC LIMIT 500') });
   });
   app.get('/api/app/chats/:id', (req, res) => {
     const c = get('SELECT * FROM app_chats WHERE id = ?', safeId(req.params.id));
@@ -183,9 +184,11 @@ export function mountAppApi2(app) {
     const c = req.body || {};
     const id = safeId(c.id); if (!id) { res.status(400).json({ error: 'no id' }); return; }
     const body = JSON.stringify(Array.isArray(c.body) ? c.body : []).slice(0, 900_000);
-    run(`INSERT INTO app_chats (id, title, pinned, archived, updated_at, body) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET title = excluded.title, pinned = excluded.pinned, archived = excluded.archived, updated_at = excluded.updated_at, body = excluded.body`,
-    id, String(c.title || 'New chat').slice(0, 200), c.pinned ? 1 : 0, c.archived ? 1 : 0, Number(c.updated_at) || Date.now(), body);
+    // 0.7.1: each chat keeps its mode (Casual / Work); a chat saved without the flag keeps the one it has.
+    run(`INSERT INTO app_chats (id, title, pinned, archived, updated_at, body, work) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET title = excluded.title, pinned = excluded.pinned, archived = excluded.archived, updated_at = excluded.updated_at, body = excluded.body,
+        work = CASE WHEN ? IS NULL THEN app_chats.work ELSE excluded.work END`,
+    id, String(c.title || 'New chat').slice(0, 200), c.pinned ? 1 : 0, c.archived ? 1 : 0, Number(c.updated_at) || Date.now(), body, c.work ? 1 : 0, c.work == null ? null : 1);
     res.json({ ok: true });
   });
   app.delete('/api/app/chats/:id', (req, res) => { run('DELETE FROM app_chats WHERE id = ?', safeId(req.params.id)); res.json({ ok: true }); });

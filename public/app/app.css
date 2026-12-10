@@ -65,3 +65,21 @@ main{padding:0 8px 30px}.ttop{flex-wrap:wrap}.chat{grid-template-columns:1fr;hei
 .steps{border-left:2px solid rgba(229,9,20,.35);margin:2px 0 8px 4px;padding-left:10px;font-size:12.5px;color:var(--sub)}.steps div{padding:2px 0}.steps i{font-family:ui-monospace,monospace;font-style:normal;opacity:.8}.steps em{font-style:normal;opacity:.6;margin-left:6px}
 @keyframes shimmer{from{background-position:100% 0}to{background-position:-150% 0}}
 @keyframes swapin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* 0.7.1 image viewer */
+.viewer{position:fixed;inset:0;z-index:90;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.viewer img{max-width:100vw;max-height:100vh;object-fit:contain;transition:transform .08s linear;cursor:grab;touch-action:none}
+.viewer .vbar{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;z-index:2}
+.viewer .btn.red{background:#e50914;color:#fff;text-decoration:none}
+/* 0.7.1 activity glow: GPU-only (transform/opacity), calm when idle */
+#glow{position:fixed;inset:0;pointer-events:none;z-index:0;opacity:0;transition:opacity .6s}
+#glow.on{opacity:1}
+#glow i{position:absolute;bottom:-18vh;width:70vmin;height:70vmin;border-radius:50%;filter:blur(40px);will-change:transform,opacity;opacity:.35}
+#glow i:nth-child(1){left:2%;background:radial-gradient(circle,#e50914,transparent 65%);animation:gl1 9s ease-in-out infinite alternate,gp 2s ease-in-out infinite alternate}
+#glow i:nth-child(2){left:32%;bottom:-12vh;background:radial-gradient(circle,#ff4b5a,transparent 65%);animation:gl2 7.5s ease-in-out infinite alternate,gp 2.3s ease-in-out infinite alternate-reverse}
+#glow i:nth-child(3){right:2%;background:radial-gradient(circle,#7a0a1a,transparent 65%);animation:gl1 6.5s ease-in-out infinite alternate-reverse,gp 2.1s ease-in-out infinite alternate}
+#glow:not(.on) i{animation-play-state:paused}
+@keyframes gl1{from{transform:translateX(-4vw)}to{transform:translateX(4vw)}}
+@keyframes gl2{from{transform:translateX(4vw)}to{transform:translateX(-4vw)}}
+@keyframes gp{from{opacity:.22}to{opacity:.45}}
+@media (prefers-reduced-motion:reduce){#glow i{animation:none}}
