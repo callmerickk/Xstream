@@ -240,7 +240,10 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     args = CLAUDE_ARGS;
   } else if (kind === 'geminicli') {
     // Antigravity CLI: prompt as an argument, streamed JSON out, low effort for quick chat. A key account uses GEMINI_API_KEY.
-    args = ['-p', full.slice(0, 120_000), '--output-format', 'stream-json', '--print-timeout', '300s', ...(fast ? ['--effort', 'low'] : [])]; stdin = '';
+    // 0.6.6: headless agy soft-denies any tool that needs permission (shell "command", file writes) and then ends
+    // with no answer ("no output produced"), which showed up as "exited 1". The hub wants text, so it says so.
+    const agyPrompt = `${AGY_TEXT_ONLY}\n\n${full}`;
+    args = ['-p', agyPrompt.slice(0, 120_000), '--output-format', 'stream-json', '--print-timeout', '300s', ...(fast ? ['--effort', 'low'] : [])]; stdin = '';
     // 0.6.2: a model picked in the account's model list (the default entry keeps agy's own choice).
     if (model && !CLI_KINDS.geminicli.models.some(([m]) => m === model)) args.push('--model', String(model));
     if (secret) env.GEMINI_API_KEY = secret;
@@ -305,6 +308,9 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     child.stdin.end();
   });
 }
+
+const AGY_TEXT_ONLY = 'Answer directly in this reply as text (code in fenced blocks with the file path as a comment on the first line). '
+  + 'Do not run shell commands, do not create, edit or read files, and do not use any tools: everything you produce must be in the reply itself.';
 
 export function makeCliProvider(kind) {
   const k = CLI_KINDS[kind];
