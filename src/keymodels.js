@@ -22,6 +22,8 @@ export function perKey(providerId, model) {
 
 /** May this account run this model? Always for shared models; for per-key ones only where its own test passed. */
 export function keyAllowed(accountId, providerId, model) {
+  // 10 Dec (owner): the OpenRouter keys never bought credit, so only free models are ever used there.
+  if (providerId === 'openrouter' && !isFreeModel(model)) return false;
   if (!perKey(providerId, model)) return true;
   try { return get('SELECT status FROM app_acct_models WHERE account_id = ? AND model = ?', Number(accountId), String(model))?.status === 'ok'; } catch { return false; }
 }
@@ -44,3 +46,12 @@ export function markKeyLimited(account, model, why) {
     logEvent('warn', `openrouter ${model}: no credit on ${account.alias} → limited on that key only`);
   } catch { /* best effort */ }
 }
+
+// 10 Dec (owner): free-only on OpenRouter. Paid models are switched off (they answer "Insufficient credits").
+try {
+  let n = 0;
+  for (const m of all("SELECT id, model FROM models WHERE provider = 'openrouter' AND enabled = 1")) {
+    if (!isFreeModel(m.model)) { run("UPDATE models SET enabled = 0, healthy = 0, last_error = 'paid OpenRouter model: off (free models only)' WHERE id = ?", m.id); n += 1; }
+  }
+  if (n) logEvent('info', `openrouter: ${n} paid model(s) switched off — free models only`);
+} catch { /* keyAllowed still blocks them */ }
