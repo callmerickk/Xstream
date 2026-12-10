@@ -9,6 +9,7 @@ import { all, get, run, db, logEvent } from './db.js';
 import { decrypt } from './secrets.js';
 import { getProvider } from './providers/index.js';
 import { rankedModels } from './appapi.js';
+import { busyCount } from './slots.js';
 import { modeModels, filesText } from './appapi2.js';
 import { createTask, batchStatus } from './pipeline.js';
 import { workContext } from './context.js';
@@ -38,14 +39,20 @@ function usableAccounts(provider, model) {
   const now = Date.now();
   let rows = all("SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled','needs_check') AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY uses_today ASC, id ASC", provider, now);
   if (provider === 'custom') { const alias = String(model || '').split('|')[0]; rows = rows.filter((a) => a.alias === alias); }
-  return rows;
+  return leastBusy(rows);
+}
+
+// 0.6.6: free accounts first (nothing running on them now), then the least used today — not always the first one.
+function leastBusy(rows) {
+  const load = (a) => busyCount(a.id) + (a.status === 'busy' ? 1 : 0);
+  return rows.slice().sort((a, b) => load(a) - load(b) || Number(a.uses_today || 0) - Number(b.uses_today || 0) || Number(a.last_used || 0) - Number(b.last_used || 0));
 }
 
 function usableAccount(provider, model) {
   const now = Date.now();
   let rows = all("SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled','needs_check') AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY uses_today ASC, id ASC", provider, now);
   if (provider === 'custom') { const alias = String(model || '').split('|')[0]; rows = rows.filter((a) => a.alias === alias); }
-  return rows[0] || null;
+  return leastBusy(rows)[0] || null;
 }
 
 function stripOverlap(base, add) {

@@ -1,6 +1,7 @@
 // Router: tier-aware provider/account/model pick, streaming with checkpoints,
 // failover that continues instead of restarting.
 
+import { busyCount } from './slots.js';
 import { all, get, run, logEvent, resetUsesToday, deleteOldEvents, pruneCheckpoints } from './db.js';
 import { getProvider } from './providers/index.js';
 import { remoteAlive } from './providers/remote.js';
@@ -301,7 +302,8 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
     }
     if (provider) {
       if (!tried.has(job.id)) tried.set(job.id, new Set());
-      tried.get(job.id).add(provider.id);
+      // 0.6.6: one CLI account failing says nothing about its siblings: only that account is skipped for this job.
+      if (!account || provider.kind !== 'cli') tried.get(job.id).add(provider.id);
       if (account) tried.get(job.id).add(`acct:${account.id}`);
     }
     logEvent('warn', `job #${job.id}: ${provider?.id || 'provider'} failed (${reason}) -> next route`);
@@ -323,8 +325,17 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
  * Fair pick: active (non-reserve) accounts only, lowest uses_today first, then
  * least recently used. `busy` is the set of account ids with a running job.
  */
-function pickAccount(provider, model = null, busy = new Set()) {
+function pickAccount(provider, model = null, busy = new Set(), skip = new Set()) {
   const now = Date.now();
+  // 0.6.6: an account is busy when a router job runs on it OR anything else holds it right now (chat jobs, the
+  // assistant, swarm, model tests): before, the router only saw its own jobs and sent work to accounts already in use.
+  const taken = (a) => busy.has(Number(a.id)) || busyCount(a.id) > 0 || skip.has(`acct:${a.id}`);
+  const free = pickFrom(provider, model, taken, now, false);
+  // Reserve accounts are overflow: used when every active account is busy, instead of sitting idle.
+  return free || pickFrom(provider, model, taken, now, true);
+}
+
+function pickFrom(provider, model, taken, now, reserves) {
   const channels = Array.isArray(provider.channels) && provider.channels.length ? provider.channels : [provider.kind];
   const rows = accountsByProvider(provider.id).slice().sort((a, b) => {
     const remoteA = (a.channel || a.kind) === 'remote' ? 1 : 0;
@@ -337,19 +348,18 @@ function pickAccount(provider, model = null, busy = new Set()) {
 
   for (const account of rows) {
     // A fixed daily reset provider keeps every account active at once.
-    if (Number(account.reserve) && !isDailyReset(provider.id)) continue;
+    if (Boolean(Number(account.reserve) && !isDailyReset(provider.id)) !== reserves) continue;
     if (account.status === 'cooling') {
       if (Number(account.cooldown_until || 0) > now) continue;
       const recovered = recoverAccount(account);
       if (recovered) Object.assign(account, recovered);
-      if (Number(account.reserve) && !isDailyReset(provider.id)) continue;
     }
     if (account.status !== 'ready') continue;
     const channel = account.channel || account.kind;
     if (!channels.includes(channel)) continue;
     if (channel === 'remote' && !remoteAlive(account.alias)) continue;
     if (model && pairCoolingFor(account.id, provider.id, model.model)) continue;
-    if (busy.has(Number(account.id))) continue;
+    if (taken(account)) continue;
     return account;
   }
   return null;
@@ -376,7 +386,7 @@ function routeFor(model, avoid, skip, promptChars, routing = {}) {
   if (Number(perProvider.get(provider.id) || 0) >= providerOptions(provider.id).maxParallel) return null;
   const ctx = Number(model.ctx || 0) || 16000;
   if (promptTokens(promptChars) > ctx) return null;
-  const account = pickAccount(provider, model, routing.busy || new Set());
+  const account = pickAccount(provider, model, routing.busy || new Set(), skip);
   if (!account) return null;
   const channel = account.channel || account.kind;
   if (channel !== 'remote' && !model.healthy) return null;
@@ -396,7 +406,7 @@ function pinnedRoute(model, accountId, skip, promptChars, routing = {}) {
   const now = Date.now();
   if (account.status === 'cooling' && Number(account.cooldown_until || 0) > now) return null;
   if (account.status !== 'ready' && account.status !== 'cooling') return null;
-  if ((routing.busy || new Set()).has(Number(account.id))) return null;
+  if ((routing.busy || new Set()).has(Number(account.id)) || busyCount(account.id) > 0) return null;
   if (pairCoolingFor(account.id, provider.id, model.model)) return null;
   return { provider, account, model, channel: account.channel || account.kind };
 }
@@ -416,8 +426,12 @@ function choose(job, routing = {}) {
     // 0.4 role tree: the role's own ordered list goes first (an entry can pin one account, e.g. "Claude 2").
     for (const c of roles) {
       if (avoidSet.has(c.model.provider)) continue;
+      // 0.6.6: a role entry pinned to one account (e.g. "Antigravity 4") falls back to any free sibling account
+      // of the same CLI when that one is busy — before, every write waited for, or skipped past, that one account
+      // while the other Antigravity accounts sat idle. (Claude stays pinned: Manager only.)
       const route = c.accountId
-        ? pinnedRoute(c.model, c.accountId, skip, promptChars, routing)
+        ? (pinnedRoute(c.model, c.accountId, skip, promptChars, routing)
+          || (c.model.provider !== 'claude' ? routeFor(c.model, avoidSet, skip, promptChars, routing) : null))
         : routeFor(c.model, avoidSet, skip, promptChars, routing);
       if (route) return route;
     }

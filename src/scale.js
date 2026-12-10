@@ -34,6 +34,10 @@ function providerConfigMap() {
   return configCache.data;
 }
 
+function activeCount(providerId) {
+  try { return accountsByProvider(providerId).filter((a) => !['disabled', 'needs_check'].includes(a.status)).length; } catch { return 0; }
+}
+
 /** `providers.<id>.maxParallel` / `providers.<id>.reservePct` from settings. */
 export function providerOptions(providerId) {
   const provider = getProvider(providerId);
@@ -44,7 +48,9 @@ export function providerOptions(providerId) {
   return {
     maxParallel: Number.isFinite(maxParallel) && maxParallel > 0
       ? Math.floor(maxParallel)
-      : (DEFAULT_MAX_PARALLEL[kind] ?? DEFAULT_MAX_PARALLEL.api),
+      // 0.6.6: unless the owner set a cap, a provider runs as many jobs as it has accounts (one per account is
+      // enforced by the router), so 8 Mistral or 7 OpenRouter accounts are all used, not just the first 4 or 6.
+      : Math.max(DEFAULT_MAX_PARALLEL[kind] ?? DEFAULT_MAX_PARALLEL.api, activeCount(providerId)),
     reservePct: Number.isFinite(reservePct) && reservePct >= 0 ? Math.min(90, reservePct) : DEFAULT_RESERVE_PCT,
   };
 }
