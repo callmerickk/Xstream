@@ -25,6 +25,15 @@ for (const col of ['price_in REAL', 'price_out REAL', "out_mod TEXT DEFAULT 'tex
 try { db.exec('ALTER TABLE models ADD COLUMN paid INTEGER DEFAULT 0'); } catch { /* there */ }
 try { db.exec("ALTER TABLE models ADD COLUMN out_mod TEXT DEFAULT 'text'"); } catch { /* there */ }
 db.exec('CREATE TABLE IF NOT EXISTS app_acct_credit (account_id INTEGER PRIMARY KEY, remaining REAL, usage REAL, at INTEGER)');
+// 0.6.8: models were filed as "uses credit" after tests that asked for 16000 output tokens. Re-test them once with
+// the normal 4000 (and the afford-retry), so the ones that really work come back green.
+try {
+  db.exec('CREATE TABLE IF NOT EXISTS app_flags (k TEXT PRIMARY KEY, v TEXT)');
+  if (!db.prepare("SELECT 1 FROM app_flags WHERE k = 'retest_paid_068'").get()) {
+    db.exec("UPDATE app_acct_models SET status = 'untested' WHERE status IN ('paid', 'limited')");
+    db.prepare("INSERT INTO app_flags (k, v) VALUES ('retest_paid_068', '1')").run();
+  }
+} catch { /* fine */ }
 const MIN_USEFUL = 500;   // a paid model whose credit can't pay for 500 output tokens is hidden
 
 /** OpenRouter credit left on this key (USD), cached 10 minutes. null = unknown / unlimited. */
@@ -63,8 +72,7 @@ export function affordable(model) {
 export function syncPaid() {
   // 0.6.6: passed models (status ok) are normal green models, only capped to what the credit affords.
   for (const r of all("SELECT am.model FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0 AND am.status = 'ok' GROUP BY am.model")) {
-    const n = affordable(r.model);
-    setCap('openrouter', r.model, Number.isFinite(n) ? Math.min(n, 16000) : 0);
+    setCap('openrouter', r.model, 0);   // it answered a real test: no estimated cap (the request clamps itself on 402)
     run("UPDATE models SET paid = 0 WHERE provider = 'openrouter' AND model = ? AND paid = 1", r.model);
   }
   const rows = all("SELECT am.model, MAX(am.price_out) AS po, MAX(am.out_mod) AS om, MAX(am.ctx) AS ctx FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0 AND am.status = 'paid' AND am.model NOT IN (SELECT am2.model FROM app_acct_models am2 JOIN accounts a2 ON a2.id = am2.account_id WHERE a2.provider = 'openrouter' AND am2.status = 'ok') GROUP BY am.model");
@@ -249,7 +257,7 @@ function shareResult(a, model) {
 
 /** Models still to test on an account: untested FREE ones (paid ones only when asked), in a stable order. */
 function untestedQueue(a, { includePaid = false } = {}) {
-  return all(`SELECT model FROM app_acct_models WHERE account_id = ? AND status = 'untested' ${includePaid ? '' : 'AND free = 1'} ORDER BY model ASC`, a.id).map((r) => r.model);
+  return all(`SELECT model FROM app_acct_models WHERE account_id = ? AND status = 'untested'  ORDER BY model ASC`, a.id).map((r) => r.model);
 }
 
 /** Test a queue to completion: per-minute rate limits are waited out and retried; when the account's free daily
@@ -285,7 +293,7 @@ export function testAll(accountId, { onlyUntested = false } = {}) {
   if (!a) throw new Error('Account not found.');
   if (testing.has(a.id)) return testing.get(a.id);
   const models = onlyUntested ? untestedQueue(a)
-    : all("SELECT model FROM app_acct_models WHERE account_id = ? AND (free = 1 OR ? <> 'openrouter') ORDER BY (status = 'untested') DESC, model ASC", a.id, a.provider).map((r) => r.model);
+    : all("SELECT model FROM app_acct_models WHERE account_id = ? ORDER BY (status = 'untested') DESC, model ASC", a.id).map((r) => r.model);
   const st = { done: 0, total: models.length, at: Date.now() };
   testing.set(a.id, st);
   void runQueue(a, models, st).then(({ counts, stopped, left }) => {
@@ -326,7 +334,7 @@ export function accountModels(accountId) {
     }),
     counts: {
       working: rows.filter((r) => r.status === 'ok').length,
-      untested: rows.filter((r) => (r.status || 'untested') === 'untested' && (r.free || a.provider !== 'openrouter')).length,
+      untested: rows.filter((r) => (r.status || 'untested') === 'untested').length,
       failing: rows.filter((r) => r.status === 'fail' || r.status === 'limited').length,
       paid: rows.filter((r) => r.status === 'paid').length,
     },

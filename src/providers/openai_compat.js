@@ -17,6 +17,8 @@ export function classifyError(err, extra = '') {
   if (status === 429 || /rate.?limit|too many requests|temporarily rate|upstream/i.test(text)) {
     return 'rate';
   }
+  // OpenRouter "fewer max_tokens … can only afford N": that model on this key asked for too much; not the account.
+  if (/fewer max_tokens|can only afford/i.test(text)) return 'rate';
   // Exhausted quota/credits: the account itself rests.
   if (status === 402 || /quota|credit|insufficient|exceed.*(daily|monthly)/i.test(text)) {
     return 'limit';
@@ -227,8 +229,9 @@ export function outputBudget(providerId, modelId) {
   let ctx = 0;
   try { ctx = Number(get('SELECT ctx FROM models WHERE provider = ? AND model = ?', providerId, modelId)?.ctx) || 0; } catch { /* no table in tests */ }
   let out = ctx ? Math.max(4000, Math.min(16000, Math.round(ctx / 4))) : 8000;
+  if (providerId === 'openrouter') out = Math.min(out, 4000);   // big max_tokens trips OpenRouter's credit check
   const cap = capOf(providerId, modelId);
-  if (cap > 0) out = Math.min(out, cap);
+  if (cap > 0) out = Math.min(out, Math.max(cap, 256));
   return out;
 }
 
@@ -267,7 +270,7 @@ export function makeOpenAI({
           const body = String(err?.body || '');
           // OpenRouter: "requires more credits, or fewer max_tokens … can only afford N" → ask for what it affords.
           const afford = /fewer max_tokens/i.test(body) && Number((body.match(/can only afford (\d+)/i) || [])[1]);
-          if (afford && afford >= 200 && afford < budget) return once(Math.min(4000, afford - 50));
+          if (afford && afford >= 60 && afford < budget) return once(Math.min(4000, afford - 30));
           if (budget > 4000 && err?.status === 400 && /max_tokens|max_completion|maximum.{0,40}tokens|output tokens|context length/i.test(body)) {
             smallOut.add(`${id}|${modelId}`);
             return once(4000);
