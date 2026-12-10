@@ -167,7 +167,17 @@ async function runJob(id) {
       || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
   }
   const wanted = Number(row.model_id);
-  if (wanted) { const i = order.findIndex((m) => m.id === wanted); if (i > 0) order = [order[i], ...order.slice(0, i), ...order.slice(i + 1)]; }
+  if (wanted) {
+    // 0.6.6: the model picked in the app always goes first. Before, a picked model that wasn't in this job's own
+    // list (e.g. its account was resting a moment, or it was filtered as paid) was silently ignored and Auto answered.
+    const i = order.findIndex((m) => m.id === wanted);
+    if (i > 0) order = [order[i], ...order.slice(0, i), ...order.slice(i + 1)];
+    else if (i < 0) {
+      const r = get('SELECT * FROM models WHERE id = ? AND enabled = 1', wanted);
+      if (r) order = [{ id: r.id, provider: r.provider, model: r.model, name: r.model.split('/').pop(), strength: Number(r.brain) || 50, health: 'ok', paid: Boolean(Number(r.paid)), ms: r.last_ms || null }, ...order];
+    }
+    logEvent('info', `app chat job ${id}: picked model ${order[0]?.provider}/${order[0]?.model}${i < 0 ? ' (added to the list)' : ''}`);
+  }
   let lastFlush = 0; let prev = null; let finished = false;
   const flush = (force) => { if (force || Date.now() - lastFlush > 1000) { lastFlush = Date.now(); save(id, { text: st.text, model: st.model, notes: JSON.stringify(st.notes) }); } };
 

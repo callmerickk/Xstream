@@ -81,13 +81,16 @@ function accountsFor(provider, model) {
 // 0.6.6: a model that tested green (working, free) in an account's model browser is green everywhere. Before, the
 // hub-wide health sweep marked a model red on any error, including OpenRouter's free per-minute/per-day limits,
 // so the working OpenRouter models (GLM and others) vanished from the home picker while the browser showed them green.
+function priceOf(m, col) {
+  try { const v = get(`SELECT MAX(am.${col}) AS p FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = ? AND am.model = ?`, m.provider, m.model)?.p; return v == null ? null : Number(v); } catch { return null; }
+}
 let greenAt = 0;
 function syncGreen() {
   if (Date.now() - greenAt < 60_000) return;
   greenAt = Date.now();
   try {
     const rows = all(`SELECT a.provider, am.model, MAX(am.last_test) AS lt, MAX(am.ctx) AS ctx FROM app_acct_models am JOIN accounts a ON a.id = am.account_id
-      WHERE am.status = 'ok' AND (am.free = 1 OR a.kind = 'cli') AND a.status <> 'disabled' GROUP BY a.provider, am.model`);
+      WHERE am.status = 'ok' AND a.status <> 'disabled' GROUP BY a.provider, am.model`);
     for (const r of rows) {
       const m = get('SELECT * FROM models WHERE provider = ? AND model = ?', r.provider, r.model);
       if (!m) {
@@ -121,9 +124,12 @@ export function rankedModels({ listAll = false } = {}) {
       strength: strength(m), health, ms: m.last_ms || null, available: usable > 0,
       limitPct: accs.length ? Math.round(100 * cooling / accs.length) : 0,
       paid: Boolean(Number(m.paid)), cap: capOf(m.provider, m.model) || null, outMod: m.out_mod || 'text',
+      priceIn: priceOf(m, 'price_in'), priceOut: priceOf(m, 'price_out'),
     };
   // 0.6.5: failing (red) models are never listed; paid ones come last (used only when picked or after free ones fail).
-  }).filter((m) => (listAll || m.available) && m.health !== 'down')
+  // 0.6.6 (owner): only what really works now — its last real test passed and an account is ready. Resting,
+  // cooling or untested models are not offered (no green for something that can't answer right now).
+  }).filter((m) => m.available && m.health === 'ok')
     .sort((a, b) => b.available - a.available || (b.health === 'ok') - (a.health === 'ok') || b.strength - a.strength || (a.ms || 9e9) - (b.ms || 9e9));
 }
 

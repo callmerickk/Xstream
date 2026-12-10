@@ -61,7 +61,13 @@ export function affordable(model) {
 
 /** Paid OpenRouter models: in the registry as paid (never automatic), capped to what the credit affords, hidden below 500 tokens. */
 export function syncPaid() {
-  const rows = all("SELECT am.model, MAX(am.price_out) AS po, MAX(am.out_mod) AS om, MAX(am.ctx) AS ctx FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0 AND am.status IN ('paid','ok','limited') GROUP BY am.model");
+  // 0.6.6: passed models (status ok) are normal green models, only capped to what the credit affords.
+  for (const r of all("SELECT am.model FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0 AND am.status = 'ok' GROUP BY am.model")) {
+    const n = affordable(r.model);
+    setCap('openrouter', r.model, Number.isFinite(n) ? Math.min(n, 16000) : 0);
+    run("UPDATE models SET paid = 0 WHERE provider = 'openrouter' AND model = ? AND paid = 1", r.model);
+  }
+  const rows = all("SELECT am.model, MAX(am.price_out) AS po, MAX(am.out_mod) AS om, MAX(am.ctx) AS ctx FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0 AND am.status = 'paid' AND am.model NOT IN (SELECT am2.model FROM app_acct_models am2 JOIN accounts a2 ON a2.id = am2.account_id WHERE a2.provider = 'openrouter' AND am2.status = 'ok') GROUP BY am.model");
   for (const r of rows) {
     const n = affordable(r.model);
     const usable = n >= MIN_USEFUL;
@@ -161,9 +167,10 @@ function register(a, model, ctx, asWorker = false) {
     run('INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms, out_mod) VALUES (?, ?, ?, ?, ?, 1, 1, ?, NULL, ?)',
       a.provider, model, tier, brain, Number(ctx) > 0 ? Number(ctx) : 32000, Date.now(), om);
     logEvent('info', `models: ${a.provider}/${model} works on ${a.alias} → added (${tier}, brain ${brain})`);
-  } else if (Number(row.enabled) === 1 || autoOff(a.provider, model)) {
-    // A model the owner switched off by hand stays off; one the auto-test switched off comes back.
-    run('UPDATE models SET enabled = 1, healthy = 1, last_test = ?, last_error = NULL WHERE id = ?', Date.now(), row.id);
+  } else if (Number(row.enabled) === 1 || autoOff(a.provider, model) || /paid OpenRouter model: off|auto-test/i.test(String(row.last_error || ''))) {
+    // A model the owner switched off by hand stays off; one the hub switched off (auto-test, the 0.6.4 paid
+    // clean-up) comes back once it answers a test.
+    run('UPDATE models SET enabled = 1, healthy = 1, paid = 0, last_test = ?, last_error = NULL WHERE id = ?', Date.now(), row.id);
   }
   run('DELETE FROM app_auto_off WHERE provider = ? AND model = ?', a.provider, model);
 }
@@ -211,14 +218,16 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
   }
   const ms = Date.now() - t0;
   const freeRow = get('SELECT free FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model);
-  if (status === 'ok' && freeRow && !freeRow.free && a.provider === 'openrouter') status = 'paid';
+  // 0.6.6 (owner): a model that ANSWERED the test is green, free or not (the price stays visible). Only a credit
+  // error ("can only afford", 402) makes it yellow "Uses credit".
+  void freeRow;
   const ctx = get('SELECT ctx FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.ctx;
   run(`INSERT INTO app_acct_models (account_id, model, status, reason, last_test, ms, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(account_id, model) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_test = excluded.last_test, ms = excluded.ms`,
   a.id, model, status, reason || null, Date.now(), ms, Date.now());
   // Paid models answer while the key has credit, but they cost money: never added for everyone (shown under "Paid").
   if (status === 'paid') {
-    run("UPDATE app_acct_models SET reason = 'paid: uses credit — only when picked by hand or after free models fail' WHERE account_id = ? AND model = ?", a.id, model);
+    run("UPDATE app_acct_models SET reason = ? WHERE account_id = ? AND model = ?", `uses credit: ${reason}`.slice(0, 300), a.id, model);
     void refreshCredit(a).then(() => syncPaid()).catch(() => {});
   }
   if (status === 'ok') register(a, model, ctx, asWorker);
@@ -309,17 +318,17 @@ export function accountModels(accountId) {
     scannedAt: Math.max(0, ...rows.map((r) => Number(r.seen_at) || 0)),
     testing: testing.get(a.id) || null,
     models: rows.map((r) => {
-      const paid = !r.free && (a.provider === 'openrouter' || r.status === 'paid');
-      return { model: String(r.model).split('|').pop(), id: r.model, status: paid && r.status !== 'fail' ? 'paid' : (r.status || 'untested'), reason: r.reason || '',
+      const paid = r.status === 'paid';   // 0.6.6: yellow = the test failed for credit; a paid model that answers is green
+      return { model: String(r.model).split('|').pop(), id: r.model, status: r.status || 'untested', reason: r.reason || '',
         lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid, ctx: r.ctx || null, inHub: reg.has(r.model),
         priceIn: r.price_in ?? null, priceOut: r.price_out ?? null, outMod: r.out_mod || 'text',
         affordable: paid ? (Number.isFinite(affordable(r.model)) ? affordable(r.model) : null) : null };
     }),
     counts: {
-      working: rows.filter((r) => r.status === 'ok' && (r.free || a.provider !== 'openrouter')).length,
+      working: rows.filter((r) => r.status === 'ok').length,
       untested: rows.filter((r) => (r.status || 'untested') === 'untested' && (r.free || a.provider !== 'openrouter')).length,
       failing: rows.filter((r) => r.status === 'fail' || r.status === 'limited').length,
-      paid: rows.filter((r) => !r.free && (a.provider === 'openrouter' || r.status === 'paid')).length,
+      paid: rows.filter((r) => r.status === 'paid').length,
     },
   };
 }
@@ -432,3 +441,34 @@ async function creditSweep() {
 }
 setTimeout(() => { void creditSweep(); }, 30_000).unref();
 setInterval(() => { void creditSweep(); }, 30 * 60_000).unref();
+
+// 0.6.6 (owner): re-test, once, every OpenRouter model that was filed as "paid" without a real verdict (the 0.6.4
+// rule filed every non-free model that answered as paid, and the clean-up switched ~95 off). A model that answers is
+// green for all OpenRouter accounts (shareResult); one that fails for credit stays yellow "Uses credit".
+async function retestPaid() {
+  if (setting('or_retest_066', '')) return;
+  const accs = all("SELECT * FROM accounts WHERE provider = 'openrouter' AND status NOT IN ('disabled','needs_check')");
+  if (!accs.length) return;
+  const models = [...new Set([
+    ...all("SELECT DISTINCT am.model FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.status IN ('paid','limited') AND am.free = 0").map((r) => r.model),
+    ...all("SELECT model FROM models WHERE provider = 'openrouter' AND last_error = 'paid OpenRouter model: off'").map((r) => r.model),
+  ])];
+  logEvent('info', `models: re-testing ${models.length} OpenRouter model(s) filed as paid (green if they answer, yellow only on a credit error)`);
+  const counts = { ok: 0, paid: 0, other: 0 };
+  let next = 0;
+  const worker = async (a) => {
+    while (next < models.length) {
+      const m = models[next++];
+      // a model the browser never listed for this key still gets a row to test against
+      run('INSERT OR IGNORE INTO app_acct_models (account_id, model, seen_at, free) VALUES (?, ?, ?, 0)', a.id, m, Date.now());
+      const r = await testModel(a.id, m, { quick: true, asWorker: true }).catch((e) => ({ status: 'fail', reason: e.message }));
+      counts[r.status === 'ok' ? 'ok' : r.status === 'paid' ? 'paid' : 'other'] += 1;
+      if (r.status === 'retry' || r.status === 'quota') await new Promise((res) => setTimeout(res, 5000));
+    }
+  };
+  await Promise.all(accs.flatMap((a) => [worker(a), worker(a)]));
+  syncPaid();
+  setSetting('or_retest_066', String(Date.now()));
+  logEvent('info', `models: OpenRouter re-test done · ${counts.ok} green, ${counts.paid} need credit (yellow), ${counts.other} other`);
+}
+setTimeout(() => { void retestPaid().catch((e) => logEvent('warn', `models: re-test ${String(e.message).slice(0, 120)}`)); }, 90_000).unref();
