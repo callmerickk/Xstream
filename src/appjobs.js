@@ -18,6 +18,7 @@ import { setting } from './db.js';
 import { notify } from './bus.js';
 import { classify, isEdit, contextBlock, chatFiles, applyEdits, saveReplyFiles, updateChatState, noteTiming, ttftOf, tripped, noteFail, noteOk } from './fastchat.js';
 import { buildPreview } from './preview.js';
+import { buildKb, kbContext, bankStamp } from './kb.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id TEXT, mode TEXT, status TEXT NOT NULL, text TEXT DEFAULT '',
   model TEXT, notes TEXT DEFAULT '[]', messages TEXT, model_id INTEGER, error TEXT, tries INTEGER DEFAULT 0, retry_at INTEGER DEFAULT 0,
@@ -28,9 +29,13 @@ for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0', "steps TEXT DEFA
 
 const WEBSITE_RULE = 'For a website or web page request, unless the owner asks for a framework project, deliver ONE standalone, preview-ready index.html '
   + '(inline CSS and JS; Tailwind via its CDN script and React 18 UMD + Babel standalone are fine) in a single ```html block, so it opens directly in the in-app browser.';
+// 0.7.1 house style for every answering model (style only: no model is told to be anyone else).
+export const HOUSE_STYLE = 'How to answer: give the direct answer first. Short, plain sentences; no filler, no hype, no flattery. '
+  + 'Bullets only when listing things; numbered steps for instructions. Be honest about limits and about what was not checked or verified. '
+  + 'Never claim work you did not do. When it helps, end with one clear next step or one question.';
 const SYSTEM = {
-  chat: 'You are Xcoder AI, the owner\'s personal assistant. Be clear and concise. Use Markdown; put code in fenced blocks.',
-  code: 'You are Xcoder AI in Code mode: a senior engineer. Give complete, working code in fenced blocks with the file path on the first line as a comment, then a one-line summary. '
+  chat: `You are Xcoder AI, the owner's personal assistant. Use Markdown; put code in fenced blocks. ${HOUSE_STYLE}`,
+  code: `${HOUSE_STYLE} ` + 'You are Xcoder AI in Code mode: a senior engineer. Give complete, working code in fenced blocks with the file path on the first line as a comment, then a one-line summary. '
     + WEBSITE_RULE,
 };
 const CONTINUE = 'Your previous answer was cut off. Continue exactly where it stopped. Do not repeat anything already written and do not add a preface: start with the very next character.';
@@ -457,7 +462,7 @@ export function createChatJob({ chatId, messages, mode, modelId, files, work = f
     // Work mode: the owner's rules (handbook, memory, bank) + the conversation become a planned hub task.
     const ask = msgs[msgs.length - 1].content;
     const convo = msgs.slice(-8, -1).map((m) => `${m.role === 'assistant' ? 'ASSISTANT' : 'OWNER'}: ${m.content.slice(0, 4000)}`).join('\n\n');
-    const instructions = `${workContext()}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}\n\n${WEBSITE_RULE}`;
+    const instructions = `${workContext()}\n\n${kbContext(ask)}\n\n=== ANSWER STYLE ===\n${HOUSE_STYLE}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}\n\n${WEBSITE_RULE}`;
     taskId = createTask(ask.replace(/\s+/g, ' ').slice(0, 80) || 'Work request', instructions, true, [], 'fast').taskId;
   }
   run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work, strong, legacy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -546,3 +551,36 @@ setTimeout(() => {
   import('./db.js').then(({ setSetting }) => setSetting('bench_070', String(Date.now())));
   void benchFast().catch((e) => logEvent('warn', `bench 0.7.0: ${e.message}`));
 }, 3 * 60_000).unref();
+
+// ---------- 0.7.1: knowledge base upkeep (nightly + when the bank changes) and a Work-mode self-test ----------
+async function runStrong({ system, prompt }) {
+  const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
+  const order = rankedModels().filter((m) => !isCli(m) && !tripped(m) && m.strength >= 70).slice(0, 6);
+  for (const m of order) {
+    const acc = usableAccount(m.provider, m.model); const provider = getProvider(m.provider);
+    if (!acc || !provider) continue;
+    try {
+      const secret = acc.secret_enc ? decrypt(acc.secret_enc) : null;
+      const out = await provider.run({ prompt, system, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], account: acc, secret, model: m.model, signal: AbortSignal.timeout(150_000), jobId: 'kb' });
+      if (String(out?.text || '').trim()) return out.text;
+    } catch { noteFail(m, acc); }
+  }
+  return '';
+}
+let kbStamp = ''; let kbAt = 0;
+async function kbTick(first = false) {
+  const stamp = bankStamp();
+  const nightly = Date.now() - kbAt > 23 * 3600_000 && new Date(Date.now() + 5.5 * 3600_000).getUTCHours() === 3;
+  if (!first && stamp === kbStamp && !nightly) return;
+  kbStamp = stamp; kbAt = Date.now();
+  await buildKb(runStrong).catch((e) => logEvent('warn', `knowledge base: ${e.message}`));
+  if (first && !setting('kb_selftest_071', '')) {
+    import('./db.js').then(({ setSetting }) => setSetting('kb_selftest_071', String(Date.now())));
+    for (const q of ['what is Xstream Live?', "what's pending in StreamX?"]) {
+      const r = await waitJob(createChatJob({ chatId: `bench-kb-${Date.now()}`, messages: [{ role: 'user', content: q }], mode: 'chat', work: true }), 180_000);
+      logEvent('info', `kb self-test "${q}" → ${String(r.text || r.status).replace(/\s+/g, ' ').slice(0, 380)}`);
+    }
+  }
+}
+setTimeout(() => { void kbTick(true); }, 4 * 60_000).unref();
+setInterval(() => { void kbTick(false); }, 10 * 60_000).unref();

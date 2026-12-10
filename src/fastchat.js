@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { all, get, run, db, logEvent, ROOT } from './db.js';
+import { kbContext } from './kb.js';
 
 db.exec('CREATE TABLE IF NOT EXISTS app_model_ttft (id INTEGER PRIMARY KEY, model_id INTEGER, at INTEGER, ttft_ms INTEGER, total_ms INTEGER, ok INTEGER)');
 db.exec('CREATE INDEX IF NOT EXISTS app_model_ttft_m ON app_model_ttft(model_id, id)');
@@ -170,8 +171,10 @@ export function contextBlock({ chatId, ask, withFiles }) {
   const parts = [];
   const state = chatState(chatId);
   parts.push(`=== CHAT STATE ===\n${state || `Design rules:\n- ${DESIGN_RULE}`}`);
-  parts.push(`=== PROJECTS ===\n${projectIndex()}`);
-  const mem = memoryHits(ask);
+  // 0.7.1: the knowledge base (overview of every app + the matching topic cards) replaces the bare project list
+  const kb = kbContext(ask);
+  parts.push(kb || `=== PROJECTS ===\n${projectIndex()}`);
+  const mem = memoryHits(ask, 1500);
   if (mem) parts.push(`=== MEMORY NOTES (matching this message) ===\n${mem}`);
   if (withFiles) { const f = chatFiles(chatId); if (f.length) parts.push(`=== PROJECT FILES ===${filesContext(f)}\n\n${EDIT_RULE}`); }
   return parts.join('\n\n');
