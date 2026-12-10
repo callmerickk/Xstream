@@ -135,7 +135,8 @@ export async function discoverAll() {
 
 export function tierModels(tier) {
   // 0.5: Claude CLI (Pro) is the Manager only: never in the normal tiers.
-  return all("SELECT * FROM models WHERE tier = ? AND provider <> 'claude' ORDER BY healthy DESC, brain DESC, id ASC", String(tier));
+  // 0.6.5: paid models (they use credit) never run automatically either.
+  return all("SELECT * FROM models WHERE tier = ? AND provider <> 'claude' AND COALESCE(paid, 0) = 0 ORDER BY healthy DESC, brain DESC, id ASC", String(tier));
 }
 
 /**

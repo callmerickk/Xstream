@@ -1,3 +1,4 @@
+import { capOf } from '../caps.js';
 // Generic OpenAI-compatible chat adapter (streaming) plus model discovery.
 
 const TIMEOUT_MS = 180_000;
@@ -92,7 +93,7 @@ export async function listModels(base, { secret, signal } = {}) {
  * chunks arrive; returns the complete text of this attempt.
  */
 export async function streamChat({
-  base, model, key, prompt, system = '', messages = null, extraHeaders = {}, signal, onProgress, timeout = TIMEOUT_MS,
+  base, model, key, prompt, system = '', messages = null, extraHeaders = {}, signal, onProgress, timeout = TIMEOUT_MS, maxTokens = 0,
 }) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error('provider timeout')), timeout);
@@ -118,7 +119,7 @@ export async function streamChat({
             { role: 'system', content: String(system || '') },
             { role: 'user', content: String(prompt || '') },
           ],
-        max_tokens: 4000,
+        max_tokens: maxTokens > 0 ? Math.min(4000, maxTokens) : 4000,
         stream: true,
       }),
       signal: ac.signal,
@@ -246,6 +247,7 @@ export function makeOpenAI({
         extraHeaders,
         signal,
         onProgress,
+        maxTokens: capOf(id, modelId),   // 0.6.5: a free model's token cap, or what a paid model's credit affords
       });
     },
 

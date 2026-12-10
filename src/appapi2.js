@@ -40,6 +40,10 @@ export function modeModels(mode) {
     const out = [];
     if (keysOf('gemini').length) out.push({ id: 'img:gemini', name: 'Gemini 2.5 Flash Image', providerLabel: 'Google key', strength: 95, health: 'ok' });
     if (keysOf('openrouter').length || process.env.OPENROUTER_KEY) out.push({ id: 'img:openrouter', name: 'Gemini Flash Image', providerLabel: 'OpenRouter', strength: 90, health: 'ok' });
+    // 0.6.5: every working OpenRouter model that can draw (output modality "image"); paid ones last, marked.
+    for (const m of rankedModels().filter((x) => x.provider === 'openrouter' && String(x.outMod || '').includes('image'))) {
+      out.push({ id: `img:or:${m.model}`, name: m.name, providerLabel: 'OpenRouter', strength: m.strength, health: m.health, paid: m.paid });
+    }
     out.push({ id: 'img:freellm', name: 'FLUX / SD', providerLabel: 'FreeLLMAPI', strength: 80, health: 'untested' });
     out.push({ id: 'img:flux', name: 'FLUX (free)', providerLabel: 'Pollinations', strength: 70, health: 'ok' });
     return out;
@@ -51,10 +55,11 @@ export function modeModels(mode) {
       : [];
   }
   const ranked = rankedModels();
-  if (mode !== 'code') return ranked;
+  const text = ranked.filter((m) => String(m.outMod || 'text').includes('text'));
+  if (mode !== 'code') return text;
   const boost = (m) => CODE_BOOST.reduce((s, [re, b]) => s + (re.test(m.model) ? b : 0), 0);
-  return ranked.map((m) => ({ ...m, strength: m.strength + boost(m) }))
-    .sort((a, b) => (b.health === 'ok') - (a.health === 'ok') || b.strength - a.strength || (a.ms || 9e9) - (b.ms || 9e9));
+  return text.map((m) => ({ ...m, strength: m.strength + boost(m) }))
+    .sort((a, b) => a.paid - b.paid || (b.health === 'ok') - (a.health === 'ok') || b.strength - a.strength || (a.ms || 9e9) - (b.ms || 9e9));
 }
 
 // ---------- image ----------
@@ -113,7 +118,24 @@ async function imgFlux(prompt) {
   const buf = Buffer.from(await r.arrayBuffer());
   return { b64: buf.toString('base64'), mime: r.headers.get('content-type') || 'image/jpeg', model: 'FLUX (free)' };
 }
-const IMG = { 'img:gemini': imgGemini, 'img:openrouter': imgOpenRouter, 'img:freellm': imgFreeLlm, 'img:flux': imgFlux };
+async function imgOpenRouterModel(prompt, model) {
+  const keys = keysOf('openrouter').map((k) => k.key);
+  for (const key of keys) {
+    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST', signal: AbortSignal.timeout(120_000),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'HTTP-Referer': 'https://github.com/xcoder-hub', 'X-Title': 'xcoder hub' },
+      body: JSON.stringify({ model, modalities: ['image', 'text'], max_tokens: 1500, messages: [{ role: 'user', content: prompt }] }),
+    }).catch(() => null);
+    if (!r?.ok) continue;
+    const j = await r.json();
+    const url = j.choices?.[0]?.message?.images?.[0]?.image_url?.url;
+    if (url?.startsWith('data:')) return { b64: url.split(',')[1], mime: url.slice(5, url.indexOf(';')), model: `${model} (OpenRouter)` };
+    if (url) return { url, model: `${model} (OpenRouter)` };
+  }
+  throw new Error(`openrouter image ${model}: none worked`);
+}
+const IMG_BASE = { 'img:gemini': imgGemini, 'img:openrouter': imgOpenRouter, 'img:freellm': imgFreeLlm, 'img:flux': imgFlux };
+const IMG = new Proxy(IMG_BASE, { get: (t, k) => t[k] || (String(k).startsWith('img:or:') ? (prompt) => imgOpenRouterModel(prompt, String(k).slice(7)) : undefined) });
 
 function saveMedia(out, ext) {
   const id = crypto.randomBytes(9).toString('hex') + ext;

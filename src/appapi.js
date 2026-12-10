@@ -16,6 +16,7 @@ import { keyHash, rebalanceReserves } from './scale.js';
 import { filesText, modeModels } from './appapi2.js';
 import { bus, notify, kindOf } from './bus.js';
 import { cliSpeed } from './clis.js';
+import { capOf } from './caps.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_requests (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, provider TEXT, model TEXT, ok INTEGER, ms INTEGER)`);
 
@@ -92,9 +93,11 @@ export function rankedModels() {
       id: m.id, provider: m.provider, providerLabel: providers.get(m.provider)?.label || m.provider, model: m.model, name: label(m),
       strength: strength(m), health, ms: m.last_ms || null, available: usable > 0,
       limitPct: accs.length ? Math.round(100 * cooling / accs.length) : 0,
+      paid: Boolean(Number(m.paid)), cap: capOf(m.provider, m.model) || null, outMod: m.out_mod || 'text',
     };
-  }).filter((m) => m.available)
-    .sort((a, b) => (b.health === 'ok') - (a.health === 'ok') || b.strength - a.strength || (a.ms || 9e9) - (b.ms || 9e9));
+  // 0.6.5: failing (red) models are never listed; paid ones come last (used only when picked or after free ones fail).
+  }).filter((m) => m.available && m.health !== 'down')
+    .sort((a, b) => a.paid - b.paid || (b.health === 'ok') - (a.health === 'ok') || b.strength - a.strength || (a.ms || 9e9) - (b.ms || 9e9));
 }
 
 function sse(res, obj) { res.write(`data: ${JSON.stringify(obj)}\n\n`); }

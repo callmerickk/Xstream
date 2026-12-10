@@ -15,9 +15,64 @@ import { guessBrain } from './models.js';
 import { strength } from './appapi.js';
 import { CLI_KINDS, binPath } from './clis.js';
 import { notify } from './bus.js';
+import { setCap } from './caps.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_acct_models (account_id INTEGER NOT NULL, model TEXT NOT NULL, status TEXT DEFAULT 'untested', reason TEXT,
   last_test INTEGER, ms INTEGER, seen_at INTEGER, free INTEGER DEFAULT 0, ctx INTEGER, PRIMARY KEY (account_id, model))`);
+
+// 0.6.5: prices (USD per 1M tokens), output kinds (text / image / video), paid models in the registry, credit.
+for (const col of ['price_in REAL', 'price_out REAL', "out_mod TEXT DEFAULT 'text'"]) { try { db.exec(`ALTER TABLE app_acct_models ADD COLUMN ${col}`); } catch { /* there */ } }
+try { db.exec('ALTER TABLE models ADD COLUMN paid INTEGER DEFAULT 0'); } catch { /* there */ }
+try { db.exec("ALTER TABLE models ADD COLUMN out_mod TEXT DEFAULT 'text'"); } catch { /* there */ }
+db.exec('CREATE TABLE IF NOT EXISTS app_acct_credit (account_id INTEGER PRIMARY KEY, remaining REAL, usage REAL, at INTEGER)');
+const MIN_USEFUL = 500;   // a paid model whose credit can't pay for 500 output tokens is hidden
+
+/** OpenRouter credit left on this key (USD), cached 10 minutes. null = unknown / unlimited. */
+export async function refreshCredit(a, force = false) {
+  if (a.provider !== 'openrouter') return null;
+  const row = get('SELECT * FROM app_acct_credit WHERE account_id = ?', a.id);
+  if (!force && row && Date.now() - row.at < 10 * 60_000) return row.remaining;
+  const key = secretOf(a); if (!key) return null;
+  let remaining = null; let usage = null;
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/key', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
+    const d = (await r.json()).data || {};
+    usage = Number(d.usage) || 0;
+    if (d.limit_remaining != null) remaining = Number(d.limit_remaining);
+    if (remaining == null) {
+      const c = await fetch('https://openrouter.ai/api/v1/credits', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) }).then((x) => x.json()).catch(() => ({}));
+      if (c?.data?.total_credits != null) remaining = Number(c.data.total_credits) - Number(c.data.total_usage || 0);
+    }
+  } catch { return row?.remaining ?? null; }
+  run('INSERT INTO app_acct_credit (account_id, remaining, usage, at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET remaining = excluded.remaining, usage = excluded.usage, at = excluded.at',
+    a.id, remaining, usage, Date.now());
+  return remaining;
+}
+
+/** Output tokens the best-funded OpenRouter key can pay for with this model (Infinity when free). */
+export function affordable(model) {
+  const p = get("SELECT MAX(price_out) AS po, MAX(price_in) AS pi FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.model = ?", model);
+  if (!p || !(Number(p.po) > 0)) return Infinity;
+  const best = get("SELECT MAX(remaining) AS r FROM app_acct_credit c JOIN accounts a ON a.id = c.account_id WHERE a.provider = 'openrouter' AND a.status = 'ready'")?.r;
+  if (best == null) return 0;
+  const left = Number(best) - (1500 * Number(p.pi || 0)) / 1e6;   // room for ~1.5K prompt tokens
+  return Math.max(0, Math.floor((left / Number(p.po)) * 1e6 * 0.85));
+}
+
+/** Paid OpenRouter models: in the registry as paid (never automatic), capped to what the credit affords, hidden below 500 tokens. */
+export function syncPaid() {
+  const rows = all("SELECT am.model, MAX(am.price_out) AS po, MAX(am.out_mod) AS om, MAX(am.ctx) AS ctx FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0 AND am.status IN ('paid','ok','limited') GROUP BY am.model");
+  for (const r of rows) {
+    const n = affordable(r.model);
+    const usable = n >= MIN_USEFUL;
+    setCap('openrouter', r.model, Number.isFinite(n) ? Math.min(n, 8000) : 0);
+    const row = get("SELECT id FROM models WHERE provider = 'openrouter' AND model = ?", r.model);
+    if (!row) {
+      if (usable) run("INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, paid, out_mod) VALUES ('openrouter', ?, 'worker', ?, ?, 1, 1, ?, 1, ?)",
+        r.model, Math.max(guessBrain(r.model), strength({ model: r.model, brain: guessBrain(r.model) })), Number(r.ctx) || 32000, Date.now(), r.om || 'text');
+    } else run('UPDATE models SET paid = 1, enabled = ?, healthy = ?, out_mod = COALESCE(?, out_mod) WHERE id = ?', usable ? 1 : 0, usable ? 1 : 0, r.om || null, row.id);
+  }
+}
 
 const CODEX_MODELS = ['gpt-5-codex', 'gpt-5', 'gpt-5-mini', 'o4-mini'];
 const secretOf = (a) => { try { return a.secret_enc ? decrypt(a.secret_enc) : null; } catch { return null; } };
@@ -44,7 +99,9 @@ async function liveList(a) {
     const r = await fetch('https://openrouter.ai/api/v1/models', { headers: secret ? { authorization: `Bearer ${secret}` } : {}, signal });
     const j = await r.json();
     return (j.data || []).map((m) => ({ id: m.id, ctx: m.context_length || 0,
-      free: /:free$/.test(m.id) || (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0) }));
+      free: /:free$/.test(m.id) || (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0),
+      priceIn: Number(m.pricing?.prompt || 0) * 1e6, priceOut: Number(m.pricing?.completion || 0) * 1e6,
+      outMod: (m.architecture?.output_modalities || ['text']).join(',') }));
   }
   if (a.provider === 'mistral') {
     if (!secret) return CLI_KINDS.mistral.models.map(([id]) => ({ id, free: true }));
@@ -82,8 +139,10 @@ export async function scanAccount(accountId) {
   const fresh = [];
   for (const m of list) {
     const had = get('SELECT 1 AS x FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, m.id);
-    run(`INSERT INTO app_acct_models (account_id, model, seen_at, free, ctx) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(account_id, model) DO UPDATE SET seen_at = excluded.seen_at, free = excluded.free, ctx = excluded.ctx`, a.id, m.id, now, m.free ? 1 : 0, m.ctx || null);
+    run(`INSERT INTO app_acct_models (account_id, model, seen_at, free, ctx, price_in, price_out, out_mod) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(account_id, model) DO UPDATE SET seen_at = excluded.seen_at, free = excluded.free, ctx = COALESCE(app_acct_models.ctx, excluded.ctx),
+        price_in = excluded.price_in, price_out = excluded.price_out, out_mod = excluded.out_mod`,
+    a.id, m.id, now, m.free ? 1 : 0, m.ctx || null, m.priceIn ?? null, m.priceOut ?? null, m.outMod || 'text');
     if (!had) fresh.push(m);
   }
   return { total: list.length, fresh };
@@ -94,11 +153,13 @@ const testing = new Map();   // accountId -> { done, total, at }
 /** Register a model that works, so every part of the hub can use it. */
 function register(a, model, ctx, asWorker = false) {
   const row = get('SELECT * FROM models WHERE provider = ? AND model = ?', a.provider, model);
+  const om = get('SELECT out_mod FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.out_mod || 'text';
+  if (row) run('UPDATE models SET out_mod = ? WHERE id = ?', om, row.id);
   const brain = Math.max(guessBrain(model), strength({ model, brain: guessBrain(model) }));
   const tier = asWorker ? 'worker' : brain >= 90 ? 'supervisor' : brain >= 75 ? 'reviewer' : 'worker';
   if (!row) {
-    run('INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms) VALUES (?, ?, ?, ?, ?, 1, 1, ?, NULL)',
-      a.provider, model, tier, brain, Number(ctx) > 0 ? Number(ctx) : 32000, Date.now());
+    run('INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms, out_mod) VALUES (?, ?, ?, ?, ?, 1, 1, ?, NULL, ?)',
+      a.provider, model, tier, brain, Number(ctx) > 0 ? Number(ctx) : 32000, Date.now(), om);
     logEvent('info', `models: ${a.provider}/${model} works on ${a.alias} → added (${tier}, brain ${brain})`);
   } else if (Number(row.enabled) === 1 || autoOff(a.provider, model)) {
     // A model the owner switched off by hand stays off; one the auto-test switched off comes back.
@@ -140,7 +201,10 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
       run('UPDATE app_acct_models SET ctx = ? WHERE account_id = ? AND model = ?', n, a.id, model);
       run('UPDATE models SET ctx = ? WHERE provider = ? AND model = ?', n, a.provider, model);
       status = 'ok'; reason = `works up to ${n} tokens`;
-    } else if (/can only afford|more credits|insufficient credits|settings\/credits|requires a paid|payment required|402/i.test(msg)) status = 'paid';
+    } else if (/can only afford|more credits|insufficient credits|settings\/credits|requires a paid|payment required|402/i.test(msg)) {
+      status = 'paid';
+      const n = msg.match(/afford (\d+)/i); if (n) setCap(a.provider, model, Number(n[1]));
+    }
     else if (kind === 'rate' && !/limit exceeded: free-models/i.test(msg)) return { model, status: 'retry', reason, ms: Date.now() - t0 };   // per-minute: try again
     else if (kind === 'limit' || perModel) status = 'limited';
     else status = 'fail';
@@ -153,7 +217,10 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
     ON CONFLICT(account_id, model) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_test = excluded.last_test, ms = excluded.ms`,
   a.id, model, status, reason || null, Date.now(), ms, Date.now());
   // Paid models answer while the key has credit, but they cost money: never added for everyone (shown under "Paid").
-  if (status === 'paid') run("UPDATE app_acct_models SET reason = 'paid: uses this account''s credit — never used automatically' WHERE account_id = ? AND model = ?", a.id, model);
+  if (status === 'paid') {
+    run("UPDATE app_acct_models SET reason = 'paid: uses credit — only when picked by hand or after free models fail' WHERE account_id = ? AND model = ?", a.id, model);
+    void refreshCredit(a).then(() => syncPaid()).catch(() => {});
+  }
   if (status === 'ok') register(a, model, ctx, asWorker);
   shareResult(a, model);
   return { model, status, reason, ms, reply: text.slice(0, 200) };
@@ -231,18 +298,22 @@ export async function askModel(accountId, model, text) {
 export function accountModels(accountId) {
   const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
   if (!a) return null;
+  void refreshCredit(a).catch(() => {});
   const rows = all('SELECT * FROM app_acct_models WHERE account_id = ?', a.id);
   const rank = { ok: 0, limited: 1, untested: 2, paid: 3, fail: 4 };
   rows.sort((x, y) => (rank[x.status] ?? 2) - (rank[y.status] ?? 2) || y.free - x.free || x.model.localeCompare(y.model));
   const reg = new Set(all('SELECT model FROM models WHERE provider = ? AND enabled = 1 AND healthy = 1', a.provider).map((r) => r.model));
   return {
-    account: { id: a.id, alias: a.alias, provider: a.provider, label: getProvider(a.provider)?.label || a.provider },
+    account: { id: a.id, alias: a.alias, provider: a.provider, label: getProvider(a.provider)?.label || a.provider,
+      credit: get('SELECT remaining, at FROM app_acct_credit WHERE account_id = ?', a.id) || null },
     scannedAt: Math.max(0, ...rows.map((r) => Number(r.seen_at) || 0)),
     testing: testing.get(a.id) || null,
     models: rows.map((r) => {
       const paid = !r.free && (a.provider === 'openrouter' || r.status === 'paid');
       return { model: String(r.model).split('|').pop(), id: r.model, status: paid && r.status !== 'fail' ? 'paid' : (r.status || 'untested'), reason: r.reason || '',
-        lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid, ctx: r.ctx || null, inHub: reg.has(r.model) };
+        lastTest: r.last_test || 0, ms: r.ms || null, free: Boolean(r.free), paid, ctx: r.ctx || null, inHub: reg.has(r.model),
+        priceIn: r.price_in ?? null, priceOut: r.price_out ?? null, outMod: r.out_mod || 'text',
+        affordable: paid ? (Number.isFinite(affordable(r.model)) ? affordable(r.model) : null) : null };
     }),
     counts: {
       working: rows.filter((r) => r.status === 'ok' && (r.free || a.provider !== 'openrouter')).length,
@@ -352,3 +423,12 @@ if (!setting('acct_models_paid_v1', '')) {
   run("UPDATE app_acct_models SET status = 'paid' WHERE status IN ('limited','ok') AND free = 0 AND (reason LIKE '%afford%' OR reason LIKE '%credit%' OR account_id IN (SELECT id FROM accounts WHERE provider = 'openrouter'))");
   setSetting('acct_models_paid_v1', '1');
 }
+
+// Start-up: caps of free capped models, and the paid models' affordability (credit refreshed in the background).
+for (const r of all("SELECT a.provider, am.model, MIN(am.ctx) AS cap FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE am.reason LIKE 'works up to %' GROUP BY a.provider, am.model")) setCap(r.provider, r.model, r.cap);
+async function creditSweep() {
+  for (const a of all("SELECT * FROM accounts WHERE provider = 'openrouter' AND status = 'ready'")) await refreshCredit(a, true).catch(() => {});
+  try { syncPaid(); } catch (e) { logEvent('warn', `paid models: ${e.message}`); }
+}
+setTimeout(() => { void creditSweep(); }, 30_000).unref();
+setInterval(() => { void creditSweep(); }, 30 * 60_000).unref();

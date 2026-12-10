@@ -156,7 +156,7 @@ async function runJob(id) {
   if (fast) {
     const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
     const good = (m) => m.strength >= 70;
-    order = [...order].sort((a, b) => isCli(a) - isCli(b) || good(b) - good(a) || (b.health === 'ok') - (a.health === 'ok')
+    order = [...order].sort((a, b) => a.paid - b.paid || isCli(a) - isCli(b) || good(b) - good(a) || (b.health === 'ok') - (a.health === 'ok')
       || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
   }
   const wanted = Number(row.model_id);
@@ -271,7 +271,8 @@ async function oneShot(models, { prompt, messages, system, used, signal, onProgr
 async function runSwarm(id, st, messages, order, flush) {
   const ask = String(messages[messages.length - 1].content);
   const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
-  const quick = rankedModels().filter((m) => !isCli(m) && m.strength >= 70).sort((a, b) => (a.ms || 9e9) - (b.ms || 9e9));
+  order = order.filter((m) => !m.paid);   // never spend credit inside an automatic swarm
+  const quick = rankedModels().filter((m) => !isCli(m) && !m.paid && m.strength >= 70).sort((a, b) => (a.ms || 9e9) - (b.ms || 9e9));
   activity(id, st, { phase: 'plan', text: 'Splitting the work…' });
   const used = new Set();
   const plan = await oneShot(quick.length ? quick : order, { prompt: `REQUEST:\n${ask.slice(0, 12_000)}`, system: SPLIT_SYS, used, signal: st.ac.signal });
@@ -281,7 +282,7 @@ async function runSwarm(id, st, messages, order, flush) {
   parts = (Array.isArray(parts) ? parts : []).filter((p) => p?.instructions).slice(0, 6);
   if (parts.length < 2) { activity(id, st, { phase: 'think', text: 'One part is enough — writing it…' }); return false; }
   // Free / fast workers first, each part on a different account where possible.
-  const workers = rankedModels().filter((m) => !isCli(m)).sort((a, b) => (b.health === 'ok') - (a.health === 'ok') || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
+  const workers = rankedModels().filter((m) => !isCli(m) && !m.paid).sort((a, b) => (b.health === 'ok') - (a.health === 'ok') || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
   let done = 0;
   activity(id, st, { phase: 'hand', text: `Split into ${parts.length} parts · 0 done…`, detail: parts.map((p) => p.title).join(', ') });
   const results = await Promise.all(parts.map(async (p, k) => {

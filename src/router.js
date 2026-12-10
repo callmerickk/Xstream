@@ -360,6 +360,7 @@ function routeFor(model, avoid, skip, promptChars, routing = {}) {
   const provider = getProvider(model.provider);
   if (!provider || !provider.wired) return null;
   if (provider.id === 'claude') return null;   // 0.5: only as a pinned Manager entry (pinnedRoute)
+  if (Number(model.paid)) return null;          // 0.6.5: paid (credit) models never run automatically
   if (Number(model.enabled) === 0) return null;
   if (avoid.has(provider.id) || skip.has(provider.id)) return null;
   if (modelCooling(model)) return null;
@@ -377,7 +378,7 @@ function routeFor(model, avoid, skip, promptChars, routing = {}) {
 /** A role entry pinned to one account: only that account, and a failure of that account doesn't block its siblings. */
 function pinnedRoute(model, accountId, skip, promptChars, routing = {}) {
   const provider = getProvider(model.provider);
-  if (!provider || !provider.wired || Number(model.enabled) === 0 || modelCooling(model)) return null;
+  if (!provider || !provider.wired || Number(model.enabled) === 0 || modelCooling(model) || Number(model.paid)) return null;
   if (skip.has(`acct:${accountId}`)) return null;
   const perProvider = routing.providerRunning || new Map();
   if (Number(perProvider.get(provider.id) || 0) >= providerOptions(provider.id).maxParallel) return null;

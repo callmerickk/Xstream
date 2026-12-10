@@ -60,7 +60,7 @@ Reply with ONLY one \`\`\`html code block containing the full page.
 If the project is too broken to run at all, reply with one line: BROKEN: <short reason, max 20 words>.`;
 
 async function convert(text) {
-  const order = modeModels('code').slice(0, 6);
+  const order = modeModels('code').filter((m) => !m.paid).slice(0, 6);
   let lastErr = 'no code model is free right now';
   for (const m of order) {
     const provider = getProvider(m.provider);

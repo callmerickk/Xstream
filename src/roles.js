@@ -89,6 +89,7 @@ export function options(role = '') {
   for (const m of all('SELECT * FROM models WHERE enabled = 1')) {
     const p = getProvider(m.provider);
     if (!p || ['freebuff', 'freebuffweb', 'arena'].includes(m.provider)) continue;
+    if (Number(m.paid)) continue;   // 0.6.5: paid (credit) models are never assigned to a role
     // 0.5: Claude CLI only for the Manager, only Opus.
     if (isClaude(m) && (role !== 'manager' || m.model !== 'claude-opus')) continue;
     if (p.kind === 'cli') {
