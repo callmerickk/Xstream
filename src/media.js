@@ -312,7 +312,13 @@ async function sweep() {
       GROUP BY kind, model ORDER BY pri ASC, kind ASC, model ASC LIMIT 12`, day);
     if (!todo.length) return;
     const counts = { ok: 0, limited: 0, fail: 0 };
-    for (const t of todo) { const r = await testMediaModel(t.kind, t.model).catch(() => ({ status: 'fail' })); counts[r.status] = (counts[r.status] || 0) + 1; }
+    const why = [];
+    for (const t of todo) {
+      const r = await testMediaModel(t.kind, t.model).catch((e) => ({ status: 'fail', error: e.message }));
+      counts[r.status] = (counts[r.status] || 0) + 1;
+      if (r.status !== 'ok') why.push(`${t.model}: ${String(r.error || get('SELECT reason FROM app_media_models WHERE kind = ? AND model = ? AND reason IS NOT NULL ORDER BY last_test DESC', t.kind, t.model)?.reason || '?').replace(/\s+/g, ' ').slice(0, 90)}`);
+    }
+    if (why.length) logEvent('warn', `media auto-test reasons: ${why.slice(0, 6).join(' | ')}`.slice(0, 900));
     logEvent('info', `media auto-test: ${todo.length} model(s) · ${counts.ok} green, ${counts.limited} limited, ${counts.fail} failing · now ${mediaModels('image').length} image / ${mediaModels('video').length} video green`);
   } finally { sweeping = false; }
 }
