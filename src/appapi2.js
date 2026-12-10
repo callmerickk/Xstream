@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { all, get, run, db, logEvent, DATA_DIR } from './db.js';
 import { decrypt } from './secrets.js';
 import { rankedModels } from './appapi.js';
+import { mediaModels, mediaPlan, genImage, imageBytes, startVideo, pollOrVideo, noteUse } from './media.js';
 
 const FILES = path.join(DATA_DIR, 'app-files');
 const MEDIA = path.join(DATA_DIR, 'app-media');
@@ -36,24 +37,9 @@ function keysOf(provider) {
 // ---------- models per mode ----------
 const CODE_BOOST = [[/codex|coder|devstral/i, 6], [/sonnet|opus|claude/i, 4], [/deepseek/i, 3], [/gpt-5/i, 2]];
 export function modeModels(mode, { listAll = false } = {}) {
-  if (mode === 'image') {
-    const out = [];
-    if (keysOf('gemini').length) out.push({ id: 'img:gemini', name: 'Gemini 2.5 Flash Image', providerLabel: 'Google key', strength: 95, health: 'ok' });
-    if (keysOf('openrouter').length || process.env.OPENROUTER_KEY) out.push({ id: 'img:openrouter', name: 'Gemini Flash Image', providerLabel: 'OpenRouter', strength: 90, health: 'ok' });
-    // 0.6.5: every working OpenRouter model that can draw (output modality "image"); paid ones last, marked.
-    for (const m of rankedModels({ listAll }).filter((x) => x.provider === 'openrouter' && String(x.outMod || '').includes('image'))) {
-      out.push({ id: `img:or:${m.model}`, name: m.name, providerLabel: 'OpenRouter', strength: m.strength, health: m.health, paid: m.paid });
-    }
-    out.push({ id: 'img:freellm', name: 'FLUX / SD', providerLabel: 'FreeLLMAPI', strength: 80, health: 'untested' });
-    out.push({ id: 'img:flux', name: 'FLUX (free)', providerLabel: 'Pollinations', strength: 70, health: 'ok' });
-    return out;
-  }
-  if (mode === 'video') {
-    return keysOf('gemini').length
-      ? [{ id: 'vid:veo3', name: 'Veo 3 Fast', providerLabel: 'Google key', strength: 95, health: 'untested' },
-         { id: 'vid:veo2', name: 'Veo 2', providerLabel: 'Google key', strength: 85, health: 'untested' }]
-      : [];
-  }
+  // 0.6.9: image and video models from every account, green only (a real generation passed on at least one key).
+  if (mode === 'image') return mediaModels('image');
+  if (mode === 'video') return mediaModels('video');
   const ranked = rankedModels({ listAll });
   const text = ranked.filter((m) => String(m.outMod || 'text').includes('text'));
   if (mode !== 'code') return text;
@@ -63,100 +49,7 @@ export function modeModels(mode, { listAll = false } = {}) {
 }
 
 // ---------- image ----------
-async function imgGemini(prompt) {
-  for (const k of keysOf('gemini')) {
-    for (const model of ['gemini-2.5-flash-image', 'gemini-2.5-flash-image-preview', 'gemini-2.0-flash-preview-image-generation']) {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(k.key)}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(120_000),
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } }),
-      }).catch((e) => ({ ok: false, status: 0, text: async () => String(e) }));
-      if (!r.ok) { if (r.status === 404 || r.status === 400) continue; break; }
-      const j = await r.json();
-      const part = (j.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
-      if (part) return { b64: part.inlineData.data, mime: part.inlineData.mimeType || 'image/png', model: 'Gemini 2.5 Flash Image' };
-    }
-  }
-  throw new Error('gemini image: no key worked');
-}
-async function imgOpenRouter(prompt) {
-  const keys = keysOf('openrouter').map((k) => k.key);
-  if (process.env.OPENROUTER_KEY) keys.push(process.env.OPENROUTER_KEY);
-  for (const key of keys) {
-    for (const model of ['google/gemini-2.5-flash-image-preview:free', 'google/gemini-2.5-flash-image']) {
-      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST', signal: AbortSignal.timeout(120_000),
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'HTTP-Referer': 'https://github.com/xcoder-hub', 'X-Title': 'xcoder hub' },
-        body: JSON.stringify({ model, modalities: ['image', 'text'], messages: [{ role: 'user', content: prompt }] }),
-      }).catch(() => null);
-      if (!r?.ok) continue;
-      const j = await r.json();
-      const url = j.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-      if (url?.startsWith('data:')) return { b64: url.split(',')[1], mime: url.slice(5, url.indexOf(';')), model: 'Gemini Flash Image (OpenRouter)' };
-      if (url) return { url, model: 'Gemini Flash Image (OpenRouter)' };
-    }
-  }
-  throw new Error('openrouter image: none worked');
-}
-async function imgFreeLlm(prompt) {
-  const base = process.env.FREELLMAPI_BASE || 'http://127.0.0.1:3001/v1';
-  const r = await fetch(`${base}/images/generations`, {
-    method: 'POST', signal: AbortSignal.timeout(90_000),
-    headers: { 'content-type': 'application/json', ...(process.env.FREELLMAPI_KEY ? { authorization: `Bearer ${process.env.FREELLMAPI_KEY}` } : {}) },
-    body: JSON.stringify({ prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }),
-  }).catch(() => null);
-  if (!r?.ok) throw new Error('freellmapi image: unavailable');
-  const j = await r.json();
-  const d = j.data?.[0];
-  if (d?.b64_json) return { b64: d.b64_json, mime: 'image/png', model: 'FLUX / SD (FreeLLMAPI)' };
-  if (d?.url) return { url: d.url, model: 'FLUX / SD (FreeLLMAPI)' };
-  throw new Error('freellmapi image: empty');
-}
-async function imgFlux(prompt) {
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 900))}?width=1024&height=1024&nologo=true&model=flux&seed=${Math.floor(Math.random() * 1e6)}`;
-  const r = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  if (!r.ok) throw new Error(`flux ${r.status}`);
-  const buf = Buffer.from(await r.arrayBuffer());
-  return { b64: buf.toString('base64'), mime: r.headers.get('content-type') || 'image/jpeg', model: 'FLUX (free)' };
-}
-async function imgOpenRouterModel(prompt, model) {
-  const keys = keysOf('openrouter').map((k) => k.key);
-  for (const key of keys) {
-    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', signal: AbortSignal.timeout(120_000),
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, 'HTTP-Referer': 'https://github.com/xcoder-hub', 'X-Title': 'xcoder hub' },
-      body: JSON.stringify({ model, modalities: ['image', 'text'], max_tokens: 1500, messages: [{ role: 'user', content: prompt }] }),
-    }).catch(() => null);
-    if (!r?.ok) continue;
-    const j = await r.json();
-    const url = j.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-    if (url?.startsWith('data:')) return { b64: url.split(',')[1], mime: url.slice(5, url.indexOf(';')), model: `${model} (OpenRouter)` };
-    if (url) return { url, model: `${model} (OpenRouter)` };
-  }
-  throw new Error(`openrouter image ${model}: none worked`);
-}
-const IMG_BASE = { 'img:gemini': imgGemini, 'img:openrouter': imgOpenRouter, 'img:freellm': imgFreeLlm, 'img:flux': imgFlux };
-const IMG = new Proxy(IMG_BASE, { get: (t, k) => t[k] || (String(k).startsWith('img:or:') ? (prompt) => imgOpenRouterModel(prompt, String(k).slice(7)) : undefined) });
-
-function saveMedia(out, ext) {
-  const id = crypto.randomBytes(9).toString('hex') + ext;
-  if (out.b64) fs.writeFileSync(path.join(MEDIA, id), Buffer.from(out.b64, 'base64'));
-  return id;
-}
-
-// ---------- video (Gemini Veo, long-running) ----------
-async function veoStart(prompt, model) {
-  for (const k of keysOf('gemini')) {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:predictLongRunning`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': k.key }, signal: AbortSignal.timeout(60_000),
-      body: JSON.stringify({ instances: [{ prompt }], parameters: { aspectRatio: '16:9' } }),
-    }).catch(() => null);
-    if (!r) continue;
-    const j = await r.json().catch(() => ({}));
-    if (r.ok && j.name) return { op: j.name, keyId: k.id };
-    logEvent('warn', `app video: ${model} ${r.status} ${String(j.error?.message || '').slice(0, 120)}`);
-  }
-  return null;
-}
+// 0.6.9: image / video generation lives in media.js (every account, real tests, green first).
 
 export function mountAppApi2(app) {
   // models for a mode (chat stays on /api/app/models without ?mode for the 0.1.x app)
@@ -165,27 +58,31 @@ export function mountAppApi2(app) {
   app.post('/api/app/image', async (req, res) => {
     const prompt = String(req.body?.prompt || '').trim().slice(0, 4000);
     if (!prompt) { res.status(400).json({ error: 'no prompt' }); return; }
-    let order = modeModels('image');
-    const want = String(req.body?.modelId || '');
-    if (want) { const i = order.findIndex((m) => m.id === want); if (i > 0) order = [order[i], ...order.slice(0, i), ...order.slice(i + 1)]; }
-    const notes = []; let prev = null;
-    for (const m of order) {
-      try {
-        const out = await IMG[m.id](prompt);
-        if (prev) notes.push(`${prev} wasn't available — made with ${out.model}`);
-        let file = null;
-        if (out.b64) file = saveMedia(out, out.mime?.includes('png') ? '.png' : '.jpg');
-        else if (out.url) {
-          const r = await fetch(out.url, { signal: AbortSignal.timeout(60_000) });
-          file = saveMedia({ b64: Buffer.from(await r.arrayBuffer()).toString('base64') }, '.png');
+    // 0.6.9: the picked model first, then the other green ones, then untested ones (never red), each on its own keys.
+    const plan = mediaPlan('image', String(req.body?.modelId || ''));
+    const notes = []; let prev = null; let tries = 0;
+    for (const step of plan) {
+      for (const row of step.rows) {
+        if (++tries > 8) break;
+        const account = row.account_id ? get('SELECT * FROM accounts WHERE id = ?', row.account_id) : null;
+        try {
+          const { buf, ext } = await imageBytes(await genImage(row, account, prompt));
+          noteUse(row, row.account_id, true);
+          const file = crypto.randomBytes(9).toString('hex') + ext;
+          fs.writeFileSync(path.join(MEDIA, file), buf);
+          const label = `${row.name || row.model}${account ? ` · ${account.alias}` : ''}`;
+          if (prev) notes.push(`${prev} didn't work — made with ${row.name || row.model}`);
+          run('INSERT INTO app_requests (at, provider, model, ok, ms) VALUES (?, ?, ?, 1, 0)', Date.now(), 'image', row.model);
+          logEvent('info', `app image: made with ${row.provider}/${row.model}${account ? ` on ${account.alias}` : ''}`);
+          res.json({ ok: true, model: label, file, notes });
+          return;
+        } catch (err) {
+          noteUse(row, row.account_id, false, err);
+          logEvent('warn', `app image: ${row.provider}/${row.model}${account ? ` on ${account.alias}` : ''} ${String(err?.message || err).slice(0, 140)} → next`);
+          prev = prev || row.name || row.model;
         }
-        run('INSERT INTO app_requests (at, provider, model, ok, ms) VALUES (?, ?, ?, 1, 0)', Date.now(), 'image', out.model);
-        res.json({ ok: true, model: out.model, file, notes });
-        return;
-      } catch (err) {
-        logEvent('warn', `app image: ${m.id} ${String(err?.message || err).slice(0, 120)} → next`);
-        prev = m.name;
       }
+      if (tries > 8) break;
     }
     res.status(502).json({ error: 'No image model answered. Try again in a minute.' });
   });
@@ -193,22 +90,43 @@ export function mountAppApi2(app) {
   app.post('/api/app/video', async (req, res) => {
     const prompt = String(req.body?.prompt || '').trim().slice(0, 2000);
     if (!prompt) { res.status(400).json({ error: 'no prompt' }); return; }
-    const models = String(req.body?.modelId || '') === 'vid:veo2' ? ['veo-2.0-generate-001'] : ['veo-3.0-fast-generate-001', 'veo-3.0-generate-001', 'veo-2.0-generate-001'];
-    for (const model of models) {
-      const s = await veoStart(prompt, model);
-      if (!s) continue;
-      const id = crypto.randomBytes(8).toString('hex');
-      run('INSERT INTO app_jobs (id, kind, status, model, op, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)', id, 'video', 'running', model, s.op, s.keyId, Date.now());
-      res.json({ ok: true, job: id, model });
-      return;
+    // 0.6.9: every video model found (Gemini Veo per key, OpenRouter video models), the picked one first.
+    let tries = 0;
+    for (const step of mediaPlan('video', String(req.body?.modelId || ''))) {
+      for (const row of step.rows) {
+        if (++tries > 6) break;
+        const account = row.account_id ? get('SELECT * FROM accounts WHERE id = ?', row.account_id) : null;
+        try {
+          const s = await startVideo(row, account, prompt);
+          noteUse(row, row.account_id, true);
+          const id = crypto.randomBytes(8).toString('hex');
+          run('INSERT INTO app_jobs (id, kind, status, model, op, key_id, at) VALUES (?, ?, ?, ?, ?, ?, ?)', id, 'video', 'running', row.model, s.op, row.account_id, Date.now());
+          res.json({ ok: true, job: id, model: `${row.name || row.model}${account ? ` · ${account.alias}` : ''}` });
+          return;
+        } catch (err) {
+          noteUse(row, row.account_id, false, err);
+          logEvent('warn', `app video: ${row.provider}/${row.model}${account ? ` on ${account.alias}` : ''} ${String(err?.message || err).slice(0, 140)} → next`);
+        }
+      }
+      if (tries > 6) break;
     }
-    res.status(502).json({ error: keysOf('gemini').length ? 'Video needs a Google key with Veo access (Veo is not on the free tier).' : 'Add a Google (Gemini) key to make videos.' });
+    res.status(502).json({ error: 'No video model accepted the job (video needs a key with video access or credit).' });
   });
 
   app.get('/api/app/video/:id', async (req, res) => {
     const j = get('SELECT * FROM app_jobs WHERE id = ?', safeId(req.params.id));
     if (!j) { res.status(404).json({ error: 'not found' }); return; }
     if (j.status !== 'running') { res.json({ status: j.status, file: j.file, error: j.error, model: j.model }); return; }
+    if (String(j.op || '').startsWith('or:')) {
+      // 0.6.9: OpenRouter video job
+      const p = await pollOrVideo(j.op, get('SELECT * FROM accounts WHERE id = ?', j.key_id)).catch((e) => ({ done: false, error: e.message }));
+      if (!p.done) { res.json({ status: 'running', model: j.model }); return; }
+      if (p.error || !p.buf) { run('UPDATE app_jobs SET status = ?, error = ? WHERE id = ?', 'failed', String(p.error || 'no video'), j.id); res.json({ status: 'failed', error: p.error || 'no video' }); return; }
+      const f = crypto.randomBytes(9).toString('hex') + '.mp4';
+      fs.writeFileSync(path.join(MEDIA, f), p.buf);
+      run('UPDATE app_jobs SET status = ?, file = ? WHERE id = ?', 'done', f, j.id);
+      res.json({ status: 'done', file: f, model: j.model }); return;
+    }
     const acc = get('SELECT secret_enc FROM accounts WHERE id = ?', j.key_id);
     let key = ''; try { key = decrypt(acc.secret_enc); } catch { /* key gone */ }
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/${j.op}`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
