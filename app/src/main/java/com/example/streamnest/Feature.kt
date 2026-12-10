@@ -9,7 +9,10 @@ package com.example.streamnest
 object Feature {
     /** The switches approved for the stable app. The only place to turn a feature on in StreamX.
      *  0.9.1: updatePill approved for StreamX by the owner (24 Nov 2026). */
-    private val STABLE: Set<String> = setOf("updatePill")
+    // 10 Dec 2026 (owner): every Xstream extra goes to StreamX in one update (StreamX Music included).
+    private val STABLE: Set<String> = setOf(
+        "accessDevices", "accessGate", "addonFirst", "askAhead", "bgCap", "bigScreen", "burstPlan", "cloudFind", "cloudPrep", "comboTest", "dataDiet", "detailTiming", "devAsk", "devRules", "fastManual", "fileNameCheck", "firstGood", "glassPlus", "hdrMode", "homeSteady", "hostDown", "inviteBoth", "lightPlugins", "linkMemory", "listenTogether", "music", "musicFix1", "musicLogo2", "musicLook2", "musicOrbit", "musicSearch2", "pluginGuard", "prepRescue", "roomRejoin", "smartCache", "smartFinish", "smartParts", "tastePick", "tasteRows", "updatePill", "wt2",
+    )
 
     private fun on(name: String): Boolean = Brand.IS_BETA || name in STABLE
 

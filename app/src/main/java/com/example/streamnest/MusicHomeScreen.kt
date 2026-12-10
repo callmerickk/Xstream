@@ -26,7 +26,7 @@ private fun musicIntent(ctx: Context) = Intent(ctx, if (Feature.music) MusicActi
 object MusicShortcut {
     private const val ID = "xstream_music"
     private fun info(ctx: Context) = ShortcutInfoCompat.Builder(ctx, ID)
-        .setShortLabel("Xstream Music").setLongLabel("Xstream Music")
+        .setShortLabel("${Brand.NAME} Music").setLongLabel("${Brand.NAME} Music")
         .setIcon(IconCompat.createWithResource(ctx, if (android.os.Build.VERSION.SDK_INT >= 26) R.mipmap.ic_music_x else R.drawable.ic_shortcut_music))
         .setIntent(musicIntent(ctx)).build()
 
@@ -40,7 +40,7 @@ object MusicShortcut {
 
     fun pin(ctx: Context) {
         val ok = runCatching { ShortcutManagerCompat.isRequestPinShortcutSupported(ctx) && ShortcutManagerCompat.requestPinShortcut(ctx, info(ctx), null) }.getOrDefault(false)
-        if (!ok) Snack.show("Hold the Xstream icon and drag “Xstream Music” to your home screen")
+        if (!ok) Snack.show("Hold the Xstream icon and drag “${Brand.NAME} Music” to your home screen")
     }
 }
 
@@ -62,7 +62,7 @@ class MusicWidget : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ok = runCatching { android.os.Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported &&
                 mgr.requestPinAppWidget(ComponentName(ctx, MusicWidget::class.java), null, null) }.getOrDefault(false)
-            if (!ok) Snack.show("Hold your home screen › Widgets › Xstream Music")
+            if (!ok) Snack.show("Hold your home screen › Widgets › ${Brand.NAME} Music")
         }
 
         /** The next two songs in the queue, shown as the stacked cards behind the playing one. */
@@ -126,7 +126,7 @@ class MusicWidget : AppWidgetProvider() {
         private fun views(ctx: Context): RemoteViews {
             val p = ctx.getSharedPreferences("music", Context.MODE_PRIVATE)
             val v = RemoteViews(ctx.packageName, R.layout.widget_music)
-            v.setTextViewText(R.id.wm_title, p.getString("w_title", null) ?: "Xstream Music")
+            v.setTextViewText(R.id.wm_title, p.getString("w_title", null) ?: "${Brand.NAME} Music")
             // The two cards peeking out on the right are the next songs; their names ride on the artist line.
             val nextName = p.getString("w_next1", null)?.substringBefore(" — ")
             v.setTextViewText(R.id.wm_sub, (p.getString("w_artist", null) ?: "Tap to play songs, albums and videos") + (nextName?.let { "  ·  Next: $it" } ?: ""))

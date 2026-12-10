@@ -197,8 +197,8 @@ private fun MusicOpening(onDone: () -> Unit) {
                 // "Xstream" slides out from behind the logo (X red, "stream" white).
                 Box(Modifier.clipToBounds()) {
                     Row(Modifier.graphicsLayer { translationX = -(1f - word.value) * size.width; alpha = word.value * (1f - zoom.value * 2f).coerceIn(0f, 1f) }) {
-                        Text("X", fontSize = 48.sp, fontWeight = FontWeight.ExtraBold, color = XRed, letterSpacing = (-1).sp)
-                        Text("stream", fontSize = 48.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, letterSpacing = (-1).sp)
+                        Text(if (Brand.IS_BETA) "X" else "Stream", fontSize = 48.sp, fontWeight = FontWeight.ExtraBold, color = XRed, letterSpacing = (-1).sp)
+                        Text(if (Brand.IS_BETA) "stream" else "X", fontSize = 48.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, letterSpacing = (-1).sp)
                     }
                 }
             }
@@ -260,8 +260,8 @@ private fun MusicProfilePicker(vm: AppViewModel, onPicked: () -> Unit) {
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (Feature.musicLogo2) XMusicLogo(72.dp) else Row(verticalAlignment = Alignment.CenterVertically) {
                 XMusicMark(30.dp)
-                Text("X", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = XRed)
-                Text("stream", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                Text(if (Brand.IS_BETA) "X" else "Stream", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = XRed)
+                Text(if (Brand.IS_BETA) "stream" else "X", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                 Text(" Music", fontSize = 18.sp, fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, color = Color(0xFFFF8A80))
             }
             Text("Who's listening?", Modifier.padding(top = 26.dp), fontSize = 28.sp, fontWeight = FontWeight.SemiBold)

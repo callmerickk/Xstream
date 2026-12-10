@@ -151,8 +151,8 @@ object MusicLook {
 fun MusicWordmark(size: Float = 22f, accent: Color = BtnColor) {
     if (Feature.musicLogo2) { XMusicLogo((size * 2.2f).dp); return }   // Music prompt 4: one logo instead of the text wordmark
     Row(verticalAlignment = Alignment.Bottom) {
-        Text("X", fontSize = size.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFE50914))
-        Text("stream", fontSize = size.sp, fontWeight = FontWeight.ExtraBold)
+        Text(if (Brand.IS_BETA) "X" else "Stream", fontSize = size.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFE50914))
+        Text(if (Brand.IS_BETA) "stream" else "X", fontSize = size.sp, fontWeight = FontWeight.ExtraBold)
         Text(" Music", fontSize = (size * 1.05f).sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Cursive, fontWeight = FontWeight.Bold, color = accent)
     }
 }
@@ -543,8 +543,8 @@ private fun MusicSplash(onDone: () -> Unit) {
         Box(Modifier.fillMaxSize().background(MusicLook.current.value.bg), Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.graphicsLayer { val k = 0.4f + 0.6f * a.value; scaleX = k; scaleY = k; alpha = a.value.coerceIn(0f, 1f) }) {
-                    Text("X", fontSize = 54.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFE50914))
-                    Text("stream", fontSize = 54.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(if (Brand.IS_BETA) "X" else "Stream", fontSize = 54.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFE50914))
+                    Text(if (Brand.IS_BETA) "stream" else "X", fontSize = 54.sp, fontWeight = FontWeight.ExtraBold)
                 }
                 Text("Music", Modifier.graphicsLayer { val k = 0.4f + 0.6f * b.value; scaleX = k; scaleY = k; alpha = b.value.coerceIn(0f, 1f); translationY = (1f - b.value) * 40f },
                     fontSize = 46.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Cursive, fontWeight = FontWeight.Bold, color = Color(0xFFFF5A4E))

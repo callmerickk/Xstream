@@ -81,7 +81,7 @@ fun MusicShortcutSheet(onDone: () -> Unit) {
                 .padding(22.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     XTile(64, 18, 30)
-                    Text("Add Xstream Music to your home screen?", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, lineHeight = 24.sp)
+                    Text("Add ${Brand.NAME} Music to your home screen?", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, lineHeight = 24.sp)
                 }
                 Text("Open your music in one tap, like its own app. You can always add it later from Music.",
                     Modifier.padding(top = 12.dp), fontSize = 14.sp, color = Color(0xFFB6C2DB), lineHeight = 20.sp)
@@ -109,7 +109,7 @@ fun MusicShortcutBanner(modifier: Modifier = Modifier) {
         .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(18.dp)).clickable { MusicShortcutAsk.add(ctx); show = false }
         .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         XTile(28, 8, 14)
-        Text("Add Xstream Music to your home screen", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        Text("Add ${Brand.NAME} Music to your home screen", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         Text("Add", color = Color(0xFFFF6B73), fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }

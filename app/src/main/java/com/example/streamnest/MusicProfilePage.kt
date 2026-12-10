@@ -220,7 +220,7 @@ fun MusicProfilePage(vm: AppViewModel, profileName: String, onClose: () -> Unit)
                         MusicLog.add("Profile: share my week tapped (profile $pid)")
                         scope.launch {
                             val bmp = withContext(Dispatchers.Default) { weekCard(name, s) }
-                            shareWeekCard(ctx, bmp, "My week on Xstream Music: ${s.total} listened")
+                            shareWeekCard(ctx, bmp, "My week on ${Brand.NAME} Music: ${s.total} listened")
                         }
                     }
                     .padding(vertical = 14.dp),
@@ -232,7 +232,7 @@ fun MusicProfilePage(vm: AppViewModel, profileName: String, onClose: () -> Unit)
             }
 
             Text(
-                "Stats count what you play in Xstream Music on this phone, from the day counting started. Taste chips are guesses from song titles, artists and the hours you listen.",
+                "Stats count what you play in ${Brand.NAME} Music on this phone, from the day counting started. Taste chips are guesses from song titles, artists and the hours you listen.",
                 color = MpSub, fontSize = 11.sp, modifier = Modifier.padding(top = 14.dp),
             )
         }
@@ -395,7 +395,7 @@ private fun weekCard(name: String, s: MpSummary): Bitmap {
     val grey = 0xFFAAAAAA.toInt()
     val red = 0xFFE50914.toInt()
 
-    text("Xstream Music", 90f, 130f, 40f, red, bold = true)
+    text("${Brand.NAME} Music", 90f, 130f, 40f, red, bold = true)
     text("${name.cut(16)}'s week", 90f, 250f, 84f, white, bold = true)
     text("${s.weekMs.let { mpTime(it) }} listened", 90f, 330f, 52f, grey)
 
