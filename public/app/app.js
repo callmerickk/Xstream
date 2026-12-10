@@ -44,7 +44,7 @@ function md(text) {
     if (m.index > pos) html += mdText(text.slice(pos, m.index));
     const lang = m[1] || 'code'; const code = m[2].replace(/\n$/, '');
     const web = isWebBlock(lang, code);
-    html += `<div class="code"><div class="h"><span class="grow">${esc(lang)}</span>${web ? '<button class="btn sm" data-act="pv">▶ Preview</button>' : ''}<button class="btn sm" data-act="copy">Copy</button></div><pre>${esc(code)}</pre></div>`;
+    html += `<div class="code"><div class="h"><span class="grow">${esc(lang)}</span>${web ? '<button class="btn sm" data-act="pv">▶ Preview</button>' : ''}<button class="btn sm" data-act="copy">Copy</button></div><pre>${lang === 'diff' ? code.split('\n').map((l) => `<span style="color:${/^(\+\+\+|---)/.test(l) ? '#fff' : l[0] === '+' ? '#6ee7a0' : l[0] === '-' ? '#ff7a80' : '#8a8f99'}">${esc(l)}</span>`).join('\n') : esc(code)}</pre></div>`;
     pos = m.index + m[0].length; if (!m[0].length) break;
   }
   if (pos < text.length) html += mdText(text.slice(pos));
