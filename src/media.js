@@ -318,7 +318,7 @@ async function sweep() {
       counts[r.status] = (counts[r.status] || 0) + 1;
       if (r.status !== 'ok') why.push(`${t.model}: ${String(r.error || get('SELECT reason FROM app_media_models WHERE kind = ? AND model = ? AND reason IS NOT NULL ORDER BY last_test DESC', t.kind, t.model)?.reason || '?').replace(/\s+/g, ' ').slice(0, 90)}`);
     }
-    if (why.length) logEvent('warn', `media auto-test reasons: ${why.slice(0, 6).join(' | ')}`.slice(0, 900));
+    if (why.length) logEvent('info', `media auto-test reasons: ${why.slice(0, 6).join(' | ')}`.slice(0, 900));
     logEvent('info', `media auto-test: ${todo.length} model(s) · ${counts.ok} green, ${counts.limited} limited, ${counts.fail} failing · now ${mediaModels('image').length} image / ${mediaModels('video').length} video green`);
   } finally { sweeping = false; }
 }
