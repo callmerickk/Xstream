@@ -307,19 +307,25 @@ async function sweep() {
   try {
     const day = Date.now() - 24 * 3600_000;
     // untested first, then images that failed or were limited more than a day ago (videos are never re-run automatically once green)
-    const todo = all(`SELECT kind, model, MIN(CASE WHEN status = 'untested' THEN 0 ELSE 1 END) AS pri FROM app_media_models
-      WHERE status = 'untested' OR (kind = 'image' AND status IN ('fail','limited') AND COALESCE(last_test, 0) < ?)
-      GROUP BY kind, model ORDER BY pri ASC, kind ASC, model ASC LIMIT 12`, day);
+    // Likely-useful first: free fallbacks and Google keys, then free OpenRouter, then other accounts; AI Horde (slow
+    // volunteer queue behind OmniRouter) last. One queue per provider, run side by side.
+    const todo = all(`SELECT kind, model, MIN(provider) AS provider, MIN(CASE WHEN status = 'untested' THEN 0 ELSE 1 END) AS pri,
+      MIN(CASE WHEN account_id = 0 THEN 0 WHEN provider = 'gemini' THEN 1 WHEN provider = 'openrouter' AND free = 1 THEN 2
+        WHEN provider = 'openrouter' THEN 4 WHEN model LIKE 'aihorde/%' THEN 6 ELSE 3 END) AS src
+      FROM app_media_models WHERE status = 'untested' OR (kind = 'image' AND status IN ('fail','limited') AND COALESCE(last_test, 0) < ?)
+      GROUP BY kind, model ORDER BY pri ASC, src ASC, kind ASC, model ASC LIMIT 24`, day);
     if (!todo.length) return;
     const counts = { ok: 0, limited: 0, fail: 0 };
     const why = [];
-    for (const t of todo) {
+    const queues = new Map();
+    for (const t of todo) { const q = queues.get(t.provider) || []; q.push(t); queues.set(t.provider, q); }
+    await Promise.all([...queues.values()].map(async (q) => { for (const t of q) {
       const r = await testMediaModel(t.kind, t.model).catch((e) => ({ status: 'fail', error: e.message }));
       counts[r.status] = (counts[r.status] || 0) + 1;
       if (r.status !== 'ok') why.push(`${t.model}: ${String(r.error || get('SELECT reason FROM app_media_models WHERE kind = ? AND model = ? AND reason IS NOT NULL ORDER BY last_test DESC', t.kind, t.model)?.reason || '?').replace(/\s+/g, ' ').slice(0, 90)}`);
-    }
+    } }));
     if (why.length) logEvent('info', `media auto-test reasons: ${why.slice(0, 6).join(' | ')}`.slice(0, 900));
-    logEvent('info', `media auto-test: ${todo.length} model(s) · ${counts.ok} green, ${counts.limited} limited, ${counts.fail} failing · now ${mediaModels('image').length} image / ${mediaModels('video').length} video green`);
+    logEvent('info', `media auto-test: ${todo.length} model(s) · ${counts.ok} green, ${counts.limited} limited, ${counts.fail} failing · now ${mediaModels('image').length} image / ${mediaModels('video').length} video green: ${[...mediaModels('image'), ...mediaModels('video')].map((m) => `${m.provider}/${m.model}${m.keys.length ? ` (${m.keys.join(',')})` : ''}`).slice(0, 10).join(', ')}`.slice(0, 900));
   } finally { sweeping = false; }
 }
 let lastDiscover = 0;
