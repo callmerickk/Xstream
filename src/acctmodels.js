@@ -1,0 +1,197 @@
+// Per-account model browser (Xcoder AI 0.6.2). For one account: every model it can use, fetched live from the
+// provider (OpenRouter's whole list incl. :free, Mistral, Antigravity, Codex, FreeLLMAPI, OmniRouter, …), with each
+// model's last test (working / failing + reason / untested), time and speed. Testing is parallel and backs off on
+// rate limits. A model that passes is added to the hub's registry (healthy), so it shows up everywhere: chat model
+// lists, the role tree and the auto-planner. Lists are re-scanned daily and new free models get a first test.
+
+import { spawn } from 'node:child_process';
+import { all, get, run, db, logEvent } from './db.js';
+import { decrypt } from './secrets.js';
+import { getProvider } from './providers/index.js';
+import { listModelEntries } from './providers/openai_compat.js';
+import { parseKaggleSecret } from './providers/kaggle.js';
+import { parseCustom } from './providers/index.js';
+import { guessBrain } from './models.js';
+import { strength } from './appapi.js';
+import { CLI_KINDS, binPath } from './clis.js';
+import { notify } from './bus.js';
+
+db.exec(`CREATE TABLE IF NOT EXISTS app_acct_models (account_id INTEGER NOT NULL, model TEXT NOT NULL, status TEXT DEFAULT 'untested', reason TEXT,
+  last_test INTEGER, ms INTEGER, seen_at INTEGER, free INTEGER DEFAULT 0, ctx INTEGER, PRIMARY KEY (account_id, model))`);
+
+const CODEX_MODELS = ['gpt-5-codex', 'gpt-5', 'gpt-5-mini', 'o4-mini'];
+const secretOf = (a) => { try { return a.secret_enc ? decrypt(a.secret_enc) : null; } catch { return null; } };
+
+function runAgyModels(account) {
+  return new Promise((resolve) => {
+    const home = account.home_dir;
+    const wrapper = new URL('../bin/agy-session.sh', import.meta.url).pathname;
+    const env = { PATH: `/usr/local/bin:/usr/bin:/bin:/home/ubuntu/.local/bin`, HOME: home, LANG: 'C.UTF-8', NO_COLOR: '1' };
+    const key = secretOf(account); if (key) env.GEMINI_API_KEY = key;
+    const c = spawn(wrapper, ['models'], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = ''; const t = setTimeout(() => { try { c.kill(); } catch { /* gone */ } }, 40_000);
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; });
+    c.on('close', () => { clearTimeout(t); resolve(out); }); c.on('error', () => { clearTimeout(t); resolve(''); });
+  });
+}
+
+/** Every model this account can use, straight from its provider. */
+async function liveList(a) {
+  const p = getProvider(a.provider);
+  const secret = secretOf(a);
+  const signal = AbortSignal.timeout(45_000);
+  if (a.provider === 'openrouter') {
+    const r = await fetch('https://openrouter.ai/api/v1/models', { headers: secret ? { authorization: `Bearer ${secret}` } : {}, signal });
+    const j = await r.json();
+    return (j.data || []).map((m) => ({ id: m.id, ctx: m.context_length || 0,
+      free: /:free$/.test(m.id) || (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0) }));
+  }
+  if (a.provider === 'mistral') {
+    if (!secret) return CLI_KINDS.mistral.models.map(([id]) => ({ id, free: true }));
+    const r = await fetch('https://api.mistral.ai/v1/models', { headers: { authorization: `Bearer ${secret}` }, signal });
+    const j = await r.json();
+    return (j.data || []).filter((m) => m.capabilities?.completion_chat !== false).map((m) => ({ id: m.id, ctx: m.max_context_length || 0, free: true }));
+  }
+  if (a.provider === 'geminicli') {
+    if (!binPath('geminicli')) return CLI_KINDS.geminicli.models.map(([id]) => ({ id, free: true }));
+    const out = await runAgyModels(a);
+    const ids = [...new Set(out.split('\n').map((l) => l.trim().replace(/^[-*•>\s]+/, '').split(/\s+/)[0])
+      .filter((w) => /^(gemini|claude|gpt|o\d|models\/)[\w.\-:/]*$/i.test(w || '')))];
+    return (ids.length ? ids : CLI_KINDS.geminicli.models.map(([id]) => id)).map((id) => ({ id: id.replace(/^models\//, ''), free: true }));
+  }
+  if (a.provider === 'chatgpt') return CODEX_MODELS.map((id) => ({ id, free: true }));
+  if (a.provider === 'claude') return [{ id: 'claude-opus', free: true }];
+  if (a.provider === 'kaggle') {
+    const { base, key } = parseKaggleSecret(secret);
+    return base ? (await listModelEntries(base, { secret: key, signal })).map((e) => ({ ...e, free: true })) : [];
+  }
+  if (a.provider === 'custom') {
+    const { base, key } = parseCustom(secret);
+    return base ? (await listModelEntries(base, { secret: key, signal })).map((e) => ({ id: `${a.alias}|${e.id}`, ctx: e.ctx, free: false })) : [];
+  }
+  if (p?.discover) return (await p.discover({ account: a, secret, signal })).map((e) => (typeof e === 'string' ? { id: e } : e))
+    .map((e) => ({ ...e, free: ['freellmapi', 'nara', 'freemodel', 'gemini', 'groq'].includes(a.provider) || /:free$/.test(e.id) }));
+  return all('SELECT model AS id FROM models WHERE provider = ?', a.provider);
+}
+
+export async function scanAccount(accountId) {
+  const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
+  if (!a) throw new Error('Account not found.');
+  const now = Date.now();
+  const list = await liveList(a);
+  const fresh = [];
+  for (const m of list) {
+    const had = get('SELECT 1 AS x FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, m.id);
+    run(`INSERT INTO app_acct_models (account_id, model, seen_at, free, ctx) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(account_id, model) DO UPDATE SET seen_at = excluded.seen_at, free = excluded.free, ctx = excluded.ctx`, a.id, m.id, now, m.free ? 1 : 0, m.ctx || null);
+    if (!had) fresh.push(m);
+  }
+  return { total: list.length, fresh };
+}
+
+const testing = new Map();   // accountId -> { done, total, at }
+
+/** Register a model that works, so every part of the hub can use it. */
+function register(a, model, ctx) {
+  const row = get('SELECT * FROM models WHERE provider = ? AND model = ?', a.provider, model);
+  const brain = Math.max(guessBrain(model), strength({ model, brain: guessBrain(model) }));
+  const tier = brain >= 90 ? 'supervisor' : brain >= 75 ? 'reviewer' : 'worker';
+  if (!row) {
+    run('INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test, last_ms) VALUES (?, ?, ?, ?, ?, 1, 1, ?, NULL)',
+      a.provider, model, tier, brain, Number(ctx) > 0 ? Number(ctx) : 32000, Date.now());
+    logEvent('info', `models: ${a.provider}/${model} works on ${a.alias} → added (${tier}, brain ${brain})`);
+  } else run('UPDATE models SET enabled = 1, healthy = 1, last_test = ?, last_error = NULL WHERE id = ?', Date.now(), row.id);
+}
+
+export async function testModel(accountId, model) {
+  const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
+  if (!a) throw new Error('Account not found.');
+  const p = getProvider(a.provider);
+  if (!p?.wired) throw new Error('This provider is not set up on the hub.');
+  const t0 = Date.now();
+  let status = 'ok'; let reason = ''; let text = '';
+  try {
+    const out = await p.run({ prompt: 'Reply with the single word OK.', system: 'You are a connectivity test. Reply with OK.', account: a, secret: secretOf(a), model,
+      signal: AbortSignal.timeout(a.kind === 'cli' ? 180_000 : 60_000), jobId: `mtest-${a.id}` });
+    text = String(out?.text || '').trim();
+    if (!text) { status = 'fail'; reason = 'empty answer'; }
+  } catch (err) {
+    const kind = p.classify ? p.classify(err) : 'other';
+    status = kind === 'rate' || kind === 'limit' ? 'limited' : 'fail';
+    reason = `${kind}: ${String(err?.output || err?.body || err?.message || 'error').replace(/\s+/g, ' ').slice(-180)}`;
+  }
+  const ms = Date.now() - t0;
+  const ctx = get('SELECT ctx FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.ctx;
+  run(`INSERT INTO app_acct_models (account_id, model, status, reason, last_test, ms, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(account_id, model) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_test = excluded.last_test, ms = excluded.ms`,
+  a.id, model, status, reason || null, Date.now(), ms, Date.now());
+  if (status === 'ok') register(a, model, ctx);
+  return { model, status, reason, ms, reply: text.slice(0, 200) };
+}
+
+/** Test every model of an account: a few at a time, and stop pushing when the provider says "slow down". */
+export function testAll(accountId, { onlyUntested = false, max = 400 } = {}) {
+  const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
+  if (!a) throw new Error('Account not found.');
+  if (testing.has(a.id)) return testing.get(a.id);
+  const rows = all(`SELECT model FROM app_acct_models WHERE account_id = ? ${onlyUntested ? "AND status = 'untested'" : ''} ORDER BY free DESC, model ASC`, a.id).slice(0, max);
+  const st = { done: 0, total: rows.length, at: Date.now() };
+  testing.set(a.id, st);
+  const width = a.kind === 'cli' ? 1 : 3;
+  let limited = 0; let i = 0;
+  const worker = async () => {
+    while (i < rows.length) {
+      const m = rows[i++].model;
+      if (limited >= 3) { run("UPDATE app_acct_models SET reason = 'not tested yet: rate limited, try later' WHERE account_id = ? AND model = ? AND status = 'untested'", a.id, m); st.done += 1; continue; }
+      const r = await testModel(a.id, m).catch((e) => ({ status: 'fail', reason: e.message }));
+      if (r.status === 'limited') { limited += 1; await new Promise((z) => setTimeout(z, 4000 * limited)); } else limited = Math.max(0, limited - 1);
+      st.done += 1;
+    }
+  };
+  void Promise.all(Array.from({ length: width }, worker)).finally(() => {
+    testing.delete(a.id);
+    logEvent('info', `models: tested ${st.total} model(s) on ${a.alias}`);
+    notify('accounts', { id: String(a.id) });
+  });
+  return st;
+}
+
+export async function askModel(accountId, model, text) {
+  const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
+  if (!a) throw new Error('Account not found.');
+  const p = getProvider(a.provider);
+  const t0 = Date.now();
+  const out = await p.run({ prompt: String(text || '').slice(0, 20_000), system: 'You are a helpful assistant.', account: a, secret: secretOf(a), model,
+    signal: AbortSignal.timeout(a.kind === 'cli' ? 300_000 : 120_000), jobId: `mask-${a.id}` });
+  return { text: String(out?.text || ''), ms: Date.now() - t0 };
+}
+
+export function accountModels(accountId) {
+  const a = get('SELECT * FROM accounts WHERE id = ?', Number(accountId));
+  if (!a) return null;
+  const rows = all('SELECT * FROM app_acct_models WHERE account_id = ?', a.id);
+  const rank = { ok: 0, limited: 1, untested: 2, fail: 3 };
+  rows.sort((x, y) => (rank[x.status] ?? 2) - (rank[y.status] ?? 2) || y.free - x.free || x.model.localeCompare(y.model));
+  const reg = new Set(all('SELECT model FROM models WHERE provider = ? AND enabled = 1 AND healthy = 1', a.provider).map((r) => r.model));
+  return {
+    account: { id: a.id, alias: a.alias, provider: a.provider, label: getProvider(a.provider)?.label || a.provider },
+    scannedAt: Math.max(0, ...rows.map((r) => Number(r.seen_at) || 0)),
+    testing: testing.get(a.id) || null,
+    models: rows.map((r) => ({ model: String(r.model).split('|').pop(), id: r.model, status: r.status || 'untested', reason: r.reason || '', lastTest: r.last_test || 0,
+      ms: r.ms || null, free: Boolean(r.free), ctx: r.ctx || null, inHub: reg.has(r.model) })),
+  };
+}
+
+// Daily: re-scan every account's list; a few new free models per account get a first test.
+async function daily() {
+  for (const a of all("SELECT * FROM accounts WHERE status NOT IN ('disabled') AND provider NOT IN ('freebuff','freebuffweb','arena','duck','v0')")) {
+    try {
+      const { fresh } = await scanAccount(a.id);
+      const free = fresh.filter((m) => m.free).slice(0, 5);
+      for (const m of free) await testModel(a.id, m.id).catch(() => {});
+      if (fresh.length) logEvent('info', `models: ${a.alias} has ${fresh.length} new model(s)${free.length ? `, tested ${free.length} free` : ''}`);
+    } catch (e) { logEvent('warn', `models: scan ${a.alias}: ${String(e.message).slice(0, 120)}`); }
+  }
+}
+setTimeout(() => { void daily(); }, 3 * 60_000).unref();
+setInterval(() => { void daily(); }, 24 * 3600_000).unref();

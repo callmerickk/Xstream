@@ -240,9 +240,12 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
   } else if (kind === 'geminicli') {
     // Antigravity CLI: prompt as an argument, streamed JSON out, low effort for quick chat. A key account uses GEMINI_API_KEY.
     args = ['-p', full.slice(0, 120_000), '--output-format', 'stream-json', '--print-timeout', '300s', ...(fast ? ['--effort', 'low'] : [])]; stdin = '';
+    // 0.6.2: a model picked in the account's model list (the default entry keeps agy's own choice).
+    if (model && !CLI_KINDS.geminicli.models.some(([m]) => m === model)) args.push('--model', String(model));
     if (secret) env.GEMINI_API_KEY = secret;
   } else if (kind === 'chatgpt') {
-    args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...(fast ? ['-c', 'model_reasoning_effort="low"'] : []), '-'];
+    args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', ...(fast ? ['-c', 'model_reasoning_effort="low"'] : []),
+      ...(model && !CLI_KINDS.chatgpt.models.some(([m]) => m === model) ? ['-m', String(model)] : []), '-'];
   } else if (kind === 'mistral') {
     args = ['--prompt', full.slice(0, 120_000), '--output', 'streaming']; stdin = '';
     if (secret) env.MISTRAL_API_KEY = secret;
@@ -250,6 +253,7 @@ function runCli(kind, { prompt, system, messages, account, secret, model, signal
     // ourselves and pin GLM 5.3 (works on free Vibe); VIBE_MODEL in .env can override (e.g. 'medium').
     writeVibeConfig(home);
     if (process.env.VIBE_MODEL) env.VIBE_ACTIVE_MODEL = process.env.VIBE_MODEL;
+    if (model && !CLI_KINDS.mistral.models.some(([m]) => m === model)) env.VIBE_ACTIVE_MODEL = String(model);
   }
   const t0 = Date.now(); let ttft = null;
   return new Promise((resolve, reject) => {

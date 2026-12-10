@@ -12,6 +12,7 @@ import { rankedModels } from './appapi.js';
 import { modeModels, filesText } from './appapi2.js';
 import { createTask, batchStatus } from './pipeline.js';
 import { workContext } from './context.js';
+import { setting } from './db.js';
 import { notify } from './bus.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id TEXT, mode TEXT, status TEXT NOT NULL, text TEXT DEFAULT '',
@@ -32,6 +33,13 @@ const CONTINUE = 'Your previous answer was cut off. Continue exactly where it st
 const PAUSED_NOTE = 'Every model is out of limits right now. Saved: tap Continue, or it carries on by itself when a model frees up.';
 
 const live = new Map();   // id -> { ac, listeners:Set<fn>, text, model, notes, cancelled }
+
+function usableAccounts(provider, model) {
+  const now = Date.now();
+  let rows = all("SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled','needs_check') AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY uses_today ASC, id ASC", provider, now);
+  if (provider === 'custom') { const alias = String(model || '').split('|')[0]; rows = rows.filter((a) => a.alias === alias); }
+  return rows;
+}
 
 function usableAccount(provider, model) {
   const now = Date.now();
@@ -156,7 +164,13 @@ async function runJob(id) {
   let lastFlush = 0; let prev = null; let finished = false;
   const flush = (force) => { if (force || Date.now() - lastFlush > 1000) { lastFlush = Date.now(); save(id, { text: st.text, model: st.model, notes: JSON.stringify(st.notes) }); } };
 
-  for (const m of order.slice(0, 14)) {
+  // 0.6.2 swarm: a bigger Code request is split into parts that free workers write at the same time, then merged.
+  const ask = String(messages[messages.length - 1]?.content || '');
+  if (mode === 'code' && !wanted && !st.text && (setting('app_swarm', 'auto') || 'auto') !== 'off' && isBig(ask)) {
+    try { finished = await runSwarm(id, st, messages, order, flush); } catch (e) { logEvent('warn', `swarm ${id}: ${e.message}`); }
+  }
+
+  for (const m of (finished ? [] : order.slice(0, 14))) {
     if (st.cancelled) break;
     const provider = getProvider(m.provider);
     const account = usableAccount(m.provider, m.model);
@@ -217,6 +231,82 @@ async function runJob(id) {
   emit(id, { status, error, done: true });
   live.delete(id);
   patchChat(get('SELECT * FROM app_chat_jobs WHERE id = ?', id));
+}
+
+// ---------- 0.6.2: swarm ----------
+const isBig = (t) => t.length > 600 || /\b(build|create|implement|make|write|generate|code)\b[\s\S]{0,80}\b(app|website|site|game|api|server|project|files|module|system|dashboard|components|backend|frontend|clone)\b/i.test(t);
+const SPLIT_SYS = 'You split a coding request into independent parts that different engineers can write at the same time without seeing each other. '
+  + 'Reply with ONLY a JSON array of 2-6 objects {"title": "...", "instructions": "..."} (each self-contained: say which files/functions to write and the shared names/interfaces to use). '
+  + 'If the request is small or can\'t be split cleanly, reply with [].';
+const PART_SYS = 'You are one engineer of a team working in parallel. Write ONLY your part, complete and working, in fenced code blocks with the file path on the first line as a comment. No preface.';
+const MERGE_SYS = 'You are the lead engineer. Merge the parts your team wrote into ONE complete, consistent answer to the original request: fix mismatched names, remove duplicates, fill gaps. '
+  + 'Return the final code in fenced blocks (file path on the first line), then a one-line summary. Do not mention the team.';
+
+/** One answer from the first model in [models] that has a free account not already busy in this swarm. */
+async function oneShot(models, { prompt, messages, system, used, signal, onProgress }) {
+  for (const m of models) {
+    const provider = getProvider(m.provider);
+    if (!provider) continue;
+    const account = usableAccounts(m.provider, m.model).find((a) => !used.has(a.id));
+    if (!account) continue;
+    used.add(account.id);
+    const t0 = Date.now();
+    try {
+      const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
+      const out = await provider.run({ prompt, messages, system, account, secret, model: m.model, signal, jobId: `swarm-${Date.now()}`, onProgress });
+      const text = String(out?.text || '');
+      if (!text.trim()) throw new Error('empty answer');
+      run('UPDATE accounts SET uses_today = uses_today + 1, last_used = ? WHERE id = ?', Date.now(), account.id);
+      run('INSERT INTO app_requests (at, provider, model, ok, ms) VALUES (?, ?, ?, 1, ?)', Date.now(), m.provider, m.model, Date.now() - t0);
+      return { text, m };
+    } catch (err) {
+      const kind = provider.classify ? provider.classify(err) : 'other';
+      if (['rate', 'limit', 'quota'].includes(kind)) run('UPDATE models SET cooldown_until = ? WHERE id = ?', Date.now() + 15 * 60_000, m.id);
+      if (signal?.aborted) throw err;
+    } finally { used.delete(account.id); }
+  }
+  return null;
+}
+
+async function runSwarm(id, st, messages, order, flush) {
+  const ask = String(messages[messages.length - 1].content);
+  const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
+  const quick = rankedModels().filter((m) => !isCli(m) && m.strength >= 70).sort((a, b) => (a.ms || 9e9) - (b.ms || 9e9));
+  activity(id, st, { phase: 'plan', text: 'Splitting the work…' });
+  const used = new Set();
+  const plan = await oneShot(quick.length ? quick : order, { prompt: `REQUEST:\n${ask.slice(0, 12_000)}`, system: SPLIT_SYS, used, signal: st.ac.signal });
+  if (!plan) return false;
+  let parts = [];
+  try { const t = String(plan?.text || ''); parts = JSON.parse(t.slice(t.indexOf('['), t.lastIndexOf(']') + 1)); } catch { parts = []; }
+  parts = (Array.isArray(parts) ? parts : []).filter((p) => p?.instructions).slice(0, 6);
+  if (parts.length < 2) { activity(id, st, { phase: 'think', text: 'One part is enough — writing it…' }); return false; }
+  // Free / fast workers first, each part on a different account where possible.
+  const workers = rankedModels().filter((m) => !isCli(m)).sort((a, b) => (b.health === 'ok') - (a.health === 'ok') || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
+  let done = 0;
+  activity(id, st, { phase: 'hand', text: `Split into ${parts.length} parts · 0 done…`, detail: parts.map((p) => p.title).join(', ') });
+  const results = await Promise.all(parts.map(async (p, k) => {
+    const mine = [...workers.slice(k % Math.max(1, workers.length)), ...workers.slice(0, k % Math.max(1, workers.length))];
+    const r = await oneShot(mine, { prompt: `ORIGINAL REQUEST:\n${ask.slice(0, 8000)}\n\nYOUR PART (${k + 1} of ${parts.length}): ${p.title}\n${p.instructions}`, system: PART_SYS, used, signal: st.ac.signal })
+      .catch(() => null);
+    done += 1;
+    activity(id, st, { phase: 'hand', text: `Split into ${parts.length} parts · ${done} done…`, detail: r ? `${p.title} · ${r.m.name}` : `${p.title} · no free worker` });
+    return r ? { title: p.title, text: r.text, by: r.m.name } : null;
+  }));
+  const ok = results.filter(Boolean);
+  if (!ok.length || st.cancelled) return false;
+  // One strong model merges, streaming the final answer.
+  activity(id, st, { phase: 'build', text: `Merging ${ok.length} parts…` });
+  const mergeMsgs = [{ role: 'system', content: MERGE_SYS }, ...messages.slice(0, -1),
+    { role: 'user', content: `ORIGINAL REQUEST:\n${ask}\n\n${ok.map((r, k) => `=== PART ${k + 1}: ${r.title} ===\n${r.text}`).join('\n\n')}` }];
+  const merged = await oneShot(order, { messages: mergeMsgs, prompt: mergeMsgs[mergeMsgs.length - 1].content, system: MERGE_SYS, used: new Set(), signal: st.ac.signal,
+    onProgress: (full) => { const t = String(full || ''); if (t.length > st.text.length) { const add = t.slice(st.text.length); st.text = t; emit(id, { t: add }); flush(false); } } });
+  const final = merged ? merged.text : ok.map((r) => `### ${r.title}\n\n${r.text}`).join('\n\n');
+  if (final.length > st.text.length && final.startsWith(st.text)) emit(id, { t: final.slice(st.text.length) }); else if (final !== st.text) emit(id, { sync: final });
+  st.text = final;
+  st.model = `${merged ? merged.m.name : 'Team'} · swarm of ${ok.length}`;
+  emit(id, { model: st.model });
+  flush(true);
+  return true;
 }
 
 export function createChatJob({ chatId, messages, mode, modelId, files, work = false }) {

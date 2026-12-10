@@ -340,14 +340,41 @@ async function pAccounts(m) {
    <div class="glass card"><div class="lbl">Add an API key (any provider; the host is only needed for custom ones)</div>
     <div class="row wrap"><input id="kKey" type="password" placeholder="Key" style="flex:2;min-width:220px"><input id="kHost" placeholder="Host (optional, e.g. api.example.com/v1)" style="flex:1;min-width:180px"><button class="btn white" id="kAdd">Add</button></div><div id="kMsg" class="err"></div></div>
    <div class="grid">${(j.providers || []).map((p) => `<div class="glass card"><div class="row"><b class="grow">${esc(p.label)}</b>${p.id === 'kaggle' ? '<button class="btn sm" id="omni">Open OmniRouter settings</button>' : ''}${p.inUse ? '<span class="chip"><span class="dot ok"></span>in use</span>' : ''}<span class="chip">${p.requestsToday} today</span></div>
-     <div class="list" style="margin-top:8px">${p.accounts.map((a) => `<div class="item"><span class="dot ${a.status === 'ready' ? 'ok' : a.status === 'cooldown' ? 'warn' : a.status === 'disabled' ? 'off' : 'bad'}"></span><div class="grow"><b>${esc(a.alias)}</b> <span class="sub">${esc(a.masked || '')}</span><div class="bar" style="margin-top:4px"><i style="width:${a.limitPct}%"></i></div></div>
+     <div class="list" style="margin-top:8px">${p.accounts.map((a) => `<div class="item"><span class="dot ${a.status === 'ready' ? 'ok' : a.status === 'cooldown' ? 'warn' : a.status === 'disabled' ? 'off' : 'bad'}"></span><div class="grow" style="cursor:pointer" data-models="${a.id}" title="Models this account can use"><b>${esc(a.alias)}</b> <span class="chip" style="font-size:11px">models ›</span> <span class="sub">${esc(a.masked || '')}</span><div class="bar" style="margin-top:4px"><i style="width:${a.limitPct}%"></i></div></div>
        ${a.hasKey ? `<button class="btn sm" data-copy="${a.id}">Copy</button>` : ''}<button class="btn sm" data-test="${a.id}">Test</button><button class="btn sm" data-tog="${a.id}">${a.status === 'disabled' ? 'Enable' : 'Disable'}</button><button class="btn sm danger" data-del="${a.id}">✕</button></div>`).join('') || '<p class="sub">No accounts.</p>'}</div></div>`).join('')}</div></div>`;
   const om = $('#omni'); if (om) om.onclick = async () => { const r = await api('/omnirouter'); const a = (r.accounts || []).find((x) => x.dashboard); if (a) window.open(a.dashboard, '_blank', 'noopener'); else alert('No OmniRouter address saved yet.'); };
   $('#kAdd').onclick = async () => { $('#kMsg').textContent = 'Testing the key…'; try { await post('/keys', { key: $('#kKey').value.trim(), host: $('#kHost').value.trim() }); render(); } catch (e) { $('#kMsg').textContent = e.message; } };
+  m.querySelectorAll('[data-models]').forEach((d) => { d.onclick = () => modelBrowser(Number(d.dataset.models)); });
   m.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => { const r = await post(`/keys/${b.dataset.copy}/reveal`); copy(r.key); b.textContent = 'Copied'; }; });
   m.querySelectorAll('[data-test]').forEach((b) => { b.onclick = async () => { b.textContent = '…'; const r = await post(`/accounts/${b.dataset.test}/test`).catch((e) => ({ ok: false, error: e.message })); b.textContent = r.ok ? '✅' : '❌'; b.title = r.error || ''; }; });
   m.querySelectorAll('[data-tog]').forEach((b) => { b.onclick = async () => { await post(`/accounts/${b.dataset.tog}/toggle`); render(); }; });
   m.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => { if (confirm('Delete this account?')) { await del(`/accounts/${b.dataset.del}`); render(); } }; });
+}
+
+// 0.6.2: every model one account can use, with live tests and a "send your own text" box.
+async function modelBrowser(id, rescan = false) {
+  modal('<p class="sub">Loading the model list from the provider…</p>');
+  let j; try { j = await api(`/accounts/${id}/models${rescan ? '?rescan=1' : ''}`); } catch (e) { return modal(`<p class="err">${esc(e.message)}</p>`); }
+  const badge = (x) => x.status === 'ok' ? '<span class="dot ok"></span> working' : x.status === 'fail' ? '<span class="dot bad"></span> failing' : x.status === 'limited' ? '<span class="dot warn"></span> limited' : '<span class="dot off"></span> untested';
+  modal(`<h3>${esc(j.account.label)} · ${esc(j.account.alias)}</h3><p class="sub">${j.models.length} models${j.scannedAt ? ` · listed ${ago(j.scannedAt)}` : ''}${j.testing ? ` · testing ${j.testing.done}/${j.testing.total}…` : ''}${j.scanError ? ` · <span class="err">${esc(j.scanError)}</span>` : ''}</p>
+   <div class="row wrap"><button class="btn white" id="mAll">Test all</button><button class="btn" id="mUntested">Test untested</button><button class="btn" id="mScan">Re-scan list</button><input id="mFilter" placeholder="Filter" style="max-width:180px"></div>
+   <div class="list" id="mList" style="margin-top:10px">${j.models.map((x) => `<div class="item col" data-m="${esc(x.id)}" style="align-items:stretch"><div class="row"><div class="grow"><b>${esc(x.model)}</b> ${x.free ? '<span class="chip" style="font-size:11px">free</span>' : ''} ${x.inHub ? '<span class="chip" style="font-size:11px">in Xcoder</span>' : ''}
+      <div class="sub" style="font-size:12px">${badge(x)}${x.ms ? ` · ${(x.ms / 1000).toFixed(1)} s` : ''}${x.lastTest ? ` · ${ago(x.lastTest)}` : ''}${x.reason ? ` · <span class="err">${esc(x.reason)}</span>` : ''}</div></div>
+      <button class="btn sm" data-t="${esc(x.id)}">Test</button><button class="btn sm" data-ask="${esc(x.id)}">Ask</button></div></div>`).join('')}</div>`,
+  (b) => {
+    $('#mAll', b).onclick = async () => { await post(`/accounts/${id}/models/test`, { all: true }); setTimeout(() => modelBrowser(id), 1500); };
+    $('#mUntested', b).onclick = async () => { await post(`/accounts/${id}/models/test`, { all: true, onlyUntested: true }); setTimeout(() => modelBrowser(id), 1500); };
+    $('#mScan', b).onclick = () => modelBrowser(id, true);
+    $('#mFilter', b).oninput = (e) => { const q = e.target.value.toLowerCase(); b.querySelectorAll('[data-m]').forEach((r) => { r.style.display = r.dataset.m.toLowerCase().includes(q) ? '' : 'none'; }); };
+    b.querySelectorAll('[data-t]').forEach((x) => { x.onclick = async () => { x.textContent = '…'; const r = await post(`/accounts/${id}/models/test`, { model: x.dataset.t }).catch((e) => ({ status: 'fail', reason: e.message })); x.textContent = r.status === 'ok' ? `✅ ${(r.ms / 1000).toFixed(1)}s` : '❌'; x.title = r.reason || ''; }; });
+    b.querySelectorAll('[data-ask]').forEach((x) => { x.onclick = () => {
+      const row = x.closest('[data-m]'); if (row.querySelector('.askbox')) return;
+      row.insertAdjacentHTML('beforeend', '<div class="askbox col" style="margin-top:6px"><div class="row"><input placeholder="Send your own text to this model"><button class="btn sm white">Send</button></div><pre class="box hidden"></pre></div>');
+      const box = row.querySelector('.askbox'); const out = box.querySelector('pre');
+      box.querySelector('button').onclick = async () => { out.classList.remove('hidden'); out.textContent = 'Waiting for the reply…'; const r = await post(`/accounts/${id}/models/ask`, { model: x.dataset.ask, text: box.querySelector('input').value }).catch((e) => ({ text: `Error: ${e.message}` })); out.textContent = `${r.text}${r.ms ? `\n\n(${(r.ms / 1000).toFixed(1)} s)` : ''}`; };
+    }; });
+  });
+  if (j.testing) setTimeout(() => { if (!$('#modal').classList.contains('hidden') && $('#mList')) modelBrowser(id); }, 4000);
 }
 
 // ---------------- CLI ----------------
@@ -449,9 +476,14 @@ async function pSettings(m) {
   m.innerHTML = `<div class="page"><h2>Settings</h2>
    <div class="glass card"><div class="lbl">Gemini key · chat, image, video and voice</div><p class="sub">${g.has ? `Saved on the hub: ${esc(g.masked)} (${esc(g.alias)})` : 'No Gemini key on the hub yet.'}</p>
     <div class="row"><input id="gk" type="password" placeholder="Gemini API key (AIza… or AQ.…)"><button class="btn white" id="gs">Save</button><button class="btn" id="gt">Test</button></div><div id="gm" style="margin-top:8px"></div></div>
+   <div class="glass card"><div class="lbl">Parallel chat (swarm) · Code mode</div><p class="sub">Auto: bigger Code requests are split into parts that free workers write at the same time, then one strong model merges them. Small requests still go to one fast model.</p>
+    <div class="seg" id="swarm"><button data-s="auto">Auto</button><button data-s="off">Off</button></div></div>
    <div class="glass card"><div class="lbl">Profile picture</div><div class="row wrap"><div class="avatar" id="av2" style="width:64px;height:64px">${$('#avatar').innerHTML}</div><input type="file" id="af" accept="image/*" style="max-width:260px"><input id="al" placeholder="…or paste an image / GIF link" style="max-width:320px"><button class="btn" id="as">Use link</button><button class="btn danger" id="ar">Remove</button></div><div id="am" class="err"></div></div>
    <div class="glass card"><div class="lbl">Phone app</div><p>Newest on the hub: ${u.version ? `Xcoder AI ${esc(u.version)}` : 'none'}</p>${u.notes ? `<div class="md sub">${md(u.notes)}</div>` : ''}</div>
    <div class="glass card"><button class="btn danger" id="so">Sign out of this browser</button></div></div>`;
+  const sw = await api('/settings/swarm').catch(() => ({ mode: 'auto' }));
+  const paintSw = (mode) => document.querySelectorAll('#swarm button').forEach((b) => b.classList.toggle('on', b.dataset.s === mode));
+  paintSw(sw.mode); $('#swarm').onclick = async (e) => { const v = e.target.dataset.s; if (!v) return; const r = await post('/settings/swarm', { mode: v }); paintSw(r.mode); };
   $('#gs').onclick = async () => { try { const r = await post('/gemini', { key: $('#gk').value.trim() }); $('#gm').innerHTML = `<span style="color:var(--ok)">✅ Saved as ${esc(r.alias)}</span>`; } catch (e) { $('#gm').innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
   $('#gt').onclick = async () => { $('#gm').textContent = 'Testing…'; try { const r = await post('/gemini/test'); $('#gm').innerHTML = ['chat', 'image', 'video', 'voice'].map((k) => `<div>${r[k]?.ok ? '✅' : '❌'} <b>${k}</b> <span class="sub">${esc(r[k]?.detail || '')}</span></div>`).join(''); } catch (e) { $('#gm').innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
   $('#af').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await api('/avatar', { method: 'POST', body: f, headers: { 'content-type': f.type || 'image/jpeg' } }); loadAvatar(); render(); };

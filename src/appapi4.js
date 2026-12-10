@@ -23,6 +23,7 @@ import { cliStatus, startCliLogin, cliLoginInput, cliLoginSession, cancelCliLogi
 import { rolesView, options as roleOptions, setRoleList, setOff, isOff, roleList, WEB_CLAUDE, planRoles, setLocked, plannedAt } from './roles.js';
 import { parseKaggleSecret } from './providers/kaggle.js';
 import { buildPreview, getPreview, chatPreviews, chatName } from './preview.js';
+import { scanAccount, testModel, testAll, askModel, accountModels } from './acctmodels.js';
 import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
 const REPO = 'callmerickk/Xcoder-AI';
@@ -347,6 +348,33 @@ export function mountAppApi4(app) {
     setSetting('app_avatar_at', String(Date.now()));
     res.json({ ok: true });
   });
+
+  // ---------- 0.6.2: per-account model browser ----------
+  app.get('/api/app/accounts/:id/models', async (req, res) => {
+    const id = Number(req.params.id);
+    let out = accountModels(id);
+    if (!out) { res.status(404).json({ error: 'Account not found.' }); return; }
+    if (!out.models.length || req.query.rescan === '1') {
+      try { await scanAccount(id); } catch (e) { out = { ...accountModels(id), scanError: String(e.message).slice(0, 200) }; res.json(out); return; }
+      out = accountModels(id);
+    }
+    res.json(out);
+  });
+  app.post('/api/app/accounts/:id/models/test', async (req, res) => {
+    const id = Number(req.params.id);
+    try {
+      if (req.body?.all) { res.json({ started: true, testing: testAll(id, { onlyUntested: Boolean(req.body?.onlyUntested) }) }); return; }
+      res.json(await testModel(id, String(req.body?.model || '')));
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.post('/api/app/accounts/:id/models/ask', async (req, res) => {
+    try { res.json(await askModel(Number(req.params.id), String(req.body?.model || ''), String(req.body?.text || ''))); }
+    catch (e) { res.status(400).json({ error: String(e?.output || e?.message || 'error').slice(-400) }); }
+  });
+
+  // ---------- 0.6.2: parallel chat (swarm) setting ----------
+  app.get('/api/app/settings/swarm', (req, res) => res.json({ mode: setting('app_swarm', 'auto') || 'auto' }));
+  app.post('/api/app/settings/swarm', (req, res) => { const m = req.body?.mode === 'off' ? 'off' : 'auto'; setSetting('app_swarm', m); res.json({ mode: m }); });
 
   // ---------- 0.5.1: website previews and chat names ----------
   app.post('/api/app/previews', (req, res) => {

@@ -57,7 +57,7 @@ function busTap(req, res, next) {
 
 // Strength by model family (higher = stronger); unknown models keep the hub's own brain score.
 const FAMILY = [
-  [/opus/i, 99], [/gpt-5(\.\d)?(-codex)?(?!-mini|-nano)/i, 97], [/sonnet-4|claude-4|sonnet-5/i, 96], [/gemini-(3|2\.5)-pro/i, 95],
+  [/opus/i, 99], [/glm-5|glm-4\.[5-9]/i, 88], [/kimi-k2\.5|minimax-m2|qwen3\.5/i, 87], [/gpt-5(\.\d)?(-codex)?(?!-mini|-nano)/i, 97], [/sonnet-4|claude-4|sonnet-5/i, 96], [/gemini-(3|2\.5)-pro/i, 95],
   [/\bo3\b|o4-mini-high/i, 93], [/deepseek-(r1|reasoner)/i, 91], [/deepseek-(v3|chat)/i, 90], [/kimi-k2/i, 88], [/qwen3-coder|qwen3-235b/i, 87],
   [/gpt-4\.1|gpt-4o(?!-mini)/i, 84], [/llama-4-maverick/i, 83], [/gemini-(3|2\.5)-flash(?!-lite)/i, 82], [/mistral-large|devstral/i, 80],
   [/llama-3\.3-70b|llama-4-scout/i, 76], [/gpt-5-mini|haiku/i, 75], [/qwen/i, 70], [/gemma/i, 60], [/mini|lite|nano|8b|7b|3b/i, 40],
