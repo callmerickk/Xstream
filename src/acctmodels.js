@@ -129,7 +129,10 @@ export async function testModel(accountId, model, { quick = false, asWorker = fa
   run(`INSERT INTO app_acct_models (account_id, model, status, reason, last_test, ms, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(account_id, model) DO UPDATE SET status = excluded.status, reason = excluded.reason, last_test = excluded.last_test, ms = excluded.ms`,
   a.id, model, status, reason || null, Date.now(), ms, Date.now());
-  if (status === 'ok') register(a, model, ctx, asWorker);
+  // Paid OpenRouter models answer when the key has credit, but they cost money: they're never added for everyone.
+  const paid = a.provider === 'openrouter' && !get('SELECT free FROM app_acct_models WHERE account_id = ? AND model = ?', a.id, model)?.free;
+  if (status === 'ok' && paid) run("UPDATE app_acct_models SET reason = 'works, but paid: not added to Xcoder (it would spend credit)' WHERE account_id = ? AND model = ?", a.id, model);
+  if (status === 'ok' && !paid) register(a, model, ctx, asWorker);
   return { model, status, reason, ms, reply: text.slice(0, 200) };
 }
 
@@ -269,3 +272,12 @@ async function sweep() {
 run('UPDATE app_autotest SET running = 0');
 setTimeout(() => { if (Date.now() - lastSweep > AUTO_EVERY) void sweep(); }, 5 * 60_000).unref();
 setInterval(() => { if (Date.now() - lastSweep >= AUTO_EVERY - 60_000) void sweep(); }, 60_000).unref();
+
+// One-time: paid OpenRouter models that the first model-browser runs added are switched off again (they cost credit).
+if (!setting('or_paid_cleanup', '')) {
+  const paid = all("SELECT DISTINCT model FROM app_acct_models am JOIN accounts a ON a.id = am.account_id WHERE a.provider = 'openrouter' AND am.free = 0").map((r) => r.model);
+  let n = 0;
+  for (const m of paid) { const r = run("UPDATE models SET enabled = 0, healthy = 0, last_error = 'paid OpenRouter model: off' WHERE provider = 'openrouter' AND model = ? AND model NOT LIKE '%:free' AND enabled = 1", m); n += Number(r.changes || 0); }
+  if (n) logEvent('warn', `models: switched off ${n} paid OpenRouter model(s) the model browser had added (they would spend credit)`);
+  setSetting('or_paid_cleanup', '1');
+}
