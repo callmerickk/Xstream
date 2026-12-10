@@ -25,6 +25,7 @@ import { parseKaggleSecret } from './providers/kaggle.js';
 import { buildPreview, getPreview, chatPreviews, chatName } from './preview.js';
 import { handoffText, takeWebReply, updateChatState } from './fastchat.js';
 import { runCheap } from './appjobs.js';
+import { scrubSecrets } from './kb.js';
 import { scanAccount, testModel, testAll, askModel, accountModels, autoTestStatus, setAutoTestPaused } from './acctmodels.js';
 import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
@@ -219,6 +220,12 @@ export function mountAppApi4(app) {
     const msgs = (Array.isArray(req.body?.messages) ? req.body.messages : []).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 60_000) }));
     const text = handoffText({ chatId: safeId(req.body?.chatId), messages: msgs, full: req.body?.full === true, limit: Number(req.body?.limit) || 8000 });
     res.json({ text, length: text.length });
+  });
+  app.post('/api/app/weblog', (req, res) => {
+    // 0.8.1: why a website account's page is blank (load / console errors from the in-app browser), secrets removed
+    const msg = scrubSecrets(String(req.body?.msg || '')).replace(/\s+/g, ' ').slice(0, 300);
+    if (msg) logEvent('warn', `web provider ${String(req.body?.site || 'site').slice(0, 40)}: ${msg}`);
+    res.json({ ok: true });
   });
   app.post('/api/app/webreply', (req, res) => {
     const chatId = safeId(req.body?.chatId); const text = String(req.body?.text || '').slice(0, 400_000);
