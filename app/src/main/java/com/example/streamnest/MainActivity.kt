@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import coil.Coil
 import coil.ImageLoader
 import coil.decode.GifDecoder
@@ -92,6 +95,15 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
                     if (Feature.accessGate && !BuildConfig.IS_TV) AccessGate(androidx.lifecycle.viewmodel.compose.viewModel<AppViewModel>())
                     UpdatePrompt()
                     ProfileLockDialog()
+                    // 10 Dec 2026 (owner rule): after an update, an animated "New feature" showcase, once per version.
+                    if (!BuildConfig.IS_TV) {
+                        val ctxW = androidx.compose.ui.platform.LocalContext.current
+                        val feats = remember { ReleaseFeatures.current() }
+                        var showNew by remember { mutableStateOf(feats.isNotEmpty() && WhatsNew.pending(ctxW, BuildConfig.VERSION_CODE, feats)) }
+                        if (showNew) WhatsNewShowcase(Brand.NAME, BuildConfig.VERSION_NAME, feats) {
+                            WhatsNew.markSeen(ctxW, BuildConfig.VERSION_CODE); showNew = false
+                        }
+                    }
                     // Source Test running: the screen stays awake; afterwards your normal screen timeout applies again.
                     val srcTesting by SourceTester.running.collectAsState()
                     val labRunning by RefreshLab.running.collectAsState()
