@@ -23,6 +23,8 @@ import { cliStatus, startCliLogin, cliLoginInput, cliLoginSession, cancelCliLogi
 import { rolesView, options as roleOptions, setRoleList, setOff, isOff, roleList, WEB_CLAUDE, planRoles, setLocked, plannedAt } from './roles.js';
 import { parseKaggleSecret } from './providers/kaggle.js';
 import { buildPreview, getPreview, chatPreviews, chatName } from './preview.js';
+import { handoffText, takeWebReply, updateChatState } from './fastchat.js';
+import { runCheap } from './appjobs.js';
 import { scanAccount, testModel, testAll, askModel, accountModels, autoTestStatus, setAutoTestPaused } from './acctmodels.js';
 import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
@@ -210,6 +212,23 @@ export function mountAppApi4(app) {
       logEvent('warn', `app update upload refused: ${err.message}`);
       res.status(401).json({ error: 'refused' });
     }
+  });
+
+  // ---------- 0.8.0: web providers (the owner's own chat-site accounts; the owner always sends) ----------
+  app.post('/api/app/handoff-context', (req, res) => {
+    const msgs = (Array.isArray(req.body?.messages) ? req.body.messages : []).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 60_000) }));
+    const text = handoffText({ chatId: safeId(req.body?.chatId), messages: msgs, full: req.body?.full === true, limit: Number(req.body?.limit) || 8000 });
+    res.json({ text, length: text.length });
+  });
+  app.post('/api/app/webreply', (req, res) => {
+    const chatId = safeId(req.body?.chatId); const text = String(req.body?.text || '').slice(0, 400_000);
+    if (!chatId || !text.trim()) { res.status(400).json({ error: 'nothing to bring in' }); return; }
+    const r = takeWebReply(chatId, text);
+    let preview = null;
+    if (r.html) preview = buildPreview({ chatId, text: '```html\n' + r.html + '\n```', request: String(req.body?.label || 'Website') });
+    void updateChatState(chatId, String(req.body?.ask || ''), text, runCheap);
+    logEvent('info', `web reply into ${chatId} from ${String(req.body?.label || 'a website').slice(0, 60)}: ${r.edited.length} edited, ${r.saved.length} saved`);
+    res.json({ ok: true, edited: r.edited, failed: r.failed, diff: r.diff, saved: r.saved, preview });
   });
 
   // ---------- 0.7.1: notices for the phone (checked by the app in the background every 15 min) ----------

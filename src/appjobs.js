@@ -196,7 +196,7 @@ async function hedge(id, st, pair, msgs, sysText, mode, onFirst) {
 }
 
 /** A fast cheap API model for small background jobs (chat state). */
-async function runCheap({ system, prompt }) {
+export async function runCheap({ system, prompt }) {
   const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
   const speed = (m) => ttftOf(m.id) ?? (m.ms || 6000);
   const order = rankedModels().filter((m) => !isCli(m) && !tripped(m) && m.strength >= 55).sort((a, b) => speed(a) - speed(b)).slice(0, 4);

@@ -179,3 +179,38 @@ export function contextBlock({ chatId, ask, withFiles }) {
   if (withFiles) { const f = chatFiles(chatId); if (f.length) parts.push(`=== PROJECT FILES ===${filesContext(f)}\n\n${EDIT_RULE}`); }
   return parts.join('\n\n');
 }
+
+// ---------- 0.8.0: handoff to a chat website (the owner sends it) and bringing the reply back ----------
+/** A compact handoff for a website: chat state + recent messages + current files (trimmed), within `limit` chars. */
+export function handoffText({ chatId, messages = [], full = false, limit = 8000 }) {
+  const cap = Math.max(1500, Math.min(200_000, Number(limit) || 8000));
+  const ask = String(messages[messages.length - 1]?.content || '');
+  const state = chatState(chatId) || `Design rules:\n- ${DESIGN_RULE}`;
+  const files = chatFiles(chatId);
+  const head = `Context from my assistant app (summary of our work so far):\n${state}`;
+  const recent = messages.slice(-5, -1).map((m) => `${m.role === 'assistant' ? 'ASSISTANT' : 'ME'}: ${String(m.content).slice(0, full ? 6000 : 1200)}`).join('\n\n');
+  const rule = files.length ? `\n\nWhen you change these files, keep the current design and answer with the changed parts (or full files with the path as a comment on the first line).` : '';
+  const task = `\n\nMY REQUEST NOW:\n${ask}`;
+  let budget = cap - head.length - task.length - rule.length - 200;
+  let fileText = '';
+  if (files.length && budget > 500) {
+    const per = full ? budget : Math.min(budget, 4000);
+    for (const f of files) { const b = `\n=== ${f.path} ===\n${f.content}`; if (fileText.length + b.length > per) { fileText += `\n=== ${f.path} (${f.content.length} chars, trimmed) ===\n${f.content.slice(0, Math.max(0, per - fileText.length - 120))}\n…`; break; } fileText += b; }
+    budget -= fileText.length;
+  }
+  const rec = recent && budget > 300 ? `\n\nRECENT MESSAGES:\n${recent.slice(-Math.max(300, budget))}` : '';
+  const out = `${head.slice(0, Math.max(800, cap / 2))}${rec}${fileText ? `\n\nCURRENT FILES:${fileText}` : ''}${rule}${task}`;
+  return out.slice(0, cap);
+}
+
+/** A reply copied from a website: edits applied (or files saved). Returns what changed. */
+export function takeWebReply(chatId, text) {
+  const t = String(text || '');
+  if (/<<<<<<< SEARCH/.test(t) && chatFiles(chatId).length) {
+    const r = applyEdits(chatId, t);
+    return { edited: r.edited, failed: r.failed, diff: r.diff, saved: [], html: r.files.get('index.html') || null };
+  }
+  const saved = saveReplyFiles(chatId, t);
+  const html = saved.includes('index.html') ? chatFiles(chatId).find((f) => f.path === 'index.html')?.content : null;
+  return { edited: [], failed: [], diff: '', saved, html };
+}
