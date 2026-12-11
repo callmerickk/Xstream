@@ -19,6 +19,7 @@ import { notify } from './bus.js';
 import { classify, isEdit, contextBlock, chatFiles, applyEdits, saveReplyFiles, updateChatState, noteTiming, ttftOf, tripped, noteFail, noteOk } from './fastchat.js';
 import { buildPreview } from './preview.js';
 import { buildKb, kbContext, bankStamp } from './kb.js';
+import { agentAnswer, AGENT_RULES, runTool } from './agent.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id TEXT, mode TEXT, status TEXT NOT NULL, text TEXT DEFAULT '',
   model TEXT, notes TEXT DEFAULT '[]', messages TEXT, model_id INTEGER, error TEXT, tries INTEGER DEFAULT 0, retry_at INTEGER DEFAULT 0,
@@ -273,6 +274,38 @@ async function runJob(id) {
   // 0.6.2 swarm: a bigger Code request is split into parts that free workers write at the same time, then merged.
   if (mode === 'code' && !editing && kind === 'build' && !wanted && !st.text && (setting('app_swarm', 'auto') || 'auto') !== 'off' && isBig(ask)) {
     try { finished = await runSwarm(id, st, messages, order, flush); } catch (e) { logEvent('warn', `swarm ${id}: ${e.message}`); }
+  }
+
+  // 0.9.0: Work-mode questions get the hub's tools (logs, memory, bank, GitHub, events) through a tool loop on a strong model.
+  if (Number(row.strong) && !legacy && !finished && !st.text) {
+    const strongOrder = rankedModels().filter((m) => m.strength >= 80 && !tripped(m))
+      .sort((a, b) => (getProvider(a.provider)?.kind === 'cli') - (getProvider(b.provider)?.kind === 'cli') || b.strength - a.strength).slice(0, 4);
+    for (const m of strongOrder) {
+      if (st.cancelled) break;
+      const provider = getProvider(m.provider); const account = usableAccount(m.provider, m.model);
+      if (!provider || !account) continue;
+      st.model = `${m.name}${m.providerLabel ? ` · ${m.providerLabel}` : ''} · with tools`; emit(id, { model: st.model });
+      activity(id, st, { phase: 'think', text: 'Thinking…', detail: m.name });
+      const t0 = Date.now();
+      try {
+        const secret = account.secret_enc ? decrypt(account.secret_enc) : null;
+        const sys = `${sysText}\n\n${AGENT_RULES}`;
+        const text = await agentAnswer({
+          messages: [{ role: 'system', content: sys }, ...recent],
+          onStep: (a) => activity(id, st, a),
+          ask: async (msgs) => String((await provider.run({ messages: msgs, prompt: msgs[msgs.length - 1].content, system: sys, account, secret, model: m.model, signal: st.ac.signal, jobId: `chat-${id}`, fast: false }))?.text || ''),
+        });
+        if (!text.trim()) throw new Error('empty answer');
+        st.text = text; if (firstAt == null) firstAt = Date.now(); emit(id, { sync: st.text }); flush(true);
+        noteTiming(m.id, null, Date.now() - t0, true); noteOk(m, account);
+        run('UPDATE accounts SET uses_today = uses_today + 1, last_used = ? WHERE id = ?', Date.now(), account.id);
+        finished = true; break;
+      } catch (err) {
+        if (st.cancelled) break;
+        noteFail(m, account);
+        logEvent('warn', `app chat job ${id}: tool loop on ${m.name} failed (${String(err?.message || '').slice(0, 100)}) → next`);
+      }
+    }
   }
 
   // 0.7.0 hedge: the two fastest at once; the first to stream wins, the other is cancelled.
@@ -574,6 +607,13 @@ async function kbTick(first = false) {
   if (!first && stamp === kbStamp && !nightly) return;
   kbStamp = stamp; kbAt = Date.now();
   await buildKb(runStrong).catch((e) => logEvent('warn', `knowledge base: ${e.message}`));
+  // 0.9.0: a live-versions card from GitHub releases (refreshed with the cards)
+  try {
+    const lines = [];
+    for (const repo of ['Xstream', 'StreamNest', 'Xcoder-AI']) lines.push(`- ${repo}: ${String(await runTool('github', { repo, what: 'latest' })).split('\n').slice(0, 3).join(' | ')}`);
+    run("INSERT INTO app_kb (topic, card, src_hash, updated_at) VALUES ('versions', ?, '', ?) ON CONFLICT(topic) DO UPDATE SET card = excluded.card, updated_at = excluded.updated_at",
+      `## Live versions (GitHub releases, newest first, checked ${new Date().toISOString().slice(0, 10)})\n${lines.join('\n')}`, Date.now());
+  } catch (e) { logEvent('warn', `versions card: ${e.message}`); }
   if (first && !setting('kb_selftest_071', '')) {
     import('./db.js').then(({ setSetting }) => setSetting('kb_selftest_071', String(Date.now())));
     for (const q of ['what is Xstream Live?', "what's pending in StreamX?"]) {
@@ -584,3 +624,13 @@ async function kbTick(first = false) {
 }
 setTimeout(() => { void kbTick(true); }, 4 * 60_000).unref();
 setInterval(() => { void kbTick(false); }, 10 * 60_000).unref();
+
+// 0.9.0: one-time live test of Work mode with tools (answers in the events)
+setTimeout(async () => {
+  if (setting('agent_selftest_090', '')) return;
+  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_090', String(Date.now())));
+  for (const q of ['check Xstream music logs', 'what Xstream Live version am I on']) {
+    const r = await waitJob(createChatJob({ chatId: `bench-agent-${Date.now()}`, messages: [{ role: 'user', content: q }], mode: 'chat', work: true }), 300_000);
+    logEvent('info', `agent self-test "${q}" [${String(r.model || '').slice(0, 60)}] → ${String(r.text || r.status).replace(/\s+/g, ' ').slice(0, 420)}`);
+  }
+}, 5 * 60_000).unref();

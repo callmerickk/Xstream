@@ -49,7 +49,7 @@ function cleanNotes(s) {
   return String(s || '').split('\n').filter((l) => !/^(Co-Authored-By|Claude-Session):/i.test(l.trim())).join('\n').trim().slice(0, 4000);
 }
 
-function ghToken() {
+export function ghToken() {
   const env = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || process.env.XCODER_GH_TOKEN || '';
   if (env) return env;
   const enc = setting('github_token_enc', '');

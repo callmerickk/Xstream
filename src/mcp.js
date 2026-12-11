@@ -168,6 +168,9 @@ function addToolRaw(server, name, config, handler) {
   return server.tool(name, config.description, config.inputSchema, handler);
 }
 
+/** 0.9.0: the owner tools' handlers, so Work-mode models can use them on the hub. */
+export const OWNER_TOOLS = new Map();
+
 export function registerTools(server, role = 'owner') {
   // Every tool below goes through this gate: guests only get GUEST_TOOLS,
   // and guest memory tools stay locked until unlock_memory.
@@ -186,6 +189,7 @@ export function registerTools(server, role = 'owner') {
         return reply(`${name} failed: ${String(err?.message || err).slice(0, 200)}`);
       }
     };
+    if (role === 'owner') OWNER_TOOLS.set(name, { description: config.description || '', handler: safe });   // 0.9.0: for the hub's own agent loop
     return addToolRaw(s, name, config, safe);
   };
 

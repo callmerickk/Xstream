@@ -101,6 +101,7 @@ export function kbContext(text, maxChars = 7000) {
   // "Live" alone, "the live one", "pencari" → Xstream Live
   if (/\blive\b/.test(l) && !/\blive tv\b/.test(l) && !want.some((t) => t.id === 'live')) want.push(TOPICS.find((t) => t.id === 'live'));
   let out = ov ? `=== OVERVIEW OF EVERY APP ===\n${ov}` : '';
+  const ver = get("SELECT card FROM app_kb WHERE topic = 'versions'")?.card; if (ver) out += `\n\n${ver}`;   // 0.9.0
   for (const t of want) { const c = get('SELECT card FROM app_kb WHERE topic = ?', t.id)?.card; if (c && out.length + c.length < maxChars) out += `\n\n${c}`; }
   return out;
 }
