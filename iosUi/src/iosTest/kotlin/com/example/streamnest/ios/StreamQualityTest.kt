@@ -14,7 +14,7 @@ class StreamQualityTest {
             addonName = "a",
             stream = StreamInfo(
                 null, null, null, null,
-                BehaviorHints(filename = "Movie.2160p.mkv", videoSize = null)
+                behaviorHints = BehaviorHints(filename = "Movie.2160p.mkv", videoSize = null)
             )
         )
         assertEquals(2160, StreamQuality.resolution(item))
@@ -27,7 +27,7 @@ class StreamQualityTest {
             addonName = "a",
             stream = StreamInfo(
                 null, null, "UHD HDR", null,
-                BehaviorHints(null, null)
+                behaviorHints = BehaviorHints(null, null)
             )
         )
         assertEquals(2160, StreamQuality.resolution(item))
@@ -39,7 +39,7 @@ class StreamQualityTest {
             addonName = "a",
             stream = StreamInfo(
                 "720p movie", null, null, null,
-                BehaviorHints(null, null)
+                behaviorHints = BehaviorHints(null, null)
             )
         )
         assertEquals(720, StreamQuality.resolution(item))
@@ -52,7 +52,7 @@ class StreamQualityTest {
             addonName = "a",
             stream = StreamInfo(
                 null, "Some Movie", null, null,
-                BehaviorHints(null, 2L * 1024 * 1024 * 1024)
+                behaviorHints = BehaviorHints(null, 2L * 1024 * 1024 * 1024)
             )
         )
         assertEquals(0, StreamQuality.resolution(item))
@@ -66,7 +66,7 @@ class StreamQualityTest {
             addonName = "a",
             stream = StreamInfo(
                 null, "S01E02 450 MB", null, null,
-                BehaviorHints(null, null)
+                behaviorHints = BehaviorHints(null, null)
             )
         )
         assertEquals(0, StreamQuality.resolution(item))
@@ -75,9 +75,9 @@ class StreamQualityTest {
 
     @Test
     fun sortOrder() {
-        val i1 = StreamItem("a", StreamInfo(null, null, "Movie 2160p", null, BehaviorHints(null, 1024L)))
-        val i2 = StreamItem("a", StreamInfo(null, null, "Movie 1080p", null, BehaviorHints(null, 1024L)))
-        val i3 = StreamItem("a", StreamInfo(null, null, "Unknown", null, BehaviorHints(null, 1024L)))
+        val i1 = StreamItem("a", StreamInfo(null, null, "Movie 2160p", null, behaviorHints = BehaviorHints(null, 1024L)))
+        val i2 = StreamItem("a", StreamInfo(null, null, "Movie 1080p", null, behaviorHints = BehaviorHints(null, 1024L)))
+        val i3 = StreamItem("a", StreamInfo(null, null, "Unknown", null, behaviorHints = BehaviorHints(null, 1024L)))
         val sorted = StreamQuality.sort(listOf(i3, i2, i1))
         assertEquals(listOf(2160, 1080, 0), sorted.map { StreamQuality.effectiveRes(it) })
     }
