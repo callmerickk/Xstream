@@ -66,8 +66,8 @@ jobs:
         run: |
           xcodebuild -version
           brew install xcodegen
-      - name: Shared tests in the iPhone Simulator
-        run: gradle :shared:iosSimulatorArm64Test --no-daemon
+      - name: Tests in the iPhone Simulator (shared code and iPhone screens)
+        run: gradle :shared:iosSimulatorArm64Test :iosUi:iosSimulatorArm64Test --no-daemon
       - name: Kotlin framework (Simulator and iPhone)
         run: gradle :iosUi:linkDebugFrameworkIosSimulatorArm64 :iosUi:linkReleaseFrameworkIosArm64 --no-daemon
       - name: Xcode project
