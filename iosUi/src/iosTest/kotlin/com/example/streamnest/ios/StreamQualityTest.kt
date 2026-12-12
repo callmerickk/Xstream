@@ -38,7 +38,7 @@ class StreamQualityTest {
         val item = StreamItem(
             addonName = "a",
             stream = StreamInfo(
-                "720p movie", null, null, null,
+                url = null, name = "720p movie",
                 behaviorHints = BehaviorHints(null, null)
             )
         )
@@ -78,7 +78,8 @@ class StreamQualityTest {
         val i1 = StreamItem("a", StreamInfo(null, null, "Movie 2160p", null, behaviorHints = BehaviorHints(null, 1024L)))
         val i2 = StreamItem("a", StreamInfo(null, null, "Movie 1080p", null, behaviorHints = BehaviorHints(null, 1024L)))
         val i3 = StreamItem("a", StreamInfo(null, null, "Unknown", null, behaviorHints = BehaviorHints(null, 1024L)))
+        // "Unknown" has no resolution in its name, so its tiny file size makes it 480.
         val sorted = StreamQuality.sort(listOf(i3, i2, i1))
-        assertEquals(listOf(2160, 1080, 0), sorted.map { StreamQuality.effectiveRes(it) })
+        assertEquals(listOf(2160, 1080, 480), sorted.map { StreamQuality.effectiveRes(it) })
     }
 }
