@@ -479,7 +479,7 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                             if (dev) IconButton({ renaming = !renaming }) { Icon(Icons.Default.Edit, "Rename row", tint = if (renaming) Accent else Color.White) }
                             if (dev && shelf.src != null) {
                                 val on = shelf.src in push
-                                FilterChip(on, { push = if (on) push - shelf.src else push + shelf.src }, { Text("Push") })
+                                FilterChip(on, { push = if (on) push - shelf.src!! else push + shelf.src!! }, { Text("Push") })
                                 Spacer(Modifier.width(6.dp))
                             }
                             if (!shelf.pinned) {

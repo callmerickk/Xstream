@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 90
     env:
       # The Mac machines have 7 GB: the Android-sized 6 GB in gradle.properties leaves Kotlin/Native too little.
-      GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g"
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5

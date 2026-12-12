@@ -7473,7 +7473,7 @@ private fun SubtitlesColumn(
                     shown.forEach { sub ->
                         val src = when {
                             sub.url.contains("opensubtitles", true) || sub.url.contains("strem.io", true) -> "OpenSubtitles"
-                            sub.id?.isNotBlank() == true -> sub.id.substringBefore(':').substringBefore('_').take(14).ifBlank { "Online" }
+                            sub.id?.isNotBlank() == true -> sub.id!!.substringBefore(':').substringBefore('_').take(14).ifBlank { "Online" }
                             else -> "Online"
                         }
                         val lang = subLangName(sub.lang)

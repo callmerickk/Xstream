@@ -4,7 +4,7 @@
 #
 # Usage: tools/sync-to-streamx.sh /path/to/StreamX-tree
 #
-# Shared (copied, replaced as a whole): app/src/main, app/src/phone, app/src/tv, app/libs, app/proguard-rules.pro,
+# Shared (copied, replaced as a whole): app/src/main, app/src/phone, app/src/tv, app/libs, shared/ (iPhone phase 1), app/proguard-rules.pro,
 #   0.9.2: build.gradle.kts (the top one: plugin versions + the shared Firebase part, Crashlytics / Performance) and
 #   app/google-services.json (Firebase config for all four apps: StreamX, StreamX TV, Xstream, Xstream TV)
 #
@@ -36,13 +36,19 @@ grep -q 'applicationId = "com.example.streamnest"' "$G" || { echo "stop: $G is n
 # 0.9.6: the shared code reads BuildConfig.SLIM_LIBS and APK_PHONE_ARM32 (StreamX: false / "").
 grep -q '"SLIM_LIBS"' "$G" || { echo "stop: $G has no SLIM_LIBS buildConfigField (add buildConfigField(\"boolean\", \"SLIM_LIBS\", \"false\") to both flavors)"; exit 1; }
 grep -q '"APK_PHONE_ARM32"' "$G" || { echo "stop: $G has no \"APK_PHONE_ARM32\" to \"\" in its brand map"; exit 1; }
+# iPhone version (phase 1): the models live in the shared Kotlin Multiplatform module (shared/), which travels too.
+# StreamX's own settings.gradle.kts and app/build.gradle.kts must already use it, or StreamX would not compile.
+if [ -d "$SRC/shared" ]; then
+  grep -q '":shared"' "$DST/settings.gradle.kts" || { echo "stop: $DST/settings.gradle.kts must include(\":shared\") (copy the line from Xstream's settings.gradle.kts)"; exit 1; }
+  grep -q 'project(":shared")' "$G" || { echo "stop: $G must have implementation(project(\":shared\")) in its dependencies"; exit 1; }
+fi
 
 KEEP="$(mktemp -d)"
 trap 'rm -rf "$KEEP"' EXIT
 cp -a "$DST/$PKG/Changelog.kt" "$KEEP/Changelog.kt"
 [ -f "$DST/app/src/main/assets/nuvio/libs.js" ] && cp -a "$DST/app/src/main/assets/nuvio/libs.js" "$KEEP/libs.js"
 
-for d in app/src/main app/src/phone app/src/tv app/libs; do
+for d in app/src/main app/src/phone app/src/tv app/libs shared; do
   rm -rf "${DST:?}/$d"
   [ -d "$SRC/$d" ] && { mkdir -p "$(dirname "$DST/$d")"; cp -a "$SRC/$d" "$DST/$d"; }
 done
