@@ -74,7 +74,7 @@ object SubtitlePrefs {
 
     private fun readEnabled(): Boolean {
         val stored = defaults.objectForKey(KEY_ENABLED)
-        return if (stored == null) DEFAULT_ENABLED else (stored as NSNumber).boolValue
+        return if (stored == null) DEFAULT_ENABLED else defaults.boolForKey(KEY_ENABLED)
     }
 
     private fun readLanguage(): String =

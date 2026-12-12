@@ -24,6 +24,9 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Compose Multiplatform needs this for 120 Hz screens (it stops with an error without it).
         CADisableMinimumFrameDurationOnPhone: true
+        # Many addon and stream links are plain http://; iOS blocks those unless allowed (Android allows them too).
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.xstream

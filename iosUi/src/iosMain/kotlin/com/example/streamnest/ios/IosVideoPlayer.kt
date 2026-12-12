@@ -10,6 +10,8 @@ import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitViewController
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.delay
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemStatusFailed
@@ -56,6 +58,8 @@ fun IosVideoPlayer(
         return
     }
     DisposableEffect(player) {
+        // Without the playback category the video is silent while the ring/silent switch is on silent.
+        AVAudioSession.sharedInstance().setCategory(AVAudioSessionCategoryPlayback, null)
         player.play()
         onDispose {
             player.pause()
