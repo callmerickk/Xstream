@@ -6,6 +6,8 @@ import com.example.streamnest.Manifest
 import com.example.streamnest.Meta
 import com.example.streamnest.MetaResponse
 import com.example.streamnest.StreamItem
+import com.example.streamnest.SubsResponse
+import com.example.streamnest.Subtitle
 import com.example.streamnest.StreamResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
@@ -58,6 +60,23 @@ class AddonClient(
             }
         }.awaitAll().flatten()
     }
+
+    /** Subtitles from every subtitle addon for [id], in parallel, 10 s each. */
+    suspend fun subtitles(addons: List<Addon>, type: String, id: String): List<Subtitle> = coroutineScope {
+        addons.filter { it.supports("subtitles", type, id) }.map { addon ->
+            async {
+                withTimeoutOrNull(10_000) {
+                    runCatching {
+                        json.decodeFromString(SubsResponse.serializer(), text("${addon.baseUrl}/subtitles/${enc(type)}/${enc(id)}.json"))
+                            .subtitles.filter { it.url.isNotBlank() }
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+        }.awaitAll().flatten()
+    }
+
+    /** Downloads and reads one subtitle file (SRT or WebVTT); nothing on failure. */
+    suspend fun cues(url: String): List<Cue> = loadSubtitles(http, url)
 
     /** Percent-encodes one path part; ":" stays (ids like tt0944947:1:1). */
     private fun enc(value: String): String = buildString {

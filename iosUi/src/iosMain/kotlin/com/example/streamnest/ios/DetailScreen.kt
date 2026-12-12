@@ -163,6 +163,8 @@ fun DetailScreen(
             }
         }
 
+        item { Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { MyListButton(full) } }
+
         if (full.type == "series" && seasons(full.videos).isNotEmpty()) {
             item {
                 LazyRow(

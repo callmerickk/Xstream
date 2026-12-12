@@ -32,6 +32,7 @@ private sealed interface Route {
     data object Home : Route
     data object Search : Route
     data object Addons : Route
+    data object Settings : Route
     data class Detail(val meta: Meta) : Route
 }
 
@@ -51,15 +52,22 @@ fun XstreamIosApp() {
                 onClose = { playing = null },
                 startMs = now.startMs,
                 onProgress = { pos, dur -> WatchHistory.save(now.meta, now.videoId, now.label, now.item, pos, dur) },
+                subtitleSource = {
+                    now.item.stream.subtitles.orEmpty() +
+                        state.client.subtitles(state.addons.value, now.meta.type, now.videoId)
+                },
+                loadCues = { state.client.cues(it) },
             )
             return@MaterialTheme
         }
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
             when (val r = stack.last()) {
                 Route.Home -> HomeScreen(state, onOpen = { stack += Route.Detail(it) }, onSearch = { stack += Route.Search }, onAddons = { stack += Route.Addons },
+                    onSettings = { stack += Route.Settings },
                     onResume = { e -> playing = Playing(StreamItem(e.addonName, e.stream), e.meta, e.videoId, e.label, e.positionMs) })
                 Route.Search -> SearchScreen(state, onOpen = { stack += Route.Detail(it) }, onBack = ::back)
                 Route.Addons -> AddonsScreen(state, onBack = ::back)
+                Route.Settings -> SettingsScreen(onBack = ::back, onAddons = { stack += Route.Addons })
                 is Route.Detail -> DetailScreen(state, r.meta, onPlay = { item, videoId, label -> playing = Playing(item, r.meta, videoId, label) }, onBack = ::back)
             }
         }

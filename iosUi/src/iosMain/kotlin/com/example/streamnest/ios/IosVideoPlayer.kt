@@ -15,6 +15,12 @@ import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemStatusFailed
 import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.currentItem
+import platform.AVFoundation.currentTime
+import platform.AVFoundation.pause
+import platform.AVFoundation.play
+import platform.AVFoundation.replaceCurrentItemWithPlayerItem
+import platform.AVFoundation.seekToTime
 import platform.AVKit.AVPlayerViewController
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
@@ -35,6 +41,7 @@ fun IosVideoPlayer(
     startMs: Long = 0,
     /** Position and length in ms, about every 5 s while playing (length 0 = unknown, e.g. live). */
     onProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
+    onTick: (positionMs: Long) -> Unit = {},
 ) {
     val player = remember(url, headers) {
         val nsUrl = NSURL.URLWithString(url)
@@ -65,13 +72,15 @@ fun IosVideoPlayer(
             }
             if (item?.status == AVPlayerItemStatusReadyToPlay) {
                 if (!seeked) { seeked = true; player.seekToTime(CMTimeMakeWithSeconds(startMs / 1000.0, 600)) }
-                if (++tick % 10 == 0) {
-                    val pos = CMTimeGetSeconds(player.currentTime())
+                val now = CMTimeGetSeconds(player.currentTime())
+                if (!now.isNaN()) onTick((now * 1000).toLong())
+                if (++tick % 20 == 0) {
+                    val pos = now
                     val dur = CMTimeGetSeconds(item.duration)
                     if (!pos.isNaN()) onProgress((pos * 1000).toLong(), if (dur.isNaN() || dur.isInfinite()) 0L else (dur * 1000).toLong())
                 }
             }
-            delay(500)
+            delay(250)
         }
     }
     UIKitViewController(
