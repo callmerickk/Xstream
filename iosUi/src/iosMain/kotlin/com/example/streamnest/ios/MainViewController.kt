@@ -1,58 +1,57 @@
 package com.example.streamnest.ios
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeUIViewController
-import com.example.streamnest.Addon
-import com.example.streamnest.Manifest
-import kotlinx.serialization.json.Json
+import com.example.streamnest.Meta
+import com.example.streamnest.StreamItem
 import platform.UIKit.UIViewController
 
-/** Called from Swift (iosApp/Sources/XstreamApp.swift): the whole iPhone app is this one Compose screen for now. */
+/** Called from Swift (iosApp/Sources/XstreamApp.swift). */
 fun MainViewController(): UIViewController = ComposeUIViewController { XstreamIosApp() }
 
-private val XRed = Color(0xFFE50914)
+val XRed = Color(0xFFE50914)
+
+/** Where the app is: a small back stack instead of a navigation library. */
+private sealed interface Route {
+    data object Home : Route
+    data object Search : Route
+    data object Addons : Route
+    data class Detail(val meta: Meta) : Route
+}
 
 @Composable
 fun XstreamIosApp() {
+    val state = remember { AppState() }
+    val stack = remember { mutableStateListOf<Route>(Route.Home) }
+    var playing by remember { mutableStateOf<Pair<StreamItem, String>?>(null) }
+    fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+
     MaterialTheme(colorScheme = darkColorScheme(primary = XRed, background = Color.Black, surface = Color.Black)) {
-        Column(
-            Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("X", color = XRed, fontSize = 96.sp, fontWeight = FontWeight.Black)
-            Text("Xstream", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(16.dp))
-            Text("iPhone preview: shared code check", color = Color.Gray, fontSize = 14.sp)
-            Spacer(Modifier.height(8.dp))
-            Text(sharedCheck(), color = Color.White, fontSize = 14.sp)
+        val now = playing
+        if (now != null) {
+            PlayerScreen(item = now.first, title = now.second, onClose = { playing = null })
+            return@MaterialTheme
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+            when (val r = stack.last()) {
+                Route.Home -> HomeScreen(state, onOpen = { stack += Route.Detail(it) }, onSearch = { stack += Route.Search }, onAddons = { stack += Route.Addons })
+                Route.Search -> SearchScreen(state, onOpen = { stack += Route.Detail(it) }, onBack = ::back)
+                Route.Addons -> AddonsScreen(state, onBack = ::back)
+                is Route.Detail -> DetailScreen(state, r.meta, onPlay = { playing = it to r.meta.name }, onBack = ::back)
+            }
         }
     }
 }
-
-/** Reads a sample addon with the same Models.kt the Android app uses, to prove the shared module runs on iPhone. */
-private fun sharedCheck(): String = runCatching {
-    val m = Json { ignoreUnknownKeys = true }.decodeFromString(
-        Manifest.serializer(),
-        """{"id":"sample","name":"Sample addon","types":["movie"],"resources":["stream"]}""",
-    )
-    val a = Addon("https://addon.example", m)
-    "${m.name}: streams ${if (a.supports("stream", "movie", "tt1")) "OK" else "missing"}"
-}.getOrElse { "Shared code failed: ${it.message}" }
