@@ -62,7 +62,8 @@ private fun episodeTitle(v: Video) = v.title ?: v.name ?: ""
 fun DetailScreen(
     state: AppState,
     meta: Meta,
-    onPlay: (StreamItem) -> Unit,
+    /** The stream, the video id it plays (episode id for series) and a label like "S1 E3". */
+    onPlay: (StreamItem, String, String) -> Unit,
     onBack: () -> Unit
 ) {
     var full by remember { mutableStateOf(meta) }
@@ -84,7 +85,9 @@ fun DetailScreen(
         loadingMeta = false
     }
 
-    fun loadStreams(id: String) {
+    var video by remember { mutableStateOf(meta.id to "") }
+    fun loadStreams(id: String, label: String = "") {
+        video = id to label
         streamsLoading = true
         streamsLoaded = false
         scope.launch {
@@ -194,7 +197,7 @@ fun DetailScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { loadStreams(ep.id) }
+                        .clickable { loadStreams(ep.id, "S${ep.season ?: 0} E${ep.episode ?: 0}") }
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 )
             }
@@ -238,7 +241,7 @@ fun DetailScreen(
         }
 
         items(streams) { item ->
-            StreamRow(item, onClick = { onPlay(item) })
+            StreamRow(item, onClick = { onPlay(item, video.first, video.second) })
         }
     }
 }

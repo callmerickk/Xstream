@@ -26,7 +26,7 @@ private val Accent = Color(0xFFE50914)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(state: AppState, onOpen: (Meta) -> Unit, onSearch: () -> Unit, onAddons: () -> Unit) {
+fun HomeScreen(state: AppState, onOpen: (Meta) -> Unit, onSearch: () -> Unit, onAddons: () -> Unit, onResume: (WatchEntry) -> Unit = {}) {
     val addons by state.addons.collectAsState()
     Scaffold(
         containerColor = Color.Black,
@@ -64,6 +64,7 @@ fun HomeScreen(state: AppState, onOpen: (Meta) -> Unit, onSearch: () -> Unit, on
                 }
             }
             LazyColumn(Modifier.padding(padding)) {
+                item(key = "continue") { ContinueRow(onResume) }
                 items(rows, key = { "${it.first.baseUrl}|${it.second.type}|${it.second.id}" }) { (addon, catalog) ->
                     CatalogRow(state, addon, catalog, onOpen)
                 }

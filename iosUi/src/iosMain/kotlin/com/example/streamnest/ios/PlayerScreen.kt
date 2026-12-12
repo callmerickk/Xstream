@@ -13,7 +13,13 @@ import androidx.compose.ui.unit.dp
 import com.example.streamnest.StreamItem
 
 @Composable
-fun PlayerScreen(item: StreamItem, title: String, onClose: () -> Unit) {
+fun PlayerScreen(
+    item: StreamItem,
+    title: String,
+    onClose: () -> Unit,
+    startMs: Long = 0,
+    onProgress: (Long, Long) -> Unit = { _, _ -> },
+) {
     val url = item.stream.url
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -31,7 +37,9 @@ fun PlayerScreen(item: StreamItem, title: String, onClose: () -> Unit) {
                     url = url,
                     headers = item.stream.behaviorHints?.proxyHeaders?.request.orEmpty(),
                     modifier = Modifier.fillMaxSize(),
-                    onError = { error = it }
+                    onError = { error = it },
+                    startMs = startMs,
+                    onProgress = onProgress,
                 )
                 error?.let {
                     ErrorCard(reason = it, onClose = onClose)

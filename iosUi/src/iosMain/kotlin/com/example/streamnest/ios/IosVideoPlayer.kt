@@ -13,8 +13,11 @@ import kotlinx.coroutines.delay
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemStatusFailed
+import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
 import platform.AVFoundation.AVURLAsset
 import platform.AVKit.AVPlayerViewController
+import platform.CoreMedia.CMTimeGetSeconds
+import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.Foundation.NSURL
 
 /**
@@ -28,6 +31,10 @@ fun IosVideoPlayer(
     headers: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier,
     onError: (String) -> Unit = {},
+    /** Where to start (Continue watching), in ms. */
+    startMs: Long = 0,
+    /** Position and length in ms, about every 5 s while playing (length 0 = unknown, e.g. live). */
+    onProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
 ) {
     val player = remember(url, headers) {
         val nsUrl = NSURL.URLWithString(url)
@@ -48,11 +55,21 @@ fun IosVideoPlayer(
         }
     }
     LaunchedEffect(player) {
+        var seeked = startMs <= 0
+        var tick = 0
         while (true) {
             val item = player.currentItem
             if (item?.status == AVPlayerItemStatusFailed) {
                 onError(item.error?.localizedDescription ?: "playback failed")
                 break
+            }
+            if (item?.status == AVPlayerItemStatusReadyToPlay) {
+                if (!seeked) { seeked = true; player.seekToTime(CMTimeMakeWithSeconds(startMs / 1000.0, 600)) }
+                if (++tick % 10 == 0) {
+                    val pos = CMTimeGetSeconds(player.currentTime())
+                    val dur = CMTimeGetSeconds(item.duration)
+                    if (!pos.isNaN()) onProgress((pos * 1000).toLong(), if (dur.isNaN() || dur.isInfinite()) 0L else (dur * 1000).toLong())
+                }
             }
             delay(500)
         }
