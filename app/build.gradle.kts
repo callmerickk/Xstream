@@ -162,6 +162,8 @@ androidComponents {
 }
 
 dependencies {
+    // iPhone version, phase 1: the models (Models.kt) now live in the shared Kotlin Multiplatform module.
+    implementation(project(":shared"))
     val bom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(bom)
     implementation("androidx.compose.material3:material3")

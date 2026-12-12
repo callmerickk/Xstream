@@ -1,0 +1,109 @@
+name: iPhone build
+# iPhone version, phase 1. Runs on pushes to ios-* branches (never main or the release branches) and by hand.
+# Nothing is published: the results are downloads on the run's page.
+#   android: the Android phone app still builds with the shared module, and the shared tests pass on Android.
+#   ios:     the shared tests pass in the iPhone Simulator, the iPhone app builds and opens there (screenshot),
+#            and an unsigned Xstream-ios.ipa is made for SideStore / AltStore to sign.
+on:
+  push:
+    branches: ["ios-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Nuvio runtime libraries (cheerio, crypto-js)
+        run: |
+          cd tools/nuvio && npm install --no-audit --no-fund --silent
+          mkdir -p ../../app/src/main/assets/nuvio
+          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --outfile=../../app/src/main/assets/nuvio/libs.js
+      - name: Shared tests (Android)
+        run: gradle :shared:testDebugUnitTest --no-daemon
+      - name: Build the phone APK
+        run: gradle assemblePhoneDebug --no-daemon
+      - name: APK size
+        run: find app/build/outputs/apk -name '*.apk' -exec ls -la {} \;
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      # The Mac machines have 7 GB: the Android-sized 6 GB in gradle.properties leaves Kotlin/Native too little.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('build.gradle.kts', 'shared/build.gradle.kts', 'iosUi/build.gradle.kts') }}
+          restore-keys: konan-${{ runner.os }}-
+      - name: Tools
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+      - name: Shared tests in the iPhone Simulator
+        run: gradle :shared:iosSimulatorArm64Test --no-daemon
+      - name: Kotlin framework (Simulator and iPhone)
+        run: gradle :iosUi:linkDebugFrameworkIosSimulatorArm64 :iosUi:linkReleaseFrameworkIosArm64 --no-daemon
+      - name: Xcode project
+        run: cd iosApp && xcodegen generate
+      - name: Build for the Simulator
+        run: |
+          cd iosApp
+          xcodebuild -project Xstream.xcodeproj -scheme Xstream -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -n 40
+          ls build/Build/Products/Debug-iphonesimulator/Xstream.app
+      - name: Open in the Simulator and take a screenshot
+        run: |
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in sorted(d, reverse=True) if 'iOS' in r for x in d[r] if x['name'].startswith('iPhone')))")
+          echo "Simulator: $DEV"
+          xcrun simctl boot "$DEV"
+          xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" iosApp/build/Build/Products/Debug-iphonesimulator/Xstream.app
+          xcrun simctl launch "$DEV" com.example.xstream
+          sleep 15
+          mkdir -p out
+          xcrun simctl io "$DEV" screenshot out/simulator.png
+          # Still running 15 s after opening = it didn't crash on start.
+          xcrun simctl spawn "$DEV" launchctl list | grep -i xstream
+      - name: Unsigned iPhone app (.ipa) for SideStore / AltStore
+        run: |
+          cd iosApp
+          xcodebuild -project Xstream.xcodeproj -scheme Xstream -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 40
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/Xstream.app Payload/
+          zip -qry ../out/Xstream-ios.ipa Payload
+          ls -la ../out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xstream-ios
+          path: out/
+          if-no-files-found: ignore

@@ -10,3 +10,10 @@ tools/nuvio/package-lock.json
 live-server-cache/
 app/src/phone/jniLibs/
 app/src/phone/assets/live-server-LICENSE.txt
+# iPhone app: the Xcode project is generated from iosApp/project.yml by XcodeGen
+iosApp/Xstream.xcodeproj/
+iosApp/Sources/Info.plist
+iosApp/build/
+shared/build/
+iosUi/build/
+.kotlin/
