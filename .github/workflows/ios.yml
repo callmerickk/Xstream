@@ -92,6 +92,8 @@ jobs:
           xcrun simctl io "$DEV" screenshot out/simulator.png
           # Still running 15 s after opening = it didn't crash on start.
           xcrun simctl spawn "$DEV" launchctl list | grep -i xstream
+          # Simulator copy of the app, for trying it in a browser on Appetize (no iPhone or Mac needed).
+          (cd iosApp/build/Build/Products/Debug-iphonesimulator && zip -qry "$GITHUB_WORKSPACE/out/Xstream-simulator.zip" Xstream.app)
       - name: Unsigned iPhone app (.ipa) for SideStore / AltStore
         run: |
           cd iosApp
