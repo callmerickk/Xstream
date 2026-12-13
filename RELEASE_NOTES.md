@@ -1,3 +1,7 @@
+Live server updated to 3.2.0.
+
+---
+
 Live server updated to 3.1.9.
 
 ---
