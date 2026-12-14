@@ -1,0 +1,14 @@
+[
+  {"wait": 25},
+  {"shot": "launch"},
+  {"gates": true},
+  {"wait": 4},
+  {"shot": "after gates"},
+  {"tap": "Home", "exact": true, "as": "home"},
+  {"swipe": "up", "as": "home scrolled"},
+  {"swipe": "up", "times": 2, "as": "home scrolled more"},
+  {"tap": "Search", "exact": true, "as": "search"},
+  {"tap": "Library", "exact": true, "as": "library"},
+  {"tapxy": [0.88, 0.955], "as": "fourth tab"},
+  {"tapxy": [0.12, 0.955], "as": "first tab"}
+]

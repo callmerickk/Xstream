@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Drives Xstream on the emulator from a JSON plan: taps by visible text, swipes, screenshots, UI dumps.
+Only for the screenshots / screen recording workflow (screens.yml); the app's code is not touched."""
+import json, os, re, subprocess, sys, time, xml.etree.ElementTree as ET
+
+PKG = "com.example.xstream"
+OUT = sys.argv[2] if len(sys.argv) > 2 else "out"
+SHOTS = os.path.join(OUT, "screenshots"); DUMPS = os.path.join(OUT, "dumps")
+os.makedirs(SHOTS, exist_ok=True); os.makedirs(DUMPS, exist_ok=True)
+LOG = open(os.path.join(OUT, "walk.log"), "a")
+n = [0]; W = [1080]; H = [2400]
+
+def log(*a):
+    s = " ".join(str(x) for x in a); print(s, flush=True); LOG.write(s + "\n"); LOG.flush()
+
+def adb(*a, timeout=60, binary=False):
+    try:
+        r = subprocess.run(["adb", *a], capture_output=True, timeout=timeout)
+        return r.stdout if binary else r.stdout.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        log("  adb timeout:", a); return b"" if binary else ""
+
+def size():
+    m = re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    if m: W[0], H[0] = int(m.group(1)), int(m.group(2))
+
+def dump():
+    for i in range(4):
+        out = adb("shell", "uiautomator", "dump", "/sdcard/u.xml", timeout=40)
+        if "dumped" in out:
+            x = adb("shell", "cat", "/sdcard/u.xml")
+            try: return ET.fromstring(x)
+            except Exception: pass
+        time.sleep(1.5)
+    log("  ui dump failed")
+    return None
+
+def nodes(root):
+    res = []
+    if root is None: return res
+    for e in root.iter("node"):
+        t = (e.get("text") or "").strip(); d = (e.get("content-desc") or "").strip()
+        b = re.findall(r"\d+", e.get("bounds") or "")
+        if len(b) == 4 and (t or d):
+            x1, y1, x2, y2 = map(int, b)
+            if x2 > x1 and y2 > y1: res.append((t, d, (x1 + x2) // 2, (y1 + y2) // 2, e.get("clickable") == "true"))
+    return res
+
+def shot(name, with_dump=True):
+    n[0] += 1
+    fn = f"{n[0]:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_')}"
+    png = adb("exec-out", "screencap", "-p", binary=True, timeout=60)
+    open(os.path.join(SHOTS, fn + ".png"), "wb").write(png)
+    if with_dump:
+        root = dump()
+        if root is not None:
+            ET.ElementTree(root).write(os.path.join(DUMPS, fn + ".xml"))
+            labels = [t or d for t, d, *_ in nodes(root)]
+            log(f"[{fn}] labels: " + " | ".join(labels[:80]))
+    log(f"shot {fn} ({len(png)} bytes)")
+
+def find(label, exact=False, nth=0):
+    root = dump(); hits = []
+    for t, d, x, y, c in nodes(root):
+        for s in (t, d):
+            if s and ((s.lower() == label.lower()) if exact else (label.lower() in s.lower())):
+                hits.append((x, y, s)); break
+    return hits[nth] if len(hits) > nth else None
+
+def tap(label, exact=False, nth=0, wait=2.5):
+    h = find(label, exact, nth)
+    if not h: log(f"  not found: {label!r}"); return False
+    adb("shell", "input", "tap", str(h[0]), str(h[1])); log(f"  tap {label!r} -> {h[2]!r} at {h[0]},{h[1]}")
+    time.sleep(wait); return True
+
+def swipe(d, dur=450):
+    cx, cy = W[0] // 2, H[0] // 2
+    v = {"up": (cx, int(H[0]*.75), cx, int(H[0]*.3)), "down": (cx, int(H[0]*.3), cx, int(H[0]*.75)),
+         "left": (int(W[0]*.85), cy, int(W[0]*.15), cy), "right": (int(W[0]*.15), cy, int(W[0]*.85), cy)}[d]
+    adb("shell", "input", "swipe", *map(str, v), str(dur)); time.sleep(1.8)
+
+GATE = ["Skip for now", "Continue with Regular", "Got it", "Not now", "Maybe later", "Later", "Skip", "Close", "Dismiss", "Don't allow", "No thanks"]
+
+def gates(rounds=10):
+    for _ in range(rounds):
+        done = False
+        for g in GATE:
+            if tap(g, wait=3):
+                shot("after " + g); done = True; break
+        if not done: return
+
+def run(plan):
+    size()
+    for st in plan:
+        k = next(iter(st)); v = st[k]
+        log(f"> {st}")
+        try:
+            if k == "shot": shot(v, st.get("dump", True))
+            elif k == "tap":
+                ok = tap(v, st.get("exact", False), st.get("nth", 0), st.get("wait", 2.5))
+                if ok and st.get("as"): shot(st["as"])
+            elif k == "tapxy":
+                adb("shell", "input", "tap", str(int(W[0]*v[0])), str(int(H[0]*v[1]))); time.sleep(st.get("wait", 2.5))
+                if st.get("as"): shot(st["as"])
+            elif k == "swipe":
+                for _ in range(st.get("times", 1)): swipe(v, st.get("dur", 450))
+                if st.get("as"): shot(st["as"])
+            elif k == "back":
+                adb("shell", "input", "keyevent", "4"); time.sleep(st.get("wait", 2))
+                if st.get("as"): shot(st["as"])
+            elif k == "type":
+                adb("shell", "input", "text", v.replace(" ", "%s")); time.sleep(1.5)
+            elif k == "enter": adb("shell", "input", "keyevent", "66"); time.sleep(2.5)
+            elif k == "wait": time.sleep(v)
+            elif k == "gates": gates()
+            elif k == "url":   # open an app link / addon link
+                adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", v); time.sleep(4)
+        except Exception as e:
+            log("  step error:", e)
+
+if __name__ == "__main__":
+    run(json.load(open(sys.argv[1])))
