@@ -180,14 +180,19 @@ def ensure_app():
         log("  app not in front, starting it"); adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(10)
 
 def to_main(tab_x=None):
-    """Back out (system hints, player, pages) until the bottom bar shows; then tap a tab if given."""
-    for i in range(7):
+    """Back out (system hints, player, pages) until the bottom bar shows; then tap a tab if given.
+    On Home the bar hides while the list is scrolled down, so there it scrolls back up instead of pressing Back."""
+    for i in range(8):
         labs = labels_now()
-        if has(labs, "Exit Xstream"): tap("Stay", True); continue
+        if has(labs, "Exit Xstream"):
+            tap("Stay", True); swipe("down"); swipe("down"); swipe("down"); swipe("down"); continue
         if has(labs, "Viewing full screen") or has(labs, "Tap anywhere to continue"):
-            tap("Got it", True, wait=2) or adb("shell", "input", "tap", str(W[0] // 2), str(H[0] // 2)); time.sleep(1)
+            tap("Got it", True, wait=2) or adb("shell", "input", "tap", str(W[0] // 2), str(H[0] // 2)); time.sleep(1); continue
         if tip_on(labs): tap("Skip", True, wait=2); continue
         if has(labs, "Home", True) and has(labs, "Search", True) and has(labs, "Library", True): break
+        if has(labs, "Popular Movies") or has(labs, "Pick up where you left off") or has(labs, "Popular Series"):
+            for _ in range(5): swipe("down")
+            continue
         adb("shell", "input", "keyevent", "4"); time.sleep(3)
     if tab_x is not None:
         if isinstance(tab_x, str):   # a tab by its label in the bottom bar (My Space shows the profile letter)
