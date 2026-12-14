@@ -107,6 +107,7 @@ def onboard(rounds=30):
     last = None; same = 0
     for i in range(rounds):
         labs = labels_now()
+        if not labs: time.sleep(3); continue
         title = next((l for l in labs if len(l) > 3 and l not in ("Xstream", "Skip", "✕")), "screen")[:40]
         if has(labs, "Home", True) and has(labs, "Search", True) and not has(labs, "Skip", True) and not has(labs, "Next", True):
             log("  onboarding done"); return
@@ -134,7 +135,8 @@ def onboard(rounds=30):
             if has(labs, b, True) or (b == "Next ▸" and has(labs, b)):
                 tap(b, b != "Next ▸", wait=3); break
         else:
-            log("  onboarding: nothing to press"); return
+            log("  onboarding: nothing to press"); time.sleep(3)
+            if same >= 1: return
 
 DENY = ["sign", "delete", "clear", "reset", "exit", "update", "report", "send", "request", "log out", "remove", "restore",
         "backup", "publish", "erase", "uninstall", "install", "buy", "pay", "premium", "donate", "close", "back", "cancel", "done"]
@@ -178,8 +180,20 @@ def run(plan):
             elif k == "back":
                 adb("shell", "input", "keyevent", "4"); time.sleep(st.get("wait", 2))
                 if st.get("as"): shot(st["as"])
-            elif k == "type":
-                adb("shell", "input", "text", v.replace(" ", "%s")); time.sleep(1.5)
+            elif k == "type":   # one key at a time (a fast burst loses letters in the app's search field)
+                for ch in v: adb("shell", "input", "text", "%s" if ch == " " else ch); time.sleep(0.25)
+                time.sleep(1.5)
+            elif k == "open":   # open a page by its label, picture it (and scrolled), open sub-pages, go back
+                if tap(v, st.get("exact", True), wait=st.get("wait", 4)):
+                    shot(st.get("as", v)); swipe("up"); shot(st.get("as", v) + " scrolled", True, False)
+                    if st.get("inner"):
+                        swipe("down"); swipe("down")
+                        for sub in st["inner"]:
+                            if tap(sub, True, wait=4):
+                                shot(f"{st.get('as', v)} › {sub}"); swipe("up"); shot(f"{st.get('as', v)} › {sub} scrolled", True, False)
+                                adb("shell", "input", "keyevent", "4"); time.sleep(3)
+                    adb("shell", "input", "keyevent", "4"); time.sleep(3)
+                    if has(labels_now(), "Exit Xstream"): tap("Stay", True)
             elif k == "enter": adb("shell", "input", "keyevent", "66"); time.sleep(2.5)
             elif k == "wait": time.sleep(v)
             elif k == "gates": gates()
