@@ -627,10 +627,10 @@ setInterval(() => { void kbTick(false); }, 10 * 60_000).unref();
 
 // 0.9.0: one-time live test of Work mode with tools (answers in the events)
 setTimeout(async () => {
-  if (setting('agent_selftest_090', '')) return;
-  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_090', String(Date.now())));
+  if (setting('agent_selftest_090b', '')) return;
+  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_090b', String(Date.now())));
   for (const q of ['check Xstream music logs', 'what Xstream Live version am I on']) {
     const r = await waitJob(createChatJob({ chatId: `bench-agent-${Date.now()}`, messages: [{ role: 'user', content: q }], mode: 'chat', work: true }), 300_000);
     logEvent('info', `agent self-test "${q}" [${String(r.model || '').slice(0, 60)}] → ${String(r.text || r.status).replace(/\s+/g, ' ').slice(0, 420)}`);
   }
-}, 5 * 60_000).unref();
+}, 3 * 60_000).unref();
