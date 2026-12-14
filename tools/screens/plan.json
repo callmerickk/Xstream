@@ -199,19 +199,6 @@
   "as": "Library › Watch Together"
  },
  {
-  "main": "Library"
- },
- {
-  "tap": "Music",
-  "exact": true,
-  "wait": 8,
-  "as": "Xstream Music"
- },
- {
-  "swipe": "up",
-  "as": "Xstream Music scrolled"
- },
- {
   "main": "M",
   "as": "My Space (Me)"
  },
@@ -290,7 +277,33 @@
   "as": "Settings › Advanced"
  },
  {
-  "main": "Home",
-  "as": "end (Home)"
+  "main": "Library"
+ },
+ {
+  "tap": "Music",
+  "exact": true,
+  "wait": 8,
+  "as": "Xstream Music"
+ },
+ {
+  "tap": "Use Xstream's own library",
+  "exact": false,
+  "wait": 8,
+  "as": "Xstream Music library"
+ },
+ {
+  "swipe": "up",
+  "as": "Xstream Music scrolled"
+ },
+ {
+  "swipe": "up",
+  "times": 2,
+  "as": "Xstream Music more"
+ },
+ {
+  "wait": 3
+ },
+ {
+  "shot": "end"
  }
 ]
