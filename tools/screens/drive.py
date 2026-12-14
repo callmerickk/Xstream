@@ -190,7 +190,13 @@ def to_main(tab_x=None):
         if has(labs, "Home", True) and has(labs, "Search", True) and has(labs, "Library", True): break
         adb("shell", "input", "keyevent", "4"); time.sleep(3)
     if tab_x is not None:
-        adb("shell", "input", "tap", str(int(W[0] * tab_x)), str(int(H[0] * 0.9175))); time.sleep(4)
+        if isinstance(tab_x, str):   # a tab by its label in the bottom bar (My Space shows the profile letter)
+            for t, d, x, y, c in nodes(dump()):
+                if H[0] * 0.86 < y < H[0] * 0.96 and (t or d) == tab_x:
+                    adb("shell", "input", "tap", str(x), str(y)); time.sleep(4); return
+            log("  tab not found:", tab_x)
+        else:
+            adb("shell", "input", "tap", str(int(W[0] * tab_x)), str(int(H[0] * 0.9175))); time.sleep(4)
 
 def run(plan):
     if W[0] == 1080 and H[0] == 2400: size()
@@ -232,7 +238,7 @@ def run(plan):
             elif k == "gates": gates()
             elif k == "onboard": onboard()
             elif k == "main":
-                to_main(v if isinstance(v, (int, float)) and not isinstance(v, bool) else None)
+                to_main(v if not isinstance(v, bool) else None)
                 if st.get("as"): shot(st["as"])
             elif k == "explore": explore(st.get("max", 14), v, st.get("top", 0.1), st.get("bottom", 0.88), st.get("scrolls", 1))
             elif k == "field":    # tap the first text field

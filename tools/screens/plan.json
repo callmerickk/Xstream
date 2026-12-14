@@ -133,7 +133,7 @@
   "wait": 4
  },
  {
-  "main": 0.508,
+  "main": "Search",
   "as": "Search"
  },
  {
@@ -175,16 +175,45 @@
   "wait": 3
  },
  {
-  "main": 0.685,
+  "main": "Library",
   "as": "Library"
  },
  {
-  "swipe": "up",
-  "as": "Library scrolled"
+  "open": "Watchlist",
+  "exact": true,
+  "as": "Library › Watchlist"
  },
  {
-  "main": 0.862,
-  "as": "My Space"
+  "open": "Downloads",
+  "exact": true,
+  "as": "Library › Downloads"
+ },
+ {
+  "open": "Watched",
+  "exact": true,
+  "as": "Library › Watched"
+ },
+ {
+  "open": "Watch Together",
+  "exact": true,
+  "as": "Library › Watch Together"
+ },
+ {
+  "main": "Library"
+ },
+ {
+  "tap": "Music",
+  "exact": true,
+  "wait": 8,
+  "as": "Xstream Music"
+ },
+ {
+  "swipe": "up",
+  "as": "Xstream Music scrolled"
+ },
+ {
+  "main": "M",
+  "as": "My Space (Me)"
  },
  {
   "swipe": "up",
@@ -201,36 +230,8 @@
   "wait": 2
  },
  {
-  "open": "Watchlist",
-  "exact": false,
-  "as": "My Space › Watchlist"
- },
- {
-  "open": "Calendar",
-  "exact": false,
-  "as": "My Space › Calendar"
- },
- {
-  "open": "Downloads",
-  "exact": false,
-  "as": "My Space › Downloads"
- },
- {
-  "open": "Watch together",
-  "exact": false,
-  "as": "My Space › Watch together"
- },
- {
-  "main": 0.862
- },
- {
-  "swipe": "down",
-  "times": 4,
-  "wait": 2
- },
- {
-  "tap": "Settings",
-  "exact": false,
+  "tap": "Help & Settings",
+  "exact": true,
   "wait": 4,
   "as": "Settings"
  },
@@ -289,22 +290,7 @@
   "as": "Settings › Advanced"
  },
  {
-  "back": true,
-  "wait": 3
- },
- {
-  "if": "Exit Xstream",
-  "then": [
-   {
-    "tap": "Stay",
-    "exact": true
-   }
-  ]
- },
- {
-  "main": 0.174
- },
- {
-  "shot": "end (Home)"
+  "main": "Home",
+  "as": "end (Home)"
  }
 ]
