@@ -237,15 +237,20 @@
  },
  {
   "open": "Layout",
-  "as": "Settings › Layout"
+  "as": "Settings › Layout",
+  "inner": [
+   "Home style",
+   "Bottom bar",
+   "Theme"
+  ]
  },
  {
   "open": "Sources & Extensions",
   "as": "Settings › Sources & Extensions",
   "inner": [
-   "Addons",
+   "Sources",
    "Extensions",
-   "Plugins"
+   "Filters"
   ]
  },
  {
@@ -257,10 +262,6 @@
   "times": 2
  },
  {
-  "open": "Network & DNS",
-  "as": "Settings › Network & DNS"
- },
- {
   "open": "Integrations",
   "as": "Settings › Integrations"
  },
@@ -269,12 +270,34 @@
   "as": "Settings › Notifications"
  },
  {
-  "open": "About",
-  "as": "Settings › About"
+  "open": "Licenses & Attribution",
+  "as": "Settings › Licenses & Attribution"
+ },
+ {
+  "open": "Update Log",
+  "as": "Settings › Update Log"
+ },
+ {
+  "swipe": "up",
+  "times": 2
  },
  {
   "open": "Advanced",
   "as": "Settings › Advanced"
+ },
+ {
+  "swipe": "down",
+  "times": 2
+ },
+ {
+  "tap": "Network & DNS",
+  "exact": true,
+  "wait": 4,
+  "as": "Settings › Network & DNS"
+ },
+ {
+  "back": true,
+  "wait": 3
  },
  {
   "main": "Library"
@@ -290,6 +313,12 @@
   "exact": false,
   "wait": 8,
   "as": "Xstream Music library"
+ },
+ {
+  "tap": "Explore here",
+  "exact": true,
+  "wait": 4,
+  "as": "Xstream Music home"
  },
  {
   "swipe": "up",
