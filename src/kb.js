@@ -93,6 +93,10 @@ export async function buildKb(runModel, { force = false } = {}) {
   } finally { building = false; }
 }
 
+// 0.9.1: version numbers and "pending" lines in cards come from notes and can be old: they are marked, never trusted.
+const stale = (card, at) => String(card || '').split('\n').map((l) => (/\b\d+\.\d+(\.\d+)?\b|build[-_ ]?\d+|\bpending\b|\bv\d+\b/i.test(l)
+  ? `${l} [from notes of ${new Date(at || Date.now()).toISOString().slice(0, 10)} — may be outdated; LIVE VERSIONS win]` : l)).join('\n');
+
 /** Overview + the cards whose topic (or a synonym) the message mentions. */
 export function kbContext(text, maxChars = 7000) {
   const ov = get("SELECT card FROM app_kb WHERE topic = '_overview'")?.card || '';
@@ -100,9 +104,9 @@ export function kbContext(text, maxChars = 7000) {
   const want = TOPICS.filter((t) => t.syn.some((s) => l.includes(s)));
   // "Live" alone, "the live one", "pencari" → Xstream Live
   if (/\blive\b/.test(l) && !/\blive tv\b/.test(l) && !want.some((t) => t.id === 'live')) want.push(TOPICS.find((t) => t.id === 'live'));
-  let out = ov ? `=== OVERVIEW OF EVERY APP ===\n${ov}` : '';
+  let out = ov ? `=== OVERVIEW OF EVERY APP ===\n${stale(ov, get("SELECT updated_at FROM app_kb WHERE topic = '_overview'")?.updated_at)}` : '';
   const ver = get("SELECT card FROM app_kb WHERE topic = 'versions'")?.card; if (ver) out += `\n\n${ver}`;   // 0.9.0
-  for (const t of want) { const c = get('SELECT card FROM app_kb WHERE topic = ?', t.id)?.card; if (c && out.length + c.length < maxChars) out += `\n\n${c}`; }
+  for (const t of want) { const c = get('SELECT card, updated_at FROM app_kb WHERE topic = ?', t.id); if (c?.card && out.length + c.card.length < maxChars) out += `\n\n${stale(c.card, c.updated_at)}`; }
   return out;
 }
 

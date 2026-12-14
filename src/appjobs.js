@@ -19,7 +19,7 @@ import { notify } from './bus.js';
 import { classify, isEdit, contextBlock, chatFiles, applyEdits, saveReplyFiles, updateChatState, noteTiming, ttftOf, tripped, noteFail, noteOk } from './fastchat.js';
 import { buildPreview } from './preview.js';
 import { buildKb, kbContext, bankStamp } from './kb.js';
-import { agentAnswer, AGENT_RULES, runTool } from './agent.js';
+import { agentAnswer, AGENT_RULES, runTool, liveVersions, isVersionQuestion } from './agent.js';
 
 db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id TEXT, mode TEXT, status TEXT NOT NULL, text TEXT DEFAULT '',
   model TEXT, notes TEXT DEFAULT '[]', messages TEXT, model_id INTEGER, error TEXT, tries INTEGER DEFAULT 0, retry_at INTEGER DEFAULT 0,
@@ -265,7 +265,10 @@ async function runJob(id) {
     logEvent('info', `app chat job ${id}: picked model ${order[0]?.provider}/${order[0]?.model}${i < 0 ? ' (added to the list)' : ''}`);
   }
   // 0.7.0 light full context: chat state + projects + matching memory (+ current files for edits) + the last 6 messages.
-  const sysText = legacy ? SYSTEM[mode] : `${SYSTEM[mode]}\n\n${contextBlock({ chatId: row.chat_id, ask, withFiles: editing })}`;
+  // 0.9.1: a version / latest / pending question gets the live GitHub versions first; they override cards and memory.
+  let live = '';
+  if (!legacy && isVersionQuestion(ask)) { activity(id, st, { phase: 'search', text: 'Checking GitHub releases…', detail: 'versions' }); live = await liveVersions().catch((e) => `LIVE VERSIONS: GitHub check failed (${e.message}) — say so, don't guess from notes.`); }
+  const sysText = legacy ? SYSTEM[mode] : `${SYSTEM[mode]}\n\n${live ? `${live}\n\n` : ''}${contextBlock({ chatId: row.chat_id, ask, withFiles: editing })}`;
   const recent = legacy ? messages : messages.slice(-6);
   const t0job = Date.now(); let firstAt = null;
   let lastFlush = 0; let prev = null; let finished = false;
@@ -607,8 +610,8 @@ async function kbTick(first = false) {
   if (!first && stamp === kbStamp && !nightly) return;
   kbStamp = stamp; kbAt = Date.now();
   await buildKb(runStrong).catch((e) => logEvent('warn', `knowledge base: ${e.message}`));
-  // 0.9.0: a live-versions card from GitHub releases (refreshed with the cards)
-  try {
+  // 0.9.0: a live-versions card from GitHub releases (refreshed with the cards; 0.9.1: every repo, every 30 min below)
+  if (false) try {
     const lines = [];
     for (const repo of ['Xstream', 'StreamNest', 'Xcoder-AI']) lines.push(`- ${repo}: ${String(await runTool('github', { repo, what: 'latest' })).split('\n').slice(0, 3).join(' | ')}`);
     run("INSERT INTO app_kb (topic, card, src_hash, updated_at) VALUES ('versions', ?, '', ?) ON CONFLICT(topic) DO UPDATE SET card = excluded.card, updated_at = excluded.updated_at",
@@ -634,3 +637,21 @@ setTimeout(async () => {
     logEvent('info', `agent self-test "${q}" [${String(r.model || '').slice(0, 60)}] → ${String(r.text || r.status).replace(/\s+/g, ' ').slice(0, 420)}`);
   }
 }, 3 * 60_000).unref();
+
+// 0.9.1: the versions card from GitHub for every repo of the owner, every 30 minutes
+async function versionsCard() {
+  try {
+    const t = await liveVersions(true);
+    run("INSERT INTO app_kb (topic, card, src_hash, updated_at) VALUES ('versions', ?, '', ?) ON CONFLICT(topic) DO UPDATE SET card = excluded.card, updated_at = excluded.updated_at", `## ${t}`, Date.now());
+  } catch (e) { logEvent('warn', `versions card: ${e.message}`); }
+}
+setTimeout(() => { void versionsCard(); }, 60_000).unref();
+setInterval(() => { void versionsCard(); }, 30 * 60_000).unref();
+setTimeout(async () => {
+  if (setting('agent_selftest_091', '')) return;
+  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_091', String(Date.now())));
+  for (const q of ['which Xstream live version I\'m on?', 'what Xstream Live version am I on']) {
+    const r = await waitJob(createChatJob({ chatId: `bench-agent-${Date.now()}`, messages: [{ role: 'user', content: q }], mode: 'chat', work: true }), 300_000);
+    logEvent('info', `agent self-test 0.9.1 "${q}" → ${String(r.text || r.status).replace(/\s+/g, ' ').slice(0, 300)}`);
+  }
+}, 4 * 60_000).unref();

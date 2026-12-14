@@ -34,7 +34,7 @@ export const TOOL_HELP = [
   'memory_search {"query":"words"} → matching memory lines with part numbers;  memory_read {"name":"033"} → a memory part; {} → the memory index.',
   'bank_read {} → active / decisions / progress of every area.',
   'knowledge {"topic":"text"} → knowledge cards matching the text.',
-  'github {"repo":"Xstream|StreamNest|Xcoder-AI|owner/repo","what":"latest|releases|commits|tree|file","path":"…","ref":"branch"} → releases (newest first), recent commits, folder listing or a file.',
+  'versions {} → the latest release of EVERY app (use first for any version question).\n' + 'github {"repo":"Xstream|StreamNest|Xcoder-AI|owner/repo","what":"latest|releases|commits|tree|file","path":"…","ref":"branch"} → releases (newest first), recent commits, folder listing or a file.',
   'events {"limit":30,"level":"warn"} → recent hub events.  models_list {} · accounts_overview {} · list_tasks {} · task_status {"id":1}.',
 ].join('\n');
 
@@ -49,7 +49,8 @@ const label = (name, a) => ({
 
 /** Run one tool call by name. */
 export async function runTool(name, args) {
-  if (name === 'github') return github(args);
+  if (name === 'github') return args.what === 'versions' || (!args.repo && !args.path) ? liveVersions() : github(args);
+  if (name === 'versions') return liveVersions();
   if (name === 'knowledge') return kbContext(String(args.topic || args.query || ''), 9000) || 'no cards yet';
   if (!USE.includes(name) || !OWNER_TOOLS.has(name)) return `unknown tool ${name}`;
   return textOf(await OWNER_TOOLS.get(name).handler(args || {}));
@@ -74,3 +75,29 @@ export async function agentAnswer({ ask, messages, onStep, maxTools = 6 }) {
   }
   return '';
 }
+
+// ---------- 0.9.1: live versions of every app, straight from GitHub ----------
+let verCache = { at: 0, text: '' };
+/** Latest release per app (tag family) for every repo of the owner, cached 30 min. */
+export async function liveVersions(force = false) {
+  if (!force && verCache.text && Date.now() - verCache.at < 30 * 60_000) return verCache.text;
+  const tok = ghToken();
+  const h = { accept: 'application/vnd.github+json', 'user-agent': 'xcoder-hub', ...(tok ? { authorization: `Bearer ${tok}` } : {}) };
+  const get = async (u) => { const x = await fetch(`https://api.github.com${u}`, { headers: h, signal: AbortSignal.timeout(20_000) }); if (!x.ok) throw new Error(`GitHub ${x.status} ${u}`); return x.json(); };
+  let repos = [];
+  try { repos = (await get('/user/repos?per_page=100&affiliation=owner&sort=pushed')).map((r) => r.full_name); } catch { /* no token scope */ }
+  if (!repos.length) repos = ['callmerickk/Xstream', 'callmerickk/StreamNest', 'callmerickk/Xcoder-AI'];
+  const lines = [];
+  for (const repo of repos.slice(0, 25)) {
+    let rel = [];
+    try { rel = await get(`/repos/${repo}/releases?per_page=60`); } catch { continue; }
+    if (!rel.length) continue;
+    // one line per app: tags like "live-build-19", "music-12", "xcoder-ai-29" → family = tag without its number
+    const fam = new Map();
+    for (const r of rel) { const k = String(r.tag_name).replace(/[-_.]?v?\d+(\.\d+)*$/, '') || r.tag_name; if (!fam.has(k)) fam.set(k, r); }
+    for (const [k, r] of fam) lines.push(`- ${repo.split('/')[1]} · ${k}: ${r.name || r.tag_name} (tag ${r.tag_name}, ${String(r.published_at || '').slice(0, 10)}${r.prerelease ? ', pre-release' : ''})`);
+  }
+  verCache = { at: Date.now(), text: `LIVE VERSIONS from GitHub releases (checked ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC; newest release per app; this overrides any card or memory note):\n${lines.join('\n') || '- none found'}` };
+  return verCache.text;
+}
+export const isVersionQuestion = (t) => /\b(version|versions|latest|installed|install|pending|build|release|released|update|am i on|which .{0,20}(on|running))\b/i.test(String(t || ''));
