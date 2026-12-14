@@ -6,6 +6,8 @@ on:
     branches: [screens-android]
     paths: [".github/workflows/screens.yml", "tools/screens/**"]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   screens:
     runs-on: ubuntu-latest
@@ -41,3 +43,16 @@ jobs:
         with:
           name: Xstream-screens
           path: screens-out/
+      - name: Copy the screenshots to the screens-output branch (easy to browse on GitHub)
+        if: always()
+        run: |
+          cd screens-out || exit 0
+          rm -f .stop
+          # the full video stays in the artifact; a small copy goes on the branch when it fits
+          if [ -f Xstream-walkthrough.mp4 ]; then
+            ffmpeg -y -loglevel error -i Xstream-walkthrough.mp4 -vf scale=360:-2 -r 24 -c:v libx264 -crf 30 -an preview-small.mp4 || true
+            [ -f preview-small.mp4 ] && [ $(stat -c%s preview-small.mp4) -gt 45000000 ] && rm preview-small.mp4
+          fi
+          mkdir -p /tmp/o && cp -r screenshots dumps walk.log crash.txt /tmp/o/ 2>/dev/null; cp preview-small.mp4 /tmp/o/ 2>/dev/null; ls -la video > /tmp/o/video-files.txt 2>/dev/null || true
+          cd /tmp/o && git init -q -b screens-output && git add -A && git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Screens from run ${{ github.run_id }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screens-output
