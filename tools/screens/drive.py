@@ -46,7 +46,14 @@ def nodes(root):
             if x2 > x1 and y2 > y1: res.append((t, d, (x1 + x2) // 2, (y1 + y2) // 2, e.get("clickable") == "true"))
     return res
 
-def shot(name, with_dump=True):
+def tip_on(labs):
+    return ("✕" in labs or "Got it" in labs) and "Skip" in labs and ("Next" in labs or "Got it" in labs)
+
+def shot(name, with_dump=True, _tip=True):
+    if _tip and with_dump:
+        labs = labels_now()
+        if tip_on(labs):
+            shot(name + " (tip)", True, False); tap("Skip", True, wait=2.5)
     n[0] += 1
     fn = f"{n[0]:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_')}"
     png = adb("exec-out", "screencap", "-p", binary=True, timeout=60)
@@ -129,6 +136,29 @@ def onboard(rounds=30):
         else:
             log("  onboarding: nothing to press"); return
 
+DENY = ["sign", "delete", "clear", "reset", "exit", "update", "report", "send", "request", "log out", "remove", "restore",
+        "backup", "publish", "erase", "uninstall", "install", "buy", "pay", "premium", "donate", "close", "back", "cancel", "done"]
+
+def explore(maxn=14, title="", top=0.1, bottom=0.88, scrolls=1):
+    """Opens each entry of the current list page once (one screenshot each, plus a scrolled one), then goes back."""
+    seen = set(); opened = 0
+    for page in range(scrolls + 1):
+        root = dump(); here = [t or d for t, d, *_ in nodes(root)]
+        for t, d, x, y, c in nodes(root):
+            lab = (t or d).strip()
+            if opened >= maxn: return
+            if lab in seen or not (3 <= len(lab) <= 28) or any(w in lab.lower() for w in DENY): continue
+            if not (H[0] * top < y < H[0] * bottom): continue
+            seen.add(lab)
+            adb("shell", "input", "tap", str(x), str(y)); time.sleep(3.5)
+            after = labels_now()
+            if after[:6] == here[:6]: continue          # nothing opened (a switch or a plain label)
+            opened += 1; shot(f"{title} {lab}")
+            swipe("up"); shot(f"{title} {lab} scrolled", True, False)
+            adb("shell", "input", "keyevent", "4"); time.sleep(3)
+            if has(labels_now(), "Exit Xstream"): tap("Stay", True); return
+        if page < scrolls: swipe("up"); swipe("up")
+
 def run(plan):
     if W[0] == 1080 and H[0] == 2400: size()
     for st in plan:
@@ -154,6 +184,11 @@ def run(plan):
             elif k == "wait": time.sleep(v)
             elif k == "gates": gates()
             elif k == "onboard": onboard()
+            elif k == "explore": explore(st.get("max", 14), v, st.get("top", 0.1), st.get("bottom", 0.88), st.get("scrolls", 1))
+            elif k == "field":    # tap the first text field
+                for e in (dump() or ET.Element("x")).iter("node"):
+                    if "EditText" in (e.get("class") or ""):
+                        b = list(map(int, re.findall(r"\d+", e.get("bounds")))); adb("shell", "input", "tap", str((b[0]+b[2])//2), str((b[1]+b[3])//2)); time.sleep(1.5); break
             elif k == "navbar":   # tap every labelled item along the bottom bar, one screenshot each
                 root = dump(); seen = []
                 for t, d, x, y, c in nodes(root):
