@@ -266,9 +266,9 @@ async function runJob(id) {
   }
   // 0.7.0 light full context: chat state + projects + matching memory (+ current files for edits) + the last 6 messages.
   // 0.9.1: a version / latest / pending question gets the live GitHub versions first; they override cards and memory.
-  let live = '';
-  if (!legacy && isVersionQuestion(ask)) { activity(id, st, { phase: 'search', text: 'Checking GitHub releases…', detail: 'versions' }); live = await liveVersions().catch((e) => `LIVE VERSIONS: GitHub check failed (${e.message}) — say so, don't guess from notes.`); }
-  const sysText = legacy ? SYSTEM[mode] : `${SYSTEM[mode]}\n\n${live ? `${live}\n\n` : ''}${contextBlock({ chatId: row.chat_id, ask, withFiles: editing })}`;
+  let liveVer = '';
+  if (!legacy && isVersionQuestion(ask)) { activity(id, st, { phase: 'search', text: 'Checking GitHub releases…', detail: 'versions' }); liveVer = await liveVersions().catch((e) => `LIVE VERSIONS: GitHub check failed (${e.message}) — say so, don't guess from notes.`); }
+  const sysText = legacy ? SYSTEM[mode] : `${SYSTEM[mode]}\n\n${liveVer ? `${liveVer}\n\n` : ''}${contextBlock({ chatId: row.chat_id, ask, withFiles: editing })}`;
   const recent = legacy ? messages : messages.slice(-6);
   const t0job = Date.now(); let firstAt = null;
   let lastFlush = 0; let prev = null; let finished = false;
@@ -648,8 +648,8 @@ async function versionsCard() {
 setTimeout(() => { void versionsCard(); }, 60_000).unref();
 setInterval(() => { void versionsCard(); }, 30 * 60_000).unref();
 setTimeout(async () => {
-  if (setting('agent_selftest_091', '')) return;
-  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_091', String(Date.now())));
+  if (setting('agent_selftest_091b', '')) return;
+  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_091b', String(Date.now())));
   for (const q of ['which Xstream live version I\'m on?', 'what Xstream Live version am I on']) {
     const r = await waitJob(createChatJob({ chatId: `bench-agent-${Date.now()}`, messages: [{ role: 'user', content: q }], mode: 'chat', work: true }), 300_000);
     logEvent('info', `agent self-test 0.9.1 "${q}" → ${String(r.text || r.status).replace(/\s+/g, ' ').slice(0, 300)}`);
