@@ -26,5 +26,5 @@ adb shell pkill -2 screenrecord; sleep 6; kill $REC 2>/dev/null
 mkdir -p $OUT/video
 for f in $(adb shell ls /sdcard/ | tr -d '\r' | grep '^rec_.*mp4$'); do adb pull /sdcard/$f $OUT/video/$f; done
 ls -la $OUT/video
-find . -name "rec_*.mp4" -size -10k -delete; cd $OUT/video && ls rec_*.mp4 | sed "s/.*/file '&'/" > list.txt && ffmpeg -y -loglevel error -f concat -safe 0 -i list.txt -c copy ../Xstream-walkthrough.mp4 && rm list.txt
+cd $OUT/video && find . -name "rec_*.mp4" -size -10k -delete; ls rec_*.mp4 | sed "s/.*/file '&'/" > list.txt && ffmpeg -y -loglevel error -f concat -safe 0 -i list.txt -c copy ../Xstream-walkthrough.mp4 && rm list.txt
 cd $OUT && adb logcat -d -b crash > crash.txt; ls -la $OUT $OUT/screenshots
