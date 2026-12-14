@@ -92,8 +92,8 @@
  },
  {
   "tap": "Play",
-  "exact": true,
-  "wait": 12
+  "exact": false,
+  "wait": 15
  },
  {
   "if": "Viewing full screen",
