@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs Xstream on the emulator, records the screen (chained 170-second clips) while drive.py walks the app.
 set -x
+which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null)
 OUT=$PWD/screens-out; mkdir -p $OUT
 adb shell settings put global window_animation_scale 1
 adb shell settings put global transition_animation_scale 1

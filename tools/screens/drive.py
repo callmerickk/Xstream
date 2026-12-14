@@ -90,7 +90,7 @@ def gates(rounds=10):
         if not done: return
 
 def run(plan):
-    size()
+    if W[0] == 1080 and H[0] == 2400: size()
     for st in plan:
         k = next(iter(st)); v = st[k]
         log(f"> {st}")
@@ -113,6 +113,16 @@ def run(plan):
             elif k == "enter": adb("shell", "input", "keyevent", "66"); time.sleep(2.5)
             elif k == "wait": time.sleep(v)
             elif k == "gates": gates()
+            elif k == "navbar":   # tap every labelled item along the bottom bar, one screenshot each
+                root = dump(); seen = []
+                for t, d, x, y, c in nodes(root):
+                    lab = t or d
+                    if y > H[0] * 0.86 and lab not in seen: seen.append((lab, x, y))
+                log("  navbar:", seen)
+                for lab, x, y in seen:
+                    adb("shell", "input", "tap", str(x), str(y)); time.sleep(4); shot("tab " + lab)
+            elif k == "if":       # run the sub-steps only when a label is on screen
+                if find(v, st.get("exact", False)): run(st["then"])
             elif k == "url":   # open an app link / addon link
                 adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", v); time.sleep(4)
         except Exception as e:
