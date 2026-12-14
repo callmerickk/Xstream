@@ -114,7 +114,7 @@ def onboard(rounds=30):
         if has(labs, "Exit Xstream"): tap("Stay", True); continue
         sig = "|".join(labs[:8])
         same = same + 1 if sig == last else 0
-        if same == 0: shot("first run " + title)
+        if same == 0: shot("first run " + title, True, False)
         last = sig
         if same >= 4: log("  onboarding stuck"); return
         if same >= 2 and has(labs, "Skip", True): tap("Skip", True, wait=3); continue
@@ -179,6 +179,19 @@ def ensure_app():
         if focus and PKG in focus[0]: return
         log("  app not in front, starting it"); adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(10)
 
+def to_main(tab_x=None):
+    """Back out (system hints, player, pages) until the bottom bar shows; then tap a tab if given."""
+    for i in range(7):
+        labs = labels_now()
+        if has(labs, "Exit Xstream"): tap("Stay", True); continue
+        if has(labs, "Viewing full screen") or has(labs, "Tap anywhere to continue"):
+            tap("Got it", True, wait=2) or adb("shell", "input", "tap", str(W[0] // 2), str(H[0] // 2)); time.sleep(1)
+        if tip_on(labs): tap("Skip", True, wait=2); continue
+        if has(labs, "Home", True) and has(labs, "Search", True) and has(labs, "Library", True): break
+        adb("shell", "input", "keyevent", "4"); time.sleep(3)
+    if tab_x is not None:
+        adb("shell", "input", "tap", str(int(W[0] * tab_x)), str(int(H[0] * 0.9175))); time.sleep(4)
+
 def run(plan):
     if W[0] == 1080 and H[0] == 2400: size()
     for st in plan:
@@ -218,6 +231,9 @@ def run(plan):
             elif k == "wait": time.sleep(v)
             elif k == "gates": gates()
             elif k == "onboard": onboard()
+            elif k == "main":
+                to_main(v if isinstance(v, (int, float)) and not isinstance(v, bool) else None)
+                if st.get("as"): shot(st["as"])
             elif k == "explore": explore(st.get("max", 14), v, st.get("top", 0.1), st.get("bottom", 0.88), st.get("scrolls", 1))
             elif k == "field":    # tap the first text field
                 for e in (dump() or ET.Element("x")).iter("node"):

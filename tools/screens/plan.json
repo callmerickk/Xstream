@@ -93,41 +93,47 @@
  {
   "tap": "Play",
   "exact": true,
-  "wait": 10,
-  "as": "After pressing Play"
+  "wait": 12
  },
  {
-  "back": true,
-  "wait": 3
- },
- {
-  "if": "Exit Xstream",
+  "if": "Viewing full screen",
   "then": [
    {
-    "tap": "Stay",
-    "exact": true
+    "tap": "Got it",
+    "exact": true,
+    "wait": 2
    }
   ]
  },
  {
-  "back": true,
-  "wait": 3
+  "shot": "Player"
  },
  {
-  "if": "Exit Xstream",
+  "if": "Tap anywhere to continue",
   "then": [
    {
-    "tap": "Stay",
-    "exact": true
+    "tapxy": [
+     0.5,
+     0.5
+    ],
+    "wait": 3,
+    "as": "Player playing"
    }
   ]
  },
  {
   "tapxy": [
-   0.508,
-   0.9175
+   0.5,
+   0.5
   ],
-  "wait": 4,
+  "wait": 2,
+  "as": "Player controls"
+ },
+ {
+  "wait": 4
+ },
+ {
+  "main": 0.508,
   "as": "Search"
  },
  {
@@ -169,11 +175,7 @@
   "wait": 3
  },
  {
-  "tapxy": [
-   0.685,
-   0.9175
-  ],
-  "wait": 4,
+  "main": 0.685,
   "as": "Library"
  },
  {
@@ -181,11 +183,7 @@
   "as": "Library scrolled"
  },
  {
-  "tapxy": [
-   0.862,
-   0.9175
-  ],
-  "wait": 4,
+  "main": 0.862,
   "as": "My Space"
  },
  {
@@ -223,11 +221,7 @@
   "as": "My Space › Watch together"
  },
  {
-  "tapxy": [
-   0.862,
-   0.9175
-  ],
-  "wait": 3
+  "main": 0.862
  },
  {
   "swipe": "down",
@@ -236,7 +230,7 @@
  },
  {
   "tap": "Settings",
-  "exact": true,
+  "exact": false,
   "wait": 4,
   "as": "Settings"
  },
@@ -308,11 +302,7 @@
   ]
  },
  {
-  "tapxy": [
-   0.174,
-   0.9175
-  ],
-  "wait": 5
+  "main": 0.174
  },
  {
   "shot": "end (Home)"
