@@ -1,0 +1,335 @@
+> {'wait': 20}
+> {'ensure': True}
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+  focus: ['  mCurrentFocus=Window{4690bdd u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}']
+  app not in front, starting it
+> {'wait': 5}
+> {'shot': 'Sign in'}
+[01_Sign_in] labels: Xstream | Sign in | Your profiles, addons, settings and watch progress follow you to every phone and TV — each profile keeps its own. | Show password | Sign in | G | Continue with Google | New to Xstream? Create an account | Forgot password? | Skip for now — use Xstream without an account
+shot 01_Sign_in (169595 bytes)
+> {'tap': 'Skip for now', 'wait': 4, 'as': 'Choose your experience'}
+  tap 'Skip for now' -> 'Skip for now — use Xstream without an account' at 540,1831
+[02_Choose_your_experience] labels: Xstream | Choose your experience | You can change this any time in Settings › Playback | ♛ | Elite | RECOMMENDED ON WI-FI | ✓ | Title page picks the best stream and loads its first minute — Play starts instantly | ✓ | Next episode ready at 75% — no loading between episodes | ✓ | Auto quality: 4K ⇄ 1080p ⇄ 720p without a buffering stop | ▶ | Regular | LIGHT ON DATA | • | Pick a stream yourself, or let your regex / Quick Start rules choose | • | Loads only when you press Play | • | The quality you choose stays fixed | Continue with Elite
+shot 02_Choose_your_experience (560178 bytes)
+> {'tap': 'Regular', 'exact': True, 'wait': 2}
+  tap 'Regular' -> 'Regular' at 291,1205
+> {'tap': 'Continue with', 'wait': 6}
+  tap 'Continue with' -> 'Continue with Regular' at 540,1826
+> {'onboard': True}
+[03_first_run_Featured_titles] labels: Featured titles | Swipe the big cards. Long-press a card to start trailers, long-press again to stop. Unmute once and the next cards keep the sound. | Skip | Next ▸
+shot 03_first_run_Featured_titles (978920 bytes)
+  tap 'Next ▸' -> 'Next ▸' at 888,2247
+[04_first_run_Continue_Watching] labels: Continue Watching | Shows the time left, the next episode when you've finished one, and when a new episode is coming. | Skip | Next ▸
+shot 04_first_run_Continue_Watching (859746 bytes)
+  tap 'Next ▸' -> 'Next ▸' at 888,2247
+[05_first_run_Title_pages] labels: Title pages | Play starts the best stream for you. Trailer: tap for the newest, hold for all of them. | Skip | Next ▸
+shot 05_first_run_Title_pages (950269 bytes)
+  tap 'Next ▸' -> 'Next ▸' at 888,2247
+[06_first_run_In_the_player] labels: In the player | Double-tap the sides to jump (30 s with the controls hidden, 10 s with them shown), drag the bar to see a preview, and use Audio & Subtitles for languages and online subtitles. | Skip | Next ▸
+shot 06_first_run_In_the_player (1000416 bytes)
+  tap 'Next ▸' -> 'Next ▸' at 888,2247
+[07_first_run_Make_it_yours] labels: Make it yours | Settings › Playback switches Elite / Regular. Sign in to keep every profile in sync with your TV. | Skip | Done
+shot 07_first_run_Make_it_yours (818468 bytes)
+  tap 'Done' -> 'Done' at 896,2247
+[08_first_run_What_do_you_like_to_watch] labels: What do you like to watch? | Pick all that fit. Home is made from this. | Movies | Series | Anime | K-Drama | Next | Skip
+shot 08_first_run_What_do_you_like_to_watch (136137 bytes)
+  tap 'Movies' -> 'Movies' at 508,491
+  tap 'Series' -> 'Series' at 508,674
+[09_taste_picked] labels: What do you like to watch? | Pick all that fit. Home is made from this. | Movies | Series | Anime | K-Drama | Next | Skip
+shot 09_taste_picked (136285 bytes)
+  tap 'Next' -> 'Next' at 539,2075
+  tap 'Movies' -> 'Movies' at 539,491
+  tap 'Series' -> 'Series' at 539,674
+[10_taste_picked] labels: What do you like to watch? | Pick all that fit. Home is made from this. | Movies | Series | Anime | K-Drama | Next | Skip
+shot 10_taste_picked (135678 bytes)
+  tap 'Next' -> 'Next' at 539,2075
+[11_first_run_Your_languages] labels: Your languages | Tap them in order: the first is your favourite. Titles start in it when it's there, otherwise in the original language. | Hindi | हिन्दी | English | English | 1 | Telugu | తెలుగు | Tamil | தமிழ் | Malayalam | മലയാളം | Kannada | ಕನ್ನಡ | Bengali | বাংলা | Marathi | मराठी | Punjabi | ਪੰਜਾਬੀ | Korean | 한국어 | Japanese | 日本語 | Spanish | Español | French | Français | Chinese | 中文 | Turkish | Done
+shot 11_first_run_Your_languages (247026 bytes)
+[12_languages_picked] labels: Your languages | Tap them in order: the first is your favourite. Titles start in it when it's there, otherwise in the original language. | Hindi | हिन्दी | English | English | 1 | Telugu | తెలుగు | Tamil | தமிழ் | Malayalam | മലയാളം | Kannada | ಕನ್ನಡ | Bengali | বাংলা | Marathi | मराठी | Punjabi | ਪੰਜਾਬੀ | Korean | 한국어 | Japanese | 日本語 | Spanish | Español | French | Français | Chinese | 中文 | Turkish | Done
+shot 12_languages_picked (247026 bytes)
+  tap 'Done' -> 'Done' at 540,2206
+[13_first_run_Me_what_do_you_love_watching] labels: Xstream | Skip | Me, what do you love watching? | Pick languages, genres and 3 or more titles. Search for any title you love. | Hindi | English | Telugu | Tamil | Malayalam | Action | Comedy | Drama | Thriller | Romance | The Odyssey | Blade Runner 2099 | Pride and Prejudice | You Can See Everything | The Dog Stars | The Lord of the Rings: The Rings of Power | The Mosquito Bowl | The Hunting Wives | The Bodyguard | Pick at least 3 | Continue
+shot 13_first_run_Me_what_do_you_love_watching (2109082 bytes)
+  tap 'The Odyssey' -> 'The Odyssey' at 196,1189
+  tap 'Blade Runner 2099' -> 'Blade Runner 2099' at 539,1189
+  tap 'Pride and Prejudice' -> 'Pride and Prejudice' at 882,1189
+[14_titles_picked] labels: Xstream | Skip | Me, what do you love watching? | Pick languages, genres and 3 or more titles. Search for any title you love. | Hindi | English | Telugu | Tamil | Malayalam | Action | Comedy | Drama | Thriller | Romance | The Odyssey | Blade Runner 2099 | Pride and Prejudice | You Can See Everything | The Dog Stars | The Lord of the Rings: The Rings of Power | The Mosquito Bowl | The Hunting Wives | The Bodyguard | 3 picked | Continue
+shot 14_titles_picked (2042047 bytes)
+  tap 'Continue' -> 'Continue' at 540,2228
+[15_first_run_Choose_your_Home] labels: Xstream | Skip | Choose your Home | Tap one to see it moving · step 1 of 2 | Live | Curved card, trailer on tap, red glow | Stack | A big card with the next ones stacked behind | Classic | Centre card with a glowing rim | You can change everything later in Settings › Layout › Look.
+shot 15_first_run_Choose_your_Home (321680 bytes)
+  tap 'Skip' -> 'Skip' at 968,218
+[16_first_run_Welcome_to_Xstream] labels: ✕ | Welcome to Xstream | A quick look around. Tap Next for each tip, or Skip any time. You can replay it from Settings › User manual. | Skip | Next
+shot 16_first_run_Welcome_to_Xstream (842394 bytes)
+  tap 'Next' -> 'Next' at 876,1376
+[17_first_run_Hero_cards] labels: ✕ | Hero cards | Swipe to see more. Tap a card to open the title. Hold (long-press) a card to turn trailers on inside the cards — hold again to turn them off. | Skip | Next
+shot 17_first_run_Hero_cards (1164880 bytes)
+  tap 'Next' -> 'Next' at 876,512
+[18_first_run_Continue_Watching] labels: ✕ | Continue Watching | Pick up where you stopped. Long-press a card for details, choosing a source, starting over or removing it. | Skip | Next
+shot 18_first_run_Continue_Watching (869989 bytes)
+  tap 'Next' -> 'Next' at 876,1376
+[19_first_run_Filters] labels: ✕ | Filters | Show only Movies or Series. The arrow takes you back to the top. | Skip | Next
+shot 19_first_run_Filters (829953 bytes)
+  tap 'Next' -> 'Next' at 876,1320
+[20_first_run_Talk_to_X] labels: ✕ | Talk to X | Your AI movie buddy: say or type what you're in the mood for. Add a free key first in Settings › Integrations. | Skip | Next
+shot 20_first_run_Talk_to_X (965100 bytes)
+  tap 'Next' -> 'Next' at 876,1850
+[21_first_run_Cards_glide_on_their_own] labels: ✕ | Cards glide on their own | The cards move by themselves every few seconds; swipe to take over — they start again when you leave them alone. | Skip | Next
+shot 21_first_run_Cards_glide_on_their_own (1074269 bytes)
+  tap 'Next' -> 'Next' at 876,512
+[22_first_run_Trailer_mode] labels: ✕ | Trailer mode | Hold a card: every card's trailer plays one after another (the screen stays on), then it turns itself off. Hold again to stop. | Skip | Next
+shot 22_first_run_Trailer_mode (1149932 bytes)
+  tap 'Next' -> 'Next' at 876,512
+[23_first_run_Home_Search_My_Space] labels: ✕ | Home · Search · My Space | Search has moods and Surprise me. My Space has your profiles, watchlist, downloads and Watch together. Long-press My Space to switch profiles. | Skip | Got it
+shot 23_first_run_Home_Search_My_Space (1031054 bytes)
+  tap 'Got it' -> 'Got it' at 869,2081
+  onboarding done
+> {'wait': 8}
+> {'shot': 'Home'}
+[24_Home] labels: Xstream | Downloads | Notifications | The Bodyguard | Black Clover | Black Clover | Animation  ·  2017  ·  Series | · | IMDb | ★ 8.2 | Play | Trailer | My List | Pride and Prejudice | Popular Movies | 1 | Obsession | 2 | The Mosquito Bowl | Popular Series | The Chosen | Percy Jackson and the Olympians | Home | Home | Search | Library | M
+shot 24_Home (1673995 bytes)
+> {'wait': 6}
+> {'shot': 'Home (cards moving)'}
+[25_Home_cards_moving] labels: Xstream | Downloads | Notifications | Pride and Prejudice | Whalefall | Whalefall | Adventure  ·  2026  ·  106 min | Play | Trailer | My List | The Hunger Games | Popular Movies | 1 | Obsession | 2 | The Mosquito Bowl | Popular Series | The Chosen | Percy Jackson and the Olympians | Home | Home | Search | Library | M
+shot 25_Home_cards_moving (1506903 bytes)
+> {'swipe': 'left', 'as': 'Home next card'}
+[26_Home_next_card] labels: Xstream | Downloads | Notifications | The Hunger Games | Dig | Dig | Adventure  ·  2026  ·  Series | Play | Trailer | My List | Bad Day | Popular Movies | 1 | Obsession | 2 | The Mosquito Bowl | Popular Series | The Chosen | Percy Jackson and the Olympians | Home | Home | Search | Library | M
+shot 26_Home_next_card (1120841 bytes)
+> {'swipe': 'up', 'as': 'Home rows'}
+[27_Home_rows] labels: Dig | Bad Day | Bad Day | Comedy  ·  2026 | · | IMDb | ★ 6.3 | Play | Trailer | My List | The Lord of the Rings: The Rings of Power | Popular Movies | 1 | Obsession | 2 | The Mosquito Bowl | Popular Series | 1 | The Chosen | 2 | Percy Jackson and the Olympians | Aiden picked for you | The Lord of the Rings: The Rings of Power | AI | The Hunting Wives | AI | The Mosquito Bowl | AI | AI assistant
+shot 27_Home_rows (1660272 bytes)
+> {'swipe': 'up', 'times': 2, 'as': 'Home more rows'}
+[28_Home_more_rows] labels: 1 | The Chosen | 2 | Percy Jackson and the Olympians | Aiden picked for you | The Lord of the Rings: The Rings of Power | AI | The Hunting Wives | AI | The Mosquito Bowl | AI | Featured Movies | Steps | Steps | Drummer Boy | Drummer Boy | Featured Series | Miss Scarlet | Miss Scarlet | P-Valley | P-Valley | Trending New Movies | Bad Day | Proxies | AI assistant
+shot 28_Home_more_rows (3085510 bytes)
+> {'swipe': 'up', 'times': 3, 'as': 'Home bottom rows'}
+[29_Home_bottom_rows] labels: Trending New Movies | Bad Day | Bad Day | 2026 | Proxies | Proxies | 2026 | Trending New Series | Tantara | Tantara | 2026 | Dexter: Resurrection | Dexter: Resurrection | 2025 | Critically Acclaimed Movies | Obsession | Obsession | Clayface | Clayface | Critically Acclaimed Series | VisionQuest | Dexter: Resurrection | Dexter: Resurrection | AI assistant
+shot 29_Home_bottom_rows (1757321 bytes)
+> {'swipe': 'down', 'times': 9, 'wait': 3}
+> {'tapxy': [0.5, 0.3], 'wait': 7, 'as': 'Title page'}
+[30_Title_page_tip] labels: ✕ | Play | Starts or resumes the title. Long-press for more ways: choose a source, start from the beginning, download… | Skip | Next
+shot 30_Title_page_tip (599946 bytes)
+  tap 'Skip' -> 'Skip' at 682,1695
+[31_Title_page] labels: Back | Xstream | Add to Watchlist | Share | The Lord of the Rings: The Rings of Power | The Lord of the Rings: The Rings of Power | Epic drama set thousands of years before the events of J.R.R. Tolkien's 'The Hobbit' and 'The Lord of the Rings' follows an ensemble cast of characters, both familiar and new, as they confront the long-feared re-emergence of evil ... | 2022– | 67 min | IMDb | 6.8 | Play S1 E1 | Add to Watchlist | Watchlist | Download | Download | Watch together | Together | Trailer | Cast | MC | CV | RA
+shot 31_Title_page (1027562 bytes)
+> {'swipe': 'up', 'as': 'Title page details'}
+[32_Title_page_details] labels: Back | Xstream | Add to Watchlist | Share | The Lord of the Rings: The Rings of Power | Epic drama set thousands of years before the events of J.R.R. Tolkien's 'The Hobbit' and 'The Lord of the Rings' follows an ensemble cast of characters, both familiar and new, as they confront the long-feared re-emergence of evil ... | 2022– | 67 min | IMDb | 6.8 | Play S1 E1 | Add to Watchlist | Watchlist | Download | Download | Watch together | Together | Trailer | Cast | MC | Morfydd Clark | CV | Charlie Vickers | RA | Robert Aramayo | Episodes | Season 1 | Season 2 | Season 3 | Specials | E1 | PILOT | A Shadow of the Past | Galadriel is disturbed by signs of an ancient evil’s return; Arondir makes an unsettling discovery; Elrond is presented with an intriguing new venture; Nori breaks the Harfoot community’s most deeply-held rule. | E2 | Adrift
+shot 32_Title_page_details (561091 bytes)
+> {'swipe': 'up', 'times': 2, 'as': 'Title page more'}
+[33_Title_page_more] labels: Back | Xstream | Add to Watchlist | Share | Galadriel is disturbed by signs of an ancient evil’s return; Arondir makes an unsettling discovery; Elrond is presented with an intriguing new venture; Nori breaks the Harfoot community’s most deeply-held rule. | E2 | Adrift | Galadriel finds a new ally; Elrond faces a cold reception from an old friend; Nori endeavors to help a Stranger; Arondir searches for answers while Bronwyn warns her people of a threat. | E3 | Adar | Arondir finds himself a captive; Galadriel and Halbrand explore a legendary kingdom; Elendil is given a new assignment; Nori faces the consequences. | E4 | The Great Wave | Queen Regent Míriel’s faith is tested; Isildur finds himself at a crossroads; Elrond uncovers a secret; Arondir is given an ultimatum; Theo disobeys Bronwyn. | E5 | Partings | Nori questions her instincts; Elrond struggles to stay true to his oath; Halbrand weighs his destiny; The Southlanders brace for attack. | E6 | Udûn | Adar and his army march on Ostirith. | E7 | The Eye | Survivors of a cataclysm try to find safety; the Harfoots confront evil; Durin is torn between friendship and duty; Adar considers a new name. | E8 | SEASON FINALE | Alloyed | New alliances are forged. | If you liked The Lord of the Rings: The Rings of Power
+shot 33_Title_page_more (1515433 bytes)
+> {'swipe': 'up', 'times': 2, 'as': 'Title page bottom'}
+[34_Title_page_bottom] labels: Back | Xstream | Add to Watchlist | Share | Queen Regent Míriel’s faith is tested; Isildur finds himself at a crossroads; Elrond uncovers a secret; Arondir is given an ultimatum; Theo disobeys Bronwyn. | E5 | Partings | Nori questions her instincts; Elrond struggles to stay true to his oath; Halbrand weighs his destiny; The Southlanders brace for attack. | E6 | Udûn | Adar and his army march on Ostirith. | E7 | The Eye | Survivors of a cataclysm try to find safety; the Harfoots confront evil; Durin is torn between friendship and duty; Adar considers a new name. | E8 | SEASON FINALE | Alloyed | New alliances are forged. | If you liked The Lord of the Rings: The Rings of Power | More in the same genres | Blade Runner 2099 | Same genre: Action | Percy Jackson and the Olympians | Same genre: Action | Black Clover | Same genre: Action
+shot 34_Title_page_bottom (1872711 bytes)
+> {'swipe': 'down', 'times': 8, 'wait': 2}
+> {'tap': 'Play', 'exact': False, 'wait': 15}
+  tap 'Play' -> 'Play S1 E1' at 176,1857
+> {'if': 'Viewing full screen', 'then': [{'tap': 'Got it', 'exact': True, 'wait': 2}]}
+> {'tap': 'Got it', 'exact': True, 'wait': 2}
+  tap 'Got it' -> 'Got it' at 1542,527
+> {'shot': 'Player'}
+[35_Player_tip] labels: ✕ | Show or hide the controls | Tap the video once. | Skip | Next
+shot 35_Player_tip (47507 bytes)
+  tap 'Skip' -> 'Skip' at 2048,970
+[36_Player] labels: 
+shot 36_Player (12679 bytes)
+> {'if': 'Tap anywhere to continue', 'then': [{'tapxy': [0.5, 0.5], 'wait': 3, 'as': 'Player playing'}]}
+> {'tapxy': [0.5, 0.5], 'wait': 2, 'as': 'Player controls'}
+[37_Player_controls] labels: 
+shot 37_Player_controls (2309362 bytes)
+> {'wait': 4}
+> {'main': 'Search', 'as': 'Search'}
+[38_Search] labels: Search movies & series | Voice search | Discover | Surprise me | The Fall and Rise of Reggie Dinkins | The Fall and Rise of Reggie Dinkins | 2026 · Series | South Park | South Park | 1997 · Series | Chicago Med | Chicago Med | 2015 · Series | Yaga | Yaga | 2026 · Series | The Odyssey | The Odyssey | 2026 · Movie | Teenage Sex and Death at Camp Miasma | Teenage Sex and Death at Camp Miasma | 2026 · Movie | All the Love Our Hearts Carry | Sesame Street | Sesame Street | 1969 · Series | Home | Search | Search | Library | M
+shot 38_Search (2294122 bytes)
+> {'swipe': 'up', 'as': 'Search moods'}
+[39_Search_moods] labels: Search movies & series | Voice search | The Fall and Rise of Reggie Dinkins | 2026 · Series | Chicago Med | 2015 · Series | Yaga | Yaga | 2026 · Series | The Odyssey | The Odyssey | 2026 · Movie | Teenage Sex and Death at Camp Miasma | Teenage Sex and Death at Camp Miasma | 2026 · Movie | All the Love Our Hearts Carry | All the Love Our Hearts Carry | 2026 · Series | Sesame Street | Sesame Street | 1969 · Series | Tulsa King | Tulsa King | 2022 · Series | P-Valley | P-Valley | 2020 · Series | Wicker | Silo
+shot 39_Search_moods (2873818 bytes)
+> {'swipe': 'down', 'times': 2}
+> {'field': True}
+> {'type': 'Interstellar'}
+> {'enter': True}
+> {'wait': 7}
+> {'shot': 'Search results'}
+[40_Search_results] labels: Interstellar | Voice search | interstellar wars | interstellar: nolan's odyssey | Interstellar | Interstellar | 2014 · Movie | Interstellar Wars | Interstellar Wars | 2016 · Movie | Interstellar: Nolan's Odyssey | Interstellar: Nolan's Odyssey | 2014 · Movie | Interstellar Bestseller | Interstellar Bestseller | Interstellar Bestseller | Movie | Interstellar Ella | Interstellar Ella | 2022 · Series | Interstellar Civil War: Shadows of the Empire | Interstellar Civil War: Shadows of the Empire | 2017 · Movie | Interstellar Ranger Commence | Interstellar Television | Interstellar Television | Interstellar Television | Series | Home | Search | Search | Library | M
+shot 40_Search_results (1583307 bytes)
+> {'tap': 'Interstellar', 'exact': True, 'nth': 1, 'wait': 7, 'as': 'Search result title page'}
+  tap 'Interstellar' -> 'Interstellar' at 252,893
+[41_Search_result_title_page] labels: Back | Xstream | Add to Watchlist | Share | Interstellar | Interstellar | In a dystopian future where Earth has become near-uninhabitable, a team of astronauts embark on a mission to find a new home for humanity. | 2014 | 169 min | IMDb | 8.7 | Play | Add to Watchlist | Watchlist | Download | Download | Watch together | Together | Trailer | Cast | MM | Matthew McConaughey | AH | Anne Hathaway | JC | Jessica Chastain
+shot 41_Search_result_title_page (856416 bytes)
+> {'swipe': 'up', 'as': 'Search result title page details'}
+[42_Search_result_title_page_details] labels: Back | Xstream | Add to Watchlist | Share | In a dystopian future where Earth has become near-uninhabitable, a team of astronauts embark on a mission to find a new home for humanity. | 2014 | 169 min | IMDb | 8.7 | Play | Add to Watchlist | Watchlist | Download | Download | Watch together | Together | Trailer | Cast | MM | Matthew McConaughey | AH | Anne Hathaway | JC | Jessica Chastain | If you liked Interstellar | More in the same genres | The Odyssey | Same genre: Adventure | Clayface | Same genre: Sci-Fi | Spider-Man: Brand New Day | Same genre: Adventure
+shot 42_Search_result_title_page_details (818573 bytes)
+> {'back': True, 'wait': 3}
+> {'main': 'Library', 'as': 'Library'}
+[43_Library] labels: Back | Library | Music | Songs, albums, videos | Watch Together | 0 friends · 0 shared | Watchlist | 0 titles · Calendar | Downloads | Watch without internet | Watched | Films and shows you finished | Home | Search | Library | Library | M
+shot 43_Library (220762 bytes)
+> {'open': 'Watchlist', 'exact': True, 'as': 'Library › Watchlist'}
+  tap 'Watchlist' -> 'Watchlist' at 187,825
+[44_Library_Watchlist] labels: Back | Watchlist | Watchlist | Calendar | My room | Nothing here yet. Tap + on any title to save it. | Home | Search | Library | Library | M
+shot 44_Library_Watchlist (115624 bytes)
+[45_Library_Watchlist_scrolled] labels: Back | Watchlist | Watchlist | Calendar | My room | Nothing here yet. Tap + on any title to save it. | Home | Search | Library | Library | M
+shot 45_Library_Watchlist_scrolled (115624 bytes)
+> {'open': 'Downloads', 'exact': True, 'as': 'Library › Downloads'}
+  tap 'Downloads' -> 'Downloads' at 714,825
+[46_Library_Downloads] labels: Back | Downloads | Watch together nearby · Join | Home | Search | Library | Library | M
+shot 46_Library_Downloads (97682 bytes)
+[47_Library_Downloads_scrolled] labels: Back | Downloads | Watch together nearby · Join
+shot 47_Library_Downloads_scrolled (36958 bytes)
+> {'open': 'Watched', 'exact': True, 'as': 'Library › Watched'}
+  tap 'Watched' -> 'Watched' at 179,1172
+[48_Library_Watched] labels: Back | Watched | Films and shows you finish show up here.
+shot 48_Library_Watched (36914 bytes)
+[49_Library_Watched_scrolled] labels: Back | Watched | Films and shows you finish show up here.
+shot 49_Library_Watched_scrolled (36914 bytes)
+> {'open': 'Watch Together', 'exact': True, 'as': 'Library › Watch Together'}
+  tap 'Watch Together' -> 'Watch Together' at 767,478
+[50_Library_Watch_Together] labels: Back | Watch Together | Back | Watch together | Join with code | Sign in (Settings › Account & Cloud Sync) to use friends, shared lists and chats. | Friends | Shared lists | Chats | Privacy | Your watch friends | You and the people you invited, or who invited you. Friends can be rung, planned with and chatted with. | No friends yet. Start a room in the player (More › Together) and share the invite: whoever joins through it becomes your watch friend.
+shot 50_Library_Watch_Together (133328 bytes)
+[51_Library_Watch_Together_scrolled] labels: Back | Watch Together | Back | Watch together | Join with code | Sign in (Settings › Account & Cloud Sync) to use friends, shared lists and chats. | Friends | Shared lists | Chats | Privacy | Your watch friends | You and the people you invited, or who invited you. Friends can be rung, planned with and chatted with. | No friends yet. Start a room in the player (More › Together) and share the invite: whoever joins through it becomes your watch friend.
+shot 51_Library_Watch_Together_scrolled (133328 bytes)
+> {'main': 'M', 'as': 'My Space (Me)'}
+[52_My_Space_Me_tip] labels: ✕ | Profiles | Switch profile, or tap Edit to change a picture (photo, video, GIF search), or add a PIN / fingerprint lock. | Skip | Next
+shot 52_My_Space_Me_tip (200347 bytes)
+  tap 'Skip' -> 'Skip' at 682,1376
+[53_My_Space_Me] labels: Help & Settings | M | Me | Series lover | 0m | Time watched | 0 | Finished | 3 | Titles you love | 1 day | Watch streak | This week | 0m | T | W | T | F | S | S | 0m | Monday, 14 Dec | The Lord of the Rings: The Rings of Power · S1E1 | Watched 0m · 3:11 PM | Skipped after 0m | Last 30 days | Movies · 0m | Series · 0m | When you watch | Home | Search | Library | M | Me
+shot 53_My_Space_Me (275491 bytes)
+> {'swipe': 'up', 'as': 'My Space scrolled'}
+[54_My_Space_scrolled] labels: 0m | Time watched | 0 | Finished | 3 | Titles you love | 1 day | Watch streak | This week | 0m | T | W | T | F | S | S | 0m | Monday, 14 Dec | The Lord of the Rings: The Rings of Power · S1E1 | Watched 0m · 3:11 PM | Skipped after 0m | Last 30 days | Movies · 0m | Series · 0m | When you watch | 12a | 6a | 12p | 6p | 11p
+shot 54_My_Space_scrolled (159368 bytes)
+> {'swipe': 'up', 'times': 2, 'as': 'My Space bottom'}
+[55_My_Space_bottom] labels: 0m | Time watched | 0 | Finished | 3 | Titles you love | 1 day | Watch streak | This week | 0m | T | W | T | F | S | S | 0m | Monday, 14 Dec | The Lord of the Rings: The Rings of Power · S1E1 | Watched 0m · 3:11 PM | Skipped after 0m | Last 30 days | Movies · 0m | Series · 0m | When you watch | 12a | 6a | 12p | 6p | 11p
+shot 55_My_Space_bottom (159416 bytes)
+> {'swipe': 'down', 'times': 6, 'wait': 2}
+> {'tap': 'Help & Settings', 'exact': True, 'wait': 4, 'as': 'Settings'}
+  tap 'Help & Settings' -> 'Help & Settings' at 849,216
+[56_Settings] labels: Back | Settings | Account & Cloud Sync | Sign in, auto sync across your phone and TV, watch history. | GENERAL | Layout | Themes, home, posters and navigation bar. | Sources & Extensions | Your sources, extensions and filters. | Playback | Player, subtitles, and auto-play. | Network & DNS | Cloudflare (1.1.1.1) | Integrations | Debrid services: Real-Debrid, AllDebrid, Premiumize, TorBox. | Notifications | New episode alerts for shows in My List.
+shot 56_Settings (220331 bytes)
+> {'swipe': 'up', 'as': 'Settings scrolled'}
+[57_Settings_scrolled] labels: Layout | Themes, home, posters and navigation bar. | Sources & Extensions | Your sources, extensions and filters. | Playback | Player, subtitles, and auto-play. | Network & DNS | Cloudflare (1.1.1.1) | Integrations | Debrid services: Real-Debrid, AllDebrid, Premiumize, TorBox. | Notifications | New episode alerts for shows in My List. | ABOUT | Licenses & Attribution | Data sources, acknowledgements, and licenses. | Update Log | v0.9.22 | What's new in v0.9.22, past versions and updates. | ADVANCED
+shot 57_Settings_scrolled (200362 bytes)
+> {'swipe': 'down', 'times': 3, 'wait': 2}
+> {'open': 'Account & Cloud Sync', 'as': 'Settings › Account & Cloud Sync'}
+  tap 'Account & Cloud Sync' -> 'Account & Cloud Sync' at 540,570
+[58_Settings_Account_Cloud_Sync] labels: Back | Account | CLOUD SYNC | Not signed in | Sign in to keep every profile's addons, settings, collections, My List and progress in sync on all your phones and TVs. | Sign in or create an account | Email and password, or Google | Each profile syncs its own addons, settings, collections, My List and progress. Some settings (quality, stream filters, player) can be kept separate for phone and TV. | Clear watch history | Removes Continue Watching and your stats. | Xstream Music logs | What Music did on this phone: songs, pauses, skips, loading and errors. Only Music — nothing from the video app. | View | Share
+shot 58_Settings_Account_Cloud_Sync (192934 bytes)
+[59_Settings_Account_Cloud_Sync_scrolled] labels: Back | Account | CLOUD SYNC | Not signed in | Sign in to keep every profile's addons, settings, collections, My List and progress in sync on all your phones and TVs. | Sign in or create an account | Email and password, or Google | Each profile syncs its own addons, settings, collections, My List and progress. Some settings (quality, stream filters, player) can be kept separate for phone and TV. | Clear watch history | Removes Continue Watching and your stats. | Xstream Music logs | What Music did on this phone: songs, pauses, skips, loading and errors. Only Music — nothing from the video app. | View | Share
+shot 59_Settings_Account_Cloud_Sync_scrolled (192623 bytes)
+> {'open': 'Layout', 'as': 'Settings › Layout', 'inner': ['Home style', 'Bottom bar', 'Theme']}
+  tap 'Layout' -> 'Layout' at 353,1015
+[60_Settings_Layout] labels: Back | Layout | LOOK | Home style | Live | › | Bottom bar | Orbit | › | Theme | Midnight · Live colours | › | QUICK LOOKS | All Live | All Stack | All Classic | One tap sets all three together. You can still change any one after. | DISPLAY | AMOLED Black | Use pure black backgrounds for OLED screens. | Navigation Bar
+shot 60_Settings_Layout (266512 bytes)
+[61_Settings_Layout_scrolled] labels: Theme | Midnight · Live colours | › | QUICK LOOKS | All Live | All Stack | All Classic | One tap sets all three together. You can still change any one after. | DISPLAY | AMOLED Black | Use pure black backgrounds for OLED screens. | Navigation Bar | Adaptive | Card border | White edge and glow around the top cards on Home. | Adult content | Show 18+ titles in search and on Home (off by default). | APP ICON
+shot 61_Settings_Layout_scrolled (277631 bytes)
+  tap 'Home style' -> 'Home style' at 373,542
+[62_Settings_Layout_Home_style] labels: Home style | How the top of Home and the rows look. The colours follow your theme. | Live | Curved card with trailer and glow | Stack | A big card with the next ones stacked behind | Classic | Xstream's original deck
+shot 62_Settings_Layout_Home_style (422702 bytes)
+[63_Settings_Layout_Home_style_scrolled] labels: Home style | How the top of Home and the rows look. The colours follow your theme. | Live | Curved card with trailer and glow | Stack | A big card with the next ones stacked behind | Classic | Xstream's original deck
+shot 63_Settings_Layout_Home_style_scrolled (422606 bytes)
+  tap 'Bottom bar' -> 'Bottom bar' at 372,787
+[64_Settings_Layout_Bottom_bar] labels: Bottom bar | Works with every Home style. | Orbit | Clear pill with the red glow line (Live) | Horizon | The glowing curved edge, water rings on Me | Capsule | The floating capsule dock
+shot 64_Settings_Layout_Bottom_bar (250901 bytes)
+[65_Settings_Layout_Bottom_bar_scrolled] labels: Bottom bar | Works with every Home style. | Orbit | Clear pill with the red glow line (Live) | Horizon | The glowing curved edge, water rings on Me | Capsule | The floating capsule dock
+shot 65_Settings_Layout_Bottom_bar_scrolled (250901 bytes)
+  tap 'Theme' -> 'Theme' at 326,1032
+[66_Settings_Layout_Theme] labels: Theme | Background, glow and accent together — on any Home style. | NEW | Glass | frosted, like the TV | Midnight | Live colours | Elegant | Xstream original | White | Crimson | deep black, crimson | Ocean | Violet | Emerald | Amber
+shot 66_Settings_Layout_Theme (453487 bytes)
+[67_Settings_Layout_Theme_scrolled] labels: Glass | frosted, like the TV | Midnight | Live colours | Elegant | Xstream original | White | Crimson | deep black, crimson | Ocean | Violet | Emerald | Amber | Rose | Messenger | glowing | Amethyst | glowing
+shot 67_Settings_Layout_Theme_scrolled (490612 bytes)
+> {'open': 'Sources & Extensions', 'as': 'Settings › Sources & Extensions', 'inner': ['Sources', 'Extensions', 'Filters']}
+  tap 'Sources & Extensions' -> 'Sources & Extensions' at 536,1307
+[68_Settings_Sources_Extensions] labels: Back | Sources & Extensions | SOURCES & EXTENSIONS | Sources | Install, remove, refresh and sort your add-ons. | Extensions | Add Nuvio extension repositories and switch providers on or off. | Filters | Quality, audio language, what to hide — on top of Xstream's own picks. | RECOMMENDATIONS | Recommended for you | Show a row on Home built from what you liked. | Hello when the app opens | AIDEN pops out of the AI button and says hello after you pick a profile. | Hello out loud | AIDEN speaks the greeting (never when your phone is on silent). | Ask "How was it?"
+shot 68_Settings_Sources_Extensions (197950 bytes)
+[69_Settings_Sources_Extensions_scrolled] labels: SOURCES & EXTENSIONS | Sources | Install, remove, refresh and sort your add-ons. | Extensions | Add Nuvio extension repositories and switch providers on or off. | Filters | Quality, audio language, what to hide — on top of Xstream's own picks. | RECOMMENDATIONS | Recommended for you | Show a row on Home built from what you liked. | Hello when the app opens | AIDEN pops out of the AI button and says hello after you pick a profile. | Hello out loud | AIDEN speaks the greeting (never when your phone is on silent). | Ask "How was it?" | After watching, ask Go for it / Skip / Just surfing.
+shot 69_Settings_Sources_Extensions_scrolled (194466 bytes)
+  tap 'Sources' -> 'Sources' at 194,594
+[70_Settings_Sources_Extensions_Sources] labels: Back | Sources | OVERVIEW | 12 | Addons | 12 | Active | 255 | Catalogs | ADD ADDON | Paste an addon link (https:// or stremio://). Addons provide catalogs, streams and subtitles. | Addon URL | Install Addon | BACKUP & MOVE | Export | Save to phone, or send to the cloud with a code | Import | From a file or a cloud code | INSTALLED ADDONS | Built-in servers | The quick server and HD servers are set up and looked after by Xstream.
+shot 70_Settings_Sources_Extensions_Sources (151974 bytes)
+[71_Settings_Sources_Extensions_Sources_scrolled] labels: Paste an addon link (https:// or stremio://). Addons provide catalogs, streams and subtitles. | Addon URL | Install Addon | BACKUP & MOVE | Export | Save to phone, or send to the cloud with a code | Import | From a file or a cloud code | INSTALLED ADDONS | Built-in servers | The quick server and HD servers are set up and looked after by Xstream. | Polaris | Rename | Version 3.0.14 | Configure | Unpin | Refresh | Active | 3 resources | 8 catalogs | The official addon for movie and series catalogs | Movie / Series | Kochab | Rename
+shot 71_Settings_Sources_Extensions_Sources_scrolled (185881 bytes)
+  tap 'Extensions' -> 'Extensions' at 229,819
+[72_Settings_Sources_Extensions_Extensions] labels: Back | Extensions | OVERVIEW | 0 repos | 0 providers | 0 on | Extensions are a backup: Xstream uses them when nothing else plays, or when you pick one of their streams yourself. | Use extensions | Ask your switched-on extensions while finding streams. | QUALITY FILTERING | Hide video sizes or release tags from extension results. Tap a chip to hide or allow it. | Auto | Adaptive | 2160p | 4K | 1080p | 720p | 480p | 360p | DV | HDR | REMUX | CAM | TS | Nothing hidden. Extension results show every quality they return. | ADD REPOSITORY
+shot 72_Settings_Sources_Extensions_Extensions (183647 bytes)
+[73_Settings_Sources_Extensions_Extensions_scrolled] labels: Back | Extensions | Ask your switched-on extensions while finding streams. | QUALITY FILTERING | Hide video sizes or release tags from extension results. Tap a chip to hide or allow it. | Auto | Adaptive | 2160p | 4K | 1080p | 720p | 480p | 360p | DV | HDR | REMUX | CAM | TS | Nothing hidden. Extension results show every quality they return. | ADD REPOSITORY | Extension repository link (manifest.json) | Install repository
+shot 73_Settings_Sources_Extensions_Extensions_scrolled (159357 bytes)
+  tap 'Filters' -> 'Filters' at 172,1111
+[74_Settings_Sources_Extensions_Filters] labels: Back | Filters | Quick Play | Starts in a second from the fastest servers | QUALITY | Auto | Full HD | HD 720p | Low | AUDIO · TAP TO ADD, TAP AGAIN TO REMOVE | 1 · Hindi | 2 · English | 3 · Original audio | Tamil | Telugu | Malayalam | Kannada | Bengali | Marathi | Punjabi | Japanese | Korean | Spanish | PICTURE FIRST | SDR | Dolby Vision | HDR10+ | HDR | HDR10 | Match my screen | NEVER SHOW | CAM | TS / TC | 3D | 480p | AV1 | PREFER | 4K | 1080p | Dolby Vision | HDR10 | Atmos | 5.1 | HEVC / H.265
+shot 74_Settings_Sources_Extensions_Filters (183887 bytes)
+[75_Settings_Sources_Extensions_Filters_scrolled] labels: 1 · Hindi | 2 · English | 3 · Original audio | Tamil | Telugu | Malayalam | Kannada | Bengali | Marathi | Punjabi | Japanese | Korean | Spanish | PICTURE FIRST | SDR | Dolby Vision | HDR10+ | HDR | HDR10 | Match my screen | NEVER SHOW | CAM | TS / TC | 3D | 480p | AV1 | PREFER | 4K | 1080p | Dolby Vision | HDR10 | Atmos | 5.1 | HEVC / H.265 | All tags… | REGEX · ONE PATTERN PER LINE | Prefer (first line first) | Hide
+shot 75_Settings_Sources_Extensions_Filters_scrolled (148706 bytes)
+> {'open': 'Playback', 'as': 'Settings › Playback'}
+  tap 'Playback' -> 'Playback' at 381,1532
+[76_Settings_Playback] labels: Back | Playback | STREAMING MODE | ♛  Elite | Regular | Regular loads only when you press Play: pick streams yourself or let your regex / Quick Start rules choose. | Elite only on Wi-Fi | Off: Elite features run on Wi-Fi and on mobile data. | Phone and TV | Separate for phone and TV | On: player, auto-play, regex, subtitle and start-volume settings can be different on your phone and your TV (this profile). | PICTURE PREFERENCE | HDR | Off: no HDR copy is ever offered or played. On: HDR copies are offered and play without any limit. | Match my screen | HDR moves up only when this screen can show HDR (HDR on a normal screen looks washed out).
+shot 76_Settings_Playback (223931 bytes)
+[77_Settings_Playback_scrolled] labels: Elite only on Wi-Fi | Off: Elite features run on Wi-Fi and on mobile data. | Phone and TV | Separate for phone and TV | On: player, auto-play, regex, subtitle and start-volume settings can be different on your phone and your TV (this profile). | PICTURE PREFERENCE | HDR | Off: no HDR copy is ever offered or played. On: HDR copies are offered and play without any limit. | Match my screen | HDR moves up only when this screen can show HDR (HDR on a normal screen looks washed out). | Which picture comes first in every quality, the upgrade and Sources. | 1 | SDR | Hold and drag to move | 2 | Dolby Vision | Hold and drag to move | 3 | HDR10+ | Hold and drag to move | 4 | HDR | Hold and drag to move
+shot 77_Settings_Playback_scrolled (225064 bytes)
+> {'swipe': 'up', 'times': 2}
+> {'open': 'Integrations', 'as': 'Settings › Integrations'}
+  tap 'Integrations' -> 'Integrations' at 418,335
+[78_Settings_Integrations] labels: Back | Integrations | Connect a debrid service for cached, high-speed links from torrent sources and plugins. | DEBRID SERVICES | real-debrid.com › My account › API token. | Real-Debrid API token | Get a free key | alldebrid.com › Account › API keys. | AllDebrid API key | Get a free key | premiumize.me › Account. | Premiumize API key | Get a free key | torbox.app › Settings › API key. | TorBox API key
+shot 78_Settings_Integrations (148033 bytes)
+[79_Settings_Integrations_scrolled] labels: Connect a debrid service for cached, high-speed links from torrent sources and plugins. | DEBRID SERVICES | real-debrid.com › My account › API token. | Real-Debrid API token | Get a free key | alldebrid.com › Account › API keys. | AllDebrid API key | Get a free key | premiumize.me › Account. | Premiumize API key | Get a free key | torbox.app › Settings › API key. | TorBox API key | Get a free key
+shot 79_Settings_Integrations_scrolled (139630 bytes)
+> {'open': 'Notifications', 'as': 'Settings › Notifications'}
+  tap 'Notifications' -> 'Notifications' at 428,2274
+[80_Settings_Notifications] labels: Back | Notifications | EPISODE ALERTS | New episode alerts | A notification when a new episode of a show in My List or Continue Watching comes out (checked every few hours). | Check now | Look for new episodes right away. | RECENT ALERTS | Nothing yet. New episodes of your shows will appear here.
+shot 80_Settings_Notifications (118450 bytes)
+[81_Settings_Notifications_scrolled] labels: Back | Notifications | EPISODE ALERTS | New episode alerts | A notification when a new episode of a show in My List or Continue Watching comes out (checked every few hours). | Check now | Look for new episodes right away. | RECENT ALERTS | Nothing yet. New episodes of your shows will appear here.
+shot 81_Settings_Notifications_scrolled (118450 bytes)
+> {'open': 'Licenses & Attribution', 'as': 'Settings › Licenses & Attribution'}
+  not found: 'Licenses & Attribution'
+> {'open': 'Update Log', 'as': 'Settings › Update Log'}
+  not found: 'Update Log'
+> {'swipe': 'up', 'times': 2}
+> {'open': 'Advanced', 'as': 'Settings › Advanced'}
+  tap 'Advanced' -> 'ADVANCED' at 186,1682
+[82_Settings_Advanced] labels: Network & DNS | Cloudflare (1.1.1.1) | Integrations | Debrid services: Real-Debrid, AllDebrid, Premiumize, TorBox. | Notifications | New episode alerts for shows in My List. | ABOUT | Licenses & Attribution | Data sources, acknowledgements, and licenses. | Update Log | v0.9.22 | What's new in v0.9.22, past versions and updates. | ADVANCED | Advanced | Startup, cache and Developer's Corner. | Xstream | by Rick | Version 0.9.22 (82)
+shot 82_Settings_Advanced (187133 bytes)
+[83_Settings_Advanced_scrolled] labels: Network & DNS | Cloudflare (1.1.1.1) | Integrations | Debrid services: Real-Debrid, AllDebrid, Premiumize, TorBox. | Notifications | New episode alerts for shows in My List. | ABOUT | Licenses & Attribution | Data sources, acknowledgements, and licenses. | Update Log | v0.9.22 | What's new in v0.9.22, past versions and updates. | ADVANCED | Advanced | Startup, cache and Developer's Corner. | Xstream | by Rick | Version 0.9.22 (82)
+shot 83_Settings_Advanced_scrolled (187133 bytes)
+> {'swipe': 'down', 'times': 2}
+> {'tap': 'Network & DNS', 'exact': True, 'wait': 4, 'as': 'Settings › Network & DNS'}
+  not found: 'Network & DNS'
+> {'back': True, 'wait': 3}
+> {'main': 'Library'}
+> {'tap': 'Music', 'exact': True, 'wait': 8, 'as': 'Xstream Music'}
+  tap 'Music' -> 'Music' at 150,478
+[84_Xstream_Music] labels: For Me | Bring your YouTube Music | Sign in to see your own Home, playlists, liked music and history. Likes and playlist changes go back to your account. | Sign in with Google | Use Xstream's own library | Unofficial; a second Google account is safer. Your sign-in stays on this phone.
+shot 84_Xstream_Music (97702 bytes)
+> {'tap': "Use Xstream's own library", 'exact': False, 'wait': 8, 'as': 'Xstream Music library'}
+  tap "Use Xstream's own library" -> "Use Xstream's own library" at 540,1514
+[85_Xstream_Music_library] labels: X | Add Xstream Music to your home screen? | Open your music in one tap, like its own app. You can always add it later from Music. | Add to home screen | Explore here
+shot 85_Xstream_Music_library (1230003 bytes)
+> {'tap': 'Explore here', 'exact': True, 'wait': 4, 'as': 'Xstream Music home'}
+  tap 'Explore here' -> 'Explore here' at 540,2165
+[86_Xstream_Music_home] labels: Xstream | Music | Search | Downloads | Podcasts | Energize | Workout | Feel good | Relax | X | Add Xstream Music to your home screen | Add | GET INTO THE SPIRIT | The holiday season | Christmas Hits | Christmas Hits | Pentatonix, Bing Crosby, Nat King Cole Trio, Frank Sinatra | Christmas Coffeehouse | Christmas Coffeehouse | Frank Sinatra, Dean Martin, Michael Bublé, Tony Bennett | Country Christmas | Country Christmas | Dan + Shay, Brett Eldredge, Blake Shelton, Brad Paisley | Trending community playlists | Home | Home | Explore | Library | M
+shot 86_Xstream_Music_home (1993197 bytes)
+> {'swipe': 'up', 'as': 'Xstream Music scrolled'}
+[87_Xstream_Music_scrolled] labels: X | Add Xstream Music to your home screen | Add | GET INTO THE SPIRIT | The holiday season | Christmas Hits | Christmas Hits | Pentatonix, Bing Crosby, Nat King Cole Trio, Frank Sinatra | Christmas Coffeehouse | Christmas Coffeehouse | Frank Sinatra, Dean Martin, Michael Bublé, Tony Bennett | Country Christmas | Country Christmas | Dan + Shay, Brett Eldredge, Blake Shelton, Brad Paisley | Trending community playlists | Play | Best Pop Christmas Playlist | Marah Naomi • 35M views | Nostalgic Christmas Songs | Dakota Mike • 3.5M views | Pump it up | Home | Home | Explore | Library | M
+shot 87_Xstream_Music_scrolled (2193944 bytes)
+> {'swipe': 'up', 'times': 2, 'as': 'Xstream Music more'}
+[88_Xstream_Music_more] labels: Play | Best Pop Christmas Playlist | Marah Naomi • 35M views | Nostalgic Christmas Songs | Dakota Mike • 3.5M views | Pump it up | Wide Open Country | Wide Open Country | Lainey Wilson, Dierks Bentley, Kenny Chesney, Morgan Wallen | Dancing to the Oldies | Dancing to the Oldies | Four Tops, Frankie Valli, The Beatles, Jackson 5 | '00s Hip Hop Party | '00s Hip Hop Party | 50 Cent, Ludacris, Missy "Misdemeanor" Elliott, Lil Wayne | CLASSICS FROM EVERY DECADE | Throwbacks | The Hits: '80s | '00s R&B | The Hits: '00s | Home | Home | Explore | Library | M
+shot 88_Xstream_Music_more (2416675 bytes)
+> {'wait': 3}
+> {'shot': 'end'}
+[89_end] labels: Play | Best Pop Christmas Playlist | Marah Naomi • 35M views | Nostalgic Christmas Songs | Dakota Mike • 3.5M views | Pump it up | Wide Open Country | Wide Open Country | Lainey Wilson, Dierks Bentley, Kenny Chesney, Morgan Wallen | Dancing to the Oldies | Dancing to the Oldies | Four Tops, Frankie Valli, The Beatles, Jackson 5 | '00s Hip Hop Party | '00s Hip Hop Party | 50 Cent, Ludacris, Missy "Misdemeanor" Elliott, Lil Wayne | CLASSICS FROM EVERY DECADE | Throwbacks | The Hits: '80s | '00s R&B | The Hits: '00s | Home | Home | Explore | Library | M
+shot 89_end (2415323 bytes)

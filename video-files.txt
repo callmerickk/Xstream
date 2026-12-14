@@ -1,0 +1,15 @@
+total 92248
+drwxr-xr-x 2 runner runner     4096 Dec 14 15:25 .
+drwxr-xr-x 5 runner runner     4096 Dec 14 15:25 ..
+-rw-r--r-- 1 runner runner  1928553 Dec 14 15:25 rec_01.mp4
+-rw-r--r-- 1 runner runner  9945552 Dec 14 15:25 rec_02.mp4
+-rw-r--r-- 1 runner runner  7560952 Dec 14 15:25 rec_03.mp4
+-rw-r--r-- 1 runner runner 13464118 Dec 14 15:25 rec_04.mp4
+-rw-r--r-- 1 runner runner 16354451 Dec 14 15:25 rec_05.mp4
+-rw-r--r-- 1 runner runner  5782590 Dec 14 15:25 rec_06.mp4
+-rw-r--r-- 1 runner runner  5894555 Dec 14 15:25 rec_07.mp4
+-rw-r--r-- 1 runner runner  7113490 Dec 14 15:25 rec_08.mp4
+-rw-r--r-- 1 runner runner  8112478 Dec 14 15:25 rec_09.mp4
+-rw-r--r-- 1 runner runner  6282483 Dec 14 15:25 rec_10.mp4
+-rw-r--r-- 1 runner runner 11993247 Dec 14 15:25 rec_11.mp4
+-rw-r--r-- 1 runner runner        0 Dec 14 15:25 rec_12.mp4
