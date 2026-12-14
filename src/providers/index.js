@@ -147,8 +147,12 @@ export function parseCustom(secret) {
 
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
 
+// 0.9.1: every provider run passes the gatekeeper (secrets masked by code; approved models get full text)
+let gate = null;
+import('../gate.js').then((g) => { gate = g; }).catch(() => {});
 export function getProvider(id) {
-  return PROVIDERS[String(id || '')] || null;
+  const p = PROVIDERS[String(id || '')] || null;
+  return p && gate ? gate.gateProvider(p) : p;
 }
 
 export function channelsOf(provider) {

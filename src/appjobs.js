@@ -271,7 +271,7 @@ async function runJob(id) {
   const sysText = legacy ? SYSTEM[mode] : `${SYSTEM[mode]}\n\n${liveVer ? `${liveVer}\n\n` : ''}${contextBlock({ chatId: row.chat_id, ask, withFiles: editing })}`;
   const recent = legacy ? messages : messages.slice(-6);
   const t0job = Date.now(); let firstAt = null;
-  let lastFlush = 0; let prev = null; let finished = false;
+  let lastFlush = 0; let prev = null; let prevKind = ''; let finished = false;
   const flush = (force) => { if (force || Date.now() - lastFlush > 1000) { lastFlush = Date.now(); save(id, { text: st.text, model: st.model, notes: JSON.stringify(st.notes) }); } };
 
   // 0.6.2 swarm: a bigger Code request is split into parts that free workers write at the same time, then merged.
@@ -281,7 +281,8 @@ async function runJob(id) {
 
   // 0.9.0: Work-mode questions get the hub's tools (logs, memory, bank, GitHub, events) through a tool loop on a strong model.
   if (Number(row.strong) && !legacy && !finished && !st.text) {
-    const strongOrder = rankedModels().filter((m) => m.strength >= 80 && !tripped(m))
+    // 0.9.1 model lock: a model the owner picked answers (with the tools); others only if it fails
+    const strongOrder = wanted ? order.slice(0, 1) : rankedModels().filter((m) => m.strength >= 80 && !tripped(m))
       .sort((a, b) => (getProvider(a.provider)?.kind === 'cli') - (getProvider(b.provider)?.kind === 'cli') || b.strength - a.strength).slice(0, 4);
     for (const m of strongOrder) {
       if (st.cancelled) break;
@@ -326,8 +327,8 @@ async function runJob(id) {
     if (st.cancelled) break;
     const provider = getProvider(m.provider);
     const account = usableAccount(m.provider, m.model);
-    if (!provider || !account || tripped(m, account)) continue;
-    if (prev) { const n = `${prev.name} reached its limit — continued on ${m.name}`; st.notes.push(n); emit(id, { note: n }); }
+    if (!provider || !account || (m.id !== wanted && tripped(m, account))) continue;   // 0.9.1: the picked model is never skipped
+    if (prev) { const n = prev.id === wanted ? `${prev.name} failed (${prevKind}) → answered by ${m.name}` : `${prev.name} reached its limit — continued on ${m.name}`; st.notes.push(n); emit(id, { note: n }); }
     activity(id, st, prev ? { phase: 'switch', text: `Switching to ${m.name}…` } : { phase: 'think', text: st.text ? 'Picking up where it stopped…' : 'Thinking…', detail: m.name });
     st.model = `${m.name}${m.providerLabel ? ` · ${m.providerLabel}` : ''}`;
     emit(id, { model: st.model });
@@ -369,7 +370,7 @@ async function runJob(id) {
       activity(id, st, { phase: 'wait', text: 'Waiting for a free model…', detail: `${m.name}: ${kind}` });
       logEvent('warn', `app chat job ${id}: ${m.provider}/${m.name} ${kind} (${String(err?.message || '').slice(0, 100)}) → next model, ${st.text.length} chars kept`);
       flush(true);
-      prev = m;
+      prev = m; prevKind = kind;
     }
   }
 

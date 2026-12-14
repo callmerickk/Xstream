@@ -334,10 +334,16 @@ function pickAccount(provider, model = null, busy = new Set(), skip = new Set())
   const now = Date.now();
   // 0.6.6: an account is busy when a router job runs on it OR anything else holds it right now (chat jobs, the
   // assistant, swarm, model tests): before, the router only saw its own jobs and sent work to accounts already in use.
-  const taken = (a) => busy.has(Number(a.id)) || busyCount(a.id) > 0 || skip.has(`acct:${a.id}`);
+  // 0.9.1: API limits are per model → a key is busy only for the model running on it; a CLI account is busy as a whole.
+  const cli = provider.kind === 'cli';
+  const taken = (a) => (cli ? busy.has(Number(a.id)) || busyCount(a.id) > 0 : busy.has(`${a.id}|${model?.model}`) || busyCount(a.id, model?.model) > 0) || skip.has(`acct:${a.id}`);
   const free = pickFrom(provider, model, taken, now, false);
-  // Reserve accounts are overflow: used when every active account is busy, instead of sitting idle.
-  return free || pickFrom(provider, model, taken, now, true);
+  if (free) return free;
+  // Owner's rule: ~25% of accounts are BACKUP — used only when no active account can work (limited / cooling), not
+  // just because the active ones are busy.
+  const activeOk = accountsByProvider(provider.id).some((a) => !(Number(a.reserve) && !isDailyReset(provider.id))
+    && (a.status === 'ready' || a.status === 'busy') && !(Number(a.cooldown_until || 0) > now) && !skip.has(`acct:${a.id}`));
+  return activeOk ? null : pickFrom(provider, model, taken, now, true);
 }
 
 function pickFrom(provider, model, taken, now, reserves) {
@@ -412,7 +418,7 @@ function pinnedRoute(model, accountId, skip, promptChars, routing = {}) {
   const now = Date.now();
   if (account.status === 'cooling' && Number(account.cooldown_until || 0) > now) return null;
   if (account.status !== 'ready' && account.status !== 'cooling') return null;
-  if ((routing.busy || new Set()).has(Number(account.id)) || busyCount(account.id) > 0) return null;
+  if (provider.kind === 'cli' ? ((routing.busy || new Set()).has(Number(account.id)) || busyCount(account.id) > 0) : ((routing.busy || new Set()).has(`${account.id}|${model.model}`) || busyCount(account.id, model.model) > 0)) return null;
   if (!keyAllowed(account.id, provider.id, model.model)) return null;
   if (pairCoolingFor(account.id, provider.id, model.model)) return null;
   return { provider, account, model, channel: account.channel || account.kind };
@@ -547,7 +553,9 @@ function launch(job, { provider, account, model, channel }) {
     "UPDATE jobs SET status = 'running', provider = ?, account_id = ?, model = ?, ckpt_start = ?, started_at = ?, updated_at = ? WHERE id = ?",
     provider.id, account.id, model.model, boundary, now, now, job.id,
   );
-  run("UPDATE accounts SET status = 'busy', last_used = ? WHERE id = ?", now, account.id);
+  // 0.9.1: only a CLI account is busy as a whole; an API key keeps taking other models
+  if (provider.kind === 'cli') run("UPDATE accounts SET status = 'busy', last_used = ? WHERE id = ?", now, account.id);
+  else run('UPDATE accounts SET last_used = ? WHERE id = ?', now, account.id);
   invalidateAccounts();
 
   const jobWithBoundary = { ...job, provider: provider.id, account_id: account.id, model: model.model, ckpt_start: boundary };
@@ -626,12 +634,12 @@ function maintain() {
 function dispatch() {
   // One query for running jobs: per-provider caps and one-job-per-account are
   // both enforced from these two maps (O(jobs + accounts) per tick).
-  const running = all("SELECT provider, account_id FROM jobs WHERE status = 'running'");
+  const running = all("SELECT provider, account_id, model FROM jobs WHERE status = 'running'");
   const providerRunning = new Map();
   const busy = new Set();
   for (const row of running) {
     if (row.provider) providerRunning.set(row.provider, Number(providerRunning.get(row.provider) || 0) + 1);
-    if (row.account_id) busy.add(Number(row.account_id));
+    if (row.account_id) busy.add(getProvider(row.provider)?.kind === 'cli' ? Number(row.account_id) : `${row.account_id}|${row.model}`);
   }
   const maxRunning = hubMaxRunning();
   let slots = maxRunning - running.length;
@@ -659,7 +667,7 @@ function dispatch() {
     waiting.delete(job.id);
     slots -= 1;
     providerRunning.set(pick.provider.id, Number(providerRunning.get(pick.provider.id) || 0) + 1);
-    busy.add(Number(pick.account.id));
+    busy.add(pick.provider.kind === 'cli' ? Number(pick.account.id) : `${pick.account.id}|${pick.model.model}`);
     launch(job, pick);
   }
 }

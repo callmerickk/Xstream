@@ -265,7 +265,7 @@ export function makeOpenAI({
         base: baseUrl, model: modelId, key, prompt, system, messages, extraHeaders, signal, onProgress, maxTokens,
       });
       // 0.6.6: at most API_SLOTS answers at once per key (more just trips the free per-minute limits); the rest wait.
-      return withSlot(account, API_SLOTS, async () => {
+      return withSlot(account, 1, async () => {   // 0.9.1: one run per key+model (limits are per model)
         const budget = outputBudget(id, modelId);
         try { return await once(budget); } catch (err) {
           // The model refused that many output tokens: remember it and ask again with the old safe 4000.
@@ -285,7 +285,7 @@ export function makeOpenAI({
           }
           throw err;
         }
-      });
+      }, modelId);
     },
 
     classify(err) {

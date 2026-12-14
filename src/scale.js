@@ -10,7 +10,7 @@ import { encrypt } from './secrets.js';
 import { encodeKaggleSecret } from './providers/kaggle.js';
 
 export const DEFAULT_MAX_PARALLEL = { api: 6, cli: 4, remote: 10 };
-export const DEFAULT_RESERVE_PCT = 20;
+export const DEFAULT_RESERVE_PCT = 25;   // 0.9.1 owner: ~75% working, ~25% backup (at least 1)
 export const DEFAULT_TZ = 'Asia/Kolkata';
 
 // --- concurrency ------------------------------------------------------------
@@ -310,7 +310,7 @@ export function reserveTarget(providerId, total = null) {
   const count = total === null
     ? Number(get('SELECT COUNT(*) AS c FROM accounts WHERE provider = ?', String(providerId))?.c || 0)
     : Number(total);
-  if (count < 3) return 0;
+  if (count < 2) return 0;
   // Fixed daily reset providers refill at the clock time: resting helps nobody.
   if (isDailyReset(providerId)) return 0;
   const pct = providerOptions(providerId).reservePct;

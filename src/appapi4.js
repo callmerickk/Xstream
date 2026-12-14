@@ -26,6 +26,9 @@ import { buildPreview, getPreview, chatPreviews, chatName } from './preview.js';
 import { handoffText, takeWebReply, updateChatState } from './fastchat.js';
 import { runCheap } from './appjobs.js';
 import { scrubSecrets } from './kb.js';
+import { slotStats } from './slots.js';
+import { keyAllowed } from './keymodels.js';
+import { approve, revoke, approvedList } from './gate.js';
 import { scanAccount, testModel, testAll, askModel, accountModels, autoTestStatus, setAutoTestPaused } from './acctmodels.js';
 import { createHandoff, currentHandoff, handOver, closeHandoff, handoffOut } from './claude.js';
 
@@ -236,6 +239,37 @@ export function mountAppApi4(app) {
     void updateChatState(chatId, String(req.body?.ask || ''), text, runCheap);
     logEvent('info', `web reply into ${chatId} from ${String(req.body?.label || 'a website').slice(0, 60)}: ${r.edited.length} edited, ${r.saved.length} saved`);
     res.json({ ok: true, edited: r.edited, failed: r.failed, diff: r.diff, saved: r.saved, preview });
+  });
+
+  // ---------- 0.9.1: who's working (provider → account → model slots) and the gatekeeper approvals ----------
+  app.get('/api/app/workers', (req, res) => {
+    const st = slotStats(); const busyKeys = new Set(st.keys);
+    const jobsRunning = all("SELECT provider, account_id, model FROM jobs WHERE status = 'running'");
+    const providers = []; let slots = 0; let busyN = 0;
+    for (const pid of all("SELECT DISTINCT provider FROM accounts WHERE status <> 'disabled'").map((r) => r.provider)) {
+      const p = getProvider(pid); if (!p?.wired) continue;
+      const cli = p.kind === 'cli';
+      const models = all('SELECT model FROM models WHERE provider = ? AND enabled = 1 AND healthy = 1 AND COALESCE(paid, 0) = 0 ORDER BY brain DESC', pid).map((r) => r.model);
+      const accounts = all("SELECT id, alias, status, reserve, cooldown_until FROM accounts WHERE provider = ? AND status <> 'disabled' ORDER BY reserve ASC, id ASC", pid).map((a) => {
+        const backup = Boolean(Number(a.reserve)); const resting = a.status === 'cooling' && Number(a.cooldown_until) > Date.now();
+        const ms = cli ? [] : models.filter((m) => keyAllowed(a.id, pid, m));
+        const busyModels = cli ? [] : ms.filter((m) => busyKeys.has(`${a.id}|${m}`) || jobsRunning.some((j) => Number(j.account_id) === a.id && j.model === m));
+        const busy = cli ? (busyKeys.has(String(a.id)) || jobsRunning.some((j) => Number(j.account_id) === a.id)) : busyModels.length > 0;
+        const n = backup || resting ? 0 : (cli ? 1 : ms.length);
+        slots += n; busyN += cli ? (busy ? 1 : 0) : busyModels.length;
+        return { alias: a.alias, backup, resting, slots: n, busy, busyModels: busyModels.slice(0, 8), models: ms.length };
+      });
+      providers.push({ provider: pid, label: p.label, kind: p.kind, accounts });
+    }
+    res.json({ slots, busy: busyN, running: st.running, peak: st.peak, providers });
+  });
+  app.get('/api/app/gate', (req, res) => res.json({ approved: approvedList() }));
+  app.post('/api/app/gate', (req, res) => {
+    let { provider, model } = req.body || {}; const { hours, revokeIt, modelId } = req.body || {};
+    if (modelId) { const r = get('SELECT provider, model FROM models WHERE id = ?', Number(modelId)); if (r) { provider = r.provider; model = r.model; } }
+    if (!provider || !model) { res.status(400).json({ error: 'provider and model' }); return; }
+    if (revokeIt) revoke(String(provider), String(model)); else approve(String(provider), String(model), Number(hours) || 6);
+    res.json({ approved: approvedList() });
   });
 
   // ---------- 0.7.1: notices for the phone (checked by the app in the background every 15 min) ----------

@@ -7,11 +7,12 @@ import { OWNER_TOOLS, registerTools } from './mcp.js';
 import { ghToken } from './appapi4.js';
 import { kbContext } from './kb.js';
 import { logEvent } from './db.js';
+import { mask } from './gate.js';
 
 // Fill OWNER_TOOLS without an MCP session (handlers only).
 try { registerTools({ registerTool: () => {}, tool: () => {} }, 'owner'); } catch (e) { logEvent('warn', `agent tools: ${e.message}`); }
 
-const USE = ['logs_read', 'memory_search', 'memory_read', 'bank_read', 'events', 'models_list', 'accounts_overview', 'list_tasks', 'task_status'];
+const USE = ['logs_read', 'memory_search', 'memory_read', 'bank_read', 'events', 'models_list', 'accounts_overview', 'list_tasks', 'task_status', 'connectors_list', 'connector_tools', 'connector_call', 'staged_diff'];
 const textOf = (r) => (r?.content || []).map((c) => c.text || '').join('\n');
 
 async function github({ repo = '', what = 'latest', path = '', ref = '' }) {
@@ -35,7 +36,8 @@ export const TOOL_HELP = [
   'bank_read {} → active / decisions / progress of every area.',
   'knowledge {"topic":"text"} → knowledge cards matching the text.',
   'versions {} → the latest release of EVERY app (use first for any version question).\n' + 'github {"repo":"Xstream|StreamNest|Xcoder-AI|owner/repo","what":"latest|releases|commits|tree|file","path":"…","ref":"branch"} → releases (newest first), recent commits, folder listing or a file.',
-  'events {"limit":30,"level":"warn"} → recent hub events.  models_list {} · accounts_overview {} · list_tasks {} · task_status {"id":1}.',
+  'events {"limit":30,"level":"warn"} → recent hub events.  models_list {} · accounts_overview {} · list_tasks {} · task_status {"id":1} · staged_diff {"task_id":1}.',
+  'connectors_list {} → the owner\'s MCP connectors; connector_tools {"name":"…"}; connector_call {"name":"…","tool":"…","args":{…}} → use one (through the gatekeeper).',
 ].join('\n');
 
 export const AGENT_RULES = 'You can use tools on the owner\'s hub. To use one, reply with ONLY one line: TOOL: name {json arguments}. You will get the result, then continue. '
@@ -53,6 +55,7 @@ export async function runTool(name, args) {
   if (name === 'versions') return liveVersions();
   if (name === 'knowledge') return kbContext(String(args.topic || args.query || ''), 9000) || 'no cards yet';
   if (!USE.includes(name) || !OWNER_TOOLS.has(name)) return `unknown tool ${name}`;
+  if (name === 'connector_call' && args?.args) args = { ...args, args: JSON.parse(mask(JSON.stringify(args.args))) };   // 0.9.1: through the gatekeeper
   return textOf(await OWNER_TOOLS.get(name).handler(args || {}));
 }
 
