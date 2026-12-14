@@ -648,10 +648,11 @@ async function versionsCard() {
 setTimeout(() => { void versionsCard(); }, 60_000).unref();
 setInterval(() => { void versionsCard(); }, 30 * 60_000).unref();
 setTimeout(async () => {
-  if (setting('agent_selftest_091b', '')) return;
-  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_091b', String(Date.now())));
+  if (setting('agent_selftest_091c', '')) return;
+  import('./db.js').then(({ setSetting }) => setSetting('agent_selftest_091c', String(Date.now())));
   for (const q of ['which Xstream live version I\'m on?', 'what Xstream Live version am I on']) {
     const r = await waitJob(createChatJob({ chatId: `bench-agent-${Date.now()}`, messages: [{ role: 'user', content: q }], mode: 'chat', work: true }), 300_000);
-    logEvent('info', `agent self-test 0.9.1 "${q}" → ${String(r.text || r.status).replace(/\s+/g, ' ').slice(0, 300)}`);
+    const t = String(r.text || r.status).replace(/\s+/g, ' '); const k = Math.max(0, t.search(/\d+\.\d+\.\d+/) - 80);
+    logEvent('info', `agent self-test 0.9.1 "${q}" → …${t.slice(k, k + 260)}`);
   }
 }, 4 * 60_000).unref();

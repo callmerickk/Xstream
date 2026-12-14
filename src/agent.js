@@ -65,7 +65,7 @@ export async function agentAnswer({ ask, messages, onStep, maxTools = 6 }) {
   for (let i = 0; i <= maxTools; i += 1) {
     const out = String(await ask(msgs, i === maxTools) || '');
     const m = out.match(/^\s*TOOL:\s*([a-z_]+)\s*(\{[\s\S]*\})?\s*$/m);
-    if (!m || i === maxTools) return out.replace(/^\s*TOOL:.*$/gm, '').trim();
+    if (!m || i === maxTools) return out.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/<\/?think>/g, '').replace(/^\s*TOOL:.*$/gm, '').trim();   // 0.9.1: no leaked think tags
     let args = {}; try { args = m[2] ? JSON.parse(m[2]) : {}; } catch { args = {}; }
     onStep?.({ phase: m[1] === 'github' ? 'search' : 'read', text: label(m[1], args), detail: m[1] });
     let result;
