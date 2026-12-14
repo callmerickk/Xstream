@@ -9,6 +9,11 @@ adb shell settings put global animator_duration_scale 1
 adb install -r -g xstream.apk || adb install -r xstream.apk
 adb shell pm grant com.example.xstream android.permission.POST_NOTIFICATIONS || true
 adb shell wm size; adb shell wm density
+adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
+sleep 25
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
+adb shell input keyevent 3
+sleep 5
 # recorder: one clip after another until stop file exists
 ( i=0; while [ ! -f $OUT/.stop ]; do i=$((i+1)); adb shell screenrecord --bit-rate 6000000 --time-limit 170 /sdcard/rec_$(printf %02d $i).mp4; done ) &
 REC=$!

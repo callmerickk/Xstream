@@ -1,6 +1,12 @@
 [
  {
-  "wait": 25
+  "wait": 20
+ },
+ {
+  "ensure": true
+ },
+ {
+  "wait": 5
  },
  {
   "shot": "Sign in"

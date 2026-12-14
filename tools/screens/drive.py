@@ -161,11 +161,31 @@ def explore(maxn=14, title="", top=0.1, bottom=0.88, scrolls=1):
             if has(labels_now(), "Exit Xstream"): tap("Stay", True); return
         if page < scrolls: swipe("up"); swipe("up")
 
+def anr():
+    """Android's own "isn't responding" box (seen from Pixel Launcher on a slow emulator) hides the app: close it."""
+    labs = labels_now()
+    if any("isn't responding" in l or "isn’t responding" in l for l in labs):
+        log("  system dialog:", labs[:3])
+        if any("Xstream" in l for l in labs[:2]): tap("Wait", True)
+        else: tap("Close app", True) or tap("Wait", True)
+        return True
+    return False
+
+def ensure_app():
+    for i in range(12):
+        anr()
+        focus = [l for l in adb("shell", "dumpsys", "window").splitlines() if "mCurrentFocus" in l]
+        log("  focus:", focus[:1])
+        if focus and PKG in focus[0]: return
+        log("  app not in front, starting it"); adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(10)
+
 def run(plan):
     if W[0] == 1080 and H[0] == 2400: size()
     for st in plan:
         k = next(iter(st)); v = st[k]
         log(f"> {st}")
+        if k not in ("wait",): anr()
+        if k == "ensure": ensure_app(); continue
         try:
             if k == "shot": shot(v, st.get("dump", True))
             elif k == "tap":
