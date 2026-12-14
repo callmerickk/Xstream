@@ -95,21 +95,32 @@ def labels_now():
 def has(labs, x, exact=False):
     return any((l.lower() == x.lower()) if exact else (x.lower() in l.lower()) for l in labs)
 
-def onboard(rounds=24):
-    """Walks the first-run screens (tour cards, taste, languages, look pickers, profile picker) until Home shows."""
-    last = None
+def onboard(rounds=30):
+    """Walks the first-run screens (tour cards, taste, languages, title picks, app tour) until Home shows."""
+    last = None; same = 0
     for i in range(rounds):
         labs = labels_now()
-        title = next((l for l in labs if len(l) > 3 and l != "Xstream"), "screen")[:40]
-        if has(labs, "Home", True) and has(labs, "Search", True) and not has(labs, "Skip", True):
+        title = next((l for l in labs if len(l) > 3 and l not in ("Xstream", "Skip", "✕")), "screen")[:40]
+        if has(labs, "Home", True) and has(labs, "Search", True) and not has(labs, "Skip", True) and not has(labs, "Next", True):
             log("  onboarding done"); return
-        sig = "|".join(labs[:6])
-        if sig != last: shot("first run " + title)
+        if has(labs, "Exit Xstream"): tap("Stay", True); continue
+        sig = "|".join(labs[:8])
+        same = same + 1 if sig == last else 0
+        if same == 0: shot("first run " + title)
         last = sig
+        if same >= 4: log("  onboarding stuck"); return
+        if same >= 2 and has(labs, "Skip", True): tap("Skip", True, wait=3); continue
         if has(labs, "What do you like to watch"):
             tap("Movies", True, wait=1); tap("Series", True, wait=1); shot("taste picked"); tap("Next", True, wait=3); continue
         if has(labs, "Your languages"):
-            tap("English", wait=1); shot("languages picked")
+            if not has(labs, "1", True): tap("English", wait=1)
+            shot("languages picked"); tap("Done", True, wait=3); continue
+        if has(labs, "what do you love watching"):
+            try:
+                k = labs.index("Romance"); picks = [l for l in labs[k+1:k+12] if len(l) > 2][:3]
+            except ValueError: picks = []
+            for pk in picks: tap(pk, True, wait=1.2)
+            shot("titles picked"); tap("Continue", True, wait=5); continue
         if has(labs, "watching?") and has(labs, "Who"):
             adb("shell", "input", "tap", str(W[0] // 2), str(int(H[0] * .42))); time.sleep(6); continue
         for b in ["Next ▸", "Next", "Use this", "Continue", "Done", "Got it", "Let's go", "Start", "Finish", "Skip"]:

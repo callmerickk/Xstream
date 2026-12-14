@@ -1,31 +1,136 @@
 [
-  {"wait": 25},
-  {"shot": "Sign in"},
-  {"tap": "Skip for now", "wait": 4, "as": "Choose your experience"},
-  {"tap": "Regular", "exact": true, "wait": 2},
-  {"tap": "Continue with", "wait": 6},
-  {"onboard": true},
-  {"wait": 8},
-  {"shot": "Home"},
-  {"swipe": "up", "as": "Home scrolled"},
-  {"swipe": "up", "times": 2, "as": "Home scrolled more"},
-  {"swipe": "up", "times": 3, "as": "Home bottom"},
-  {"swipe": "down", "times": 8, "wait": 2},
-  {"swipe": "left", "as": "Home hero swiped"},
-  {"navbar": true},
-  {"tap": "Home", "exact": true, "wait": 3},
-  {"tapxy": [0.5, 0.3], "wait": 6, "as": "Title page"},
-  {"swipe": "up", "as": "Title page scrolled"},
-  {"swipe": "up", "times": 2, "as": "Title page more"},
-  {"back": true, "wait": 3},
-  {"tap": "Search", "exact": true, "wait": 3, "as": "Search"},
-  {"tapxy": [0.5, 0.12], "wait": 2},
-  {"type": "Inception"},
-  {"enter": true},
-  {"wait": 6},
-  {"shot": "Search results"},
-  {"tapxy": [0.2, 0.35], "wait": 6, "as": "Search result title page"},
-  {"back": true, "wait": 3},
-  {"back": true, "wait": 3},
-  {"shot": "end"}
+ {
+  "wait": 25
+ },
+ {
+  "shot": "Sign in"
+ },
+ {
+  "tap": "Skip for now",
+  "wait": 4,
+  "as": "Choose your experience"
+ },
+ {
+  "tap": "Regular",
+  "exact": true,
+  "wait": 2
+ },
+ {
+  "tap": "Continue with",
+  "wait": 6
+ },
+ {
+  "onboard": true
+ },
+ {
+  "wait": 8
+ },
+ {
+  "shot": "Home"
+ },
+ {
+  "swipe": "up",
+  "as": "Home scrolled"
+ },
+ {
+  "swipe": "up",
+  "times": 2,
+  "as": "Home scrolled more"
+ },
+ {
+  "swipe": "up",
+  "times": 3,
+  "as": "Home bottom"
+ },
+ {
+  "swipe": "down",
+  "times": 8,
+  "wait": 2
+ },
+ {
+  "swipe": "left",
+  "as": "Home hero swiped"
+ },
+ {
+  "navbar": true
+ },
+ {
+  "tap": "Home",
+  "exact": true,
+  "wait": 3
+ },
+ {
+  "tapxy": [
+   0.5,
+   0.3
+  ],
+  "wait": 6,
+  "as": "Title page"
+ },
+ {
+  "swipe": "up",
+  "as": "Title page scrolled"
+ },
+ {
+  "swipe": "up",
+  "times": 2,
+  "as": "Title page more"
+ },
+ {
+  "back": true,
+  "wait": 3
+ },
+ {
+  "tap": "Search",
+  "exact": true,
+  "wait": 3,
+  "as": "Search"
+ },
+ {
+  "tapxy": [
+   0.5,
+   0.12
+  ],
+  "wait": 2
+ },
+ {
+  "type": "Inception"
+ },
+ {
+  "enter": true
+ },
+ {
+  "wait": 6
+ },
+ {
+  "shot": "Search results"
+ },
+ {
+  "tapxy": [
+   0.2,
+   0.35
+  ],
+  "wait": 6,
+  "as": "Search result title page"
+ },
+ {
+  "back": true,
+  "wait": 3
+ },
+ {
+  "back": true,
+  "wait": 3
+ },
+ {
+  "if": "Exit Xstream",
+  "then": [
+   {
+    "tap": "Stay",
+    "exact": true
+   }
+  ]
+ },
+ {
+  "shot": "end"
+ }
 ]
