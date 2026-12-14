@@ -59,3 +59,15 @@ export async function runOnceSteps() {
     }
   }
 }
+
+// 0.9.2: copy new lines of the local-model test results into the events
+{
+  const benchFile = path.join(LOGS_DIR, 'llm-bench.txt'); let seen = 0;
+  setInterval(() => {
+    try {
+      const lines = fs.readFileSync(benchFile, 'utf8').split('\n').filter(Boolean);
+      for (const l of lines.slice(seen)) logEvent('info', `llm-bench: ${l.slice(0, 400)}`);
+      seen = lines.length;
+    } catch { /* not started */ }
+  }, 60_000).unref();
+}
