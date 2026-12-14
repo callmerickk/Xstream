@@ -89,6 +89,35 @@ def gates(rounds=10):
                 shot("after " + g); done = True; break
         if not done: return
 
+def labels_now():
+    return [t or d for t, d, *_ in nodes(dump())]
+
+def has(labs, x, exact=False):
+    return any((l.lower() == x.lower()) if exact else (x.lower() in l.lower()) for l in labs)
+
+def onboard(rounds=24):
+    """Walks the first-run screens (tour cards, taste, languages, look pickers, profile picker) until Home shows."""
+    last = None
+    for i in range(rounds):
+        labs = labels_now()
+        title = next((l for l in labs if len(l) > 3 and l != "Xstream"), "screen")[:40]
+        if has(labs, "Home", True) and has(labs, "Search", True) and not has(labs, "Skip", True):
+            log("  onboarding done"); return
+        sig = "|".join(labs[:6])
+        if sig != last: shot("first run " + title)
+        last = sig
+        if has(labs, "What do you like to watch"):
+            tap("Movies", True, wait=1); tap("Series", True, wait=1); shot("taste picked"); tap("Next", True, wait=3); continue
+        if has(labs, "Your languages"):
+            tap("English", wait=1); shot("languages picked")
+        if has(labs, "watching?") and has(labs, "Who"):
+            adb("shell", "input", "tap", str(W[0] // 2), str(int(H[0] * .42))); time.sleep(6); continue
+        for b in ["Next ▸", "Next", "Use this", "Continue", "Done", "Got it", "Let's go", "Start", "Finish", "Skip"]:
+            if has(labs, b, True) or (b == "Next ▸" and has(labs, b)):
+                tap(b, b != "Next ▸", wait=3); break
+        else:
+            log("  onboarding: nothing to press"); return
+
 def run(plan):
     if W[0] == 1080 and H[0] == 2400: size()
     for st in plan:
@@ -113,6 +142,7 @@ def run(plan):
             elif k == "enter": adb("shell", "input", "keyevent", "66"); time.sleep(2.5)
             elif k == "wait": time.sleep(v)
             elif k == "gates": gates()
+            elif k == "onboard": onboard()
             elif k == "navbar":   # tap every labelled item along the bottom bar, one screenshot each
                 root = dump(); seen = []
                 for t, d, x, y, c in nodes(root):
