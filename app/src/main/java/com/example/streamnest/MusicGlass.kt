@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -119,3 +121,24 @@ fun Modifier.glassEdge(shape: Shape): Modifier {
     val g by MusicLook2.glass.collectAsStateWithLifecycle()
     return if (Feature.musicLook2 && g) this.border(1.dp, Color(0x24FFFFFF), shape) else this
 }
+
+/** 0.9.23.1: light-glass phones (low RAM, or before Android 12 where nothing behind can be blurred). */
+object MusicPerf {
+    @Volatile private var light: Boolean? = null
+    fun lightGlass(ctx: android.content.Context): Boolean = light ?: runCatching {
+        val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+        val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        android.os.Build.VERSION.SDK_INT < 31 || am.isLowRamDevice || mi.totalMem < 3L * 1024 * 1024 * 1024
+    }.getOrDefault(true).also { light = it }
+}
+
+/**
+ * 0.9.23.1: the Up next / Lyrics / Related tray. Smoky glass: a dark tint of about 75 % over the blurred player, so
+ * every line of text stays readable over the cover. [light] (low-RAM phones): no blur behind, so a denser tint.
+ */
+fun Modifier.smokyGlass(shape: Shape, light: Boolean): Modifier = this
+    .shadow(28.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+    .clip(shape)
+    .background(if (light) Color(0xF00B0E16) else Color(0xBF0B0E16))
+    .background(Brush.verticalGradient(listOf(Color(0x14FFFFFF), Color(0x05FFFFFF), Color(0x1A000000))))
+    .border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x12FFFFFF), Color(0x08FFFFFF))), shape)

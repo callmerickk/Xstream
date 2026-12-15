@@ -72,6 +72,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -83,6 +84,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -158,6 +160,14 @@ fun MusicApp(
     val closeNow: (String) -> Unit = { why -> if (nowOpen) { nowOpen = false; userClosedAt = System.currentTimeMillis(); openFor = null; MusicLog.add("Now playing closed: $why") } }
     val nowTick by MusicPlayer.openNowTick.collectAsStateWithLifecycle()
     LaunchedEffect(nowTick) { if (nowTick > 0 && MusicPlayer.now.value.track != null) nowOpen = true }
+    // 0.9.23.1: the notification / Island / widget tap opens the full player even when the song isn't loaded yet
+    // (Music was closed, or the song was started from the main app): wait up to 5 s for it.
+    val wantPlayer by MusicPlayer.wantPlayer.collectAsStateWithLifecycle()
+    LaunchedEffect(wantPlayer, now.track?.id) {
+        if (!wantPlayer) return@LaunchedEffect
+        if (now.track != null) { nowOpen = true; MusicPlayer.wantPlayer.value = false; MusicLog.add("full player opened from the notification / Island / widget") }
+        else { delay(5_000); MusicPlayer.wantPlayer.value = false }
+    }
     val ctxR = LocalContext.current
     LaunchedEffect(Unit) { MusicPlayer.restoreSession(ctxR) }   // 0.9.16: last queue back in the pill, paused
     var fullVideo by remember { mutableStateOf(false) }
@@ -1077,7 +1087,12 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
 
     val sTilt = LocalSpatialTilt.current
     Box(Modifier.fillMaxSize().background(if (sTilt != null) Brush.verticalGradient(listOf(SpatialColors.Void, SpatialColors.Void)) else Brush.verticalGradient(listOf(color, color.copy(alpha = 0.55f).compositeOverBlack(), MBg)))
-        .pointerInput(Unit) { var total = 0f; detectVerticalDragGestures(onDragEnd = { if (total > 120f) onClose() else if (total < -120f && showVideo) onFull(); total = 0f }) { _, dy -> total += dy } }) {
+        .pointerInput(Unit) { var total = 0f; detectVerticalDragGestures(onDragEnd = {
+            // 0.9.23.1: with Up next / Lyrics / Related open, a swipe down only closes that tray (back to the player);
+            // a second swipe down minimises the player.
+            if (total > 120f) { if (sheet != null) { sheet = null; MusicLog.add("tray swiped down: back to the player") } else onClose() }
+            else if (total < -120f && showVideo && sheet == null) onFull()
+            total = 0f }) { _, dy -> total += dy } }) {
         // 0.9.17 Spatial: the dark room, lit by the cover's colour.
         if (sTilt != null) {
             // 0.9.20: the room takes the cover's colour, with a frosted glass layer over it.
@@ -1085,7 +1100,11 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x14FFFFFF), Color(0x05FFFFFF), Color(0x26000000)))))
         }
         else if (Feature.musicLook2) MusicNowBackdrop(t?.artworkURL, MBg)   // Music prompt 5: slow blurred cover behind Now playing
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)) {
+        // 0.9.23.1: the tray is smoky glass: the player behind it is blurred (not on low-RAM phones / before Android 12).
+        val lightGlass = remember { MusicPerf.lightGlass(ctx) }
+        val behindBlur by androidx.compose.animation.core.animateDpAsState(if (sheet != null && sTilt != null && !lightGlass) 26.dp else 0.dp, tween(260), label = "trayBlur")
+        Column(Modifier.fillMaxSize().then(if (behindBlur > 0.5.dp) Modifier.blur(behindBlur) else Modifier)
+            .statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClose) { Icon(Icons.Default.KeyboardArrowDown, "Close", Modifier.size(30.dp), tint = Color.White) }
                 Spacer(Modifier.weight(1f))
@@ -1269,10 +1288,30 @@ private fun VideoSurface(modifier: Modifier) {
 @Composable
 private fun SpatialNowSheet(tab: Int, vid: String?, t: LiveServer.Track?, nav: MusicNav, onTab: (Int) -> Unit, onClose: () -> Unit) {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val lightGlass = remember { MusicPerf.lightGlass(ctx) }
+    // 0.9.23.1: pulling the list down past its top (or swiping the header down) closes the tray, back to the player.
+    val pull = remember { mutableFloatStateOf(0f) }
+    val pullDown = remember(onClose) { object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+        override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset,
+                                  source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0f) {
+                pull.floatValue += available.y; return androidx.compose.ui.geometry.Offset(0f, available.y)
+            }
+            if (consumed.y < 0f) pull.floatValue = 0f
+            return androidx.compose.ui.geometry.Offset.Zero
+        }
+        override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+            val p = pull.floatValue; pull.floatValue = 0f
+            if (p > 140f) { MusicLog.add("tray pulled down: back to the player"); onClose(); return available }
+            return androidx.compose.ui.unit.Velocity.Zero
+        }
+    } }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color(0x8005070C)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = onClose))
+        Box(Modifier.fillMaxSize().background(Color(0x8C05070C)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = onClose))
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.86f).navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 8.dp).spatialGlass(RoundedCornerShape(28.dp), lifted = true)) {
+            .padding(horizontal = 10.dp, vertical = 8.dp).smokyGlass(RoundedCornerShape(28.dp), lightGlass)
+            .nestedScroll(pullDown)) {
             Box(Modifier.fillMaxWidth().clickable(onClick = onClose).padding(top = 10.dp), Alignment.Center) {
                 Box(Modifier.size(42.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x4DFFFFFF)))
             }

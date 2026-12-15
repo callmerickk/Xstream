@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.23.1", "15 Dec 2026", "Music: sharp first cover, one tap to the player", listOf(
+        "The song that comes back when you open Music gets its HD cover too (iTunes when YouTube Music has none)",
+        "The notification, the Island and the widget always open the Music player, wherever the song was started",
+        "Up next, Lyrics and Related sit on dark smoky glass, so every line is easy to read",
+        "Swiping the tray down takes you back to the player; a second swipe down makes it small",
+        "Up next gets a new order every time you play a song, and songs you added yourself stay where you put them",
+    )),
     Release("0.9.23", "13 Dec 2026", "Music: sharper first cover, fewer skips", listOf(
         "The cover of a song you tap now upgrades to HD even right after a YouTube limit, and tries again if it fails",
         "The next song is readied as soon as the current one plays, and a song is only dropped after three failed tries",

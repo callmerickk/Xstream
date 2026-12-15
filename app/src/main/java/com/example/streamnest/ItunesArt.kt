@@ -27,7 +27,20 @@ object ItunesArt {
             cache.remove(key, entry)
         }
 
-        val term = URLEncoder.encode("$cleanTitle $artist", Charsets.UTF_8.name())
+        // 0.9.23.1: search with the first artist only (a long "A, B, C & D" list finds nothing), then the title alone.
+        val firstArtist = artist.split(Regex("""\s*(?:,|&|\band\b|\bfeat\.?|\bft\.?|\bx\b)\s*""")).firstOrNull { it.isNotBlank() }.orEmpty()
+        val best = listOf("$cleanTitle $firstArtist".trim(), cleanTitle).distinct().firstNotNullOfOrNull { q -> search(q, title, artist, durationSec) }
+
+        val result = best?.let { hdArtwork.replace(it, "1200x1200bb") } ?: ""
+
+        val ttl = if (result.isEmpty()) 10 * 60 * 1000L else 24 * 60 * 60 * 1000L
+        cache[key] = CacheEntry(System.currentTimeMillis() + ttl, result)
+        result.ifEmpty { null }
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+
+    /** One iTunes search; the artwork address of the best real match (SongMatch.isSame), or null. */
+    private suspend fun search(query: String, title: String, artist: String, durationSec: Int?): String? {
+        val term = URLEncoder.encode(query, Charsets.UTF_8.name())
         val requestUrl =
             "https://itunes.apple.com/search?term=$term&media=music&entity=song&limit=10"
 
@@ -64,18 +77,13 @@ object ItunesArt {
             val score = SongMatch.score(title, artist, durationSec, trackName, artistName, candidateSec)
             score to artworkUrl
         }.maxByOrNull { it.first }
-
-        val result = best?.second?.let { hdArtwork.replace(it, "1200x1200bb") } ?: ""
-
-        val ttl = if (result.isEmpty()) 10 * 60 * 1000L else 24 * 60 * 60 * 1000L
-        cache[key] = CacheEntry(System.currentTimeMillis() + ttl, result)
-        result.ifEmpty { null }
-    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+        return best?.second
+    }
 
     private fun cleanTitle(title: String): String {
         val bracketedPart = Regex("""\([^)]*\)|\[[^\]]*]""")
         val metadataWords =
-            Regex("""\b(official|video|lyric|lyrics|audio|remastered|from|hd|4k|full\s+song)\b""", RegexOption.IGNORE_CASE)
+            Regex("""\b(official|video|lyric|lyrics|audio|remastered|from|movie|film|ost|soundtrack|hd|4k|full\s+song)\b""", RegexOption.IGNORE_CASE)
         val featuringPart = Regex("""\b(feat\.?|ft\.?|featuring)\b.*$""", RegexOption.IGNORE_CASE)
 
         return title

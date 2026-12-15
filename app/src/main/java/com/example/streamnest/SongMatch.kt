@@ -6,7 +6,7 @@ import java.util.Locale
 object SongMatch {
     private val bracketedPart = Regex("""\([^)]*\)|\[[^\]]*]""")
     private val metadataWords =
-        Regex("""\b(official|video|lyric|lyrics|audio|remastered|from|hd|4k|full\s+song)\b""")
+        Regex("""\b(official|video|lyric|lyrics|audio|remastered|from|movie|film|ost|soundtrack|hd|4k|full\s+song)\b""")
     private val featuringPart = Regex("""\b(feat\.?|ft\.?|featuring)\b.*$""")
     private val artistSeparator = Regex(
         """\s*(?:,|&|\bx\b|\band\b|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*"""

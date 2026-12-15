@@ -137,7 +137,7 @@ class MusicWidget : AppWidgetProvider() {
             v.setInt(R.id.wm_glow, "setImageAlpha", 150)
             v.setProgressBar(R.id.wm_progress, 1000, progress, false)
             v.setImageViewResource(R.id.wm_play, if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
-            val open = PendingIntent.getActivity(ctx, 77, musicIntent(ctx), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val open = MusicOpen.player(ctx)   // 0.9.23.1: same tap as the notification: the Music full player
             v.setOnClickPendingIntent(R.id.wm_art, open)
             v.setOnClickPendingIntent(R.id.wm_title, open)
             v.setOnClickPendingIntent(R.id.wm_prev, control(ctx, "prev", 78))

@@ -57,7 +57,10 @@ class MusicActivity : ComponentActivity() {
     // 0.9.7: singleTask: a tap on the notification / widget reaches the open Music here (kept as its intent).
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent); setIntent(intent)
-        if (intent.getBooleanExtra("openNow", false)) { MusicPlayer.openNowTick.value++; MusicLog.add("notification / live pill: Now playing") }
+        if (intent.getBooleanExtra("openNow", false)) {
+            MusicPlayer.openNowTick.value++; MusicPlayer.wantPlayer.value = true
+            MusicLog.add("notification / Island / widget: open the full player")
+        }
     }
     override fun onResume() { super.onResume(); MusicLog.add("Music app in front") }
     override fun onPause() { super.onPause(); MusicLog.add("Music app to background") }
@@ -71,6 +74,7 @@ class MusicActivity : ComponentActivity() {
             if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory(enforceMinimumFrameDelay = true))
             else add(coil.decode.GifDecoder.Factory(enforceMinimumFrameDelay = true))
         }.crossfade(120).build())
+        if (intent.getBooleanExtra("openNow", false)) { MusicPlayer.wantPlayer.value = true; MusicLog.add("notification / Island / widget: open the full player (app was closed)") }
         val skipIntro = intent.getBooleanExtra("skipIntro", false)
         val requestedProfile = intent.getStringExtra("profileId")
         setContent {

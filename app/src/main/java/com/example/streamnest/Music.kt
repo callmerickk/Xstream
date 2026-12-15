@@ -78,11 +78,9 @@ class MusicService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         // 0.9.7: the notification opens Music in its own task (MusicActivity); the main app's task is never turned into
-        // Music, so the Xstream icon always shows Xstream. Without Music (StreamX) = as before, in a new task.
-        val openI = if (Feature.music) Intent(ctx, MusicActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("skipIntro", true).putExtra("openNow", true).apply { MusicLibraryStore.currentProfileId()?.let { putExtra("profileId", it) } }
-            else Intent(ctx, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("openMusic", true)
-        val open = PendingIntent.getActivity(ctx, 41, openI, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // Music. 0.9.23.1: one shared PendingIntent (MusicOpen) for the notification, the Island and the widget: always
+        // the Music full player, whatever started the song.
+        val open = MusicOpen.player(ctx)
         session = MediaSession.Builder(this, player).setSessionActivity(open).build()
         MusicLog.attach(player)   // 0.9.8: every song, pause, jump, buffering and error in the log
         // Auto quality: a song that stops to load for more than 1.5 s drops to 128 kbps at the same second; after a
@@ -171,6 +169,8 @@ object MusicPlayer {
     val openNow = MutableStateFlow(false)
     /** 0.9.13: bumped when the notification / live pill is tapped while Music is already open = show Now playing. */
     val openNowTick = MutableStateFlow(0)
+    /** 0.9.23.1: a tap on the notification / Island / widget asked for the full player; it opens as soon as a song is there. */
+    val wantPlayer = MutableStateFlow(false)
     /** Opened from the Xstream Music icon / widget: the "Xstream Music" opening, then the music page. */
     val splash = MutableStateFlow(false)
     internal val resolved = ConcurrentHashMap<String, String>()
@@ -333,7 +333,12 @@ object MusicPlayer {
             mc.duration.takeIf { it > 0 } ?: (t?.durationMs ?: 0), i, mc.shuffleModeEnabled, mc.repeatMode,
             if (t?.id == prev) now.value.error else null)
         saveSession(t?.id != prev || playing != lastSavedPlaying)
-        if (t != null && t.id != prev && !isAlbumArt(t.artworkURL)) appCtx?.let { upgradeArt(it, i) }
+        if (t != null && t.id != prev) {
+            // 0.9.23.1: one "cover ready · source · ms" line for every song that starts.
+            artReady.remove(t.id); artStart[t.id] = android.os.SystemClock.elapsedRealtime()
+            handAdded.remove(t.id)   // a hand-added song that is now playing is an ordinary song again
+            if (isAlbumArt(t.artworkURL)) coverReady(t.id, "square cover in the list") else appCtx?.let { upgradeArt(it, i) }
+        }
         if (playing) warmNext(mc)
         if (t != null && t.id != prev) {
             remember(t); appCtx?.let { MusicWidget.update(it, t.title, t.artist, t.artworkURL); ensureMoreRadio(it) }
@@ -430,6 +435,15 @@ object MusicPlayer {
     private fun isAlbumArt(u: String?) = MusicArt.isSquare(u)
     /** 0.9.23: waits before the 2nd, 3rd and 4th try of a cover that failed (only while that song is still playing). */
     private val artRetryMs = longArrayOf(2_000L, 8_000L, 35_000L)
+    /** 0.9.23.1: when each song's cover hunt started (for the "cover ready · source · ms" line) and the songs already logged. */
+    private val artStart = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val artReady = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private fun coverReady(id: String, source: String) {
+        if (!artReady.add(id)) return
+        if (artReady.size > 400) artReady.clear()
+        val ms = artStart.remove(id)?.let { android.os.SystemClock.elapsedRealtime() - it } ?: 0L
+        MusicLog.add("cover ready · $source · $ms ms · ${id.removePrefix("yt:")}")
+    }
     fun upgradeArt(ctx: Context, around: Int, attempt: Int = 0) {
         val q = queue.value
         if (q.isEmpty()) return
@@ -440,13 +454,22 @@ object MusicPlayer {
         scope.launch {
             for (i in idx) {
                 val t = queue.value.getOrNull(i) ?: continue
-                if (!t.id.startsWith("yt:") || isAlbumArt(t.artworkURL) || !artDone.add(t.id)) continue
+                if (isAlbumArt(t.artworkURL)) { coverReady(t.id, "square cover in the list"); continue }
+                if (!t.id.startsWith("yt:") || !artDone.add(t.id)) continue
                 val vid = t.id.removePrefix("yt:")
                 val t0 = android.os.SystemClock.elapsedRealtime()
+                artStart.putIfAbsent(t.id, t0)
                 val ytArt = runCatching { YtMusic.songArt(vid) }.getOrNull()?.let { MusicImages.hd(it, false, 1080) }
-                // 0.9.23: second source when YouTube Music has no album art or doesn't answer: iTunes (square covers only).
-                val art = ytArt ?: if (t.format == "ytv") null else runCatching { ItunesArt.cover(t.title, t.artist, (t.durationMs / 1000).toInt().takeIf { it > 0 }) }.getOrNull()
-                    ?.also { MusicLog.add("cover: iTunes HD cover for \"${t.title}\" in ${android.os.SystemClock.elapsedRealtime() - t0} ms") }
+                // 0.9.23.1: iTunes whenever YouTube Music has no square album art: also for the song put back at start and
+                // for a music video (the square cover is what the mini player, notification and widget show).
+                var source = "YouTube Music"
+                val art = ytArt ?: run {
+                    val i0 = android.os.SystemClock.elapsedRealtime()
+                    val found = runCatching { ItunesArt.cover(t.title, t.artist, (t.durationMs / 1000).toInt().takeIf { s -> s > 0 }) }.getOrNull()
+                    MusicLog.add("cover: iTunes ${if (found != null) "found" else "has no match"} for \"${t.title}\" · ${android.os.SystemClock.elapsedRealtime() - i0} ms")
+                    source = "iTunes"
+                    found
+                }
                 if (art == null) {
                     artDone.remove(t.id)   // 0.9.23: a failed try is never final
                     val noArt = YtMusic.knownNoArt(vid)   // YouTube answered and has no album art (e.g. a music video): nothing to retry
@@ -457,17 +480,22 @@ object MusicPlayer {
                         val at = cur.indexOfFirst { it.id == t.id }
                         if (at >= 0 && now.value.track?.id == t.id) appCtx?.let { upgradeArt(it, at, attempt + 1) }
                     }, wait)
+                    else coverReady(t.id, "video frame (no album cover found)")
                     continue
                 }
-                val nt = t.copy(artworkURL = art)
                 val cur = queue.value
                 val at = cur.indexOfFirst { it.id == t.id }.takeIf { it >= 0 } ?: continue
+                // A square cover is never replaced (by a video frame or anything else).
+                if (isAlbumArt(cur[at].artworkURL)) { coverReady(t.id, "square cover in the list"); continue }
+                val nt = cur[at].copy(artworkURL = art)
                 queue.value = cur.toMutableList().also { it[at] = nt }
                 withController(ctx) { mc ->
                     if (at < mc.mediaItemCount && mc.getMediaItemAt(at).mediaId == nt.id) runCatching { mc.replaceMediaItem(at, item(nt)) }
                     publish()
+                    if (now.value.track?.id == nt.id) appCtx?.let { MusicWidget.update(it, nt.title, nt.artist, nt.artworkURL) }
                 }
                 MusicLog.add("cover: HD album art for \"${t.title}\" in ${android.os.SystemClock.elapsedRealtime() - t0} ms (was ${t.artworkURL?.substringAfterLast('/')?.take(40)})")
+                coverReady(t.id, source)
             }
         }
     }
@@ -482,13 +510,26 @@ object MusicPlayer {
         queue.value = (queue.value + add).ifEmpty { add }
     }
 
+    /** 0.9.23.1: songs the user put in Up next by hand (Play next / Add to queue): a new radio keeps them in place. */
+    private val handAdded = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** Hand-added songs after the current one, with their place (1 = right after it). */
+    private fun handAddedAhead(): List<Pair<Int, LiveServer.Track>> {
+        val q = queue.value
+        val at = (controller?.currentMediaItemIndex ?: now.value.index).coerceIn(0, (q.size - 1).coerceAtLeast(0))
+        return q.withIndex().filter { it.index > at && it.value.id in handAdded }.map { (it.index - at) to it.value }
+    }
+
     /** Replace future radio items; the song already playing and its position remain intact. */
-    fun replaceRadio(ctx: Context, tracks: List<LiveServer.Track>) = withController(ctx) { mc ->
+    fun replaceRadio(ctx: Context, tracks: List<LiveServer.Track>, keep: List<Pair<Int, LiveServer.Track>> = emptyList()) = withController(ctx) { mc ->
         if (inRoom()) return@withController
+        val kept = (keep + handAddedAhead()).distinctBy { it.second.id }.sortedBy { it.first }
         val at = mc.currentMediaItemIndex.coerceAtLeast(0)
         if (mc.mediaItemCount > at + 1) mc.removeMediaItems(at + 1, mc.mediaItemCount)
         val cur = queue.value.getOrNull(at) ?: now.value.track
-        val future = tracks.filterNot { it.id == cur?.id }
+        val keptIds = kept.map { it.second.id }.toSet()
+        val future = tracks.filterNot { it.id == cur?.id || it.id in keptIds }.toMutableList()
+            .apply { kept.forEach { (place, t) -> if (t.id != cur?.id) add((place - 1).coerceIn(0, size), t) } }
+        if (kept.isNotEmpty()) MusicLog.add("radio: kept ${kept.size} song${if (kept.size == 1) "" else "s"} you added by hand in place")
         if (future.isNotEmpty()) mc.addMediaItems(mc.mediaItemCount, future.map(::item))
         queue.value = listOfNotNull(cur) + future
         upgradeArt(ctx, 0)
@@ -511,6 +552,7 @@ object MusicPlayer {
     fun startRadio(ctx: Context, i: YtmItem) {
         MusicLog.add("play ${if (i.kind == YtmKind.VIDEO) "video" else "song"} \"${i.title}\" · ${i.subtitle.take(60)} · with its radio")
         videoMode.value = i.kind == YtmKind.VIDEO
+        val keep = if (inRoom()) emptyList() else handAddedAhead()   // 0.9.23.1: songs added by hand stay in Up next
         play(ctx, listOf(ytTrack(i)), 0)
         radioLabel.value = i.title + " mix"
         radioJob?.cancel()
@@ -524,10 +566,10 @@ object MusicPlayer {
             if (Feature.musicFix1) {
                 val mix = RadioMix.build(i.id, n)
                 mix.extra?.let { counterparts.putAll(it.counterparts) }
-                MusicLog.add("radio: ${mix.songs.size} songs, shuffled from #4, flavour: ${mix.flavour}")
-                replaceRadio(ctx, mix.songs.map { ytTrack(it) })
+                MusicLog.add("radio: ${mix.songs.size} songs, all shuffled (new order each play), flavour: ${mix.flavour}")
+                replaceRadio(ctx, mix.songs.map { ytTrack(it) }, keep)
             } else {
-                replaceRadio(ctx, n.queue.filter { it.id != i.id }.map { ytTrack(it) })
+                replaceRadio(ctx, n.queue.filter { it.id != i.id }.map { ytTrack(it) }, keep)
             }
         }
     }
@@ -570,10 +612,10 @@ object MusicPlayer {
         val last = queue.value.lastOrNull()?.id?.removePrefix("yt:") ?: return
         radioJob = scope.launch {
             val n = runCatching { YtMusic.next(last, "RDAMVM$last") }.getOrNull() ?: run { MusicLog.add("radio: more songs failed (no answer)"); return@launch }
-            // this list starts with the last queued song (position 1), so keep 3 and shuffle from #4
-            val more = if (Feature.musicFix1) RadioMix.shuffleFrom(n.queue, 3) else n.queue
+            // 0.9.23.1: the whole list shuffled (the last queued song in it is dropped as a repeat by appendRadio)
+            val more = if (Feature.musicFix1) RadioMix.shuffleFrom(n.queue, 0) else n.queue
             MusicLog.add(
-                if (Feature.musicFix1) "radio: ${more.size} more songs, shuffled from #4, flavour: none"
+                if (Feature.musicFix1) "radio: ${more.size} more songs, all shuffled, flavour: none"
                 else "radio: ${n.queue.size} more songs added"
             )
             counterparts.putAll(n.counterparts)
@@ -583,7 +625,7 @@ object MusicPlayer {
 
     fun addNext(ctx: Context, i: YtmItem) {
         if (inRoom()) { addToQueue(ctx, i); return }
-        MusicLog.add("play next: \"${i.title}\""); playNext(ctx, ytTrack(i))
+        MusicLog.add("play next: \"${i.title}\""); handAdded.add("yt:" + i.id); playNext(ctx, ytTrack(i))
     }
     fun addToQueue(ctx: Context, i: YtmItem) {
         if (inRoom()) {
@@ -593,7 +635,7 @@ object MusicPlayer {
         }
         withController(ctx) { mc ->
             MusicLog.add("added to queue: \"${i.title}\"")
-            val t = ytTrack(i); mc.addMediaItem(item(t)); queue.value = queue.value + t
+            val t = ytTrack(i); handAdded.add(t.id); mc.addMediaItem(item(t)); queue.value = queue.value + t
         }
     }
     fun removeAt(i: Int) { MusicLog.add("removed queue item ${i + 1}"); controller?.let { if (i in 0 until it.mediaItemCount && i != it.currentMediaItemIndex) { it.removeMediaItem(i); queue.value = queue.value.toMutableList().apply { if (i < size) removeAt(i) } } } }

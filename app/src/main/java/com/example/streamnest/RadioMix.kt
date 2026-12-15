@@ -4,8 +4,8 @@ import kotlin.random.Random
 
 /**
  * Switch: Feature.musicFix1
- * Radio order for a song: tapped song first, next 2 songs stay (best matches),
- * the rest is shuffled with a fresh seed each time.
+ * Radio order for a song: tapped song first, then its whole radio list shuffled with a fresh seed each time
+ * (0.9.23.1; before, the next 2 songs stayed fixed), never starting with the last Up next's first 5 songs.
  * Every second start of the same song also mixes in a "Discover" / "Deep cuts" list.
  * Memory only: last 20 song ids and how often their radio started.
  */
@@ -13,6 +13,8 @@ object RadioMix {
     class Mix(val songs: List<YtmItem>, val flavour: String, val extra: YtmNext?)
 
     private val starts = LinkedHashMap<String, Int>()
+    /** 0.9.23.1: the first 5 songs of the last Up next (kept out of the front of the next one). */
+    private var lastFront: Set<String> = emptySet()
 
     private fun noteStart(id: String): Int = synchronized(starts) {
         val c = (starts.remove(id) ?: 0) + 1
@@ -42,8 +44,13 @@ object RadioMix {
     suspend fun build(songId: String, first: YtmNext): Mix {
         val count = noteStart(songId)
         val main = first.queue.filter { it.id != songId }
-        val head = main.take(2)
-        val tail = main.drop(2).shuffled(fresh())
+        // 0.9.23.1: the WHOLE radio list is shuffled with a fresh seed on every play (the first songs used to stay fixed,
+        // so the same song gave the same Up next), and the last Up next's first 5 songs are kept out of the front.
+        val shuffled = main.shuffled(fresh())
+        val front = synchronized(this) { lastFront }
+        val (again, others) = shuffled.partition { it.id in front }
+        val tail = if (others.size >= 5) others.take(5) + (others.drop(5) + again).shuffled(fresh()) else others + again
+        val head = emptyList<YtmItem>()
 
         var flavour = "none"
         var extra: YtmNext? = null
@@ -73,6 +80,8 @@ object RadioMix {
             tail.getOrNull(k)?.let { out.putIfAbsent(it.id, it) }
             fl.getOrNull(k)?.let { out.putIfAbsent(it.id, it) }
         }
-        return Mix(out.values.toList(), flavour, extra)
+        val songs = out.values.toList()
+        synchronized(this) { lastFront = songs.take(5).map { it.id }.toSet() }
+        return Mix(songs, flavour, extra)
     }
 }
