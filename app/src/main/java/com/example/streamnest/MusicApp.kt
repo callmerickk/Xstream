@@ -1060,6 +1060,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
     var liked by remember(vid) { mutableStateOf(MusicLibraryStore.active().liked.any { it.id == vid }) }
     val base by produceState(Color(0xFF2A2A2A), t?.artworkURL) { value = coverColor(ctx, t?.artworkURL) }
     val color by animateColorAsState(base, tween(700), label = "cover")
+    val nowArt = rememberNowArt(t)   // 0.9.23: up to 1.2 s for the HD cover
     val wifi = remember { runCatching {
         val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
@@ -1114,15 +1115,15 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                         if (q.isNotEmpty()) CoverRing(q.size, now.index.coerceIn(0, q.lastIndex), onPick = { i ->
                             if (i != now.index) { MusicLog.add("Cover ring: tapped \"${q.getOrNull(i)?.title}\""); MusicPlayer.jumpTo(i) }
                         }) { i, focused ->
-                            Box(Modifier.fillMaxSize().background(MCard)) { q.getOrNull(i)?.artworkURL?.let { HdImage(it, q[i].title, Modifier.fillMaxSize(), px = if (focused) 1080 else 544) } }
+                            Box(Modifier.fillMaxSize().background(MCard)) { (if (i == now.index) nowArt else q.getOrNull(i)?.artworkURL)?.let { HdImage(it, q.getOrNull(i)?.title, Modifier.fillMaxSize(), px = if (focused) 1080 else 544) } }
                         }
                         else SpatialCover(Modifier.size(200.dp), corner = 22.dp) {
-                            Box(Modifier.fillMaxSize().background(MCard)) { if (t?.artworkURL != null) HdImage(t.artworkURL, t.title, Modifier.fillMaxSize(), px = 1080) }
+                            Box(Modifier.fillMaxSize().background(MCard)) { nowArt?.let { HdImage(it, t?.title.orEmpty(), Modifier.fillMaxSize(), px = 1080) } }
                         }
                     }
                 } else {
                     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(MCard)) {
-                        if (t?.artworkURL != null) HdImage(t.artworkURL, t.title, Modifier.fillMaxSize(), px = 1080)
+                        nowArt?.let { HdImage(it, t?.title.orEmpty(), Modifier.fillMaxSize(), px = 1080) }
                     }
                 }
             }

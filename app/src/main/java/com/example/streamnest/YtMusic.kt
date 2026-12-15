@@ -69,9 +69,12 @@ object YtMusic {
     /** 0.9.18: a song's own album art (googleusercontent, any size) when its video pictures are missing. */
     private val artCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** 0.9.23: true when YouTube Music answered for this song and has no album art (so retrying is pointless). */
-    fun knownNoArt(videoId: String) = artCache[videoId]?.isBlank() == true
+    fun knownNoArt(videoId: String) = artCache[videoId]?.isBlank() == true && noArtFresh(videoId)
+    /** 0.9.23: "no album art" is believed for 10 minutes only, then YouTube Music is asked again. */
+    private val noArtAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun noArtFresh(videoId: String) = System.currentTimeMillis() - (noArtAt[videoId] ?: 0L) < 10 * 60_000L
     suspend fun songArt(videoId: String): String? {
-        artCache[videoId]?.let { return it.ifBlank { null } }
+        artCache[videoId]?.let { if (it.isNotBlank()) return it; if (noArtFresh(videoId)) return null }
         val r = endpoint("next", buildJsonObject { put("videoId", videoId); put("isAudioOnly", true) })
             ?: run { MusicLog.add("cover: YouTube Music gave no answer for $videoId"); return null }
         // 0.9.21: only this song's own square album art (lh3), largest size; never artist avatars (yt3/ggpht)
@@ -90,6 +93,7 @@ object YtMusic {
         }
         best = best?.let { Regex("=w\\d+-h\\d+.*$").replace(it, "") + "=w1200-h1200-l90-rj" }
         artCache[videoId] = best.orEmpty()
+        if (best == null) noArtAt[videoId] = System.currentTimeMillis() else noArtAt.remove(videoId)
         MusicLog.add("cover: album art for $videoId ${if (best != null) "found" else "not found"}")
         return best
     }

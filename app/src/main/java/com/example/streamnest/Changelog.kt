@@ -16,6 +16,10 @@ private val UserReleases get() = listOf(
     Release("0.9.23", "13 Dec 2026", "Music: sharper first cover, fewer skips", listOf(
         "The cover of a song you tap now upgrades to HD even right after a YouTube limit, and tries again if it fails",
         "The next song is readied as soon as the current one plays, and a song is only dropped after three failed tries",
+        "A song that won't load gives up on a slow YouTube server after 6 s and tries the next one, never more than about 15 s in all",
+        "If YouTube won't give a song, Music tries your signed-in account, then SimpMusic, then JioSaavn (Settings › Music, on by default)",
+        "\"Trying another source…\" shows while it looks, and a song that truly can't play says why instead of skipping silently",
+        "HD album covers from iTunes when YouTube Music has none, and Now Playing waits a moment for the sharp cover",
     )),
     Release("0.9.22", "9 Dec 2026", "Music: no more visible skips", listOf(
         "The next song gets ready about 30 s before the current one ends",

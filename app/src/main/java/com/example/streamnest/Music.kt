@@ -427,7 +427,7 @@ object MusicPlayer {
         }
     }
     private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private fun isAlbumArt(u: String?) = u != null && (u.contains("googleusercontent") || u.contains("ggpht"))
+    private fun isAlbumArt(u: String?) = MusicArt.isSquare(u)
     /** 0.9.23: waits before the 2nd, 3rd and 4th try of a cover that failed (only while that song is still playing). */
     private val artRetryMs = longArrayOf(2_000L, 8_000L, 35_000L)
     fun upgradeArt(ctx: Context, around: Int, attempt: Int = 0) {
@@ -443,7 +443,10 @@ object MusicPlayer {
                 if (!t.id.startsWith("yt:") || isAlbumArt(t.artworkURL) || !artDone.add(t.id)) continue
                 val vid = t.id.removePrefix("yt:")
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                val art = runCatching { YtMusic.songArt(vid) }.getOrNull()?.let { MusicImages.hd(it, false, 1080) }
+                val ytArt = runCatching { YtMusic.songArt(vid) }.getOrNull()?.let { MusicImages.hd(it, false, 1080) }
+                // 0.9.23: second source when YouTube Music has no album art or doesn't answer: iTunes (square covers only).
+                val art = ytArt ?: if (t.format == "ytv") null else runCatching { ItunesArt.cover(YtDirect.http, t.title, t.artist, t.durationMs) }.getOrNull()
+                    ?.also { MusicLog.add("cover: iTunes HD cover for \"${t.title}\" in ${android.os.SystemClock.elapsedRealtime() - t0} ms") }
                 if (art == null) {
                     artDone.remove(t.id)   // 0.9.23: a failed try is never final
                     val noArt = YtMusic.knownNoArt(vid)   // YouTube answered and has no album art (e.g. a music video): nothing to retry
