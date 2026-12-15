@@ -12,6 +12,7 @@ import express from 'express';
 import { execFileSync } from 'node:child_process';
 
 import { all, get, run, db, logEvent, DATA_DIR } from './db.js';
+import { readUpload } from './fileread.js';
 import { decrypt } from './secrets.js';
 import { rankedModels } from './appapi.js';
 import { mediaModels, mediaPlan, genImage, imageBytes, startVideo, pollOrVideo, noteUse } from './media.js';
@@ -154,7 +155,7 @@ export function mountAppApi2(app) {
     const meta = (() => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch { return null; } })();
     if (!meta) { res.json({ received: 0 }); return; }
     const size = fs.existsSync(path.join(dir, meta.name)) ? fs.statSync(path.join(dir, meta.name)).size : 0;
-    res.json({ received: size, total: meta.total, name: meta.name });
+    res.json({ received: size, total: meta.total, name: meta.name, read: meta.read || null });
   });
   app.post('/api/app/upload', express.raw({ type: '*/*', limit: '9mb' }), (req, res) => {
     const id = safeId(req.query.id); const name = safeName(req.query.name);
@@ -167,8 +168,9 @@ export function mountAppApi2(app) {
     fs.appendFileSync(file, req.body);
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ name, total, mime: String(req.query.mime || ''), at: Date.now() }));
     const received = have + req.body.length;
-    if (received >= total) logEvent('info', `app upload: ${name} (${received} bytes)`);
-    res.json({ received, done: received >= total });
+    let read = null;
+    if (received >= total) { logEvent('info', `app upload: ${name} (${received} bytes)`); try { read = readUpload(dir)?.summary || null; } catch { read = null; } }
+    res.json({ received, done: received >= total, read });
   });
 
   // ---------- chats ----------
@@ -200,27 +202,17 @@ export function mountAppApi2(app) {
   });
 }
 
-/** Text of uploaded files for the model (text/code directly, PDFs via pdftotext; others are named only). */
+/** Text of uploaded files for the model: every type (zip, office, pdf, code…) via fileread.js. */
 export function filesText(ids) {
   const parts = [];
   for (const raw of (Array.isArray(ids) ? ids : []).slice(0, 10)) {
-    const dir = path.join(FILES, safeId(raw));
-    let meta; try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch { continue; }
-    const f = path.join(dir, meta.name);
-    if (!fs.existsSync(f)) continue;
-    const size = fs.statSync(f).size;
-    let text = '';
-    try {
-      if (/\.pdf$/i.test(meta.name)) text = execFileSync('pdftotext', ['-layout', f, '-'], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 60_000 });
-      else {
-        const buf = fs.readFileSync(f).subarray(0, 400_000);
-        const s = buf.toString('utf8');
-        if (!s.includes('\u0000') && (s.match(/�/g) || []).length < s.length / 50) text = s;
-      }
-    } catch { text = ''; }
-    parts.push(text
-      ? `File: ${meta.name} (${size} bytes)\n\`\`\`\n${text.slice(0, 120_000)}\n\`\`\``
-      : `File: ${meta.name} (${size} bytes, ${meta.mime || 'binary'}) — saved on the server at app-files/${safeId(raw)}/${meta.name}`);
+    const r = readUpload(path.join(FILES, safeId(raw)));
+    if (r) parts.push(`${r.text}\n(${r.summary})`);
   }
-  return parts.join('\n\n');
+  return parts.join('\n\n').slice(0, 600_000);
+}
+
+/** "what was read" lines for the given uploads (for chips). */
+export function filesRead(ids) {
+  return (Array.isArray(ids) ? ids : []).slice(0, 10).map((raw) => { const r = readUpload(path.join(FILES, safeId(raw))); return r ? { id: safeId(raw), name: r.name, read: r.summary } : null; }).filter(Boolean);
 }

@@ -37,6 +37,7 @@ import { mountAppApi } from './appapi.js';
 import { mountAppApi2 } from './appapi2.js';
 import { mountAppApi3 } from './appapi3.js';
 import { mountAppApi4 } from './appapi4.js';
+import { mountAppApi5 } from './appapi5.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -398,6 +399,7 @@ mountAppApi(app);
 mountAppApi2(app);
 mountAppApi3(app);
 mountAppApi4(app);
+mountAppApi5(app);
 
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);

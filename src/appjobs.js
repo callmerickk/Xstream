@@ -12,6 +12,7 @@ import { rankedModels } from './appapi.js';
 import { busyCount } from './slots.js';
 import { keyAllowed } from './keymodels.js';
 import { modeModels, filesText } from './appapi2.js';
+import { pickSkills, skillsBlock, pluginInstructions, SKILL_RULE } from './skills.js';
 import { createTask, batchStatus } from './pipeline.js';
 import { workContext } from './context.js';
 import { setting } from './db.js';
@@ -197,6 +198,25 @@ async function hedge(id, st, pair, msgs, sysText, mode, onFirst) {
 }
 
 /** A fast cheap API model for small background jobs (chat state). */
+/** 15 Dec: one answer from a preferred provider order (Connector finder / skill drafts: Codex first, Mistral backup), then any cheap model. */
+export async function runPreferred({ system, prompt, prefer = ['chatgpt', 'mistral'], timeoutMs = 120_000 }) {
+  const ranked = rankedModels();
+  for (const pv of prefer) {
+    for (const m of ranked.filter((x) => x.provider === pv && !tripped(x)).slice(0, 3)) {
+      const acc = usableAccount(m.provider, m.model); const provider = getProvider(m.provider);
+      if (!acc || !provider) continue;
+      try {
+        const secret = acc.secret_enc ? decrypt(acc.secret_enc) : null;
+        const out = await provider.run({ prompt, system, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], account: acc, secret, model: m.model, signal: AbortSignal.timeout(timeoutMs), jobId: `pref-${Date.now()}`, fast: false });
+        const t = String(out?.text || '');
+        if (t.trim()) return { text: t, model: m.name || m.model };
+      } catch (e) { noteFail(m, acc); logEvent('warn', `preferred ${m.provider}/${m.model}: ${String(e?.message || e).slice(0, 120)}`); }
+    }
+  }
+  const t = await runCheap({ system, prompt });
+  return { text: t, model: t ? 'fallback model' : '' };
+}
+
 export async function runCheap({ system, prompt }) {
   const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
   const speed = (m) => ttftOf(m.id) ?? (m.ms || 6000);
@@ -227,7 +247,7 @@ async function runJob(id) {
   emit(id, { status: 'running' });
 
   const legacy = Number(row.legacy) === 1;   // 0.7.0 bench: the 0.6 path, for before/after numbers
-  const ask = String(messages[messages.length - 1]?.content || '');
+  const ask = ownerText(String(messages[messages.length - 1]?.content || ''));
   const kind = classify(ask);
   const wanted = Number(row.model_id);
   // 0.7.0 fast lane: casual chats and plain questions (Code and Work too) → the fastest healthy API model by measured
@@ -443,7 +463,7 @@ async function oneShot(models, { prompt, messages, system, used, signal, onProgr
 }
 
 async function runSwarm(id, st, messages, order, flush) {
-  const ask = String(messages[messages.length - 1].content);
+  const ask = ownerText(String(messages[messages.length - 1].content));
   const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
   order = order.filter((m) => !m.paid);   // never spend credit inside an automatic swarm
   const quick = rankedModels().filter((m) => !isCli(m) && !m.paid && m.strength >= 70).sort((a, b) => (a.ms || 9e9) - (b.ms || 9e9));
@@ -484,26 +504,35 @@ async function runSwarm(id, st, messages, order, flush) {
   return true;
 }
 
+const MSG_MARK = '=== MESSAGE ===\n';
+/** The owner's own words (without the files / skills context put in front). */
+const ownerText = (t) => { const s = String(t || ''); const i = s.lastIndexOf(MSG_MARK); return i >= 0 ? s.slice(i + MSG_MARK.length) : s; };
+
 export function createChatJob({ chatId, messages, mode, modelId, files, work = false, legacy = false }) {
   const msgs = (Array.isArray(messages) ? messages : []).slice(-30)
     .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 60000) }));
   if (!msgs.length) throw new Error('no messages');
   const ft = filesText(files);
-  if (ft) msgs[msgs.length - 1].content = `${ft}\n\n${msgs[msgs.length - 1].content}`;
+  // 0.9.2: skills (@name or matching "when to use", max 3) and the instructions of plugins that are on.
+  let usedSkills = [];
+  try { usedSkills = pickSkills(msgs[msgs.length - 1].content); } catch { usedSkills = []; }
+  const extraCtx = [skillsBlock(usedSkills), pluginInstructions(), /\bskill/i.test(msgs[msgs.length - 1].content) ? SKILL_RULE : ''].filter(Boolean).join('\n\n');
+  if (extraCtx || ft) msgs[msgs.length - 1].content = `${extraCtx ? `${extraCtx}\n\n` : ''}${ft ? `${ft}\n\n` : ''}${MSG_MARK}${msgs[msgs.length - 1].content}`;
   const id = crypto.randomBytes(10).toString('hex');
   const now = Date.now();
   let taskId = null; let strong = 0;
   // 0.7.0: in Work mode only real build/fix jobs go to the team; questions and discussion are answered directly by a strong fast model.
-  if (work && classify(msgs[msgs.length - 1].content) === 'question') { work = false; strong = 1; }
+  if (work && classify(ownerText(msgs[msgs.length - 1].content)) === 'question') { work = false; strong = 1; }
   if (work) {
     // Work mode: the owner's rules (handbook, memory, bank) + the conversation become a planned hub task.
-    const ask = msgs[msgs.length - 1].content;
+    const ask = ownerText(msgs[msgs.length - 1].content);
     const convo = msgs.slice(-8, -1).map((m) => `${m.role === 'assistant' ? 'ASSISTANT' : 'OWNER'}: ${m.content.slice(0, 4000)}`).join('\n\n');
     const instructions = `${workContext()}\n\n${kbContext(ask)}\n\n=== ANSWER STYLE ===\n${HOUSE_STYLE}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}\n\n${WEBSITE_RULE}`;
     taskId = createTask(ask.replace(/\s+/g, ' ').slice(0, 80) || 'Work request', instructions, true, [], 'fast').taskId;
   }
   run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work, strong, legacy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0, strong, legacy ? 1 : 0);
+  if (usedSkills.length) save(id, { notes: JSON.stringify(usedSkills.map((n) => `using skill: ${n}`)) });
   void runJob(id).catch((e) => { logEvent('error', `app chat job ${id} crashed: ${e.message}`); save(id, { status: 'paused', error: PAUSED_NOTE, retry_at: Date.now() + 60_000 }); live.delete(id); });
   return id;
 }
