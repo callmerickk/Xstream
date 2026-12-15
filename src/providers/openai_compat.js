@@ -25,6 +25,8 @@ export function classifyError(err, extra = '') {
   if (status === 402 || /quota|credit|insufficient|exceed.*(daily|monthly)/i.test(text)) {
     return 'limit';
   }
+  // 15 Dec: Groq answers HTTP 400 "Organization has been restricted" for a banned org: the key is dead, not "other".
+  if (/organi[sz]ation has been restricted|account (?:has been )?(?:suspended|deactivated|banned)/i.test(text)) return 'auth';
   if (status === 401 || status === 403 || /unauthor|invalid api key|missing api key|api key (?:is )?(?:invalid|expired)/i.test(text)) {
     return 'auth';
   }
