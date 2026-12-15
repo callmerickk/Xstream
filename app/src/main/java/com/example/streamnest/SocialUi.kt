@@ -501,7 +501,7 @@ fun ChatScreen(c0: ChatInfo, onBack: () -> Unit) {
 
 /** Full-screen view-once photo: screenshots and screen recording are blocked while it's open; deleted when closed. */
 @Composable
-private fun OnceViewer(bytes: ByteArray, onClose: () -> Unit) {
+internal fun OnceViewer(bytes: ByteArray, onClose: () -> Unit) {
     val bmp = remember(bytes) { runCatching { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull() }
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = androidx.compose.ui.platform.LocalView.current

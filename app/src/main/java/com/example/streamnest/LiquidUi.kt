@@ -3,6 +3,15 @@ package com.example.streamnest
 // 0.9.25 Liquid glass theme: the glass tab bar, the endless Home deck, the Island and the Chats tab.
 // Only used when Settings › Layout › Theme › Liquid glass is on; every other theme is unchanged.
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -102,6 +111,9 @@ private data class LiquidSlot(val tab: Int, val label: String, val icon: ImageVe
  */
 @Composable
 fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> Unit, onMusic: () -> Unit, modifier: Modifier = Modifier) {
+    // 0.9.26 (rewritten): the selector is a glass drop measured on the real icons (always centred under them). It follows
+    // the finger, stretches in the direction it moves and settles with a spring; the tab is chosen when you lift.
+    // The bar slides away while you scroll down, inside a chat, and while the keyboard is open.
     val backdrop = LocalLiquidBackdrop.current
     val slots = remember {
         listOf(LiquidSlot(0, "Home", Icons.Outlined.Home), LiquidSlot(1, "Search", Icons.Outlined.Search), LiquidSlot(-1, "Music", Icons.Outlined.MusicNote),
@@ -110,53 +122,101 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
     val selected = slots.indexOfFirst { it.tab == tab }.coerceAtLeast(0)
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    BoxWithConstraints(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-        .graphicsLayer { translationY = hide.value * (size.height + 48.dp.toPx()) }) {
-        val slotW = with(density) { (maxWidth / slots.size).toPx() }
-        val lens = remember { Animatable(selected * slotW) }
-        var dragging by remember { mutableStateOf(false) }
-        LaunchedEffect(selected, slotW) { if (!dragging) lens.animateTo(selected * slotW, spring(dampingRatio = 0.72f, stiffness = 380f)) }
-        val squash by animateFloatAsState(if (dragging) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "lensSquash")
-        fun lift() {
-            val i = (lens.value / slotW).roundToInt().coerceIn(0, slots.lastIndex)
-            val s = slots[i]
-            if (s.tab == -1) { onMusic(); scope.launch { lens.animateTo(selected * slotW, spring(dampingRatio = 0.72f, stiffness = 380f)) } }
-            else { onTab(s.tab); scope.launch { lens.animateTo(i * slotW, spring(dampingRatio = 0.72f, stiffness = 380f)) } }
-        }
-        Box(Modifier.fillMaxWidth().height(66.dp).clip(RoundedCornerShape(33.dp))
-            .liquidGlass(backdrop, 33.dp, tint = Color(0x66101018), level = 0.8f, blur = 6.dp)
-            .pointerInput(slotW) {
-                detectHorizontalDragGestures(
-                    onDragStart = { o -> dragging = true; scope.launch { lens.snapTo((o.x - slotW / 2).coerceIn(0f, slotW * slots.lastIndex)) } },
-                    onDragEnd = { dragging = false; lift() },
-                    onDragCancel = { dragging = false; lift() },
-                ) { ch, dx -> ch.consume(); scope.launch { lens.snapTo((lens.value + dx).coerceIn(0f, slotW * slots.lastIndex)) } }
-            }
-            .pointerInput(slotW) {
-                detectTapGestures { o ->
-                    val i = (o.x / slotW).toInt().coerceIn(0, slots.lastIndex)
-                    scope.launch { lens.snapTo(lens.value) }
-                    if (slots[i].tab == -1) onMusic() else { onTab(slots[i].tab); scope.launch { lens.animateTo(i * slotW, spring(dampingRatio = 0.72f, stiffness = 380f)) } }
+    val threadOpen by LiquidChrome.threadOpen.collectAsState()
+    val ime = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density) > 0
+    val away by animateFloatAsState(if (threadOpen || ime) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 420f), label = "barAway")
+    // Centre x of every slot, measured after layout (px, inside the bar).
+    val centers = remember { mutableStateMapOf<Int, Float>() }
+    var slotW by remember { mutableFloatStateOf(0f) }
+    val x = remember { Animatable(Float.NaN) }
+    var dragging by remember { mutableStateOf(false) }
+    var lastX by remember { mutableFloatStateOf(0f) }
+    var velocity by remember { mutableFloatStateOf(0f) }   // px per frame, smoothed (stretch)
+    val press by animateFloatAsState(if (dragging) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 520f), label = "dropPress")
+    val settle = spring<Float>(dampingRatio = 0.68f, stiffness = 360f)
+    fun target(i: Int) = centers[i] ?: Float.NaN
+    LaunchedEffect(selected, centers[selected]) {
+        val t = target(selected)
+        if (t.isNaN() || dragging) return@LaunchedEffect
+        if (x.value.isNaN()) x.snapTo(t) else x.animateTo(t, settle)
+    }
+    // Stretch decays back to round when the drop stops.
+    LaunchedEffect(Unit) { while (true) { withFrameNanos { }; velocity *= 0.82f; val v = x.value; if (!v.isNaN()) { if (lastX == 0f) lastX = v; velocity += (v - lastX) * 0.18f; lastX = v } } }
+    fun nearest(px: Float): Int = centers.entries.minByOrNull { abs(it.value - px) }?.key ?: selected
+    fun choose(i: Int) {
+        val s = slots[i]
+        if (s.tab == -1) { onMusic(); scope.launch { target(selected).takeIf { !it.isNaN() }?.let { x.animateTo(it, settle) } } }
+        else { onTab(s.tab); scope.launch { target(i).takeIf { !it.isNaN() }?.let { x.animateTo(it, settle) } } }
+    }
+    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
+        .graphicsLayer { translationY = maxOf(hide.value, away) * (size.height + 60.dp.toPx()); alpha = 1f - away * 0.6f }) {
+        Box(Modifier.fillMaxWidth().height(64.dp)
+            .shadow(24.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(RoundedCornerShape(32.dp))
+            .liquidGlass(backdrop, 32.dp, tint = Color(0x8C0C0C12), level = 0.7f, blur = 10.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startI = nearest(down.position.x)
+                    var moved = false
+                    dragging = true
+                    scope.launch { if (x.value.isNaN()) x.snapTo(down.position.x); x.animateTo(down.position.x.coerceIn(target(0).takeIf { !it.isNaN() } ?: 0f, target(slots.lastIndex).takeIf { !it.isNaN() } ?: size.width.toFloat()), spring(dampingRatio = 0.8f, stiffness = 900f)) }
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        if (abs(ch.position.x - down.position.x) > 6.dp.toPx()) moved = true
+                        if (moved) {
+                            ch.consume()
+                            val lo = target(0).takeIf { !it.isNaN() } ?: 0f
+                            val hi = target(slots.lastIndex).takeIf { !it.isNaN() } ?: size.width.toFloat()
+                            // past the ends the drop rubber-bands instead of stopping dead
+                            val raw = ch.position.x
+                            val band = when { raw < lo -> lo - (lo - raw) * 0.25f; raw > hi -> hi + (raw - hi) * 0.25f; else -> raw }
+                            scope.launch { x.snapTo(band) }
+                        }
+                    }
+                    dragging = false
+                    choose(if (moved) nearest(x.value) else startI)
                 }
             }) {
-            // The lens: the picture under it bends more, and it squashes and stretches while you drag it.
-            Box(Modifier.width(with(density) { slotW.toDp() }).fillMaxHeight().padding(5.dp)
-                .graphicsLayer { translationX = lens.value; scaleX = 1f + 0.14f * squash; scaleY = 1f - 0.08f * squash }
-                .liquidGlass(backdrop, 28.dp, tint = Color(0x26FFFFFF), level = 1f, blur = 1.dp))
-            Row(Modifier.fillMaxSize()) {
+            // The drop: a brighter glass lens under the chosen icon; it grows while held and stretches as it moves.
+            if (!x.value.isNaN() && slotW > 0f) {
+                val w = with(density) { (slotW - 6.dp.toPx()).toDp() }
+                Box(Modifier.width(w).fillMaxHeight().padding(vertical = 5.dp)
+                    .graphicsLayer {
+                        translationX = x.value - (slotW - 6.dp.toPx()) / 2f
+                        val st = (abs(velocity) / 40f).coerceAtMost(0.35f)
+                        scaleX = 1f + 0.10f * press + st
+                        scaleY = 1f + 0.10f * press - st * 0.45f
+                    }
+                    .clip(RoundedCornerShape(27.dp))
+                    .liquidGlass(backdrop, 27.dp, tint = Color(0x2EFFFFFF), level = 0.6f + 0.4f * press, blur = 1.dp))
+            }
+            Row(Modifier.fillMaxSize().onGloballyPositioned { slotW = it.size.width / slots.size.toFloat() }) {
                 slots.forEachIndexed { i, s ->
-                    val on = i == selected
-                    Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        if (s.icon != null) Icon(s.icon, s.label, Modifier.size(24.dp), tint = if (on) Color.White else Color(0xB3FFFFFF))
-                        else Box(Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFD81B60)), Alignment.Center) {
-                            Text(initial.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    val near = if (x.value.isNaN() || slotW <= 0f) (if (i == selected) 1f else 0f)
+                        else (1f - abs(x.value - (target(i).takeIf { !it.isNaN() } ?: 0f)) / slotW).coerceIn(0f, 1f)
+                    Column(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { c -> centers[i] = c.positionInParent().x + c.size.width / 2f },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        val tint = lerp(Color(0x99FFFFFF), Color.White, near)
+                        Box(Modifier.size(28.dp).graphicsLayer { val sc = 1f + 0.12f * near; scaleX = sc; scaleY = sc }, Alignment.Center) {
+                            if (s.icon != null) Icon(s.icon, s.label, Modifier.size(24.dp), tint = tint)
+                            else Box(Modifier.size(25.dp).clip(CircleShape).background(Color(0xFFD81B60)), Alignment.Center) {
+                                Text(initial.take(1).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
                         }
-                        Text(s.label, fontSize = 10.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Color.White else Color(0x99FFFFFF))
+                        Text(s.label, Modifier.padding(top = 1.dp), fontSize = 10.5.sp, fontWeight = if (near > 0.5f) FontWeight.Bold else FontWeight.Medium, color = tint)
                     }
                 }
             }
         }
     }
+}
+
+/** 0.9.26: what the Liquid glass chrome (tab bar, Island) should step aside for. */
+object LiquidChrome {
+    val threadOpen = kotlinx.coroutines.flow.MutableStateFlow(false)
 }
 
 // ───────────────────────────── Home deck ─────────────────────────────
@@ -222,7 +282,7 @@ internal fun LiquidDeck(vm: AppViewModel, items: List<DeckItem>, onScreen: State
                         alpha = if (d < 0) (1f + d).coerceIn(0f, 1f) else 1f
                         transformOrigin = TransformOrigin(1f, 0.5f)
                     }) {
-                    DeckCard(item, d, item.meta.id in myList.map { it.id }, onOpen, onList = { vm.toggleList(item.meta) })
+                    DeckCard(item, d, item.meta.id in myList.map { it.id }, onOpen, onList = { vm.toggleList(item.meta) }, front = abs(d) < 0.5f)
                 }
             }
         }
@@ -239,14 +299,15 @@ internal fun LiquidDeck(vm: AppViewModel, items: List<DeckItem>, onScreen: State
 }
 
 @Composable
-private fun DeckCard(item: DeckItem, d: Float, inList: Boolean, onOpen: (Meta) -> Unit, onList: () -> Unit) {
+private fun DeckCard(item: DeckItem, d: Float, inList: Boolean, onOpen: (Meta) -> Unit, onList: () -> Unit, front: Boolean = true) {
     val m = item.meta
     val art = remember(m.id) { backdropOf(m)?.takeIf { m.posterShape == "landscape" } ?: m.poster ?: backdropOf(m) }
     val cardBackdrop = rememberBackdrop()
     val words = m.name.uppercase().split(" ").filter { it.isNotBlank() }
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(26.dp)).clickable { onOpen(m) }) {
         // What the glass buttons bend: the poster and its shading.
-        Box(Modifier.fillMaxSize().backdropSource(cardBackdrop)) {
+        // 0.9.26: only the front card records its poster for real glass; the cards behind use light glass (the lag).
+        Box(Modifier.fillMaxSize().then(if (front) Modifier.backdropSource(cardBackdrop) else Modifier)) {
             AsyncImage(hiResArt(art), m.name, Modifier.fillMaxSize().graphicsLayer { translationX = d.coerceIn(-1f, 1f) * -28.dp.toPx(); scaleX = 1.12f; scaleY = 1.12f },
                 contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x33000000), 0.45f to Color.Transparent, 1f to Color(0xCC000000))))
@@ -269,12 +330,12 @@ private fun DeckCard(item: DeckItem, d: Float, inList: Boolean, onOpen: (Meta) -
                 // Watch Now: real glass that bends the poster, with jelly physics.
                 Row(Modifier.weight(1f).height(52.dp)
                     .jelly { pendingDetailPlay.value = m.id; onOpen(m) }
-                    .liquidGlass(cardBackdrop, 26.dp, tint = Color(0x1FFFFFFF), level = 1f, blur = 2.dp),
+                    .liquidGlass(if (front) cardBackdrop else null, 26.dp, tint = Color(0x1FFFFFFF), level = 1f, blur = 2.dp),
                     horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.PlayArrow, null, Modifier.size(22.dp), tint = Color.White)
                     Text("Watch Now", Modifier.padding(start = 6.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
-                Box(Modifier.size(52.dp).jelly(onList).liquidGlass(cardBackdrop, 26.dp, tint = Color(0x1FFFFFFF), level = 0.6f, blur = 2.dp), Alignment.Center) {
+                Box(Modifier.size(52.dp).jelly(onList).liquidGlass(if (front) cardBackdrop else null, 26.dp, tint = Color(0x1FFFFFFF), level = 0.6f, blur = 2.dp), Alignment.Center) {
                     Icon(if (inList) Icons.Default.Check else Icons.Default.Add, if (inList) "Remove from My List" else "Add to My List", Modifier.size(24.dp), tint = Color.White)
                 }
             }
@@ -340,103 +401,4 @@ fun LiquidIsland(name: String, onMusic: () -> Unit, onRoom: () -> Unit, modifier
 
 // ───────────────────────────── Chats ─────────────────────────────
 
-/** The Chats tab: live rooms on top, then your chats with filters; a chat opens the existing chat screen. */
-@Composable
-fun LiquidChats(onOpenChat: (ChatInfo) -> Unit, onTogether: () -> Unit) {
-    val chats by Social.chats.collectAsState()
-    val room by Together.code.collectAsState()
-    val roomTitle = Together.remote.collectAsState().value?.title
-    var filter by remember { mutableStateOf("All") }
-    LaunchedEffect(Unit) { runCatching { Social.refresh() } }
-    val unread = remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    val last = remember { mutableStateOf<Map<String, SocialLine>>(emptyMap()) }
-    LaunchedEffect(chats) {
-        val u = HashMap<String, Int>(); val l = HashMap<String, SocialLine>()
-        chats.forEach { c ->
-            val lines = runCatching { Social.lines(c) }.getOrNull().orEmpty()
-            u[c.id] = lines.count { !it.seen && it.from != Social.me }
-            lines.maxByOrNull { it.at }?.let { l[c.id] = it }
-        }
-        unread.value = u; last.value = l
-    }
-    val shown = chats.filter { c ->
-        when (filter) { "Unread" -> (unread.value[c.id] ?: 0) > 0; "Groups" -> c.group; "Rooms" -> false; else -> true }
-    }.sortedByDescending { last.value[it.id]?.at ?: 0L }
-    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 52.dp, bottom = 120.dp)) {
-        item { Text("Chats", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 30.sp, fontWeight = FontWeight.Black, color = Color.White) }
-        item {
-            LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("All", "Unread", "Groups", "Rooms")) { f ->
-                    Text(f, Modifier.clip(RoundedCornerShape(50)).background(if (f == filter) Color.White else Color(0x1FFFFFFF)).clickable { filter = f }
-                        .padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (f == filter) Color.Black else Color.White)
-                }
-            }
-        }
-        if (room != null && (filter == "All" || filter == "Rooms")) item {
-            Row(Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.horizontalGradient(listOf(Color(0x5534C759), Color(0x2234C759))))
-                .clickable(onClick = onTogether).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF34C759)))
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text("Live room ${room.orEmpty()}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(roomTitle?.takeIf { it.isNotBlank() } ?: "Watching together now", fontSize = 12.sp, color = Color(0xB3FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text("Join", Modifier.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 14.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.Black)
-            }
-        }
-        if (filter == "Rooms" && room == null) item { Text("No live rooms right now.", Modifier.padding(20.dp), color = Color(0x99FFFFFF)) }
-        if (shown.isEmpty() && filter != "Rooms") item {
-            Column(Modifier.padding(20.dp)) {
-                Text(if (chats.isEmpty()) "No chats yet." else "Nothing here.", color = Color(0xB3FFFFFF))
-                Text("Start one from Watch together.", Modifier.padding(top = 10.dp).clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).clickable(onClick = onTogether)
-                    .padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            }
-        }
-        items(shown, key = { it.id }) { c ->
-            val l = last.value[c.id]
-            val u = unread.value[c.id] ?: 0
-            val title = if (c.group) c.name else c.members.filterKeys { it != Social.me }.values.firstOrNull() ?: c.name
-            Row(Modifier.fillMaxWidth().clickable { onOpenChat(c) }.padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                Initial(Person(c.members.keys.firstOrNull { it != Social.me } ?: c.id, title), 48)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val mine = l?.from == Social.me
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (mine) Text(if (l?.seen == true) "✓✓ " else "✓ ", fontSize = 13.sp, color = if (l?.seen == true) Color(0xFF53BDEB) else Color(0x99FFFFFF))
-                        Text(when { l == null -> if (c.group) "${c.members.size} people" else "Say hello"; l.img -> "Photo"; else -> l.text },
-                            fontSize = 13.sp, color = if (u > 0) Color.White else Color(0x99FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (u > 0) Box(Modifier.size(22.dp).clip(CircleShape).background(Color(0xFFE50914)), Alignment.Center) {
-                    Text(if (u > 9) "9+" else "$u", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
-        }
-    }
-}
-
-/** Chats tab with the chat itself on top; swipe from the left edge (or Back) to return to the list. */
-@Composable
-fun LiquidChatsTab(onTogether: () -> Unit) {
-    var open by remember { mutableStateOf<ChatInfo?>(null) }
-    Box(Modifier.fillMaxSize()) {
-        LiquidChats(onOpenChat = { open = it }, onTogether = onTogether)
-        open?.let { c ->
-            androidx.activity.compose.BackHandler { open = null }
-            val drag = remember(c.id) { Animatable(0f) }
-            val scope = rememberCoroutineScope()
-            Box(Modifier.fillMaxSize().graphicsLayer { translationX = drag.value }.background(Color(0xFF0B0B10))
-                .pointerInput(c.id) {
-                    var fromEdge = false
-                    detectHorizontalDragGestures(
-                        onDragStart = { o -> fromEdge = o.x < 32.dp.toPx() },
-                        onDragEnd = {
-                            if (fromEdge && drag.value > size.width * 0.33f) scope.launch { drag.animateTo(size.width.toFloat(), spring(dampingRatio = 1f, stiffness = 500f)); open = null }
-                            else scope.launch { drag.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 400f)) }
-                        },
-                    ) { ch, dx -> if (fromEdge) { ch.consume(); scope.launch { drag.snapTo((drag.value + dx).coerceAtLeast(0f)) } } }
-                }) {
-                ChatScreen(c) { open = null }
-            }
-        }
-    }
-}
+// Chats: see LiquidChats.kt (0.9.26).

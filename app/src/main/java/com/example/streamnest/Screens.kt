@@ -396,7 +396,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 // 0.9.75: Settings › Layout › Bottom bar — Orbit (Live), Horizon (StreamX) or Capsule.
                 if (liquid) {
                     LiquidTabBar(tab, capsuleAnim, profile?.name.orEmpty(), onTab = onNavTab, onMusic = openMusic, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
-                    LiquidIsland(profile?.name.orEmpty(), onMusic = { runCatching { liquidCtx.startActivity(MusicOpen.playerIntent(liquidCtx)) } },
+                    if (!LiquidChrome.threadOpen.collectAsState().value) LiquidIsland(profile?.name.orEmpty(), onMusic = { runCatching { liquidCtx.startActivity(MusicOpen.playerIntent(liquidCtx)) } },
                         onRoom = { stack.add(Screen.Together()) }, modifier = Modifier.align(Alignment.TopCenter))
                 }
                 else if (!(navHidden && tab == 2)) when (barKindOf(texts)) {
