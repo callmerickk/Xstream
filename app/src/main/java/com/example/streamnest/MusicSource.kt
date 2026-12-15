@@ -112,22 +112,37 @@ object SimpMusic {
     }
 
     /** The songs of an album / playlist / artist (or the one song). */
-    /** 0.9.22: backup when our own way gets no audio: ask the SimpMusic plugin for the song's link (at most 20 s). */
+    /**
+     * 0.9.22: backup when our own way gets no audio: ask the SimpMusic plugin for the song's link.
+     * 0.9.23: the plugin's song page is its own "watch?v=" link and its links come from NewPipe Extractor, a library the
+     * plugin expects the app to carry. Xstream doesn't bundle it (it is GPL), so the plugin's loadLinks() can only fail:
+     * that is why "SimpMusic had no audio" on every try. The real reason is now logged once and the 20 s wait is skipped.
+     */
+    @Volatile private var noExtractorLogged = false
+    fun audioPossible(): Boolean = runCatching { Class.forName("org.schabi.newpipe.extractor.NewPipe"); true }.getOrDefault(false)
+
     suspend fun audio(videoId: String): YtDirect.MusicSrc? = withContext(Dispatchers.IO) {
-        val a = api() ?: return@withContext null
+        if (!audioPossible()) {
+            if (!noExtractorLogged) { noExtractorLogged = true; MusicLog.add("backup: SimpMusic can't give audio in this app (its plugin needs NewPipe Extractor, not included) · skipped") }
+            return@withContext null
+        }
+        val a = api() ?: run { MusicLog.add("backup: SimpMusic plugin didn't load · $videoId"); return@withContext null }
         val t0 = System.currentTimeMillis()
-        val got = withTimeoutOrNull(20_000L) {
-            val url = "https://music.youtube.com/watch?v=$videoId"
-            val data = when (val r = runCatching { a.load(url) }.getOrNull()) {
+        var why = "no link"
+        val got = withTimeoutOrNull(12_000L) {
+            val url = "https://www.youtube.com/watch?v=$videoId"
+            val data = when (val r = runCatching { a.load(url) }.onFailure { why = "load: ${it.javaClass.simpleName} ${it.message?.take(80)}" }.getOrNull()) {
                 is MovieLoadResponse -> r.dataUrl
                 is TvSeriesLoadResponse -> r.episodes.firstOrNull()?.data
-                else -> null
+                null -> null
+                else -> { why = "load gave ${r.javaClass.simpleName}"; null }
             } ?: url
             val links = java.util.concurrent.CopyOnWriteArrayList<com.lagradost.cloudstream3.utils.ExtractorLink>()
             runCatching { a.loadLinks(data, false, { }, { l -> if (l !is com.lagradost.cloudstream3.utils.DrmExtractorLink) links += l }) }
+                .onFailure { why = "loadLinks: ${it.javaClass.simpleName} ${it.message?.take(80)}" }
             links.firstOrNull()
         }
-        if (got == null) { MusicLog.add("backup: SimpMusic had no audio for $videoId (${System.currentTimeMillis() - t0} ms)"); return@withContext null }
+        if (got == null) { MusicLog.add("backup: SimpMusic had no audio for $videoId (${System.currentTimeMillis() - t0} ms) · $why"); return@withContext null }
         val ua = got.headers["User-Agent"] ?: got.headers["user-agent"] ?: "Mozilla/5.0"
         MusicLog.add("backup: SimpMusic gave audio for $videoId in ${System.currentTimeMillis() - t0} ms")
         YtDirect.MusicSrc(got.url, got.url, ua).also { YtDirect.keep(videoId, it) }

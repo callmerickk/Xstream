@@ -240,8 +240,8 @@ object YtDirect {
         return null
     }
 
-    /** YouTube's player answer for one client: its "streamingData", or null when it refuses. */
-    private fun streamingData(c: Client, videoId: String, key: String?, visitor: String?): JsonObject? {
+    /** YouTube's player request for one client. With [cookie] (0.9.23) it is sent as your signed-in YouTube Music. */
+    private fun playerRequest(c: Client, videoId: String, key: String?, visitor: String?, cookie: String? = null): Request {
         val body = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
@@ -253,26 +253,57 @@ object YtDirect {
             put("videoId", videoId); put("contentCheckOk", true); put("racyCheckOk", true)
             putJsonObject("playbackContext") { putJsonObject("contentPlaybackContext") { put("html5Preference", "HTML5_PREF_WANTS") } }
         }
-        val url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false" + (key?.let { "&key=$it" } ?: "")
-        val req = Request.Builder().url(url)
+        val host = if (cookie != null) YtmAuth.ORIGIN else "https://www.youtube.com"
+        val url = "$host/youtubei/v1/player?prettyPrint=false" + (key?.takeIf { cookie == null }?.let { "&key=$it" } ?: "")
+        return Request.Builder().url(url)
             .header("User-Agent", c.ua).header("X-YouTube-Client-Name", c.num.toString()).header("X-YouTube-Client-Version", c.version)
-            .header("Origin", "https://www.youtube.com").header("Accept-Language", "en-US,en;q=0.9")
+            .header("Origin", host).header("Accept-Language", "en-US,en;q=0.9")
             .apply { if (visitor != null) header("X-Goog-Visitor-Id", visitor) }
+            .apply { if (cookie != null) YtmAuth.apply(this, cookie) }
             .post(body.toString().toRequestBody(JSONT)).build()
-        val text = quick.newCall(req).execute().use { r -> if (!r.isSuccessful) return null; r.body?.string() } ?: return null
+    }
+
+    /** The "streamingData" of a player answer, or null when YouTube refuses (the reason goes to the log). */
+    private fun playerAnswer(text: String, c: Client, videoId: String, tag: String = ""): JsonObject? {
         val root = Api.json.parseToJsonElement(text).jsonObject
         val ps = root["playabilityStatus"] as? JsonObject
         val status = (ps?.get("status") as? JsonPrimitive)?.contentOrNull
         if (status != "OK") {
             val reason = (ps?.get("reason") as? JsonPrimitive)?.contentOrNull.orEmpty()
-            ActLog.add("MUSIC", "$videoId · ${c.name} · $status · ${reason.take(80)}")
+            ActLog.add("MUSIC", "$videoId · $tag${c.name} · $status · ${reason.take(80)}")
             when (status) {
-                "LOGIN_REQUIRED" -> if (reason.contains("bot", true) || reason.contains("confirm", true)) blockedUntil = System.currentTimeMillis() + 30_000L
+                "LOGIN_REQUIRED" -> if (tag.isEmpty() && (reason.contains("bot", true) || reason.contains("confirm", true))) blockedUntil = System.currentTimeMillis() + 30_000L
                 "UNPLAYABLE", "ERROR" -> if (reason.contains("unavailable", true) || reason.contains("removed", true) || reason.contains("deleted", true)) removed.add(videoId)
             }
             return null
         }
         return root["streamingData"] as? JsonObject
+    }
+
+    /** YouTube's player answer for one client: its "streamingData", or null when it refuses. */
+    private fun streamingData(c: Client, videoId: String, key: String?, visitor: String?): JsonObject? {
+        val text = quick.newCall(playerRequest(c, videoId, key, visitor)).execute().use { r -> if (!r.isSuccessful) return null; r.body?.string() } ?: return null
+        return playerAnswer(text, c, videoId)
+    }
+
+    /** 0.9.23: the same, but the request is really stopped when the caller gives up (the 6 s limit per client). */
+    private suspend fun streamingDataNow(c: Client, videoId: String, key: String?, visitor: String?, cookie: String? = null): JsonObject? {
+        val tag = if (cookie != null) "signed-in · " else ""
+        val (code, text) = await(quick.newCall(playerRequest(c, videoId, key, visitor, cookie)))
+        if (text == null) { ActLog.add("MUSIC", "$videoId · $tag${c.name} · " + if (code > 0) "HTTP $code" else "no answer"); return null }
+        return playerAnswer(text, c, videoId, tag)
+    }
+
+    /** Runs an OkHttp call without blocking a thread; cancelling the coroutine cancels the call. (HTTP code, body or null) */
+    private suspend fun await(call: okhttp3.Call): Pair<Int, String?> = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (cont.isActive) cont.resumeWith(Result.success(0 to null)) }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val got = response.use { r -> r.code to (if (r.isSuccessful) runCatching { r.body?.string() }.getOrNull() else null) }
+                if (cont.isActive) cont.resumeWith(Result.success(got))
+            }
+        })
     }
 
     /** 0.9.21: YouTube's "confirm you're not a bot" block: no extra requests until this time. */
@@ -303,33 +334,93 @@ object YtDirect {
         prefetchJob = prefetchScope.launch { todo.forEach { if (!blocked()) runCatching { music(it) } } }
     }
 
+    /** 0.9.23: why a song's last lookup found nothing (shown with "Couldn't play — skipped" and in the log). */
+    val lastReason = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** 0.9.23: each YouTube client gets at most 6 s, the whole lookup at most 15 s (before: ~27 s per try). */
+    const val CLIENT_MS = 6_000L
+    const val LOOKUP_MS = 15_000L
+
     /** 0.9.21: clients are asked one at a time (not 4 at once) so YouTube doesn't see a burst; a tap ([force]) ignores the failed-memory. */
     suspend fun music(videoId: String, force: Boolean = false): MusicSrc? = withContext(Dispatchers.IO) {
         musicCache[videoId]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3 * 3600_000L) return@withContext m }
         if (!force) musicFailed[videoId]?.let { if (System.currentTimeMillis() - it < 40_000L) return@withContext null }
+        val t0 = System.currentTimeMillis()
+        val deadline = t0 + LOOKUP_MS
         val (key, visitor) = watchConfig(videoId)
+        val tried = mutableListOf<String>()
         for (c in clients) {
             if (blocked()) break
-            val sd = runCatching { streamingData(c, videoId, key, visitor) }.getOrNull()
-            if (sd == null) { if (blocked() || videoId in removed) break else continue }
-            fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
-            fun i(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.intOrNull ?: 0
-            fun def(o: JsonObject) = ((o["audioTrack"] as? JsonObject)?.get("audioIsDefault") as? JsonPrimitive)?.contentOrNull != "false"
-            val ad = ((sd["adaptiveFormats"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { it as? JsonObject }
-                .filter { s(it, "url") != null && s(it, "mimeType")?.startsWith("audio/") == true && def(it) }
-            val hi = ad.firstOrNull { i(it, "itag") == 251 } ?: ad.filter { s(it, "mimeType")?.contains("opus") == true }.maxByOrNull { i(it, "bitrate") }
-            val lo = ad.firstOrNull { i(it, "itag") == 140 } ?: ad.filter { s(it, "mimeType")?.startsWith("audio/mp4") == true }.maxByOrNull { i(it, "bitrate") }
-            if (hi == null && lo == null) continue
-            val h = hi?.let { alive(s(it, "url")!!, c.ua) }
-            val l = lo?.let { alive(s(it, "url")!!, c.ua) }
-            if (h == null && l == null) continue
-            val m = MusicSrc(h, l, c.ua)
-            musicCache[videoId] = System.currentTimeMillis() to m
-            ActLog.add("MUSIC", "$videoId · ${c.name} · ${if (h != null) "160" else "-"}/${if (l != null) "128" else "-"} kbps")
-            return@withContext m
+            val left = deadline - System.currentTimeMillis()
+            if (left < 1_000L) { tried += "15 s used up"; break }
+            val c0 = System.currentTimeMillis()
+            val m = kotlinx.coroutines.withTimeoutOrNull(minOf(CLIENT_MS, left)) { runCatching { musicFrom(c, videoId, key, visitor, null) }.getOrNull() }
+            val took = System.currentTimeMillis() - c0
+            if (m != null) {
+                musicCache[videoId] = System.currentTimeMillis() to m
+                lastReason.remove(videoId)
+                ActLog.add("MUSIC", "$videoId · ${c.name} · ${if (m.hi != null) "160" else "-"}/${if (m.lo != null) "128" else "-"} kbps · ${took} ms (lookup ${System.currentTimeMillis() - t0} ms)")
+                return@withContext m
+            }
+            tried += "${c.name} ${if (took >= minOf(CLIENT_MS, left) - 50) "timed out" else "no"} ${took} ms"
+            if (videoId in removed) break
         }
-        ActLog.add("MUSIC", "$videoId · no audio" + if (blocked()) " (limited)" else "")
+        lastReason[videoId] = when {
+            videoId in removed -> "YouTube says the song was removed"
+            blocked() -> "YouTube asked to confirm it's not a bot"
+            else -> "no YouTube client gave audio"
+        }
+        ActLog.add("MUSIC", "$videoId · no audio in ${System.currentTimeMillis() - t0} ms · ${tried.joinToString(", ")}" + if (blocked()) " (limited)" else "")
         if (!blocked()) musicFailed[videoId] = System.currentTimeMillis()
+        null
+    }
+
+    /** One client's two audio qualities with links that answer (both checked at the same time), or null. */
+    private suspend fun musicFrom(c: Client, videoId: String, key: String?, visitor: String?, cookie: String?): MusicSrc? {
+        val sd = streamingDataNow(c, videoId, key, visitor, cookie) ?: return null
+        fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
+        fun i(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.intOrNull ?: 0
+        fun def(o: JsonObject) = ((o["audioTrack"] as? JsonObject)?.get("audioIsDefault") as? JsonPrimitive)?.contentOrNull != "false"
+        val all = ((sd["adaptiveFormats"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { it as? JsonObject }
+            .filter { s(it, "mimeType")?.startsWith("audio/") == true && def(it) }
+        val ad = all.filter { s(it, "url") != null }
+        if (ad.isEmpty() && all.any { s(it, "signatureCipher") != null || s(it, "cipher") != null }) {
+            // Scrambled links need YouTube's page script to unscramble; not done here.
+            ActLog.add("MUSIC", "$videoId · ${if (cookie != null) "signed-in · " else ""}${c.name} · only scrambled audio links")
+            return null
+        }
+        val hi = ad.firstOrNull { i(it, "itag") == 251 } ?: ad.filter { s(it, "mimeType")?.contains("opus") == true }.maxByOrNull { i(it, "bitrate") }
+        val lo = ad.firstOrNull { i(it, "itag") == 140 } ?: ad.filter { s(it, "mimeType")?.startsWith("audio/mp4") == true }.maxByOrNull { i(it, "bitrate") }
+        if (hi == null && lo == null) return null
+        val (h, l) = coroutineScope {
+            val a = async { hi?.let { alive(s(it, "url")!!, c.ua) } }
+            val b = async { lo?.let { alive(s(it, "url")!!, c.ua) } }
+            a.await() to b.await()
+        }
+        if (h == null && l == null) { ActLog.add("MUSIC", "$videoId · ${c.name} · links didn't answer"); return null }
+        return MusicSrc(h, l, c.ua)
+    }
+
+    /** 0.9.23: clients that accept your YouTube Music sign-in (cookies already saved on this phone). */
+    private val signedClients = listOf(
+        Client("WEB_REMIX", 67, YtMusic.CLIENT_VERSION, BROWSER_UA, emptyMap()),
+        Client("TVHTML5", 7, "7.20250219.14.00", "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version", emptyMap()),
+    )
+
+    /** 0.9.23: when the anonymous clients fail, ask once more as your signed-in YouTube Music (6 s per client). */
+    suspend fun musicSignedIn(videoId: String): MusicSrc? = withContext(Dispatchers.IO) {
+        val cookie = MusicAccount.activeCookie()
+        if (cookie.isNullOrBlank() || YtmAuth.sapisidHash(cookie) == null) { ActLog.add("MUSIC", "$videoId · signed-in · skipped (not signed in)"); return@withContext null }
+        val t0 = System.currentTimeMillis()
+        val visitor = watchCfg?.third
+        for (c in signedClients) {
+            val m = kotlinx.coroutines.withTimeoutOrNull(CLIENT_MS) { runCatching { musicFrom(c, videoId, null, visitor, cookie) }.getOrNull() }
+            if (m != null) {
+                keep(videoId, m); lastReason.remove(videoId)
+                ActLog.add("MUSIC", "$videoId · signed-in · ${c.name} · ${System.currentTimeMillis() - t0} ms")
+                return@withContext m
+            }
+        }
+        ActLog.add("MUSIC", "$videoId · signed-in · no audio in ${System.currentTimeMillis() - t0} ms")
         null
     }
 
