@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.lerp
@@ -129,6 +130,8 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
     // Centre x of every slot, measured after layout (px, inside the bar).
     val centers = remember { mutableStateMapOf<Int, Float>() }
     val widths = remember { mutableStateMapOf<Int, Float>() }
+    val iconX = remember { mutableStateMapOf<Int, Float>() }   // 0.9.35: icon centres (screen x), for the red half-moon
+    var rowX by remember { mutableFloatStateOf(0f) }
     var slotW by remember { mutableFloatStateOf(0f) }
     val x = remember { Animatable(Float.NaN) }
     var dragging by remember { mutableStateOf(false) }
@@ -157,7 +160,8 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
             .shadow(24.dp, RoundedCornerShape(31.dp), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(31.dp))
             // 0.9.34: thicker glass (stronger bend, light edge on top) instead of a dark tinted pill.
-            .liquidGlass(backdrop, 31.dp, tint = Color(0x66101016), level = 1f, blur = 10.dp, chroma = 0.04f)
+            // 0.9.35: frosted enough that the icons always read (the page no longer shows through as clear text).
+            .liquidGlass(backdrop, 31.dp, tint = Color(0xA60C0C11), level = 1f, blur = 24.dp, chroma = 0.04f)
             .border(1.dp, Brush.verticalGradient(listOf(Color(0x59FFFFFF), Color(0x14FFFFFF), Color(0x26FFFFFF))), RoundedCornerShape(31.dp))
             .padding(horizontal = 6.dp)
             .pointerInput(Unit) {
@@ -201,15 +205,21 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
                     }
                     .clip(RoundedCornerShape(25.dp))
                     // 0.9.34: clear, thick glass lens (no red fill); the red is a small bar underneath.
-                    .liquidGlass(backdrop, 25.dp, tint = Color(0x1FFFFFFF), level = 1f, blur = 1.dp, chroma = 0.06f + 0.03f * press)
-                    .border(1.dp, Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color(0x0DFFFFFF), Color(0x33FFFFFF))), RoundedCornerShape(25.dp)))
-                // The small red bar under the chosen tab (follows the lens, a little glow).
-                Box(Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp).width(22.dp).height(3.dp)
-                    .graphicsLayer { translationX = x.value - 11.dp.toPx(); alpha = 1f - 0.5f * press }
-                    .shadow(6.dp, RoundedCornerShape(2.dp), ambientColor = Color(0xFFE50914), spotColor = Color(0xFFE50914))
-                    .clip(RoundedCornerShape(2.dp)).background(Color(0xFFE50914)))
+                    // 0.9.35: a thick clear lens like the reference videos: frosted inside so the label reads, bright rim,
+                    // a specular sheen on top, a darker lower edge; it swells while pressed and stretches while it moves.
+                    .liquidGlass(backdrop, 25.dp, tint = Color(0x2EFFFFFF), level = 1f, blur = 14.dp, chroma = 0.07f + 0.04f * press)
+                    .background(Brush.verticalGradient(0f to Color(0x40FFFFFF), 0.35f to Color(0x0AFFFFFF), 0.8f to Color.Transparent, 1f to Color(0x1A000000)))
+                    .border(1.4.dp, Brush.verticalGradient(listOf(Color(0xA6FFFFFF), Color(0x1AFFFFFF), Color(0x0DFFFFFF), Color(0x59FFFFFF))), RoundedCornerShape(25.dp)))
+                // 0.9.35: a small red half-moon under the chosen tab's ICON only (not under its name), with a glow.
+                val iconAt = iconX[if (dragging) -1 else selected]?.minus(rowX)
+                val moonX by animateFloatAsState(if (dragging || iconAt == null) x.value else iconAt, spring(dampingRatio = 0.7f, stiffness = 500f), label = "moon")
+                Box(Modifier.align(Alignment.BottomStart).padding(bottom = 2.dp).width(20.dp).height(5.dp)
+                    .graphicsLayer { translationX = moonX - 10.dp.toPx(); alpha = 1f - 0.4f * press; scaleX = 1f + 0.3f * press }
+                    .shadow(8.dp, RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp), ambientColor = Color(0xFFFF1A2B), spotColor = Color(0xFFFF1A2B))
+                    .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFFFF3B4A), Color(0xFFC00812)))))
             }
-            Row(Modifier.fillMaxSize().onGloballyPositioned { slotW = it.size.width / slots.size.toFloat() }) {
+            Row(Modifier.fillMaxSize().onGloballyPositioned { slotW = it.size.width / slots.size.toFloat(); rowX = it.positionInRoot().x }) {
                 slots.forEachIndexed { i, s ->
                     val near = if (x.value.isNaN() || slotW <= 0f) (if (i == selected) 1f else 0f)
                         else (1f - abs(x.value - (target(i).takeIf { !it.isNaN() } ?: 0f)) / slotW).coerceIn(0f, 1f)
@@ -218,7 +228,8 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
                     Row(Modifier.weight(wgt).fillMaxHeight().onGloballyPositioned { c -> centers[i] = c.positionInParent().x + c.size.width / 2f; widths[i] = c.size.width.toFloat() },
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         val tint = lerp(Color(0x99FFFFFF), Color.White, near)
-                        Box(Modifier.size(30.dp).graphicsLayer { val sc = 1f + 0.14f * near; scaleX = sc; scaleY = sc }, Alignment.Center) {
+                        Box(Modifier.size(30.dp).onGloballyPositioned { c -> iconX[i] = c.positionInRoot().x + c.size.width / 2f }
+                            .graphicsLayer { val sc = 1f + 0.14f * near; scaleX = sc; scaleY = sc }, Alignment.Center) {
                             if (s.icon != null) Icon(s.icon, s.label, Modifier.size(26.dp), tint = tint)
                             else {
                                 // 0.9.32: your own profile picture (photo, GIF or video), like on the Me page.

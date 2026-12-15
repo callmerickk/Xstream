@@ -167,8 +167,7 @@ fun BoxScope.WtChatPanel(onClose: () -> Unit) {
         Modifier.align(if (land) Alignment.CenterEnd else Alignment.BottomCenter)
             .then(if (land) Modifier.fillMaxHeight().fillMaxWidth(0.45f) else Modifier.navigationBarsPadding().imePadding().padding(10.dp).fillMaxWidth().fillMaxHeight(0.52f))
             .graphicsLayer { translationY = rise.value * size.height * 1.1f }
-            .then(if (land) Modifier.clip(shape).background(Color(0xEB101116)) else Modifier.smokyGlass(shape, false))
-            .border(1.dp, if (land) androidx.compose.ui.graphics.SolidColor(Color(0x26FFFFFF)) else Brush.verticalGradient(listOf(Color(0x47FFFFFF), Color(0x0AFFFFFF), Color(0x1FFFFFFF))), shape)
+            .then(if (land) Modifier.clip(shape).background(Color(0xEB101116)).border(1.dp, Color(0x26FFFFFF), shape) else Modifier.upNextGlass(shape))   // 0.9.35: solid, like Up next
             .pointerInput(Unit) { detectTapGestures { } }   // taps on the panel don't reach the video
             .then(if (land) Modifier.navigationBarsPadding().imePadding() else Modifier).padding(12.dp),
     ) {

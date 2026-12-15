@@ -1083,6 +1083,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
     var liked by remember(vid) { mutableStateOf(MusicLibraryStore.active().liked.any { it.id == vid }) }
     val base by produceState(Color(0xFF2A2A2A), t?.artworkURL) { value = coverColor(ctx, t?.artworkURL) }
     val color by animateColorAsState(base, tween(700), label = "cover")
+    LaunchedEffect(base) { ListenRoomUi.cover.value = base }   // 0.9.35: the Listen together windows use the song's colour
     val nowArt = rememberNowArt(t)   // 0.9.23: up to 1.2 s for the HD cover
     val wifi = remember { runCatching {
         val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
@@ -1174,7 +1175,16 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
             }
             // 0.9.26: the two synced lines sit right under the cover, above the song name.
             if (Feature.lyrics24 && !showVideo && t != null) MiniLyrics(t, vid, Modifier.padding(top = 14.dp)) { sheet = 1 }
-            Text(t?.title ?: "Nothing playing", Modifier.padding(top = if (Feature.lyrics24 && !showVideo && t != null) 6.dp else 18.dp).basicMarquee(), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            // 0.9.35: a small Lyrics button beside (and a little above) the song name: full lyrics even when the two lines are hidden.
+            Row(Modifier.fillMaxWidth().padding(top = if (Feature.lyrics24 && !showVideo && t != null) 6.dp else 18.dp), verticalAlignment = Alignment.Top) {
+                Text(t?.title ?: "Nothing playing", Modifier.weight(1f).basicMarquee(), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (t != null) Box(Modifier.padding(start = 10.dp).offset(y = (-6).dp).size(34.dp).clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0FFFFFFF))))
+                    .border(1.dp, Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x14FFFFFF))), CircleShape)
+                    .clickable { sheet = 1 }, Alignment.Center) {
+                    Icon(Icons.Default.Lyrics, "Lyrics", Modifier.size(18.dp), tint = Color.White)
+                }
+            }
             Text(t?.artist.orEmpty(), Modifier.clickable { t?.artist?.let(onArtist) }, fontSize = 15.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Sound quality: 160 kbps on Wi-Fi (kept the whole song), auto on mobile data.
             if (t != null) Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).background(Color(0x33000000)).padding(horizontal = 9.dp, vertical = 3.dp),

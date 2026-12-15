@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +65,8 @@ import kotlinx.coroutines.launch
  * WtRoomNotices, Call.CallBubbles, TogetherInvite); nothing is copied.
  */
 object ListenRoomUi {
+    /** 0.9.35: the playing song's colour (set by the player), for the windows' background. */
+    val cover = androidx.compose.runtime.mutableStateOf(Color(0xFF3A1016))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     /** The room panel (code, invite, who controls, leave / end) and the shared queue panel. */
     val panel = MutableStateFlow(false)
@@ -277,8 +281,7 @@ internal fun GlassBottomWindow(onClose: () -> Unit, title: String, content: @Com
             androidx.compose.animation.AnimatedVisibility(shown,
                 enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 380f)) { it } + androidx.compose.animation.fadeIn()) {
                 Column(Modifier.navigationBarsPadding().imePadding().padding(10.dp).fillMaxWidth().heightIn(max = maxH)
-                    .smokyGlass(shape, MusicPerf.lightGlass(ctx))
-                    .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x47FFFFFF), Color(0x0AFFFFFF), Color(0x1FFFFFFF))), shape)
+                    .upNextGlass(shape)
                     .clickable(none, null) { }
                     .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 12.dp)) {
                     Box(Modifier.align(Alignment.CenterHorizontally).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x40FFFFFF)))
@@ -288,4 +291,19 @@ internal fun GlassBottomWindow(onClose: () -> Unit, title: String, content: @Com
             }
         }
     }
+}
+
+
+/**
+ * 0.9.35: the Up next page's background (the song's colour fading into near-black, solid so nothing behind shows
+ * through) made into a glass slab: light rim on top, a soft sheen, darker lower edge, deep shadow.
+ */
+internal fun Modifier.upNextGlass(shape: androidx.compose.ui.graphics.Shape): Modifier = this.composed {
+    val c = ListenRoomUi.cover.value
+    val top = androidx.compose.ui.graphics.lerp(Color.Black, c, 0.6f)
+    this.shadow(30.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+        .clip(shape)
+        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(top, Color(0xFF0E0E0E))))
+        .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color(0x1FFFFFFF), 0.18f to Color(0x05FFFFFF), 1f to Color(0x22000000)))
+        .border(1.2.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x14FFFFFF), Color(0x0AFFFFFF), Color(0x26FFFFFF))), shape)
 }
