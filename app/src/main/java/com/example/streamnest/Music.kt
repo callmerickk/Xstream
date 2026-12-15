@@ -159,6 +159,8 @@ object MusicPlayer {
         val track: LiveServer.Track? = null, val playing: Boolean = false, val buffering: Boolean = false,
         val posMs: Long = 0, val durMs: Long = 0, val index: Int = 0, val shuffle: Boolean = false,
         val repeat: Int = Player.REPEAT_MODE_OFF, val error: String? = null,
+        /** 0.9.25.1: when posMs was read from the player (the lyrics clock counts from here, not from when the UI saw it). */
+        val atMs: Long = android.os.SystemClock.elapsedRealtime(),
     )
 
     val now = MutableStateFlow(Now())
@@ -337,7 +339,7 @@ object MusicPlayer {
             // 0.9.23.1: one "cover ready · source · ms" line for every song that starts.
             artReady.remove(t.id); artStart[t.id] = android.os.SystemClock.elapsedRealtime()
             handAdded.remove(t.id)   // a hand-added song that is now playing is an ordinary song again
-            if (isAlbumArt(t.artworkURL)) coverReady(t.id, "square cover in the list") else appCtx?.let { upgradeArt(it, i) }
+            appCtx?.let { upgradeArt(it, i) }   // 0.9.25.1: also for square covers (a small list cover is sized up to 1200 px)
         }
         if (playing) warmNext(mc)
         if (t != null && t.id != prev) {
@@ -454,7 +456,13 @@ object MusicPlayer {
         scope.launch {
             for (i in idx) {
                 val t = queue.value.getOrNull(i) ?: continue
-                if (isAlbumArt(t.artworkURL)) { coverReady(t.id, "square cover in the list"); continue }
+                // 0.9.25.1: a square cover from the list is often a 60-226 px thumbnail (that was the blur): size it up.
+                if (isAlbumArt(t.artworkURL)) {
+                    val up = sizeUp(t.artworkURL)
+                    if (up != null && up != t.artworkURL) applyArt(ctx, t.id, up, "square cover sized up to 1200 px", t.artworkURL)
+                    else coverReady(t.id, "square cover in the list")
+                    continue
+                }
                 if (!t.id.startsWith("yt:") || !artDone.add(t.id)) continue
                 val vid = t.id.removePrefix("yt:")
                 val t0 = android.os.SystemClock.elapsedRealtime()
@@ -483,21 +491,32 @@ object MusicPlayer {
                     else coverReady(t.id, "video frame (no album cover found)")
                     continue
                 }
-                val cur = queue.value
-                val at = cur.indexOfFirst { it.id == t.id }.takeIf { it >= 0 } ?: continue
-                // A square cover is never replaced (by a video frame or anything else).
-                if (isAlbumArt(cur[at].artworkURL)) { coverReady(t.id, "square cover in the list"); continue }
-                val nt = cur[at].copy(artworkURL = art)
-                queue.value = cur.toMutableList().also { it[at] = nt }
-                withController(ctx) { mc ->
-                    if (at < mc.mediaItemCount && mc.getMediaItemAt(at).mediaId == nt.id) runCatching { mc.replaceMediaItem(at, item(nt)) }
-                    publish()
-                    if (now.value.track?.id == nt.id) appCtx?.let { MusicWidget.update(it, nt.title, nt.artist, nt.artworkURL) }
-                }
+                // A square cover is never replaced by a video frame; a square one already there is only sized up.
+                val already = queue.value.firstOrNull { it.id == t.id }?.artworkURL
+                if (isAlbumArt(already)) { sizeUp(already)?.takeIf { it != already }?.let { applyArt(ctx, t.id, it, "square cover sized up to 1200 px", already) } ?: coverReady(t.id, "square cover in the list"); continue }
                 MusicLog.add("cover: HD album art for \"${t.title}\" in ${android.os.SystemClock.elapsedRealtime() - t0} ms (was ${t.artworkURL?.substringAfterLast('/')?.take(40)})")
-                coverReady(t.id, source)
+                applyArt(ctx, t.id, art, source, t.artworkURL)
             }
         }
+    }
+
+    /** 0.9.25.1: a YouTube Music square cover (lh3 / ggpht) at 1200 px; other addresses as they are. */
+    private fun sizeUp(u: String?): String? =
+        if (u != null && (u.contains("googleusercontent") || u.contains("ggpht"))) MusicImages.hd(u, false, 1200) else u
+
+    /** Put a better cover on a queued song (list, player item, notification, widget). */
+    private fun applyArt(ctx: Context, id: String, art: String, source: String, was: String?) {
+        val cur = queue.value
+        val at = cur.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return
+        val nt = cur[at].copy(artworkURL = art)
+        queue.value = cur.toMutableList().also { it[at] = nt }
+        withController(ctx) { mc ->
+            if (at < mc.mediaItemCount && mc.getMediaItemAt(at).mediaId == nt.id) runCatching { mc.replaceMediaItem(at, item(nt)) }
+            publish()
+            if (now.value.track?.id == nt.id) appCtx?.let { MusicWidget.update(it, nt.title, nt.artist, nt.artworkURL) }
+        }
+        if (source.startsWith("square")) MusicLog.add("cover: sized up the square cover (was ${was?.substringAfterLast('=')?.take(30)})")
+        coverReady(id, source)
     }
 
     /** Add radio results behind the current item without interrupting playback. */

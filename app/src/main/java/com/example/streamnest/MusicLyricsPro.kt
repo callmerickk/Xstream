@@ -188,8 +188,10 @@ fun rememberLyricClock(): State<Long> {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     val out = remember { mutableLongStateOf(0L) }
     LaunchedEffect(now.posMs, now.playing, now.track?.id) {
-        val base = now.posMs; val at = SystemClock.elapsedRealtime()
-        out.longValue = base
+        // 0.9.25.1: count from when the player gave the position (now.atMs), not from when this effect started: the
+        // gap between the two was the lyrics' lag. LEAD_MS: words start filling a hair early, which reads as "in time".
+        val base = now.posMs + (if (now.playing) LEAD_MS else 0L); val at = now.atMs
+        out.longValue = base + (if (now.playing) SystemClock.elapsedRealtime() - at else 0L)
         if (now.playing) while (true) {
             withFrameMillis { }
             out.longValue = base + (SystemClock.elapsedRealtime() - at)
@@ -198,9 +200,14 @@ fun rememberLyricClock(): State<Long> {
     return out
 }
 
+private const val LEAD_MS = 90L
+
 private fun relined(line: LyricLine, text: String): LyricLine {
     if (text == line.text) return line
-    val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.map { LyricWord(it, -1L, -1L) }
+    val parts = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    // 0.9.25.1: Roman words keep the source's own word timings when the word count is the same.
+    if (line.wordTimed && parts.size == line.words.size) return line.copy(text = text, words = line.words.mapIndexed { i, w -> w.copy(text = parts[i]) })
+    val words = parts.map { LyricWord(it, -1L, -1L) }
     return WordTiming.fill(LyricLine(line.startMs, line.endMs, text, words, false))
 }
 
@@ -225,10 +232,13 @@ private fun FillWord(w: LyricWord, pos: () -> Long, fontSize: Float, glow: Boole
             }
             .drawWithContent {
                 drawContent()
+                // 0.9.25.1: the soft edge travels from just before the word to just after it, so a word that has not
+                // started is fully dim (before, its first letter was already lit) and a finished word is fully bright.
                 val p = WordTiming.progress(w, pos()).coerceIn(0f, 1f)
-                val edge = (p + 0.22f).coerceAtMost(1f)
-                val dim = Color.White.copy(alpha = 0.3f)
-                drawRect(Brush.horizontalGradient(0f to Color.White, p to Color.White, edge to dim, 1f to dim), blendMode = BlendMode.DstIn)
+                val dim = Color.White.copy(alpha = 0.32f)
+                val soft = (size.height * 0.55f).coerceAtMost(size.width * 0.5f)
+                val x = -soft + p * (size.width + 2 * soft)
+                drawRect(Brush.horizontalGradient(0f to Color.White, 1f to dim, startX = x - soft, endX = x + soft), blendMode = BlendMode.DstIn)
             },
     )
 }
@@ -477,7 +487,14 @@ fun MiniLyrics(t: LiveServer.Track?, vid: String?, modifier: Modifier = Modifier
     var picks by remember(id) { mutableStateOf(LyricsHub.cached(id)) }
     LaunchedEffect(id) { if (picks == null) picks = t?.let { LyricsHub.candidates(it, vid) } }
     val pick = picks?.let { it.getOrNull(LyricsHub.choice[id] ?: 0) ?: it.firstOrNull() }
-    val lines = pick?.lines.orEmpty()
+    // 0.9.25.1: same script as the Lyrics tab (Roman by default), word timings kept where the words still match.
+    val which = LyricsHub.choice[id] ?: 0
+    val mode = remember { LyricsRoman.savedMode(ctx) }
+    val roman by produceState<List<String>?>(null, pick, mode) {
+        val texts = pick?.lines?.map { it.text }
+        value = if (mode == "roman" && !texts.isNullOrEmpty()) kotlinx.coroutines.withContext(Dispatchers.IO) { LyricsRoman.lines((vid ?: "") + "#$which", texts) } else null
+    }
+    val lines = remember(pick, roman) { pick?.lines?.mapIndexed { i, l -> roman?.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { relined(l, it) } ?: l }.orEmpty() }
     if (lines.isEmpty()) return
     val offset = remember(id) { LyricsHub.offset(ctx, id) }
     val clock = rememberLyricClock()
