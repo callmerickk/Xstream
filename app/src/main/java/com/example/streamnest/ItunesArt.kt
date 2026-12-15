@@ -60,8 +60,8 @@ object ItunesArt {
                 ?.div(1000L)
                 ?.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
                 ?.toInt()
+            if (!SongMatch.isSame(title, artist, durationSec, trackName, artistName, candidateSec)) return@mapNotNull null
             val score = SongMatch.score(title, artist, durationSec, trackName, artistName, candidateSec)
-            if (score < 0.6) return@mapNotNull null
             score to artworkUrl
         }.maxByOrNull { it.first }
 
@@ -70,7 +70,7 @@ object ItunesArt {
         val ttl = if (result.isEmpty()) 10 * 60 * 1000L else 24 * 60 * 60 * 1000L
         cache[key] = CacheEntry(System.currentTimeMillis() + ttl, result)
         result.ifEmpty { null }
-    }.getOrNull()
+    }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
 
     private fun cleanTitle(title: String): String {
         val bracketedPart = Regex("""\([^)]*\)|\[[^\]]*]""")

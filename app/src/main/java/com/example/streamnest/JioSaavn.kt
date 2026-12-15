@@ -15,7 +15,7 @@ import okhttp3.Request
 /**
  * 0.9.23: JioSaavn as the LAST backup for a song's audio (after YouTube, signed-in YouTube Music and SimpMusic).
  * Unofficial web API (the owner accepted the risk). A JioSaavn song is used only when the match score says its title,
- * artist and length are the same song ([MusicMatch], Xcoder piece W2). Settings › Music › "JioSaavn backup", on by default.
+ * artist and length are the same song ([SongMatch], Xcoder piece W2). Settings › Music › "JioSaavn backup", on by default.
  */
 object JioSaavn {
     private const val API = "https://www.jiosaavn.com/api.php"
@@ -33,15 +33,16 @@ object JioSaavn {
         if (t.title.isBlank()) { MusicLog.add("backup: JioSaavn skipped · no song title"); return@withContext null }
         val t0 = System.currentTimeMillis()
         val hits = withTimeoutOrNull(8_000L) { runCatching { search("${t.title} ${t.artist}".trim()) }.getOrNull() }.orEmpty()
-        val best = hits.map { it to MusicMatch.score(t.title, t.artist, t.durationMs, it.title, it.artist, it.durationMs) }
-            .filter { (_, s) -> MusicMatch.isSameSong(s) }
-            .maxByOrNull { (_, s) -> s.total }
+        fun sec(ms: Long) = (ms / 1000).toInt().takeIf { it > 0 }
+        val best = hits.filter { SongMatch.isSame(t.title, t.artist, sec(t.durationMs), it.title, it.artist, sec(it.durationMs)) }
+            .map { it to SongMatch.score(t.title, t.artist, sec(t.durationMs), it.title, it.artist, sec(it.durationMs)) }
+            .maxByOrNull { (_, s) -> s }
         if (best == null) {
             MusicLog.add("backup: JioSaavn no match for \"${t.title}\" (${hits.size} results, ${System.currentTimeMillis() - t0} ms)")
             return@withContext null
         }
         val (hit, score) = best
-        MusicLog.add("backup: JioSaavn \"${hit.title}\" — ${hit.artist} · score ${"%.2f".format(score.total)} · ${System.currentTimeMillis() - t0} ms")
+        MusicLog.add("backup: JioSaavn \"${hit.title}\" — ${hit.artist} · score ${"%.2f".format(score)} · ${System.currentTimeMillis() - t0} ms")
         YtDirect.MusicSrc(hit.url, hit.url, UA)
     }
 

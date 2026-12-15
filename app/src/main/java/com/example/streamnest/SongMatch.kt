@@ -65,6 +65,7 @@ object SongMatch {
         candSec: Int?,
         threshold: Double = 0.72
     ): Boolean {
+        if (isSpecialVersion(wantTitle) != isSpecialVersion(candTitle)) return false
         if (wantSec != null && candSec != null &&
             kotlin.math.abs(wantSec.toLong() - candSec.toLong()) > 8L
         ) {
@@ -85,6 +86,13 @@ object SongMatch {
         if (code in 0x0900..0x097F) return code == 0x093C
         return true
     }
+
+    private val specialVersion = Regex(
+        """(?<![\p{L}\p{N}])(remix|lofi|lo-fi|slowed|reverb|cover|karaoke|instrumental|8d|sped\s+up)(?![\p{L}\p{N}])"""
+    )
+
+    /** "Kesariya (Lofi Flip)" or "... Slowed + Reverb" is a different recording from the original. */
+    private fun isSpecialVersion(title: String): Boolean = specialVersion.containsMatchIn(title.lowercase(Locale.ROOT))
 
     private fun artistSimilarity(first: String, second: String): Double {
         val firstArtists = splitArtists(first)

@@ -445,7 +445,7 @@ object MusicPlayer {
                 val t0 = android.os.SystemClock.elapsedRealtime()
                 val ytArt = runCatching { YtMusic.songArt(vid) }.getOrNull()?.let { MusicImages.hd(it, false, 1080) }
                 // 0.9.23: second source when YouTube Music has no album art or doesn't answer: iTunes (square covers only).
-                val art = ytArt ?: if (t.format == "ytv") null else runCatching { ItunesArt.cover(YtDirect.http, t.title, t.artist, t.durationMs) }.getOrNull()
+                val art = ytArt ?: if (t.format == "ytv") null else runCatching { ItunesArt.cover(t.title, t.artist, (t.durationMs / 1000).toInt().takeIf { it > 0 }) }.getOrNull()
                     ?.also { MusicLog.add("cover: iTunes HD cover for \"${t.title}\" in ${android.os.SystemClock.elapsedRealtime() - t0} ms") }
                 if (art == null) {
                     artDone.remove(t.id)   // 0.9.23: a failed try is never final
