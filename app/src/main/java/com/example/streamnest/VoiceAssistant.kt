@@ -885,14 +885,17 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
     val pop = remember { Animatable(0f) }
     LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 380f)) }
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
-    val w = minOf(360, cfg.screenWidthDp - 24).dp
+    // 0.9.29 Liquid glass theme: Aiden is a small smoky-glass window at the bottom (not the tall card).
+    val liq = Liquid.on(vm.texts.value)
+    val liqBackdrop = LocalLiquidBackdrop.current
+    val w = if (liq) (cfg.screenWidthDp - 24).dp else minOf(360, cfg.screenWidthDp - 24).dp
     // The card never moves up when the keyboard opens: its top stays where it is and its bottom simply stops just above
     // the keyboard (the chat area gets shorter), so nothing jumps or slides off the top of the screen.
     val density = androidx.compose.ui.platform.LocalDensity.current
     val imeDp = with(density) { androidx.compose.foundation.layout.WindowInsets.ime.getBottom(this).toDp() }
     val navDp = with(density) { androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(this).toDp() }
-    val h0 = minOf(600, (cfg.screenHeightDp * 0.68f).toInt()).dp
-    val restBottom = navDp + 136.dp
+    val h0 = if (liq) minOf(430, (cfg.screenHeightDp * 0.46f).toInt()).dp else minOf(600, (cfg.screenHeightDp * 0.68f).toInt()).dp
+    val restBottom = navDp + if (liq) 92.dp else 136.dp
     val kbBottom = imeDp + 12.dp
     val lift = (kbBottom - restBottom).coerceAtLeast(0.dp)
     val h = (h0 - lift).coerceAtLeast(240.dp)
@@ -900,9 +903,9 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
 
     Box(Modifier.fillMaxSize()) {
         // Tap outside: close.
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = pop.value }.background(Color(0x8C050305)).quietClick { focus.clearFocus(); onClose() })
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = pop.value }.background(Color(if (liq) 0x40050305 else 0x8C050305)).quietClick { focus.clearFocus(); onClose() })
         Column(
-            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = bottomPad),
+            Modifier.align(if (liq) Alignment.BottomCenter else Alignment.BottomEnd).padding(end = if (liq) 0.dp else 12.dp, bottom = bottomPad),
             horizontalAlignment = Alignment.End,
         ) {
             val shape = RoundedCornerShape(30.dp)
@@ -911,11 +914,12 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
                     .graphicsLayer {
                         val v = pop.value
                         alpha = v.coerceIn(0f, 1f); scaleX = 0.6f + 0.4f * v; scaleY = scaleX
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.92f, 1f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (liq) 0.5f else 0.92f, 1f)
                     }
                     .clip(shape)
-                    .background(Brush.verticalGradient(listOf(Color(0xF7260C12), Color(0xF7120910), Color(0xFA0B080B))))
-                    .border(1.dp, Brush.verticalGradient(listOf(Color(0x80FF5A64), Color(0x33FF5A64))), shape)
+                    .then(if (liq) Modifier.liquidGlass(liqBackdrop, 30.dp, tint = Color(0xC20B0A0F), level = 0.55f, blur = 26.dp, chroma = 0.02f)
+                        else Modifier.background(Brush.verticalGradient(listOf(Color(0xF7260C12), Color(0xF7120910), Color(0xFA0B080B))))
+                            .border(1.dp, Brush.verticalGradient(listOf(Color(0x80FF5A64), Color(0x33FF5A64))), shape))
                     .quietClick { focus.clearFocus() },
             ) {
                 // ── Header: AIDEN + live status, sound, close ──
@@ -936,7 +940,7 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
 
                 // ── The core ──
                 if (!typingFocus) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AidenCore(s.state, s.level, 128.dp) { focus.clearFocus(); s.tapOrb() }
+                    AidenCore(s.state, s.level, if (liq) 84.dp else 128.dp) { focus.clearFocus(); s.tapOrb() }
                     val sub = when (s.state) {
                         XState.Listening -> if (s.partial.isBlank()) "I'm all ears…" else "Tap when you're done"
                         XState.Speaking -> "Tap the core to interrupt"
@@ -1025,7 +1029,7 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
                 }
             }
             // The little pointer down to the AI button.
-            if (!typingFocus) Box(
+            if (!typingFocus && !liq) Box(
                 Modifier.padding(end = 18.dp).offset(y = (-9).dp).size(18.dp)
                     .graphicsLayer { rotationZ = 45f; alpha = pop.value }
                     .background(Color(0xFF0B080B))
