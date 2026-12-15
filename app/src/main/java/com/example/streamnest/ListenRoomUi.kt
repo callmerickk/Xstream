@@ -8,6 +8,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -183,13 +186,8 @@ private fun ListenRoomDialog(onClose: () -> Unit) {
     val queue by ListenRoom.queue.collectAsStateWithLifecycle()
     val code = (Together.code.value ?: "")
     val host = Together.isHost
-    AlertDialog(
-        onDismissRequest = onClose,
-        // 0.9.31: smoky glass, like the Up next tray
-        modifier = Modifier.smokyGlass(RoundedCornerShape(28.dp), MusicPerf.lightGlass(ctx)),
-        containerColor = Color.Transparent,
-        title = { Text("Listen together", color = Color.White, fontWeight = FontWeight.Bold) },
-        text = {
+    // 0.9.34: a small glass window that rises from the bottom (like Aiden), not a dialog in the middle.
+    GlassBottomWindow(onClose, "Listen together") {
             Column {
                 Text("Room code", color = Color(0xFFAAAAAA), fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,14 +217,12 @@ private fun ListenRoomDialog(onClose: () -> Unit) {
                 }
                 TextButton({ ListenRoomUi.queueOpen.value = true; onClose() }) { Text("Shared queue (${queue.size})") }
             }
-        },
-        confirmButton = { TextButton(onClose) { Text("Done") } },
-        dismissButton = {
-            TextButton({ ListenRoomUi.leave(); onClose() }) {
-                Text(if (host) "End room" else "Leave", color = Color(0xFFFF6B6B))
-            }
-        },
-    )
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            TextButton({ ListenRoomUi.leave(); onClose() }) { Text(if (host) "End room" else "Leave", color = Color(0xFFFF6B6B)) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClose) { Text("Done", color = Color.White) }
+        }
+    }
 }
 
 @Composable
@@ -235,13 +231,7 @@ private fun ListenQueueDialog(onClose: () -> Unit) {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     val playingId = now.track?.id?.removePrefix("yt:")
     val ctx = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onClose,
-        // 0.9.31: smoky glass, like the Up next tray
-        modifier = Modifier.smokyGlass(RoundedCornerShape(28.dp), MusicPerf.lightGlass(ctx)),
-        containerColor = Color.Transparent,
-        title = { Text("Shared queue", color = Color.White, fontWeight = FontWeight.Bold) },
-        text = {
+    GlassBottomWindow(onClose, "Shared queue") {
             if (items.isEmpty()) {
                 Text("No songs yet. Open any song's ⋮ menu and tap Add to queue.", color = Color(0xFFAAAAAA), fontSize = 14.sp)
             } else {
@@ -270,7 +260,32 @@ private fun ListenQueueDialog(onClose: () -> Unit) {
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClose) { Text("Done") } },
-    )
+    }
+}
+
+/** 0.9.34: the Listen together windows: smoky liquid glass, rising from the bottom, not too big (like Aiden). */
+@Composable
+internal fun GlassBottomWindow(onClose: () -> Unit, title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val ctx = LocalContext.current
+    val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.6f).dp
+    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        var shown by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { shown = true }
+        val none = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val shape = RoundedCornerShape(28.dp)
+        Box(Modifier.fillMaxSize().clickable(none, null) { onClose() }, Alignment.BottomCenter) {
+            androidx.compose.animation.AnimatedVisibility(shown,
+                enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 380f)) { it } + androidx.compose.animation.fadeIn()) {
+                Column(Modifier.navigationBarsPadding().imePadding().padding(10.dp).fillMaxWidth().heightIn(max = maxH)
+                    .smokyGlass(shape, MusicPerf.lightGlass(ctx))
+                    .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x47FFFFFF), Color(0x0AFFFFFF), Color(0x1FFFFFFF))), shape)
+                    .clickable(none, null) { }
+                    .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 12.dp)) {
+                    Box(Modifier.align(Alignment.CenterHorizontally).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x40FFFFFF)))
+                    Text(title, Modifier.padding(top = 10.dp, bottom = 8.dp), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    content()
+                }
+            }
+        }
+    }
 }

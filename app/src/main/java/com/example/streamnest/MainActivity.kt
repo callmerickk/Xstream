@@ -46,7 +46,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
                 if (Feature.smartCache && !BuildConfig.IS_TV) add(KeepPosters)
                 // TV 0.9.13: pictures fetched at the size they are shown (a card never downloads a 1280-px backdrop).
                 add(TvImgSize)  // 0.9.75: phones too (as Xstream 0.8.17 ImgSize)
-            }.okHttpClient { Posters.client() }.crossfade(if (BuildConfig.IS_TV) 0 else 120).allowRgb565(true)
+            }.okHttpClient { Posters.client() }.crossfade(if (BuildConfig.IS_TV) 0 else 120).allowRgb565(BuildConfig.IS_TV)   // 0.9.34: full colour on phones
                 // TV 0.8.4: a 1 GB Fire TV stick keeps fewer pictures in memory (Android was closing the app in search).
                 .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(if (BuildConfig.IS_TV && TvSmall.on(this)) 0.12 else 0.25).build() }
                 .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("posters")).maxSizeBytes(400L * 1024 * 1024).build() }
@@ -134,11 +134,22 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
     }
     private var detachedOnce = false
 
+    private var multiFinger = false
     // Activity log: every tap and remote key, with the button it hit.
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         // 0.9.79: the phone's start-up work waits while you touch the screen (as the TV waits for the remote).
         if (!BuildConfig.IS_TV) TvIdle.lastKeyAt = android.os.SystemClock.elapsedRealtime()
         if (Feature.linkMemory) UserIdle.lastTouch = System.currentTimeMillis()   // 0.9.1: idle Continue watching refresh
+        // 0.9.34: a 3-finger swipe (the phone's screenshot gesture) is not a tap: cancel what the first finger started
+        // (it was opening / playing the card under it) and ignore the rest until every finger is up.
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) multiFinger = false
+        if (!multiFinger && ev.pointerCount >= 3) {
+            multiFinger = true
+            val c = android.view.MotionEvent.obtain(ev).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+            super.dispatchTouchEvent(c); c.recycle()
+            ActLog.add("TAP", "3-finger gesture (screenshot) ignored")
+        }
+        if (multiFinger) return true
         val r = super.dispatchTouchEvent(ev)
         runCatching { ActLog.onTouch(window.decorView, ev) }
         return r
@@ -237,14 +248,17 @@ object AutoPip {
 
 /** Phone: posters on Home and the title page load in HD (metahub large, TMDB w780) instead of the small sizes. */
 object HdPoster : coil.map.Mapper<String, String> {
-    private val tmdb = Regex("(image\\.tmdb\\.org/t/p/)w(92|154|185|200|300|500)(/)")
+    private val tmdb = Regex("(image\\.tmdb\\.org/t/p/)w(92|154|185|342)(/)")
     override fun map(data: String, options: coil.request.Options): String? {
         if (!data.startsWith("http")) return null
-        // Phone-sized (≈ 340 px wide, ~30 KB) instead of large (≈ 1000 px, ~200 KB): a screen of posters loads at once.
-        // The big cards ask for the sharp copy themselves (hiResArt).
+        // 0.9.34: the blurry posters. Every TMDB poster was forced to w342 (even w500 was brought DOWN to 342), so on this
+        // phone's 3× screen a card was a ~340 px picture stretched to ~400-1000 px. Now: w500 for cards, w780 for big ones,
+        // never smaller than what was asked. Metahub: large when the card is wider than ~340 px.
+        val w = (options.size.width as? coil.size.Dimension.Pixels)?.px ?: 0
         return when {
-            "images.metahub.space/poster/small/" in data -> data.replace("/poster/small/", "/poster/medium/")
-            "image.tmdb.org/t/p/w" in data -> data.replace(tmdb, "$1w342$3")
+            "images.metahub.space/poster/small/" in data -> data.replace("/poster/small/", if (w > 340) "/poster/large/" else "/poster/medium/")
+            "images.metahub.space/poster/medium/" in data && w > 340 -> data.replace("/poster/medium/", "/poster/large/")
+            "image.tmdb.org/t/p/w" in data -> data.replace(tmdb, if (w > 500) "$1w780$3" else "$1w500$3")
             else -> null
         }.takeIf { it != data }
     }

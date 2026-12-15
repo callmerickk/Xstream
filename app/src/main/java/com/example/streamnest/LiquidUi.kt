@@ -156,7 +156,9 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
         Box(Modifier.width((slots.size * 56 + 84).dp).height(62.dp)
             .shadow(24.dp, RoundedCornerShape(31.dp), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(31.dp))
-            .liquidGlass(backdrop, 31.dp, tint = Color(0x990C0C12), level = 0.7f, blur = 12.dp, chroma = 0.02f)
+            // 0.9.34: thicker glass (stronger bend, light edge on top) instead of a dark tinted pill.
+            .liquidGlass(backdrop, 31.dp, tint = Color(0x66101016), level = 1f, blur = 10.dp, chroma = 0.04f)
+            .border(1.dp, Brush.verticalGradient(listOf(Color(0x59FFFFFF), Color(0x14FFFFFF), Color(0x26FFFFFF))), RoundedCornerShape(31.dp))
             .padding(horizontal = 6.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -198,8 +200,14 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
                         scaleY = 1f + 0.10f * press - st * 0.45f
                     }
                     .clip(RoundedCornerShape(25.dp))
-                    .liquidGlass(backdrop, 25.dp, tint = Color(0x40E50914), level = 0.5f + 0.4f * press, blur = 2.dp, chroma = 0.03f)
-                    .border(1.dp, Brush.horizontalGradient(listOf(Color(0x66FF5A64), Color(0x22FFFFFF), Color(0x55FF5A64))), RoundedCornerShape(25.dp)))
+                    // 0.9.34: clear, thick glass lens (no red fill); the red is a small bar underneath.
+                    .liquidGlass(backdrop, 25.dp, tint = Color(0x1FFFFFFF), level = 1f, blur = 1.dp, chroma = 0.06f + 0.03f * press)
+                    .border(1.dp, Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color(0x0DFFFFFF), Color(0x33FFFFFF))), RoundedCornerShape(25.dp)))
+                // The small red bar under the chosen tab (follows the lens, a little glow).
+                Box(Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp).width(22.dp).height(3.dp)
+                    .graphicsLayer { translationX = x.value - 11.dp.toPx(); alpha = 1f - 0.5f * press }
+                    .shadow(6.dp, RoundedCornerShape(2.dp), ambientColor = Color(0xFFE50914), spotColor = Color(0xFFE50914))
+                    .clip(RoundedCornerShape(2.dp)).background(Color(0xFFE50914)))
             }
             Row(Modifier.fillMaxSize().onGloballyPositioned { slotW = it.size.width / slots.size.toFloat() }) {
                 slots.forEachIndexed { i, s ->

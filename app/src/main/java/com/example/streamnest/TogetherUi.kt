@@ -1,5 +1,8 @@
 package com.example.streamnest
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.runtime.LaunchedEffect
 import android.content.Context
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
@@ -155,14 +158,19 @@ fun BoxScope.WtChatPanel(onClose: () -> Unit) {
     var tab by remember { mutableStateOf(2) }
     BackHandler { onClose() }
     DisposableEffect(Unit) { Together.chatOpen = true; Together.unread.value = 0; onDispose { Together.chatOpen = false } }
-    val shape = if (land) RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp) else RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    // 0.9.34: portrait = a smaller floating liquid-glass window rising from the bottom (like Aiden), not a flat sheet.
+    val shape = if (land) RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp) else RoundedCornerShape(26.dp)
+    val rise = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(Unit) { rise.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 380f)) }
     val grey = Color(0xFF9AA3B5)
     Column(
         Modifier.align(if (land) Alignment.CenterEnd else Alignment.BottomCenter)
-            .then(if (land) Modifier.fillMaxHeight().fillMaxWidth(0.45f) else Modifier.fillMaxWidth().fillMaxHeight(0.7f))
-            .clip(shape).background(Color(0xEB101116)).border(1.dp, Color(0x26FFFFFF), shape)
+            .then(if (land) Modifier.fillMaxHeight().fillMaxWidth(0.45f) else Modifier.navigationBarsPadding().imePadding().padding(10.dp).fillMaxWidth().fillMaxHeight(0.52f))
+            .graphicsLayer { translationY = rise.value * size.height * 1.1f }
+            .then(if (land) Modifier.clip(shape).background(Color(0xEB101116)) else Modifier.smokyGlass(shape, false))
+            .border(1.dp, if (land) androidx.compose.ui.graphics.SolidColor(Color(0x26FFFFFF)) else Brush.verticalGradient(listOf(Color(0x47FFFFFF), Color(0x0AFFFFFF), Color(0x1FFFFFFF))), shape)
             .pointerInput(Unit) { detectTapGestures { } }   // taps on the panel don't reach the video
-            .navigationBarsPadding().imePadding().padding(12.dp),
+            .then(if (land) Modifier.navigationBarsPadding().imePadding() else Modifier).padding(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Chat", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)

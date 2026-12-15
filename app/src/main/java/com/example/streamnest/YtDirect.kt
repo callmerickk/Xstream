@@ -324,6 +324,19 @@ object YtDirect {
     fun keep(videoId: String, m: MusicSrc) { musicCache[videoId] = System.currentTimeMillis() to m; musicFailed.remove(videoId) }
     fun cached(videoId: String) = musicCache[videoId]?.let { (at, _) -> System.currentTimeMillis() - at < 3 * 3600_000L } == true
     fun forget(videoId: String) { musicCache.remove(videoId); musicFailed.remove(videoId) }
+    /** 0.9.34: which client gave each song's address, and clients whose links YouTube refuses (403 while playing). */
+    private val clientOf = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val clientBadUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun clientBad(name: String?) = name != null && (clientBadUntil[name] ?: 0L) > System.currentTimeMillis()
+    /** A song's link answered the 1-byte check but YouTube refused it while playing: stop using that client for 6 h. */
+    fun streamRefused(videoId: String) {
+        val c = clientOf[videoId]
+        musicCache.remove(videoId); musicFailed.remove(videoId)
+        if (c == null || clientBad(c)) return
+        clientBadUntil[c] = System.currentTimeMillis() + 6 * 3600_000L
+        clientOf.entries.filter { it.value == c }.forEach { musicCache.remove(it.key) }
+        ActLog.add("MUSIC", "$c links refused by YouTube (403 while playing) · other clients for the next 6 h")
+    }
     /** 0.9.16: songs on screen get their address ready one by one, so a tap starts at once (at most 4 at a time). */
     private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private var prefetchJob: kotlinx.coroutines.Job? = null
@@ -342,13 +355,14 @@ object YtDirect {
 
     /** 0.9.21: clients are asked one at a time (not 4 at once) so YouTube doesn't see a burst; a tap ([force]) ignores the failed-memory. */
     suspend fun music(videoId: String, force: Boolean = false): MusicSrc? = withContext(Dispatchers.IO) {
-        musicCache[videoId]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3 * 3600_000L) return@withContext m }
+        musicCache[videoId]?.let { (at, m) -> if (System.currentTimeMillis() - at < 3 * 3600_000L && !clientBad(clientOf[videoId])) return@withContext m }
         if (!force) musicFailed[videoId]?.let { if (System.currentTimeMillis() - it < 40_000L) return@withContext null }
         val t0 = System.currentTimeMillis()
         val deadline = t0 + LOOKUP_MS
         val (key, visitor) = watchConfig(videoId)
         val tried = mutableListOf<String>()
-        for (c in clients) {
+        // Refused clients go last (still tried if nothing else answers).
+        for (c in clients.sortedBy { if (clientBad(it.name)) 1 else 0 }) {
             if (blocked()) break
             val left = deadline - System.currentTimeMillis()
             if (left < 1_000L) { tried += "15 s used up"; break }
@@ -357,6 +371,7 @@ object YtDirect {
             val took = System.currentTimeMillis() - c0
             if (m != null) {
                 musicCache[videoId] = System.currentTimeMillis() to m
+                clientOf[videoId] = c.name
                 lastReason.remove(videoId)
                 ActLog.add("MUSIC", "$videoId · ${c.name} · ${if (m.hi != null) "160" else "-"}/${if (m.lo != null) "128" else "-"} kbps · ${took} ms (lookup ${System.currentTimeMillis() - t0} ms)")
                 return@withContext m

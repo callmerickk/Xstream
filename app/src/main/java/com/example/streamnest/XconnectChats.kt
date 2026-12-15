@@ -156,9 +156,12 @@ import kotlin.math.roundToInt
  * when there is text.
  */
 
-private val Mine = Color(0xFF0F3B36)
+private val Mine = Color(0xFF4A0D16)
 private val Their = Color(0xFF1A1E26)
-private val NoticeYellow = Color(0xFFF3D88A)
+// 0.9.34: Xstream's own look (deep ruby glass), not WhatsApp green.
+private val MineBrush = Brush.linearGradient(listOf(Color(0xFF7A1424), Color(0xFF4A0D16), Color(0xFF2E0810)))
+private val TheirBrush = Brush.linearGradient(listOf(Color(0xFF22252E), Color(0xFF16181F)))
+private val NoticeYellow = Color(0xFFFFB8AE)
 
 // ───────────────────────────── Toast (the preview's white pill) ─────────────────────────────
 
@@ -281,8 +284,8 @@ fun XcChatList(store: XcStore, query: String, onQuery: (String) -> Unit, filter:
                 val label = if (f == "Unread" && unreadChats > 0) "Unread $unreadChats" else f
                 Text(
                     label,
-                    Modifier.clip(CircleShape).background(if (on) Color(0x292EE6C5) else Color(0x0FFFFFFF))
-                        .then(if (on) Modifier.border(1.dp, Color(0x592EE6C5), CircleShape) else Modifier)
+                    Modifier.clip(CircleShape).background(if (on) Color(0x29E8323F) else Color(0x0FFFFFFF))
+                        .then(if (on) Modifier.border(1.dp, Color(0x59E8323F), CircleShape) else Modifier)
                         .clickable { onFilter(f) }.padding(horizontal = 13.dp, vertical = 6.dp),
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) XcColors.Accent else Color.White,
                 )
@@ -633,7 +636,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                             if (m.from == XcStore.SYSTEM) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
                                 Text(m.text, Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(10.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 5.dp),
                                     fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center)
-                            } else Box(Modifier.then(if (hits.getOrNull(searchAt) == i) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x332EE6C5)) else Modifier)) {
+                            } else Box(Modifier.then(if (hits.getOrNull(searchAt) == i) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33E8323F)) else Modifier)) {
                                 XcBubble(m, chat.group, first,
                                     onReply = { reply = quoteOf(m); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                                     onLong = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menuFor = m.id },
@@ -644,7 +647,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                                     Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         reactionList.forEach { e ->
                                             val mineR = m.reactions[e]?.contains(XcStore.ME) == true
-                                            Text(e, Modifier.clip(CircleShape).background(if (mineR) Color(0x332EE6C5) else Color.Transparent)
+                                            Text(e, Modifier.clip(CircleShape).background(if (mineR) Color(0x33E8323F) else Color.Transparent)
                                                 .clickable { store.react(chatId, m.id, e); menuFor = null }.padding(6.dp), fontSize = 22.sp)
                                         }
                                     }
@@ -713,15 +716,15 @@ private fun EncryptionNotice(chat: XcChat, encrypted: Boolean, onClick: () -> Un
     Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), Alignment.Center) {
         if (!encrypted) Text(
             "Messages here clear after ${xcKeepLabel(chat.keepHours)}. View-once photos are gone once opened. End-to-end encryption comes with Xconnect's own chats.",
-            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(12.dp)).background(Color(0x14F3D88A))
-                .border(1.dp, Color(0x2EF3D88A), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
+            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(12.dp)).background(Color(0x14FFB8AE))
+                .border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
             fontSize = 12.sp, color = NoticeYellow, textAlign = TextAlign.Center, lineHeight = 16.sp,
         ) else Text(
             "🔒 Messages and calls are end-to-end encrypted. Only you and ${if (chat.group) "the people in this group" else chat.name} can read or listen to them. " +
                 "Tap ${if (chat.group) "here" else "the name"} to check your safety number." +
                 if (Xc.DEBUG_FAKE) "\nTest build: the encryption is a stand-in for now." else "",
-            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(12.dp)).background(Color(0x14F3D88A))
-                .border(1.dp, Color(0x2EF3D88A), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
+            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(12.dp)).background(Color(0x14FFB8AE))
+                .border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
             fontSize = 12.sp, color = NoticeYellow, textAlign = TextAlign.Center, lineHeight = 16.sp,
         )
     }
@@ -780,7 +783,7 @@ private fun XcBubble(m: XcMessage, group: Boolean, first: Boolean, onReply: () -
                 val shape = BubbleShape(mine, first)
                 val tailPad = BubbleShape.TAIL
                 Column(
-                    Modifier.widthIn(min = 76.dp, max = 300.dp).clip(shape).background(if (mine) Mine else Their)
+                    Modifier.widthIn(min = 76.dp, max = 300.dp).clip(shape).background(if (mine) MineBrush else TheirBrush).border(1.dp, if (mine) Color(0x33FF8A94) else Color(0x14FFFFFF), shape)
                         .combinedClickable(onClick = { if (m.photo != null) onPhoto() }, onLongClick = onLong, onDoubleClick = onDouble)
                         .padding(start = 9.dp + if (mine) 0.dp else tailPad, end = 9.dp + if (mine) tailPad else 0.dp, top = 6.dp, bottom = 5.dp),
                 ) {
@@ -1061,9 +1064,9 @@ private fun PhotoViewer(store: XcStore, chatId: String, m: XcMessage, onClose: (
 // ───────────────────────────── 0.9.33 (batch 2 B2): wallpaper, sheets, forward, info, chat info ─────────────────────────────
 
 internal val xcWallpapers: List<Pair<String, List<Color>>> = listOf(
-    "Default" to listOf(Color(0x122EE6C5), Color.Transparent),
+    "Default" to listOf(Color(0x12E8323F), Color.Transparent),
     "Night" to listOf(Color(0xFF0B1020), Color(0xFF05070C)),
-    "Teal" to listOf(Color(0xFF0C3B36), Color(0xFF061412)),
+    "Ruby" to listOf(Color(0xFF3B0C14), Color(0xFF140608)),
     "Plum" to listOf(Color(0xFF2B1236), Color(0xFF0C0711)),
     "Sunset" to listOf(Color(0xFF3A1A12), Color(0xFF120806)),
     "Ocean" to listOf(Color(0xFF0E2A44), Color(0xFF060E18)),
@@ -1188,7 +1191,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
             item {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth().clip(CircleShape).background(XcColors.Card).padding(4.dp)) {
                     listOf("Media ${media.size}", "Links ${links.size}", "Docs", "Starred").forEachIndexed { i, t ->
-                        Text(t, Modifier.weight(1f).clip(CircleShape).background(if (tab == i) Color(0x292EE6C5) else Color.Transparent).clickable { tab = i }.padding(vertical = 8.dp),
+                        Text(t, Modifier.weight(1f).clip(CircleShape).background(if (tab == i) Color(0x29E8323F) else Color.Transparent).clickable { tab = i }.padding(vertical = 8.dp),
                             fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (tab == i) XcColors.Accent else Color.White, textAlign = TextAlign.Center, maxLines = 1)
                     }
                 }

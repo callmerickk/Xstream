@@ -88,15 +88,15 @@ import kotlinx.coroutines.launch
 
 /** Xconnect's own colours (from the preview). */
 object XcColors {
-    val Accent = Color(0xFF2EE6C5)
-    val Accent2 = Color(0xFF14B8A6)
+    val Accent = Color(0xFFE8323F)
+    val Accent2 = Color(0xFFB3121F)
     val Bg = Color(0xFF07090D)
     val Card = Color(0xFF12151C)
     val Sub = Color(0x94EBF0F5)
     val Line = Color(0x14FFFFFF)
     val Red = Color(0xFFFF4D5E)
-    val Seen = Color(0xFF53BDEB)
-    val OnAccent = Color(0xFF04110F)
+    val Seen = Color(0xFFFF7A85)
+    val OnAccent = Color(0xFFFFFFFF)
 }
 
 /** Launcher entry and the "Xconnect" shortcut on the Xstream icon, following Feature.xconnect. */
@@ -204,9 +204,9 @@ private fun XconnectOpening(onDone: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = bg.value }) {
-            drawRect(Brush.linearGradient(listOf(Color(0xFF06231F), Color(0xFF061210), XcColors.Bg), Offset.Zero, Offset(size.width, size.height)))
-            drawRect(Brush.radialGradient(listOf(Color(0x662EE6C5), Color.Transparent), Offset(size.width * 0.5f, size.height * 0.2f), size.maxDimension * 0.6f))
-            drawRect(Brush.radialGradient(listOf(Color(0x5514B8A6), Color.Transparent), Offset(size.width * 0.5f, size.height * 0.9f), size.maxDimension * 0.8f))
+            drawRect(Brush.linearGradient(listOf(Color(0xFF230609), Color(0xFF12060A), XcColors.Bg), Offset.Zero, Offset(size.width, size.height)))
+            drawRect(Brush.radialGradient(listOf(Color(0x66E8323F), Color.Transparent), Offset(size.width * 0.5f, size.height * 0.2f), size.maxDimension * 0.6f))
+            drawRect(Brush.radialGradient(listOf(Color(0x55B3121F), Color.Transparent), Offset(size.width * 0.5f, size.height * 0.9f), size.maxDimension * 0.8f))
         }
         Row(Modifier.align(Alignment.Center).offset(y = (-20).dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.graphicsLayer {
@@ -232,7 +232,7 @@ private fun XconnectOpening(onDone: () -> Unit) {
                     scaleX = s; scaleY = s
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                 }, Alignment.Center) {
-                    Box(Modifier.size((44 * 6 * 1.5f).dp).background(Brush.radialGradient(listOf(Color(0x882EE6C5), Color(0x222EE6C5), Color.Transparent))))
+                    Box(Modifier.size((44 * 6 * 1.5f).dp).background(Brush.radialGradient(listOf(Color(0x88E8323F), Color(0x22E8323F), Color.Transparent))))
                     Text("X", fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = (44 * 6).sp, color = Color.White)
                 }
             }
@@ -251,7 +251,7 @@ private fun XconnectOpening(onDone: () -> Unit) {
  */
 internal fun DrawScope.xconnectLogo() {
     val s = size.minDimension
-    drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF16302C), Color(0xFF0B1513), XcColors.Bg)), Offset.Zero, Size(s, s), CornerRadius(s * 0.225f))
+    drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF301216), Color(0xFF150A0C), XcColors.Bg)), Offset.Zero, Size(s, s), CornerRadius(s * 0.225f))
     drawRoundRect(Color.White.copy(alpha = 0.08f), Offset(s * 0.005f, s * 0.005f), Size(s * 0.99f, s * 0.99f), CornerRadius(s * 0.22f), style = Stroke(s * 0.01f))
     // bubble
     drawRoundRect(Brush.verticalGradient(listOf(XcColors.Accent, XcColors.Accent2)), Offset(s * 0.2f, s * 0.24f), Size(s * 0.6f, s * 0.44f), CornerRadius(s * 0.2f))
@@ -354,7 +354,7 @@ private fun TopTabs(tabs: List<XcTab>, tab: XcTab, onTab: (XcTab) -> Unit) {
         tabs.forEach { t ->
             val on = t == tab
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0x292EE6C5) else Color.Transparent).clickable { onTab(t) }.padding(vertical = 8.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0x29E8323F) else Color.Transparent).clickable { onTab(t) }.padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(t.icon, null, Modifier.size(17.dp), tint = if (on) XcColors.Accent else XcColors.Sub)
@@ -369,12 +369,12 @@ private fun TopTabs(tabs: List<XcTab>, tab: XcTab, onTab: (XcTab) -> Unit) {
 private fun TestBanner() {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
-            .background(Color(0x14F3D88A)).border(1.dp, Color(0x2EF3D88A), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 7.dp),
+            .background(Color(0x14FFB8AE)).border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = Color(0xFFF3D88A))
+        Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = Color(0xFFFFB8AE))
         Spacer(Modifier.width(8.dp))
-        Text("Test build: stand-in encryption, nothing is sent", fontSize = 12.sp, color = Color(0xFFF3D88A))
+        Text("Test build: stand-in encryption, nothing is sent", fontSize = 12.sp, color = Color(0xFFFFB8AE))
     }
 }
 
@@ -389,7 +389,7 @@ private fun TabBar(tabs: List<XcTab>, tab: XcTab, modifier: Modifier, onTab: (Xc
         tabs.forEach { t ->
             val on = t == tab
             Column(
-                Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) Color(0x1A2EE6C5) else Color.Transparent)
+                Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) Color(0x1AE8323F) else Color.Transparent)
                     .clickable { onTab(t) }.padding(horizontal = 18.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -440,7 +440,7 @@ private fun CallsTab(store: com.example.streamnest.xconnect.XcStore, bottomPad: 
         Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(false to "Recent", true to "Missed ${calls.count { it.missed }.takeIf { it > 0 } ?: ""}".trim()).forEach { (m, label) ->
                 val on = m == missedOnly
-                Text(label, Modifier.clip(CircleShape).background(if (on) Color(0x292EE6C5) else Color(0x0FFFFFFF)).clickable { missedOnly = m }.padding(horizontal = 13.dp, vertical = 6.dp),
+                Text(label, Modifier.clip(CircleShape).background(if (on) Color(0x29E8323F) else Color(0x0FFFFFFF)).clickable { missedOnly = m }.padding(horizontal = 13.dp, vertical = 6.dp),
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) XcColors.Accent else Color.White)
             }
         }

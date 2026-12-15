@@ -273,6 +273,9 @@ object MusicPlayer {
                     val id = mc.currentMediaItem?.mediaId.orEmpty()
                     val vid = id.substringAfterLast('/')
                     MusicLog.add("play error · $vid · ${error.errorCodeName} · ${error.cause?.message?.take(120) ?: error.message}")
+                    // 0.9.34: a 403 while playing means YouTube now refuses that client's links: switch client, same song.
+                    val refused = generateSequence(error.cause) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().any { it.responseCode == 403 }
+                    if (refused) YtDirect.streamRefused(vid)
                     // First error on a song: its saved address is often stale (network changed, link expired), so
                     // forget it and try the same song again once. Only a second error skips to the next song.
                     // No internet: don't burn through the queue. Pause, say so, and carry on by itself when it's back.

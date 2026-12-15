@@ -100,10 +100,10 @@ import kotlin.math.roundToInt
 // Thread: its own screen (the tab bar steps aside), date chips, grouped bubbles with tails, time and ticks inside,
 // swipe a message right (or long-press) to reply, view-once photos, and a composer that sits right on the keyboard.
 
-private val ChatGreen = Color(0xFF25D366)
+private val ChatGreen = Color(0xFFE8323F)
 private val MineBubble = Color(0xFF6B0F16)
 private val TheirBubble = Color(0xFF1E2128)
-private val Seen = Color(0xFF53BDEB)
+private val Seen = Color(0xFFFF7A85)
 
 /** When each chat was last read on this phone (for unread counts). */
 private object ChatReads {
@@ -195,16 +195,16 @@ private fun LiquidChatList(onOpenChat: (ChatInfo) -> Unit, onTogether: () -> Uni
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("All", "Unread", "Groups", "Rooms")) { f ->
                         val n = when (f) { "Unread" -> unread.values.count { it > 0 }; else -> 0 }
-                        Text(if (n > 0) "$f $n" else f, Modifier.clip(RoundedCornerShape(50)).background(if (f == filter) Color(0x3325D366) else Color(0x14FFFFFF))
-                            .border(1.dp, if (f == filter) Color(0x6625D366) else Color.Transparent, RoundedCornerShape(50))
+                        Text(if (n > 0) "$f $n" else f, Modifier.clip(RoundedCornerShape(50)).background(if (f == filter) Color(0x33E8323F) else Color(0x14FFFFFF))
+                            .border(1.dp, if (f == filter) Color(0x66E8323F) else Color.Transparent, RoundedCornerShape(50))
                             .clickable { filter = f }.padding(horizontal = 14.dp, vertical = 7.dp),
-                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (f == filter) Color(0xFFB8F5CF) else Color(0xCCFFFFFF))
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (f == filter) Color(0xFFFFC2C8) else Color(0xCCFFFFFF))
                     }
                 }
             }
             if (room != null && (filter == "All" || filter == "Rooms")) item {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                    .background(Brush.horizontalGradient(listOf(Color(0x4425D366), Color(0x1425D366)))).border(1.dp, Color(0x3325D366), RoundedCornerShape(20.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0x44E8323F), Color(0x14E8323F)))).border(1.dp, Color(0x33E8323F), RoundedCornerShape(20.dp))
                     .clickable(onClick = onTogether).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(ChatGreen))
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -406,7 +406,7 @@ private fun LiquidThread(c0: ChatInfo, onBack: () -> Unit) {
                     val s by androidx.compose.animation.core.animateFloatAsState(if (canSend) 1f else 0.82f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "sendPop")
                     Box(Modifier.padding(start = 6.dp).size(50.dp).graphicsLayer { scaleX = s; scaleY = s }.clip(CircleShape).background(if (canSend) ChatGreen else Color(0xFF2A2E36))
                         .clickable(enabled = canSend) { send() }, Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Filled.Send, "Send", Modifier.size(22.dp).offset(x = 2.dp), tint = if (canSend) Color.Black else Color(0x80FFFFFF))
+                        Icon(Icons.AutoMirrored.Filled.Send, "Send", Modifier.size(22.dp).offset(x = 2.dp), tint = if (canSend) Color.White else Color(0x80FFFFFF))
                     }
                 }
             }
