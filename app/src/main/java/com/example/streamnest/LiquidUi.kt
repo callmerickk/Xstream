@@ -212,8 +212,14 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
                         val tint = lerp(Color(0x99FFFFFF), Color.White, near)
                         Box(Modifier.size(30.dp).graphicsLayer { val sc = 1f + 0.14f * near; scaleX = sc; scaleY = sc }, Alignment.Center) {
                             if (s.icon != null) Icon(s.icon, s.label, Modifier.size(26.dp), tint = tint)
-                            else Box(Modifier.size(27.dp).clip(CircleShape).background(Color(0xFFD81B60)), Alignment.Center) {
-                                Text(initial.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            else {
+                                // 0.9.32: your own profile picture (photo, GIF or video), like on the Me page.
+                                val pvm = Public.vm
+                                val prof = pvm?.current?.collectAsState()?.value
+                                if (pvm != null && prof != null) ProfileAvatar(pvm, prof, 27.dp, Modifier.clip(CircleShape), animate = true)
+                                else Box(Modifier.size(27.dp).clip(CircleShape).background(Color(0xFFD81B60)), Alignment.Center) {
+                                    Text(initial.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                }
                             }
                         }
                         androidx.compose.animation.AnimatedVisibility(open, enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)),

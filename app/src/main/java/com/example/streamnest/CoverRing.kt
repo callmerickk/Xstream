@@ -1,5 +1,10 @@
 package com.example.streamnest
 
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
@@ -144,6 +149,27 @@ fun CoverRing(
                 .clip(shape)) {
                 cover(s % count, abs(a) < step / 2)
                 if (front < 0.98f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (1f - front) * 0.45f)))
+            }
+        }
+        // 0.9.32: back to the song playing: shows once the ring has been spun away from it. The ring spins back with one
+        // extra turn the other way and settles on the playing cover.
+        val away = !dragging && frontSlot(angle.value) % count != current
+        androidx.compose.animation.AnimatedVisibility(away, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f), initialScale = 0.6f),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.6f)) {
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0x8C0B0E16)).lightGlass(RoundedCornerShape(50), Color.White, 0.9f)
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val nearest = (0 until slots).filter { it % count == current }.minByOrNull { abs(targetFor(it) - angle.value) } ?: current
+                    val target = targetFor(nearest)
+                    val dir = if (target >= angle.value) 1f else -1f
+                    scope.launch {
+                        angle.animateTo(target + dir * 360f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                        angle.snapTo(target)
+                    }
+                }.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Album, null, Modifier.size(18.dp), tint = Color.White)
+                androidx.compose.material3.Text("  Now playing", fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White)
             }
         }
     }

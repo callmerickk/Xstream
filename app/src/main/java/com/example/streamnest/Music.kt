@@ -80,6 +80,11 @@ class MusicService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // 0.9.32: Sound (equaliser, bass, loudness, speed, skip silence) on the player's audio session.
+        MusicSound.attach(ctx, player)
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioSessionIdChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioSessionId: Int) { MusicSound.rebind(audioSessionId) }
+        })
         // 0.9.7: the notification opens Music in its own task (MusicActivity); the main app's task is never turned into
         // Music. 0.9.23.1: one shared PendingIntent (MusicOpen) for the notification, the Island and the widget: always
         // the Music full player, whatever started the song.

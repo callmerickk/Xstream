@@ -1078,6 +1078,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
     val videoAvailable = isVideo || counterpart != null
     val showVideo = videoMode && isVideo
     var sheet by (if (Feature.musicFix1) sheetState else remember { mutableStateOf<Int?>(null) })
+    var soundOpen by remember { mutableStateOf(false) }   // 0.9.32: the Sound panel
     var drag by remember { mutableStateOf<Float?>(null) }
     var liked by remember(vid) { mutableStateOf(MusicLibraryStore.active().liked.any { it.id == vid }) }
     val base by produceState(Color(0xFF2A2A2A), t?.artworkURL) { value = coverColor(ctx, t?.artworkURL) }
@@ -1229,15 +1230,16 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                 // 0.9.19 Spatial: Up next · Lyrics · Related in one floating glass pill (like the preview).
                 Box(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp), Alignment.Center) {
                     SpatialOrnament {
-                        listOf("Up next", "Lyrics", "Related").forEachIndexed { i, l ->
-                            Text(l, Modifier.clip(RoundedCornerShape(50)).spatialPress().clickable { sheet = i }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        // 0.9.32: Lyrics open from the lines under the cover, so this slot is Sound.
+                        listOf("Up next", "Sound", "Related").forEachIndexed { i, l ->
+                            Text(l, Modifier.clip(RoundedCornerShape(50)).spatialPress().clickable { if (i == 1) soundOpen = true else sheet = i }.padding(horizontal = 16.dp, vertical = 10.dp),
                                 fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xE6DDE6F7))
                         }
                     }
                 }
             } else Row(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                listOf("UP NEXT", "LYRICS", "RELATED").forEachIndexed { i, l ->
-                    Text(l, Modifier.weight(1f).clickable { sheet = i }.padding(vertical = 12.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                listOf("UP NEXT", "SOUND", "RELATED").forEachIndexed { i, l ->
+                    Text(l, Modifier.weight(1f).clickable { if (i == 1) soundOpen = true else sheet = i }.padding(vertical = 12.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center, color = Color(0xFFDDDDDD), letterSpacing = 0.8.sp)
                 }
             }
@@ -1250,6 +1252,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
             if (sTilt != null) SpatialNowSheet(sheet ?: 0, vid, t, nav, onTab = { sheet = it }, onClose = { sheet = null })
             else NowSheet(sheet ?: 0, vid, t, color, nav, onTab = { sheet = it }, onClose = { sheet = null })
         }
+        if (soundOpen) { androidx.activity.compose.BackHandler { soundOpen = false }; SoundSheet { soundOpen = false } }
     }
 }
 

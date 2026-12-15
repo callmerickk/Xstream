@@ -377,17 +377,18 @@ fun LyricsPro(vid: String?, t: LiveServer.Track?, onNowPlaying: (() -> Unit)?) {
                         val ladder = listOf(0f, 2f, 3.5f, 5f, 6.5f, 8f, 9.5f)
                         val blurTarget = when { dist == 0 -> 0f; dist < 0 -> 5f; else -> ladder[dist.coerceAtMost(6)] }
                         val blurDp by animateDpAsState(blurTarget.dp, spring(dampingRatio = 1f, stiffness = 150f), label = "blur")
-                        val rowAlpha = when { dist == 0 -> 1f; dist < 0 -> 0.42f; else -> (0.62f - 0.06f * dist).coerceAtLeast(0.28f) }
+                        val rowAlpha = when { dist == 0 -> 1f; dist < 0 -> 0.30f; dist == 1 -> 0.55f; else -> (0.45f - 0.05f * dist).coerceAtLeast(0.2f) }
                         val alpha by animateFloatAsState(rowAlpha, spring(dampingRatio = 1f, stiffness = 150f), label = "alpha")
                         Column(
                             Modifier.fillMaxWidth()
                                 .clickable { MusicPlayer.seekTo((line.startMs - offset).coerceAtLeast(0)); userAt = 0L }
                                 .graphicsLayer {
-                                    val s = 0.95f + 0.05f * focus
+                                    val s = 0.9f + 0.1f * focus
                                     scaleX = s; scaleY = s; this.alpha = alpha
                                     transformOrigin = TransformOrigin(if (center) 0.5f else 0f, 0.5f)
                                 }
-                                .then(if (!lowGlass && Build.VERSION.SDK_INT >= 31 && blurDp > 0.4.dp) Modifier.blur(blurDp) else Modifier)
+                                // 0.9.32 (owner): no blur. Lines around the sung one fade and shrink a little instead, and
+                                // lines already sung drift up and fade further, so the eye stays on the line being sung.
                                 .padding(vertical = 10.dp),
                             horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start,
                         ) {
