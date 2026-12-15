@@ -299,10 +299,12 @@ fun MusicApp(
             if (spatial) listOf(Color(0x6605070C), Color.Transparent) else listOf(Color(0xF2000000), Color(0xB3000000)))))
         // 0.9.24: the player grows up out of the mini player with a spring, and settles back into it on close.
         AnimatedVisibility(nowOpen,
-            enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 110f)) { it / 2 } +
+            enter = if (!Feature.lyrics24) slideInVertically(tween(320)) { it } + fadeIn() else
+                slideInVertically(spring(dampingRatio = 0.88f, stiffness = 110f)) { it / 2 } +
                 androidx.compose.animation.scaleIn(spring(dampingRatio = 0.88f, stiffness = 110f), initialScale = 0.86f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)) +
                 fadeIn(tween(220, delayMillis = 60)),
-            exit = slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 95f)) { it / 2 } +
+            exit = if (!Feature.lyrics24) slideOutVertically(tween(280)) { it } + fadeOut() else
+                slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 95f)) { it / 2 } +
                 androidx.compose.animation.scaleOut(spring(dampingRatio = 0.92f, stiffness = 95f), targetScale = 0.86f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)) +
                 fadeOut(tween(200))) {
             NowPlaying(nav, onClose = { closeNow("closed on the page") }, onFull = { fullVideo = true }, sheetState = nowSheet, onArtist = { name ->
@@ -1108,10 +1110,10 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
             val closing = total > 120f && sheet == null
             if (total > 120f) { if (sheet != null) { sheet = null; MusicLog.add("tray swiped down: back to the player") } else onClose() }
             else if (total < -120f && showVideo && sheet == null) onFull()
-            if (!closing) followScope.launch { follow.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 300f)) }
+            if (!closing && Feature.lyrics24) followScope.launch { follow.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 300f)) }
             total = 0f }, onDragCancel = { total = 0f; followScope.launch { follow.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 300f)) } }) { _, dy ->
                 total += dy
-                if (sheet == null) followScope.launch { follow.snapTo((follow.value + dy).coerceAtLeast(0f)) }
+                if (sheet == null && Feature.lyrics24) followScope.launch { follow.snapTo((follow.value + dy).coerceAtLeast(0f)) }
             } }) {
         // 0.9.17 Spatial: the dark room, lit by the cover's colour.
         if (sTilt != null) {
@@ -1175,7 +1177,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                 Text(if (wifi || MusicQuality.hi) " 160 kbps" + (if (wifi) " · Wi-Fi" else " · auto") else " 128 kbps · auto", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFEEDDDD))
             }
             // 0.9.24: two lines of lyrics under the cover; tap opens the Lyrics tab.
-            if (!showVideo && t != null) MiniLyrics(t, vid, Modifier.padding(top = 10.dp)) { sheet = 1 }
+            if (Feature.lyrics24 && !showVideo && t != null) MiniLyrics(t, vid, Modifier.padding(top = 10.dp)) { sheet = 1 }
             LazyRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Pill(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, if (liked) "Liked" else "Like") {
                     item?.let { i -> kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch { liked = MusicLibraryStore.toggleLiked(ctx, i); if (Feature.musicOrbit) MusicSync.rate(i.id.let { if (it.startsWith("yt:")) it else "yt:$it" }, if (liked) 1 else 0) } }
@@ -1365,7 +1367,7 @@ private fun SpatialNowSheet(tab: Int, vid: String?, t: LiveServer.Track?, nav: M
             }
             Box(Modifier.weight(1f).padding(top = 8.dp)) {
                 androidx.compose.animation.Crossfade(tab, label = "sheetTab") { tb ->
-                    when (tb) { 0 -> UpNext(nav); 1 -> LyricsPro(vid, t, onClose); else -> Related(vid, nav) }
+                    when (tb) { 0 -> UpNext(nav); 1 -> if (Feature.lyrics24) LyricsPro(vid, t, onClose) else Lyrics(vid, t); else -> Related(vid, nav) }
                 }
             }
         }
@@ -1396,7 +1398,7 @@ private fun NowSheet(tab: Int, vid: String?, t: LiveServer.Track?, color: Color,
         }
         when (tab) {
             0 -> UpNext(nav)
-            1 -> LyricsPro(vid, t, onClose)
+            1 -> if (Feature.lyrics24) LyricsPro(vid, t, onClose) else Lyrics(vid, t)
             else -> Related(vid, nav)
         }
     }

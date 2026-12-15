@@ -50,7 +50,7 @@ import kotlin.math.sign
 
 /** Whether the Liquid glass theme is on, and the colour of the front poster (Home is tinted by it). */
 object Liquid {
-    fun on(texts: Map<String, String>?): Boolean = !BuildConfig.IS_TV && texts?.get("liquid") == "yes"
+    fun on(texts: Map<String, String>?): Boolean = Feature.liquid25 && !BuildConfig.IS_TV && texts?.get("liquid") == "yes"
     val tint = MutableStateFlow(Color(0xFF2A1450))
     /** "full" = real refraction allowed on this phone; else light glass only. */
     @Volatile private var full: Boolean? = null

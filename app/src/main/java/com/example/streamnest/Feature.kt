@@ -34,6 +34,12 @@ object Feature {
     val linkMemory: Boolean = on("linkMemory")
     /** 0.9.1: Music (its own launcher entry, background playback, widget). Also needs HAS_MUSIC and the brand manifest. */
     val music: Boolean = on("music") && BuildConfig.HAS_MUSIC
+    /** 0.9.24: Music lyrics word by word (MusicLyricsPro.kt), two lines under the cover, spring open/close and drag-follow
+     *  of the player. Off = the old Lyrics tab and the old player motion. */
+    val lyrics24: Boolean = on("lyrics24")
+    /** 0.9.25: Liquid glass look (LiquidGlass.kt, LiquidUi.kt): theme card, glass tab bar, Home deck, Island, Chats tab,
+     *  Library on Me, TMDB credit. Off = no theme card and nothing written. */
+    val liquid25: Boolean = on("liquid25")
     /** 0.9.1: "What do you like to watch?" once per profile + Anime / K-Drama rows on Home (Taste.kt). */
     val tasteRows: Boolean = on("tasteRows")
     /** 0.9.1: "What do you love watching?" title picker once per profile, after the taste step (TastePick.kt). */
