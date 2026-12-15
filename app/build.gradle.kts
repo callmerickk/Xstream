@@ -36,8 +36,8 @@ android {
         minSdk = 24
         targetSdk = 34
         // 0.9.6: one code for both phone APKs (arm64 and arm32): a phone only ever installs the one for its own ABI.
-        versionCode = 84
-        versionName = "0.9.23.1"
+        versionCode = 85
+        versionName = "0.9.24"
         brand.forEach { (k, v) -> buildConfigField("String", k, "\"$v\"") }
         buildConfigField("boolean", "IS_BETA", brandBeta.toString())
         manifestPlaceholders["brandName"] = brand.getValue("BRAND_NAME")

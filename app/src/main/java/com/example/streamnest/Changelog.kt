@@ -13,6 +13,14 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.24", "15 Dec 2026", "Music: lyrics that move with the song", listOf(
+        "Lyrics fill word by word with a soft glow; the sung line is large and sharp, the others small and soft",
+        "Lyrics come from LRCLIB and YouTube Music at the same time, and the best match for the song is used",
+        "Two lines of lyrics under the cover; tap them to open the Lyrics tab",
+        "Lyrics options: sync sooner or later (kept per song), text size, left or centre, original, romanised or English, and Try another source",
+        "Now playing button on the lyrics screen, with the cover spinning back in",
+        "The player grows out of the mini player with a spring, and follows your finger when you pull it down",
+    )),
     Release("0.9.23.1", "15 Dec 2026", "Music: sharp first cover, one tap to the player", listOf(
         "The song that comes back when you open Music gets its HD cover too (iTunes when YouTube Music has none)",
         "The notification, the Island and the widget always open the Music player, wherever the song was started",

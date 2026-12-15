@@ -19,6 +19,10 @@ object ReleaseFeatures {
 
     // Xstream: this version's new features.
     private val xstream = listOf(
+        NewFeature("music24words", "Lyrics word by word", "Each word lights up as it is sung, the line in focus grows, and the rest go soft.", Demo.MUSIC),
+        NewFeature("music24mini", "Lyrics under the cover", "Two lines right on the player. Tap them for the full lyrics.", Demo.MUSIC),
+        NewFeature("music24opts", "Lyrics your way", "Fix the timing for a song, change the size, romanise, translate or try another source.", Demo.MUSIC),
+        NewFeature("music24open", "A smoother player", "It grows out of the mini player and follows your finger.", Demo.MUSIC),
         NewFeature("music231tray", "A calmer tray", "Up next, Lyrics and Related on smoky glass. Swipe down to go back to the player.", Demo.MUSIC),
         NewFeature("music231mix", "A fresh Up next every play", "Play a song again and its Up next comes in a new order. Songs you added stay put.", Demo.MUSIC),
         NewFeature("music231open", "One tap to the player", "The notification, Island and widget open the Music player, every time.", Demo.MUSIC),
