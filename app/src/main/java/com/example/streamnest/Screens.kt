@@ -44,6 +44,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.CompositingStrategy
 import kotlinx.coroutines.flow.collectLatest
@@ -299,7 +301,26 @@ fun App(vm: AppViewModel = viewModel()) {
         else if (profile == null && !BuildConfig.IS_TV) HorizonWhoIsWatching(vm, !showSplash, onPicked = { tab = 0; scrolledDown = false },
             onPlay = { stack.add(it) }, onOpen = open)
         else if (profile == null) WhoIsWatchingScreen(vm, active = !showSplash) { tab = 0; scrolledDown = false }
-        else when (val top = stack.lastOrNull()) {
+        else {
+            // 0.9.31: pages open and close with a spring: a new page grows in from slightly smaller and fades in, the one
+            // behind sinks back a little; going back does the reverse. The video player and trailers open instantly.
+            val target = stack.lastOrNull()
+            val depth = stack.size
+            var lastDepth by remember { mutableIntStateOf(depth) }
+            val forward = depth >= lastDepth
+            SideEffect { lastDepth = depth }
+            androidx.compose.animation.AnimatedContent(target,
+                transitionSpec = {
+                    val instant = !Feature.motion31 || initialState is Screen.Player || targetState is Screen.Player || initialState is Screen.Trailer || targetState is Screen.Trailer
+                    if (instant) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                    else if (forward) (androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.scaleIn(spring(dampingRatio = 0.82f, stiffness = 380f), initialScale = 0.92f) +
+                            androidx.compose.animation.slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 380f)) { it / 6 }) togetherWith
+                        (androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.scaleOut(tween(220), targetScale = 0.96f))
+                    else (androidx.compose.animation.fadeIn(tween(200)) + androidx.compose.animation.scaleIn(spring(dampingRatio = 0.85f, stiffness = 380f), initialScale = 0.96f)) togetherWith
+                        (androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.scaleOut(spring(dampingRatio = 0.9f, stiffness = 420f), targetScale = 0.9f) +
+                            androidx.compose.animation.slideOutHorizontally(tween(220)) { it / 5 })
+                }, label = "pages") { top ->
+        when (top) {
             is Screen.Player -> key(top) {
                 // A saved link to the app's own relay (127.0.0.1:port) is dead after a restart (its port changes): the
                 // title is looked up fresh instead (Continue Watching used to fail first, then recover after 15–20 s).
@@ -353,6 +374,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     action = android.content.Intent.ACTION_VIEW
                     flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra("musicHome", true)
+                    putExtra("skipIntro", true)   // 0.9.31: from inside Xstream: no opening animation or profile picker
                     MusicLibraryStore.currentProfileId()?.let { putExtra("profileId", it) }
                 }) } else tab = 2
             }
@@ -411,6 +433,8 @@ fun App(vm: AppViewModel = viewModel()) {
             }
             }   // LocalLiquidBackdrop
             }   // null ->
+        }
+            }
         }
         if (profile != null && stack.lastOrNull() !is Screen.Player && stack.lastOrNull() !is Screen.Trailer) voteFor?.let { m ->
             key(m.id) { VoteCapsule(m, onVote = { v -> vm.vote(m, v) }, onDismiss = { voteFor = null }) }

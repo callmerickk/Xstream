@@ -87,7 +87,11 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
     // the square is cut from the picture itself (no bars). Wide covers already cut them with Crop.
     val barred = albumArt == null && !wide && (model?.contains("/sddefault") == true || model?.contains("/hqdefault") == true)
     androidx.compose.foundation.layout.Box(modifier.then(androidx.compose.ui.Modifier.clipToBounds())) {
-    AsyncImage(model, description, androidx.compose.ui.Modifier.matchParentSize().then(if (barred) androidx.compose.ui.Modifier.graphicsLayer { scaleX = 1.34f; scaleY = 1.34f } else androidx.compose.ui.Modifier), contentScale = ContentScale.Crop, onError = {
+    // 0.9.31: decode at the asked size (px), not at the laid-out size: the cover ring lays cards out small and scales
+    // them up with graphicsLayer, so Coil decoded tiny bitmaps that were then blown up (the blocky, blurry posters).
+    val ictx = androidx.compose.ui.platform.LocalContext.current
+    val req = remember(model, px) { coil.request.ImageRequest.Builder(ictx).data(model).size(px).precision(coil.size.Precision.EXACT).crossfade(180).build() }
+    AsyncImage(req, description, androidx.compose.ui.Modifier.matchParentSize().then(if (barred) androidx.compose.ui.Modifier.graphicsLayer { scaleX = 1.34f; scaleY = 1.34f } else androidx.compose.ui.Modifier), contentScale = ContentScale.Crop, onError = {
         if (chain == null && !raw && base != url) { raw = true; MusicLog.add("cover: sized picture failed, using the original address") }
         if (chain != null && !givenUp) {
             // Only a real "not found" marks a size as missing for good. A network hiccup (slow first load, the

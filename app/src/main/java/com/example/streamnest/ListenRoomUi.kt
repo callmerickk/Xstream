@@ -142,7 +142,7 @@ private fun ListenRoomBar(modifier: Modifier) {
     val queue by ListenRoom.queue.collectAsStateWithLifecycle()
     val names = listOf("You") + members.filterKeys { it != Together.me }.values.map { it.name ?: "Friend" }
     Row(
-        modifier.clip(RoundedCornerShape(22.dp)).background(Color(0xCC1D1D1D)).padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier.smokyGlass(RoundedCornerShape(22.dp), true).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.clickable { ListenRoomUi.panel.value = true }, verticalAlignment = Alignment.CenterVertically) {
@@ -185,7 +185,9 @@ private fun ListenRoomDialog(onClose: () -> Unit) {
     val host = Together.isHost
     AlertDialog(
         onDismissRequest = onClose,
-        containerColor = Color(0xFF1D1D1D),
+        // 0.9.31: smoky glass, like the Up next tray
+        modifier = Modifier.smokyGlass(RoundedCornerShape(28.dp), MusicPerf.lightGlass(ctx)),
+        containerColor = Color.Transparent,
         title = { Text("Listen together", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
             Column {
@@ -232,9 +234,12 @@ private fun ListenQueueDialog(onClose: () -> Unit) {
     val items by ListenRoom.queue.collectAsStateWithLifecycle()
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     val playingId = now.track?.id?.removePrefix("yt:")
+    val ctx = LocalContext.current
     AlertDialog(
         onDismissRequest = onClose,
-        containerColor = Color(0xFF1D1D1D),
+        // 0.9.31: smoky glass, like the Up next tray
+        modifier = Modifier.smokyGlass(RoundedCornerShape(28.dp), MusicPerf.lightGlass(ctx)),
+        containerColor = Color.Transparent,
         title = { Text("Shared queue", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
             if (items.isEmpty()) {

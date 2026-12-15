@@ -589,9 +589,11 @@ object MusicPlayer {
                 val mix = RadioMix.build(i.id, n)
                 mix.extra?.let { counterparts.putAll(it.counterparts) }
                 MusicLog.add("radio: ${mix.songs.size} songs, all shuffled (new order each play), flavour: ${mix.flavour}")
-                replaceRadio(ctx, mix.songs.map { ytTrack(it) }, keep)
+                if (inRoom()) ListenSync.shareQueue(listOf(ytTrack(i)) + mix.songs.map { ytTrack(it) })   // 0.9.31: the room gets it too
+                else replaceRadio(ctx, mix.songs.map { ytTrack(it) }, keep)
             } else {
-                replaceRadio(ctx, n.queue.filter { it.id != i.id }.map { ytTrack(it) }, keep)
+                if (inRoom()) ListenSync.shareQueue(listOf(ytTrack(i)) + n.queue.filter { it.id != i.id }.map { ytTrack(it) })
+                else replaceRadio(ctx, n.queue.filter { it.id != i.id }.map { ytTrack(it) }, keep)
             }
         }
     }

@@ -40,6 +40,8 @@ object Feature {
     /** 0.9.25: Liquid glass look (LiquidGlass.kt, LiquidUi.kt): theme card, glass tab bar, Home deck, Island, Chats tab,
      *  Library on Me, TMDB credit. Off = no theme card and nothing written. */
     val liquid25: Boolean = on("liquid25")
+    /** 0.9.31: pages open and close with a spring (scale + fade + slide); the video player opens without it. */
+    val motion31: Boolean = on("motion31")
     /** Xconnect X1 (duet-xconnect.md): the Xconnect chat and calling app inside Xstream (XconnectActivity.kt, its launcher
      *  entry in the phone brand manifest, the "Xconnect" shortcut on the app icon). Off = launcher entry and shortcut
      *  switched off and the Activity closes at once; nothing else runs. Phone only. */

@@ -294,6 +294,20 @@ object ListenSync {
     }
 
     // ── the host starts a room ──
+    /** 0.9.31: whatever the host (or anyone allowed to control) plays becomes the room's queue: the song and its radio. */
+    suspend fun shareQueue(list: List<LiveServer.Track>) {
+        val c = Together.code.value ?: return
+        if (!ListenRoom.canControl() || list.isEmpty()) return
+        val now = Together.serverNow()
+        val seed = LinkedHashMap<String, JsonElement>()
+        list.take(100).forEachIndexed { i, tr ->
+            ListenTogether.fromTrack(tr, Together.me, Together.myName, now)?.let { e -> seed[ListenTogether.newKey(now + i, Together.me)] = ListenTogether.toJson(e) }
+        }
+        if (seed.isEmpty()) return
+        val ok = Together.call("PUT", "${Together.base(c)}/mq", JsonObject(seed).toString()) != null
+        log(if (ok) "room $c: new song and its radio shared (${seed.size} songs)" else "room $c: couldn't share the new queue")
+    }
+
     /** Starts a music room from the song playing now and its queue. Null = done (the code is in Together.code), else why not. */
     suspend fun startRoom(ctx: Context): String? {
         if (!Feature.listenTogether) return "Listen together is off"

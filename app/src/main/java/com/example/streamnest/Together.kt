@@ -1,5 +1,7 @@
 package com.example.streamnest
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -1192,7 +1194,11 @@ val QuickEmoji = listOf("😂", "😮", "🔥", "❤️", "😢", "👏")
 @Composable
 fun QuickReactBar(modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    Row(modifier.clip(RoundedCornerShape(26.dp)).background(Color(0xCC14151B)).border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(26.dp)).padding(4.dp),
+    // 0.9.31: drag it anywhere (it stays where you leave it while the room is open).
+    var drag by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    Row(modifier.offset { androidx.compose.ui.unit.IntOffset(drag.x.toInt(), drag.y.toInt()) }
+        .pointerInput(Unit) { androidx.compose.foundation.gestures.detectDragGestures { ch, d -> ch.consume(); drag += d } }
+        .clip(RoundedCornerShape(26.dp)).background(Color(0xCC14151B)).border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(26.dp)).padding(4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clip(CircleShape).clickable { open = !open }, Alignment.Center) {
             Icon(if (open) Icons.Default.Close else Icons.Default.EmojiEmotions, "React", Modifier.size(22.dp), tint = Color(0xFFFFD0CC))

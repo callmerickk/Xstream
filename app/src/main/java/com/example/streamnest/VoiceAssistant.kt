@@ -894,7 +894,7 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
     val density = androidx.compose.ui.platform.LocalDensity.current
     val imeDp = with(density) { androidx.compose.foundation.layout.WindowInsets.ime.getBottom(this).toDp() }
     val navDp = with(density) { androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(this).toDp() }
-    val h0 = if (liq) minOf(430, (cfg.screenHeightDp * 0.46f).toInt()).dp else minOf(600, (cfg.screenHeightDp * 0.68f).toInt()).dp
+    val h0 = if (liq) minOf(520, (cfg.screenHeightDp * 0.56f).toInt()).dp else minOf(600, (cfg.screenHeightDp * 0.68f).toInt()).dp
     val restBottom = navDp + if (liq) 92.dp else 136.dp
     val kbBottom = imeDp + 12.dp
     val lift = (kbBottom - restBottom).coerceAtLeast(0.dp)
@@ -917,7 +917,7 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (liq) 0.5f else 0.92f, 1f)
                     }
                     .clip(shape)
-                    .then(if (liq) Modifier.liquidGlass(liqBackdrop, 30.dp, tint = Color(0xC20B0A0F), level = 0.55f, blur = 26.dp, chroma = 0.02f)
+                    .then(if (liq) Modifier.smokyGlass(shape, MusicPerf.lightGlass(androidx.compose.ui.platform.LocalContext.current))
                         else Modifier.background(Brush.verticalGradient(listOf(Color(0xF7260C12), Color(0xF7120910), Color(0xFA0B080B))))
                             .border(1.dp, Brush.verticalGradient(listOf(Color(0x80FF5A64), Color(0x33FF5A64))), shape))
                     .quietClick { focus.clearFocus() },
@@ -1015,7 +1015,8 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
                         val cta = when (s.state) { XState.Speaking -> "INTERRUPT"; XState.Thinking -> "THINKING…"; XState.Listening -> "LISTENING…"; XState.Idle -> "TAP TO TALK" }
                         Row(
                             Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(25.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0xFFB0060F), Color(0xFFE50914), Color(0xFFFF4B55))))
+                                .background(if (liq) Brush.horizontalGradient(listOf(Color(0xB3B0060F), Color(0xB3E50914), Color(0xB3FF4B55))) else Brush.horizontalGradient(listOf(Color(0xFFB0060F), Color(0xFFE50914), Color(0xFFFF4B55))))
+                                .then(if (liq) Modifier.lightGlass(RoundedCornerShape(25.dp), Color.White, 0.8f) else Modifier)
                                 .quietClick { focus.clearFocus(); s.tapOrb() },
                             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1039,10 +1040,13 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
 }
 
 @Composable
+private fun liqOn() = Liquid.on(Public.vm?.texts?.value)
+
+@Composable
 private fun RoundBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(50.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape).quietClick(onClick),
+        Modifier.size(50.dp).clip(CircleShape).then(if (liqOn()) Modifier.background(Color(0x1FFFFFFF)).lightGlass(CircleShape, Color.White, 0.9f)
+            else Modifier.background(Color.White.copy(alpha = 0.06f)).border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)).quietClick(onClick),
         Alignment.Center,
     ) { Icon(icon, label, Modifier.size(20.dp), tint = Color.White) }
 }
@@ -1054,8 +1058,8 @@ private fun Color.luminanceLow(): Boolean = red * 0.299f + green * 0.587f + blue
 private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.padding(horizontal = 3.dp).size(40.dp).clip(CircleShape)
-            .background(Color.White.copy(alpha = if (on) 0.10f else 0.05f))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+            .then(if (liqOn()) Modifier.background(Color(if (on) 0x2EFFFFFF else 0x1AFFFFFF)).lightGlass(CircleShape, Color.White, 0.85f)
+                else Modifier.background(Color.White.copy(alpha = if (on) 0.10f else 0.05f)).border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape))
             .quietClick(onClick),
         Alignment.Center,
     ) { Icon(icon, label, Modifier.size(18.dp), tint = Color.White) }
@@ -1087,8 +1091,8 @@ private fun SuggestionChips(onPick: (String) -> Unit) {
         listOf("Like Interstellar, lighter", "Surprise me", "Continue my show", "Hindi thriller").forEach { c ->
             Text(
                 c,
-                Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0x14E50914))
-                    .border(1.dp, Color(0x52FF5A64), RoundedCornerShape(18.dp))
+                Modifier.clip(RoundedCornerShape(18.dp)).background(Color(if (liqOn()) 0x26E50914 else 0x14E50914))
+                    .then(if (liqOn()) Modifier.lightGlass(RoundedCornerShape(18.dp), Color.White, 0.7f) else Modifier.border(1.dp, Color(0x52FF5A64), RoundedCornerShape(18.dp)))
                     .quietClick { onPick(c) }.padding(horizontal = 12.dp, vertical = 8.dp),
                 fontSize = 12.sp, color = Color(0xFFFBE7E9),
             )

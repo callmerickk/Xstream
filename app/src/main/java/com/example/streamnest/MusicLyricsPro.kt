@@ -175,7 +175,7 @@ object LyricsHub {
     fun setOffset(ctx: Context, id: String, ms: Long) { prefs(ctx).edit().putLong("lyrOff_$id", ms).apply() }
     fun size(ctx: Context): Int = prefs(ctx).getInt("lyrSize", 1)
     fun setSize(ctx: Context, v: Int) { prefs(ctx).edit().putInt("lyrSize", v).apply() }
-    fun centered(ctx: Context): Boolean = prefs(ctx).getBoolean("lyrCenter", false)
+    fun centered(ctx: Context): Boolean = prefs(ctx).getBoolean("lyrCenter", true)
     fun setCentered(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("lyrCenter", v).apply() }
     fun mini(ctx: Context): Boolean = prefs(ctx).getBoolean("lyrMini", true)
     fun setMini(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("lyrMini", v).apply() }
@@ -246,7 +246,9 @@ private fun FillWord(w: LyricWord, pos: () -> Long, fontSize: Float, glow: Boole
                 // started is fully dim (before, its first letter was already lit) and a finished word is fully bright.
                 val p = WordTiming.progress(w, pos()).coerceIn(0f, 1f)
                 val dim = Color.White.copy(alpha = 0.32f)
-                val soft = (size.height * 0.55f).coerceAtMost(size.width * 0.5f)
+                // 0.9.31: character by character: the soft edge is about one letter wide, so letters light one at a time.
+                val letters = w.text.trim().length.coerceAtLeast(1)
+                val soft = (size.width / letters * 0.6f).coerceIn(1f, size.height * 0.4f)
                 val x = -soft + p * (size.width + 2 * soft)
                 drawRect(Brush.horizontalGradient(0f to Color.White, 1f to dim, startX = x - soft, endX = x + soft), blendMode = BlendMode.DstIn)
             },
@@ -511,7 +513,7 @@ fun MiniLyrics(t: LiveServer.Track?, vid: String?, modifier: Modifier = Modifier
     val pos: () -> Long = { clock.value + offset }
     val cur by remember(lines) { derivedStateOf { lines.indexOfLast { it.startMs <= pos() } } }
     AnimatedContent(
-        cur, modifier.fillMaxWidth().height(70.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
+        cur, modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
         transitionSpec = {
             (slideInVertically(spring(dampingRatio = 0.86f, stiffness = 150f)) { it / 2 } + fadeIn(tween(260))) togetherWith
                 (slideOutVertically(spring(dampingRatio = 0.86f, stiffness = 150f)) { -it / 2 } + fadeOut(tween(200)))
@@ -519,10 +521,11 @@ fun MiniLyrics(t: LiveServer.Track?, vid: String?, modifier: Modifier = Modifier
     ) { c ->
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             val line = lines.getOrNull(c)
-            if (line == null || line.text.isBlank()) Text("♪  ·  ·  ·", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0x99FFFFFF))
-            else LineWords(line, true, pos, 18f, false)
+            if (line == null || line.text.isBlank()) Text("♪  ·  ·  ·", Modifier.fillMaxWidth(), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0x99FFFFFF), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            else LineWords(line, true, pos, 19f, true)
             lines.getOrNull(c + 1)?.text?.takeIf { it.isNotBlank() }?.let {
-                Text(it, Modifier.padding(top = 2.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0x66FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(it, Modifier.fillMaxWidth().padding(top = 4.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0x59FFFFFF), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     }

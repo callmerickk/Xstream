@@ -118,7 +118,7 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
     val backdrop = LocalLiquidBackdrop.current
     val slots = remember {
         listOf(LiquidSlot(0, "Home", Icons.Outlined.Home), LiquidSlot(1, "Search", Icons.Outlined.Search), LiquidSlot(-1, "Music", Icons.Outlined.MusicNote),
-            LiquidSlot(4, "Chats", Icons.Outlined.ChatBubbleOutline), LiquidSlot(3, "Me", null))
+            LiquidSlot(4, "Connect", Icons.Outlined.ChatBubbleOutline), LiquidSlot(3, "Me", null))
     }
     val selected = slots.indexOfFirst { it.tab == tab }.coerceAtLeast(0)
     val scope = rememberCoroutineScope()
@@ -128,6 +128,7 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
     val away by animateFloatAsState(if (threadOpen || ime) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 420f), label = "barAway")
     // Centre x of every slot, measured after layout (px, inside the bar).
     val centers = remember { mutableStateMapOf<Int, Float>() }
+    val widths = remember { mutableStateMapOf<Int, Float>() }
     var slotW by remember { mutableFloatStateOf(0f) }
     val x = remember { Animatable(Float.NaN) }
     var dragging by remember { mutableStateOf(false) }
@@ -152,7 +153,7 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
     // 0.9.26b: icons only, in a compact pill centred at the bottom.
     Box(modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp)
         .graphicsLayer { translationY = maxOf(hide.value, away) * (size.height + 60.dp.toPx()); alpha = 1f - away * 0.6f }, Alignment.Center) {
-        Box(Modifier.width((slots.size * 62 + 12).dp).height(62.dp)
+        Box(Modifier.width((slots.size * 56 + 84).dp).height(62.dp)
             .shadow(24.dp, RoundedCornerShape(31.dp), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(31.dp))
             .liquidGlass(backdrop, 31.dp, tint = Color(0x990C0C12), level = 0.7f, blur = 12.dp, chroma = 0.02f)
@@ -184,30 +185,40 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
                 }
             }) {
             // The drop: a brighter glass lens under the chosen icon; it grows while held and stretches as it moves.
+            // 0.9.31: the drop takes the width of the chosen tab (which opens up to show its name) and has a red tint.
+            val dropPx by animateFloatAsState(((if (dragging) slotW else widths[selected] ?: slotW) - with(density) { 6.dp.toPx() }).coerceAtLeast(0f),
+                spring(dampingRatio = 0.75f, stiffness = 420f), label = "dropW")
             if (!x.value.isNaN() && slotW > 0f) {
-                val w = with(density) { (slotW - 6.dp.toPx()).toDp() }
+                val w = with(density) { dropPx.toDp() }
                 Box(Modifier.width(w).fillMaxHeight().padding(vertical = 6.dp)
                     .graphicsLayer {
-                        translationX = x.value - (slotW - 6.dp.toPx()) / 2f
+                        translationX = x.value - dropPx / 2f
                         val st = (abs(velocity) / 40f).coerceAtMost(0.35f)
                         scaleX = 1f + 0.10f * press + st
                         scaleY = 1f + 0.10f * press - st * 0.45f
                     }
                     .clip(RoundedCornerShape(25.dp))
-                    .liquidGlass(backdrop, 25.dp, tint = Color(0x33FFFFFF), level = 0.5f + 0.4f * press, blur = 2.dp, chroma = 0.03f))
+                    .liquidGlass(backdrop, 25.dp, tint = Color(0x40E50914), level = 0.5f + 0.4f * press, blur = 2.dp, chroma = 0.03f)
+                    .border(1.dp, Brush.horizontalGradient(listOf(Color(0x66FF5A64), Color(0x22FFFFFF), Color(0x55FF5A64))), RoundedCornerShape(25.dp)))
             }
             Row(Modifier.fillMaxSize().onGloballyPositioned { slotW = it.size.width / slots.size.toFloat() }) {
                 slots.forEachIndexed { i, s ->
                     val near = if (x.value.isNaN() || slotW <= 0f) (if (i == selected) 1f else 0f)
                         else (1f - abs(x.value - (target(i).takeIf { !it.isNaN() } ?: 0f)) / slotW).coerceIn(0f, 1f)
-                    Column(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { c -> centers[i] = c.positionInParent().x + c.size.width / 2f },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    val open = i == selected && !dragging
+                    val wgt by animateFloatAsState(if (open) 2.3f else 1f, spring(dampingRatio = 0.78f, stiffness = 380f), label = "slotW$i")
+                    Row(Modifier.weight(wgt).fillMaxHeight().onGloballyPositioned { c -> centers[i] = c.positionInParent().x + c.size.width / 2f; widths[i] = c.size.width.toFloat() },
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         val tint = lerp(Color(0x99FFFFFF), Color.White, near)
                         Box(Modifier.size(30.dp).graphicsLayer { val sc = 1f + 0.14f * near; scaleX = sc; scaleY = sc }, Alignment.Center) {
                             if (s.icon != null) Icon(s.icon, s.label, Modifier.size(26.dp), tint = tint)
                             else Box(Modifier.size(27.dp).clip(CircleShape).background(Color(0xFFD81B60)), Alignment.Center) {
                                 Text(initial.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
+                        }
+                        androidx.compose.animation.AnimatedVisibility(open, enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 420f)),
+                            exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.shrinkHorizontally(tween(160))) {
+                            Text(s.label, Modifier.padding(start = 7.dp), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
                         }
                     }
                 }
