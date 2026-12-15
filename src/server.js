@@ -38,6 +38,7 @@ import { mountAppApi2 } from './appapi2.js';
 import { mountAppApi3 } from './appapi3.js';
 import { mountAppApi4 } from './appapi4.js';
 import { mountAppApi5 } from './appapi5.js';
+import { mountXconnect } from './xconnect.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -400,6 +401,7 @@ mountAppApi2(app);
 mountAppApi3(app);
 mountAppApi4(app);
 mountAppApi5(app);
+mountXconnect(app);   // Xconnect: Firebase-signed-in phones, not the owner key
 
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);
