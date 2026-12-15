@@ -68,9 +68,12 @@ object YtMusic {
 
     /** 0.9.18: a song's own album art (googleusercontent, any size) when its video pictures are missing. */
     private val artCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** 0.9.23: true when YouTube Music answered for this song and has no album art (so retrying is pointless). */
+    fun knownNoArt(videoId: String) = artCache[videoId]?.isBlank() == true
     suspend fun songArt(videoId: String): String? {
         artCache[videoId]?.let { return it.ifBlank { null } }
-        val r = endpoint("next", buildJsonObject { put("videoId", videoId); put("isAudioOnly", true) }) ?: return null
+        val r = endpoint("next", buildJsonObject { put("videoId", videoId); put("isAudioOnly", true) })
+            ?: run { MusicLog.add("cover: YouTube Music gave no answer for $videoId"); return null }
         // 0.9.21: only this song's own square album art (lh3), largest size; never artist avatars (yt3/ggpht)
         // and never another song's picture from elsewhere in the answer.
         var best: String? = null
