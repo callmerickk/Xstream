@@ -22,3 +22,4 @@ object ReleaseFeatures {
         if (Feature.wtSplit) add(NewFeature("wtSplit", "Watch together, side by side", "In the Liquid glass theme the video sits on one side and People, Chat and Queue on the other. Tap the split button to switch; Xstream remembers it.", Demo.WATCH_TOGETHER))
         if (Feature.connect32) add(NewFeature("connect32", "Connect, all new", "In the Liquid glass theme, Connect has Chats, Calls, Rooms and You: pin, archive, star, forward, search in a chat, chat info and disappearing messages.", Demo.GENERIC))
     }
+}

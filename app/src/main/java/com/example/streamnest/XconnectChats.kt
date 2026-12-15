@@ -712,7 +712,7 @@ private fun XcHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 private fun EncryptionNotice(chat: XcChat, encrypted: Boolean, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), Alignment.Center) {
         if (!encrypted) Text(
-            "Messages here clear after ${keepLabel(chat.keepHours)}. View-once photos are gone once opened. End-to-end encryption comes with Xconnect's own chats.",
+            "Messages here clear after ${xcKeepLabel(chat.keepHours)}. View-once photos are gone once opened. End-to-end encryption comes with Xconnect's own chats.",
             Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(12.dp)).background(Color(0x14F3D88A))
                 .border(1.dp, Color(0x2EF3D88A), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
             fontSize = 12.sp, color = NoticeYellow, textAlign = TextAlign.Center, lineHeight = 16.sp,
@@ -1074,7 +1074,7 @@ internal fun xcWallpaper(i: Int): Brush {
     return if (i <= 0) Brush.radialGradient(c, Offset(900f, 0f), 900f) else Brush.verticalGradient(c)
 }
 
-internal fun keepLabel(h: Int): String = when {
+internal fun xcKeepLabel(h: Int): String = when {
     h <= 0 -> "never"
     h < 48 -> "$h hours"
     h % 24 == 0 -> "${h / 24} days"
@@ -1178,8 +1178,8 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(XcColors.Card)) {
                     InfoRow(Icons.AutoMirrored.Outlined.VolumeOff, "Mute notifications", if (chat.muted) "On" else "Off") { store.toggleMute(chat.id) }
                     InfoRow(Icons.Outlined.Wallpaper, "Wallpaper", xcWallpapers.getOrNull(chat.wallpaper)?.first ?: "Default") { pickWall = true }
-                    InfoRow(Icons.Outlined.Timer, "Disappearing messages", if (keep.isEmpty()) "${keepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }}, fixed" else keepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }) {
-                        if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${keepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true
+                    InfoRow(Icons.Outlined.Timer, "Disappearing messages", if (keep.isEmpty()) "${xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }}, fixed" else xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }) {
+                        if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${xcKeepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true
                     }
                     InfoRow(Icons.Outlined.StarOutline, "Starred messages", "${starred.size}") { tab = 3 }
                     if (store.encrypted) InfoRow(Icons.Outlined.Lock, "Encryption", "Safety number", onClick = onSafety)
@@ -1249,7 +1249,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(20.dp).clip(CircleShape).border(2.dp, if (chat.keepHours == h) XcColors.Accent else XcColors.Sub, CircleShape).padding(4.dp)
                         .clip(CircleShape).background(if (chat.keepHours == h) XcColors.Accent else Color.Transparent))
-                    Text(if (h <= 0) "Off" else keepLabel(h).replaceFirstChar { it.uppercase() }, Modifier.padding(start = 14.dp), fontSize = 16.sp, color = Color.White)
+                    Text(if (h <= 0) "Off" else xcKeepLabel(h).replaceFirstChar { it.uppercase() }, Modifier.padding(start = 14.dp), fontSize = 16.sp, color = Color.White)
                 }
             }
         }
