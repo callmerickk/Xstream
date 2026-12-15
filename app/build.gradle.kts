@@ -220,6 +220,8 @@ dependencies {
     // Plugins are built with coroutines 1.11 (runBlocking is "runBlockingK" there): use the same version.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    // Xconnect end-to-end encryption: X25519 / Ed25519 primitives (Apache-2.0)
+    implementation("com.google.crypto.tink:tink-android:1.13.0")
     implementation("com.fasterxml.jackson.core:jackson-databind:2.17.2")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.17.2")
     implementation("com.google.code.gson:gson:2.11.0")
