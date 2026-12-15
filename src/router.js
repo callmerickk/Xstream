@@ -10,7 +10,7 @@ import { decrypt } from './secrets.js';
 import { ring, ringOnce } from './notify.js';
 import { onStageDone, failTaskForJob, STAGE_SYSTEM } from './pipeline.js';
 import { stageTiers, tierModels, routerModels } from './models.js';
-import { roleCandidates } from './roles.js';
+import { roleCandidates, roleOfStage } from './roles.js';
 import { playbookPrompt } from './playbook.js';
 import { promptWithPartial, partialText, lastCheckpointId, makeProgressWriter } from './checkpoints.js';
 import { promptForJob, hasTaskFiles } from './files.js';
@@ -435,6 +435,14 @@ function choose(job, routing = {}) {
   // `avoid_providers` is a preference, not a ban: try without it before giving up.
   let roles = [];
   try { roles = roleCandidates(job.stage); } catch { roles = []; }
+  // 15 Dec (owner): parts are spread over ALL providers at the same time. Workers' entries are tried with the
+  // provider running the fewest parts first (stable, so list order breaks ties), and the tier fallback below
+  // gets the same order — before, the top entry's provider took every part while the others sat idle.
+  if (roleOfStage(job.stage) === 'workers') {
+    const load = routing.providerRunning || new Map();
+    roles = roles.map((c, i) => ({ c, i, l: load.get(c.model.provider) || 0 })).sort((x, y) => x.l - y.l || x.i - y.i).map((x) => x.c);
+    routing = { ...routing, spreadLoad: load };
+  }
   for (const avoidSet of [avoid, new Set()]) {
     // 0.4 role tree: the role's own ordered list goes first (an entry can pin one account, e.g. "Claude 2").
     for (const c of roles) {
@@ -449,7 +457,9 @@ function choose(job, routing = {}) {
       if (route) return route;
     }
     for (const tier of stageTiers(job.stage)) {
-      for (const model of tierModels(tier)) {
+      const tm = tierModels(tier);
+      const ld = routing.spreadLoad;
+      for (const model of ld ? tm.map((m, i) => ({ m, i })).sort((x, y) => (ld.get(x.m.provider) || 0) - (ld.get(y.m.provider) || 0) || x.i - y.i).map((x) => x.m) : tm) {
         const route = routeFor(model, avoidSet, skip, promptChars, routing);
         if (route) return route;
       }

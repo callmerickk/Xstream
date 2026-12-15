@@ -91,7 +91,8 @@ export function syncPaid() {
   }
 }
 
-const CODEX_MODELS = ['gpt-5-codex', 'gpt-5', 'gpt-5-mini', 'o4-mini'];
+// 15 Dec: gpt-5, gpt-5-mini and o4-mini are refused on a ChatGPT-account Codex login; only gpt-5-codex works.
+const CODEX_MODELS = ['gpt-5-codex'];
 const secretOf = (a) => { try { return a.secret_enc ? decrypt(a.secret_enc) : null; } catch { return null; } };
 
 function runAgyModels(account) {

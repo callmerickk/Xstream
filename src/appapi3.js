@@ -3,6 +3,7 @@
 // timelines, plate with collect, live events) and Developer (playbook, staged updates apply / rollback).
 // Reuses the hub's own account logic: randomAlias, AES-256-GCM secrets, insertAccount, rebalanceReserves.
 
+import { slotStats } from './slots.js';
 import { all, get, run, logEvent, insertAccount, getAccount, deleteAccount, randomAlias, setting } from './db.js';
 import { encrypt, decrypt, mask } from './secrets.js';
 import { getProvider, listProviders, parseCustom } from './providers/index.js';
@@ -41,6 +42,12 @@ function maskedKey(a) {
 }
 
 /** Provider answering right now: the last app answer or worker job in the last 30 minutes. */
+function busyProviders() {
+  const set = new Set();
+  try { for (const r of all("SELECT DISTINCT provider FROM jobs WHERE status = 'running' AND provider IS NOT NULL")) set.add(r.provider); } catch { /* jobs table shape */ }
+  try { for (const k of slotStats().keys) { const id = Number(String(k).split('|')[0]); const a = get('SELECT provider FROM accounts WHERE id = ?', id); if (a) set.add(a.provider); } } catch { /* no slots */ }
+  return set;
+}
 function inUseProvider() {
   const since = Date.now() - 30 * 60_000;
   const a = get('SELECT provider, at FROM app_requests WHERE ok = 1 AND at >= ? ORDER BY at DESC LIMIT 1', since);
@@ -93,6 +100,7 @@ export function mountAppApi3(app) {
     const now = Date.now();
     const since = dayStart();
     const inUse = inUseProvider();
+    const busy = busyProviders();
     const accounts = all('SELECT * FROM accounts ORDER BY provider ASC, id ASC');
     const reqToday = new Map(all('SELECT provider, COUNT(*) AS c FROM app_requests WHERE at >= ? GROUP BY provider', since).map((r) => [r.provider, Number(r.c)]));
     const providers = listProviders().filter((p) => !PAUSED.includes(p.id)).map((p) => {
@@ -101,7 +109,7 @@ export function mountAppApi3(app) {
         .map((m) => ({ name: String(m.model || '').split('|').pop(), ok: Boolean(Number(m.healthy)) }));
       const uses = rows.reduce((s, a) => s + a.usesToday, 0);
       return {
-        id: p.id, label: p.label, short: p.short || p.id.slice(0, 2), wired: Boolean(p.wired), inUse: p.id === inUse,
+        id: p.id, label: p.label, short: p.short || p.id.slice(0, 2), wired: Boolean(p.wired), inUse: p.id === inUse || busy.has(p.id),
         accounts: rows, models, requestsToday: Math.max(uses, reqToday.get(p.id) || 0),
         avgLimit: rows.length ? Math.round(rows.reduce((s, a) => s + a.limitPct, 0) / rows.length) : 0,
       };

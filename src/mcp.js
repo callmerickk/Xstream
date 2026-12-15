@@ -386,7 +386,7 @@ export function registerTools(server, role = 'owner') {
     inputSchema: { file: z.enum(['active', 'decisions', 'progress']).optional() },
   }, async ({ file }) => {
     const names = file ? [file] : BANK_FILES;
-    return { content: [{ type: 'text', text: names.map((n) => `## ${n}\n${bankRead(n).trim() || '(empty)'}`).join('\n\n').slice(0, 12000) }] };
+    return { content: [{ type: 'text', text: names.map((n) => { const t = bankRead(n).trim(); const body = n === 'active' ? t.slice(0, 5000) : (t.length > 3000 ? `…(older lines cut, newest below)\n${t.slice(-3000)}` : t); return `## ${n}\n${body || '(empty)'}`; }).join('\n\n').slice(0, 12000) }] };
   });
   addTool(server, 'bank_update', {
     title: 'Update memory bank',
