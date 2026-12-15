@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.30", "15 Dec 2026", "Xconnect: chats", listOf(
+        "Xconnect's chat list: search, filters (All, Unread, Groups, Favourites), online dots, unread counts and ticks; long-press a chat to make it a favourite",
+        "The chat screen: date chips, bubbles with tails, swipe a message right (or long-press) to reply, reactions, photos and voice notes with a waveform, typing dots",
+        "The message box sits right on top of the keyboard; the button is a mic when the box is empty (hold to record, slide left to cancel) and send when you type",
+        "Tap a name to see the safety number",
+        "Test build: the chats are made up and nothing is sent yet",
+    )),
     Release("0.9.28", "15 Dec 2026", "Xconnect: the first test", listOf(
         "Xconnect, a chat and calling app inside Xstream, with its own icon and opening",
         "Sign in with the same account as Xstream",
@@ -723,6 +730,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.30", "15 Dec 2026", "Xconnect X2: chat list and chat screen (versionCode 92)", listOf(
+        "xconnect/XcStore.kt: XcStore interface (chats, messages, sendText / sendPhoto / sendVoice, react, opened / closed, favourite, verified, safetyNumber) and FakeXcStore (made-up chats from the preview; sends go through Xc.crypto.seal + Xc.relay.send stand-ins, FakeXcRelay receipts move the ticks; 1:1 chats type and answer with a made-up line); Xc.store",
+        "XconnectChats.kt: chat list (search on names and last message, All / Unread n / Groups / Favourites, online dot, unread badge, ticks, typing…), chat screen (encryption notice, date chips, BubbleShape tails on the first of a run, swipe-right / long-press reply, reaction bar + chips, double-tap ❤️, photo bubble + viewer, voice bubble with waveform and MediaPlayer, typing dots, safety-number sheet with Mark verified)",
+        "Composer on the keyboard: windowInsetsPadding(WindowInsets.ime.union(navigationBars)), LazyColumn reverseLayout, adjustResize on XconnectActivity (manifest, from X1); mic/send button: hold to record (MediaRecorder AAC to cache/xc-voice, amplitude waveform), slide left 120 dp to cancel, under 1 s discarded",
+        "Attach: Photo (picker, copied to cache/xc-photos); Video, File, Camera, Location, emoji, calls and QR say they come later. Stand-ins still behind Xc.DEBUG_FAKE; StreamX unchanged",
+    )),
     Release("0.9.28", "15 Dec 2026", "Xconnect X1: shell (versionCode 90)", listOf(
         "XconnectActivity + launcher activity-alias XconnectLauncher (phone brand manifest, own task, adjustResize); Feature.xconnect (off = alias disabled, shortcut removed, Activity finishes)",
         "Opening = MusicLogoOpening timings with the Xconnect logo (stand-in until the owner picks A-E); sign-in = CloudGate on Cloud.user, no skip",

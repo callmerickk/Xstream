@@ -65,6 +65,8 @@ object Xc {
 
     val crypto: XcCryptoApi get() = FakeXcCrypto
     val relay: XcRelayApi get() = FakeXcRelay
+    /** X2: what the chat screens read and write. Made-up chats on the phone until X3 builds it on the real core. */
+    val store: XcStore get() = FakeXcStore
 }
 
 /**

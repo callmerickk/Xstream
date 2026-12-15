@@ -18,6 +18,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -78,8 +80,8 @@ import kotlinx.coroutines.launch
 /*
  * Xconnect X1 (duet-xconnect.md): the shell. Its own Activity, launcher entry ("Xconnect", activity-alias in the phone
  * brand manifest) and opening, like Xstream Music; sign-in with the same Firebase account (Cloud.user); Chats · Calls ·
- * You as in the approved preview. Chats and Calls show sample rows only: the chat screens come in X2, the real store in
- * X3. Encryption is the stand-in from xconnect/XcApi.kt (Xc.DEBUG_FAKE) until main Claude's xconnect-core lands.
+ * You as in the approved preview. X2 (XconnectChats.kt): the chat list and chat screen on XcStore (made-up chats); the
+ * real store comes in X3, calls in X4. Encryption is the stand-in from xconnect/XcApi.kt (Xc.DEBUG_FAKE) until main Claude's xconnect-core lands.
  * Feature.xconnect off: the launcher entry and shortcut are switched off and this Activity closes at once.
  */
 
@@ -135,7 +137,7 @@ class XconnectActivity : ComponentActivity() {
         enableEdgeToEdge()
         Cloud.init(applicationContext)
         FakeXcRelay.cacheDir = cacheDir
-        ActLog.add("APP", "Xconnect opened (X1 shell, stand-in encryption: ${Xc.DEBUG_FAKE})")
+        ActLog.add("APP", "Xconnect opened (X2 chats, stand-in encryption: ${Xc.DEBUG_FAKE})")
         setContent {
             StreamNestTheme {
                 var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -268,18 +270,9 @@ private enum class XcTab(val label: String, val icon: ImageVector) {
     Chats("Chats", Icons.Outlined.ChatBubbleOutline), Calls("Calls", Icons.Outlined.Call), You("You", Icons.Outlined.Person)
 }
 
-private data class SampleChat(val name: String, val preview: String, val time: String, val unread: Int, val color: Color, val online: Boolean, val mine: Boolean)
 private data class SampleCall(val name: String, val incoming: Boolean, val video: Boolean, val time: String, val missed: Boolean, val color: Color)
 
-// Sample rows only (made-up names, as in the preview). X2 puts the chat list on XcStore.
-private val sampleChats = listOf(
-    SampleChat("Aarav", "Looks great 🔥", "20:46", 2, Color(0xFFFFB46B), true, true),
-    SampleChat("Movie night", "Meera: I'm bringing snacks", "20:30", 1, Color(0xFFC7A6FF), false, false),
-    SampleChat("Meera", "🎤 Voice message (0:22)", "19:12", 0, Color(0xFFFF9BD2), true, false),
-    SampleChat("Kabir", "📷 Photo", "Yesterday", 0, Color(0xFF7BE0FF), false, false),
-    SampleChat("Riya", "You: See you tomorrow", "Yesterday", 0, Color(0xFFB9F27C), false, true),
-    SampleChat("Dev", "🔒 Messages are encrypted", "Mon", 0, Color(0xFFFFE07A), false, false),
-)
+// Sample rows only (made-up names, as in the preview); calls come in X4.
 private val sampleCalls = listOf(
     SampleCall("Aarav", true, true, "Today 20:50", false, Color(0xFFFFB46B)),
     SampleCall("Movie night", false, true, "Today 18:02", false, Color(0xFFC7A6FF)),
@@ -290,25 +283,47 @@ private val sampleCalls = listOf(
 @Composable
 private fun XconnectShell(email: String) {
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(XcTab.Chats) }
-    val ctx = LocalContext.current
-    fun soon(what: String) = Toast.makeText(ctx, "$what comes in a later test build", Toast.LENGTH_SHORT).show()
+    var openChat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
+    val store = Xc.store
+    fun soon(what: String) = XcToast.show("$what comes in a later test build")
     Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            if (Xc.DEBUG_FAKE) TestBanner()
-            AnimatedContent(tab, Modifier.weight(1f), transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "xcTab") { t ->
-                when (t) {
-                    XcTab.Chats -> ChatsTab(::soon)
-                    XcTab.Calls -> CallsTab(::soon)
-                    XcTab.You -> YouTab(email, ::soon)
+        AnimatedContent(
+            openChat,
+            transitionSpec = {
+                if (targetState != null) (slideInHorizontally(tween(260)) { it } + fadeIn(tween(200))) togetherWith fadeOut(tween(220))
+                else fadeIn(tween(200)) togetherWith (slideOutHorizontally(tween(240)) { it } + fadeOut(tween(220)))
+            },
+            label = "xcChat",
+        ) { id ->
+            if (id != null) XcChatScreen(store, id) { openChat = null }
+            else Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    if (Xc.DEBUG_FAKE) TestBanner()
+                    AnimatedContent(tab, Modifier.weight(1f), transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "xcTab") { t ->
+                        when (t) {
+                            XcTab.Chats -> Column(Modifier.fillMaxSize()) {
+                                TopBar("Chats", brand = true) {
+                                    RoundIcon(Icons.Outlined.QrCodeScanner, "Link a device") { soon("Linked devices") }
+                                    RoundIcon(Icons.Filled.MoreVert, "More") { soon("The menu") }
+                                }
+                                XcChatList(store, query, { query = it }, filter, { filter = it }) { openChat = it }
+                            }
+                            XcTab.Calls -> CallsTab(::soon)
+                            XcTab.You -> YouTab(email, ::soon)
+                        }
+                    }
                 }
+                if (tab == XcTab.Chats) Box(
+                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 96.dp).size(56.dp)
+                        .clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable { soon("New chat, new group and new call") },
+                    Alignment.Center,
+                ) { Icon(Icons.Filled.Add, "New chat", tint = XcColors.OnAccent) }
+                TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
             }
         }
-        if (tab == XcTab.Chats) Box(
-            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 96.dp).size(56.dp)
-                .clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable { soon("New chat, group and call") },
-            Alignment.Center,
-        ) { Icon(Icons.Filled.Add, "New chat", tint = XcColors.OnAccent) }
-        TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
+        XcToastHost()
     }
 }
 
@@ -375,61 +390,6 @@ private fun Avatar(name: String, color: Color, online: Boolean, size: Dp = 50.dp
             Text(name.take(1), fontWeight = FontWeight.ExtraBold, color = Color(0xFF0B0D11), fontSize = (size.value * 0.36f).sp)
         }
         if (online) Box(Modifier.align(Alignment.BottomEnd).padding(1.dp).size(12.dp).clip(CircleShape).background(XcColors.Bg).padding(2.dp).clip(CircleShape).background(XcColors.Accent))
-    }
-}
-
-@Composable
-private fun ChatsTab(soon: (String) -> Unit) {
-    var filter by remember { mutableStateOf("All") }
-    Column(Modifier.fillMaxSize()) {
-        TopBar("Chats", brand = true) {
-            RoundIcon(Icons.Outlined.QrCodeScanner, "Link a device") { soon("Linked devices") }
-            RoundIcon(Icons.Filled.MoreVert, "More") { soon("The menu") }
-        }
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(XcColors.Card)
-                .clickable { soon("Search") }.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = XcColors.Sub)
-            Spacer(Modifier.width(8.dp))
-            Text("Search", color = XcColors.Sub)
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All", "Unread 3", "Groups", "Favourites").forEach { c ->
-                val on = c == filter
-                Text(
-                    c,
-                    Modifier.clip(CircleShape).background(if (on) Color(0x292EE6C5) else Color(0x0FFFFFFF))
-                        .then(if (on) Modifier.border(1.dp, Color(0x592EE6C5), CircleShape) else Modifier)
-                        .clickable { filter = c }.padding(horizontal = 13.dp, vertical = 6.dp),
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) XcColors.Accent else Color.White,
-                )
-            }
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
-            items(sampleChats) { c ->
-                Row(Modifier.fillMaxWidth().clickable { soon("The chat screen") }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(c.name, c.color, c.online)
-                    Spacer(Modifier.width(13.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(c.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(c.time, fontSize = 12.sp, color = if (c.unread > 0) XcColors.Accent else XcColors.Sub)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (c.mine) Text("✓✓ ", fontSize = 14.sp, color = XcColors.Seen)
-                            Text(c.preview, Modifier.weight(1f), fontSize = 14.sp, color = XcColors.Sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (c.unread > 0) Box(
-                                Modifier.padding(start = 6.dp).defaultMinSize(minWidth = 21.dp).height(21.dp).clip(RoundedCornerShape(11.dp))
-                                    .background(XcColors.Accent).padding(horizontal = 6.dp),
-                                Alignment.Center,
-                            ) { Text("${c.unread}", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = XcColors.OnAccent) }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

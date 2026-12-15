@@ -19,6 +19,7 @@ object ReleaseFeatures {
 
     // Xstream: this version's new features.
     private val xstream = if (!Feature.xconnect) emptyList() else listOf(
-        NewFeature("xconnect1", "Xconnect", "A chat and calling app inside Xstream, with its own icon. Sign in with your Xstream account. This test has the first screens only.", Demo.GENERIC),
+        NewFeature("xconnect2", "Xconnect chats", "Open a chat in Xconnect: replies, reactions, photos and voice notes (hold the mic, slide to cancel). The box sits right on the keyboard. Test build: made-up chats, nothing is sent.", Demo.GENERIC),
+        NewFeature("xconnect1", "Xconnect", "A chat and calling app inside Xstream, with its own icon. Sign in with your Xstream account.", Demo.GENERIC),
     )
 }

@@ -1,0 +1,279 @@
+package com.example.streamnest.xconnect
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.sin
+
+/*
+ * Xconnect X2: what the chat screens read and write. The screens only ever talk to [XcStore]; in X2 it is
+ * [FakeXcStore] (made-up chats kept on the phone, sends go through the stand-in Xc.crypto / Xc.relay so the ticks move
+ * like the real thing). X3 swaps in a store built on the real XcCrypto + XcRelay without touching the screens.
+ */
+
+enum class XcTick { Pending, Sent, Delivered, Read }
+
+/** The message a reply points at, as the bubble shows it. */
+data class XcQuote(val messageId: String, val who: String, val what: String)
+
+data class XcPhoto(val file: String?, val label: String)
+
+data class XcVoice(val durationMs: Long, val wave: List<Float>, val file: String?)
+
+data class XcMessage(
+    val id: String,
+    val chatId: String,
+    /** [XcStore.ME] for your own messages. */
+    val from: String,
+    val fromName: String,
+    val at: Long,
+    val text: String = "",
+    val photo: XcPhoto? = null,
+    val voice: XcVoice? = null,
+    val reply: XcQuote? = null,
+    /** emoji -> who reacted ([XcStore.ME] for you). */
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val tick: XcTick = XcTick.Read,
+) {
+    val mine get() = from == XcStore.ME
+    /** One line for the chat list, a reply's quote or a notification. */
+    fun summary(): String = when {
+        voice != null -> "🎤 Voice message (${durationLabel(voice.durationMs)})"
+        photo != null -> if (text.isNotBlank()) "📷 $text" else "📷 Photo"
+        else -> text
+    }
+}
+
+data class XcChat(
+    val id: String,
+    val name: String,
+    /** The other person's uid (1:1) or the group id: what the safety number is worked out from. */
+    val peer: String,
+    val color: Long,
+    val group: Boolean = false,
+    val online: Boolean = false,
+    val favourite: Boolean = false,
+    val verified: Boolean = false,
+    val unread: Int = 0,
+    val last: XcMessage? = null,
+    /** Who is typing right now ("" = nobody). */
+    val typing: String = "",
+    val lastSeen: Long = 0L,
+)
+
+interface XcStore {
+    companion object { const val ME = "me" }
+
+    /** Every chat, newest first. */
+    val chats: StateFlow<List<XcChat>>
+    /** One chat's messages, oldest first. */
+    fun messages(chatId: String): StateFlow<List<XcMessage>>
+
+    suspend fun sendText(chatId: String, text: String, reply: XcQuote?)
+    suspend fun sendPhoto(chatId: String, file: File, caption: String, reply: XcQuote?)
+    suspend fun sendVoice(chatId: String, file: File, durationMs: Long, wave: List<Float>, reply: XcQuote?)
+
+    /** Adds your reaction, or takes it off if it is the one you already gave. One reaction per person. */
+    fun react(chatId: String, messageId: String, emoji: String)
+    fun opened(chatId: String)
+    fun closed(chatId: String)
+    fun toggleFavourite(chatId: String)
+    fun markVerified(chatId: String)
+    /** 60 digits, the same on both phones (from Xc.crypto). */
+    fun safetyNumber(chatId: String): String
+}
+
+fun durationLabel(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return "${s / 60}:${(s % 60).toString().padStart(2, '0')}" }
+
+/** A waveform that looks like speech, for the made-up voice notes. */
+fun fakeWave(seed: Int, n: Int = 32): List<Float> = List(n) { i -> (0.18f + 0.82f * abs(sin(i * 1.7 + seed)).toFloat() * (0.55f + 0.45f * abs(sin(i * 0.37 + seed * 2.0)).toFloat())).coerceIn(0.12f, 1f) }
+
+/**
+ * STAND-IN store for X2: made-up people (as in the preview), kept in memory on the phone. Your sends are "sealed" and
+ * "sent" through Xc.crypto / Xc.relay (both stand-ins: nothing leaves the phone), and their receipts move the ticks.
+ * A 1:1 chat answers with a short made-up reply so incoming bubbles, typing dots and unread counts can be tried.
+ */
+object FakeXcStore : XcStore {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val chatState = MutableStateFlow<List<XcChat>>(emptyList())
+    private val msgs = HashMap<String, MutableStateFlow<List<XcMessage>>>()
+    /** relay message id -> chat id, so receipts find their message. */
+    private val sentIn = HashMap<String, String>()
+    private var openChat: String? = null
+    private var replyJob: Job? = null
+
+    override val chats: StateFlow<List<XcChat>> = chatState.asStateFlow()
+
+    init {
+        seed()
+        scope.launch {
+            Xc.relay.events().collect { e ->
+                if (e is XcEvent.Receipt) {
+                    val chatId = synchronized(sentIn) { sentIn[e.messageId] } ?: return@collect
+                    val tick = if (e.read) XcTick.Read else XcTick.Delivered
+                    flowFor(chatId).update { l -> l.map { if (it.id == e.messageId && it.tick.ordinal < tick.ordinal) it.copy(tick = tick) else it } }
+                    refresh(chatId)
+                }
+            }
+        }
+    }
+
+    override fun messages(chatId: String): StateFlow<List<XcMessage>> = flowFor(chatId).asStateFlow()
+
+    private fun flowFor(chatId: String) = synchronized(msgs) { msgs.getOrPut(chatId) { MutableStateFlow(emptyList()) } }
+
+    private fun chat(chatId: String) = chatState.value.firstOrNull { it.id == chatId }
+
+    private fun editChat(chatId: String, f: (XcChat) -> XcChat) = chatState.update { l -> l.map { if (it.id == chatId) f(it) else it } }
+
+    /** Keeps the list row (last message, order) in step with the chat. */
+    private fun refresh(chatId: String) {
+        val last = flowFor(chatId).value.lastOrNull()
+        chatState.update { l -> l.map { if (it.id == chatId) it.copy(last = last) else it }.sortedByDescending { it.last?.at ?: 0L } }
+    }
+
+    private fun quoteText(m: XcMessage) = XcQuote(m.id, if (m.mine) "You" else m.fromName, m.summary())
+
+    private suspend fun send(chatId: String, m: XcMessage, payload: ByteArray) {
+        flowFor(chatId).update { it + m }
+        refresh(chatId)
+        val c = chat(chatId)
+        // Stand-in seal and relay: the same calls X3 makes, but nothing is encrypted and nothing leaves the phone.
+        val sealed = if (c?.group == true) Xc.crypto.sealGroup(c.peer, payload) else Xc.crypto.seal(c?.peer ?: chatId, payload)
+        val relayId = Xc.relay.send(c?.peer ?: chatId, "msg", sealed)
+        synchronized(sentIn) { sentIn[relayId] = chatId }
+        flowFor(chatId).update { l -> l.map { if (it.id == m.id) it.copy(id = relayId, tick = XcTick.Sent) else it } }
+        refresh(chatId)
+        if (c != null && !c.group) fakeAnswer(c)
+    }
+
+    override suspend fun sendText(chatId: String, text: String, reply: XcQuote?) {
+        val m = XcMessage("local-${UUID.randomUUID()}", chatId, XcStore.ME, "You", System.currentTimeMillis(), text = text, reply = reply, tick = XcTick.Pending)
+        send(chatId, m, text.toByteArray())
+    }
+
+    override suspend fun sendPhoto(chatId: String, file: File, caption: String, reply: XcQuote?) {
+        val mb = file.length() / 1_048_576.0
+        val m = XcMessage("local-${UUID.randomUUID()}", chatId, XcStore.ME, "You", System.currentTimeMillis(), text = caption,
+            photo = XcPhoto(file.absolutePath, "HD · ${"%.1f".format(mb.coerceAtLeast(0.1))} MB"), reply = reply, tick = XcTick.Pending)
+        send(chatId, m, ByteArray(0))
+    }
+
+    override suspend fun sendVoice(chatId: String, file: File, durationMs: Long, wave: List<Float>, reply: XcQuote?) {
+        val m = XcMessage("local-${UUID.randomUUID()}", chatId, XcStore.ME, "You", System.currentTimeMillis(),
+            voice = XcVoice(durationMs, wave, file.absolutePath), reply = reply, tick = XcTick.Pending)
+        send(chatId, m, ByteArray(0))
+    }
+
+    override fun react(chatId: String, messageId: String, emoji: String) {
+        flowFor(chatId).update { l ->
+            l.map { m ->
+                if (m.id != messageId) return@map m
+                val had = m.reactions[emoji]?.contains(XcStore.ME) == true
+                val cleared = m.reactions.mapValues { (_, who) -> who - XcStore.ME }.filterValues { it.isNotEmpty() }
+                m.copy(reactions = if (had) cleared else cleared + (emoji to ((cleared[emoji] ?: emptyList()) + XcStore.ME)))
+            }
+        }
+    }
+
+    override fun opened(chatId: String) {
+        openChat = chatId
+        editChat(chatId) { it.copy(unread = 0) }
+        // As in the preview: Aarav is typing when you open the chat, then stops.
+        val c = chat(chatId) ?: return
+        if (c.online && !c.group) scope.launch {
+            delay(400); editChat(chatId) { it.copy(typing = it.name) }
+            delay(2600); editChat(chatId) { it.copy(typing = "") }
+        }
+    }
+
+    override fun closed(chatId: String) { if (openChat == chatId) openChat = null }
+
+    override fun toggleFavourite(chatId: String) = editChat(chatId) { it.copy(favourite = !it.favourite) }
+
+    override fun markVerified(chatId: String) = editChat(chatId) { it.copy(verified = true) }
+
+    override fun safetyNumber(chatId: String): String = Xc.crypto.safetyNumber(chat(chatId)?.peer ?: chatId)
+
+    private val answers = listOf("Haha nice 😄", "Okay, see you then!", "Sounds good 👍", "On my way", "Sending it now", "😂😂", "Perfect, thanks!")
+
+    /** Made-up reply (stand-in only): they read it, type for a moment, then answer. */
+    private fun fakeAnswer(c: XcChat) {
+        replyJob?.cancel()
+        replyJob = scope.launch {
+            delay(2400)
+            editChat(c.id) { it.copy(typing = it.name, online = true) }
+            delay(1800)
+            editChat(c.id) { it.copy(typing = "") }
+            val m = XcMessage("in-${UUID.randomUUID()}", c.id, c.peer, c.name, System.currentTimeMillis(), text = answers.random())
+            flowFor(c.id).update { it + m }
+            if (openChat != c.id) editChat(c.id) { it.copy(unread = it.unread + 1) }
+            refresh(c.id)
+        }
+    }
+
+    // ───────── Made-up chats (names and lines from the approved preview) ─────────
+
+    private fun seed() {
+        val now = System.currentTimeMillis()
+        val min = 60_000L; val day = 86_400_000L
+        fun them(chat: String, who: String, name: String, at: Long, text: String = "", photo: XcPhoto? = null, voice: XcVoice? = null, reply: XcQuote? = null) =
+            XcMessage("seed-${UUID.randomUUID()}", chat, who, name, at, text, photo, voice, reply)
+        fun mine(chat: String, at: Long, text: String = "", tick: XcTick = XcTick.Read, reply: XcQuote? = null, reactions: Map<String, List<String>> = emptyMap(), voice: XcVoice? = null) =
+            XcMessage("seed-${UUID.randomUUID()}", chat, XcStore.ME, "You", at, text, null, voice, reply, reactions, tick)
+
+        // Aarav: everything the preview's chat shows.
+        val a = "aarav"
+        val poster = them(a, "u-aarav", "Aarav", now - 5 * min, "Poster for tonight", photo = XcPhoto(null, "HD · 2.1 MB"))
+        val aarav = listOf(
+            them(a, "u-aarav", "Aarav", now - day - 70 * min, "Did you finish the series?"),
+            mine(a, now - day - 66 * min, "Two episodes left 😅"),
+            mine(a, now - day - 65 * min, "No spoilers please"),
+            them(a, "u-aarav", "Aarav", now - 8 * min, "Are we still on for the movie tonight? 🎬"),
+            mine(a, now - 7 * min, "Yes! Starting at 10, I'll send the room link"),
+            poster,
+            mine(a, now - 4 * min, "Looks great 🔥", reply = quoteText(poster), reactions = mapOf("❤️" to listOf("u-aarav"))),
+            them(a, "u-aarav", "Aarav", now - 3 * min, voice = XcVoice(14_000, fakeWave(3), null)),
+        )
+        val movie = "movie"
+        val movieNight = listOf(
+            them(movie, "u-kabir", "Kabir", now - 50 * min, "10 pm works for me"),
+            mine(movie, now - 45 * min, "Same, I'll host"),
+            them(movie, "u-meera", "Meera", now - 20 * min, "I'm bringing snacks"),
+        )
+        val meera = listOf(
+            mine("meera", now - 3 * 60 * min, "Did you get home okay?"),
+            them("meera", "u-meera", "Meera", now - 2 * 60 * min, voice = XcVoice(22_000, fakeWave(7), null)),
+        )
+        val kabir = listOf(
+            them("kabir", "u-kabir", "Kabir", now - day - 3 * 60 * min, "Look what I found"),
+            them("kabir", "u-kabir", "Kabir", now - day - 3 * 60 * min + min, photo = XcPhoto(null, "HD · 1.4 MB")),
+        )
+        val riya = listOf(
+            them("riya", "u-riya", "Riya", now - day - 5 * 60 * min, "Lunch tomorrow?"),
+            mine("riya", now - day - 4 * 60 * min, "See you tomorrow", tick = XcTick.Delivered),
+        )
+        val dev = emptyList<XcMessage>()
+
+        val lists = mapOf(a to aarav, movie to movieNight, "meera" to meera, "kabir" to kabir, "riya" to riya, "dev" to dev)
+        lists.forEach { (id, l) -> flowFor(id).value = l }
+        chatState.value = listOf(
+            XcChat(a, "Aarav", "u-aarav", 0xFFFFB46B, online = true, favourite = true, unread = 2),
+            XcChat(movie, "Movie night", "g-movie", 0xFFC7A6FF, group = true, unread = 1),
+            XcChat("meera", "Meera", "u-meera", 0xFFFF9BD2, online = true, favourite = true),
+            XcChat("kabir", "Kabir", "u-kabir", 0xFF7BE0FF, lastSeen = now - 40 * min),
+            XcChat("riya", "Riya", "u-riya", 0xFFB9F27C, lastSeen = now - 3 * 60 * min),
+            XcChat("dev", "Dev", "u-dev", 0xFFFFE07A, lastSeen = now - 2 * day),
+        ).map { it.copy(last = lists[it.id]?.lastOrNull()) }.sortedByDescending { it.last?.at ?: 0L }
+    }
+}
