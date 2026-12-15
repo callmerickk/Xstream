@@ -56,7 +56,7 @@ fun MusicAccountSettings(profileId: String, modifier: Modifier = Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (acct.signedIn) "Signed in as " + acct.label.ifBlank { "your Google account" }
-                else "Using Xstream's own library",
+                else "Using ${Brand.NAME}'s own library",
                 color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
@@ -85,7 +85,7 @@ fun MusicAccountSettings(profileId: String, modifier: Modifier = Modifier) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Sign out of YouTube Music?") },
-            text = { Text("This profile goes back to Xstream's own library. Your account is not changed.") },
+            text = { Text("This profile goes back to ${Brand.NAME}'s own library. Your account is not changed.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false

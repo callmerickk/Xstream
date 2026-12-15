@@ -285,7 +285,7 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
     when (sheet) {
         "style" -> LookSheet("Home style", "How the top of Home and the rows look. The colours follow your theme.", { sheet = null }) {
             val opts = listOf(Triple("live", "Live", "Curved card with trailer and glow"), Triple("streamx", "Stack", "A big card with the next ones stacked behind"),
-                Triple("classic", "Classic", "Xstream's original deck"))
+                Triple("classic", "Classic", "${Brand.NAME}'s original deck"))
             opts.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { (k, n, d) ->

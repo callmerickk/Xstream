@@ -127,10 +127,22 @@ fun GlassBackdrop(url: String?) {
         // 0.9.2: nothing loaded yet: a soft glow in the theme's colours, never plain black.
         if (last == null) androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.radialGradient(
             listOf(Palette.tint.copy(alpha = 0.9f), Palette.accent.copy(alpha = 0.18f), Color(0xFF07080C)))))
-        androidx.compose.animation.Crossfade(last, Modifier.fillMaxSize(), animationSpec = androidx.compose.animation.core.tween(600), label = "glassBg") { b ->
-            if (b != null) androidx.compose.foundation.Image(b, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.High, alpha = 0.8f)
+        // StreamX 0.9.81 fix: the last picture stays fully drawn underneath while the new one fades in on top, and is let go only
+        // once the new one is fully shown (a cross-fade dimmed both halfway, which read as a black flash on Home).
+        val under = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(last) }
+        val fade = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
+        androidx.compose.runtime.LaunchedEffect(last) {
+            if (last === under.value) return@LaunchedEffect
+            if (under.value == null) { under.value = last; return@LaunchedEffect }
+            fade.snapTo(0f)
+            fade.animateTo(1f, androidx.compose.animation.core.tween(600))
+            under.value = last
         }
+        val img = androidx.compose.ui.layout.ContentScale.Crop
+        under.value?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = img,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.High, alpha = 0.8f) }
+        last?.takeIf { it !== under.value }?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = img,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.High, alpha = 0.8f * fade.value) }
         val t by androidx.compose.animation.animateColorAsState(tint, androidx.compose.animation.core.tween(600), label = "glassTint")
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color(0x33000000), 0.6f to t.copy(alpha = 0.5f), 1f to t.copy(alpha = 0.8f))))
     }

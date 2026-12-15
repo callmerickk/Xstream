@@ -94,7 +94,7 @@ object OfflineTogether {
         } catch (e: Exception) { stop(); _status.value = "Could not start: ${e.message}"; return null }
         runCatching {
             val m = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager; nsd = m
-            val info = NsdServiceInfo().apply { serviceName = "Xstream · ${title.take(30)}"; serviceType = TYPE; port = SYNC_PORT; setAttribute("t", token); setAttribute("n", title.take(40)) }
+            val info = NsdServiceInfo().apply { serviceName = "${Brand.NAME} · ${title.take(30)}"; serviceType = TYPE; port = SYNC_PORT; setAttribute("t", token); setAttribute("n", title.take(40)) }
             val l = object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(i: NsdServiceInfo) {}
                 override fun onRegistrationFailed(i: NsdServiceInfo, e: Int) {}

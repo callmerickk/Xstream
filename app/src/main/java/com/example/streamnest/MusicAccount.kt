@@ -21,7 +21,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * One profile's choice on the "Bring your YouTube Music" page.
- * mode: "" = not asked yet, "own" = Xstream's own library, "google" = signed in.
+ * mode: "" = not asked yet, "own" = the app's own library, "google" = signed in.
  */
 @Serializable
 data class MusicAccountData(
@@ -112,7 +112,7 @@ object MusicAccount {
         val d = read(app, id)
         activeId = id
         _current.value = d
-        MusicLog.add("Account: profile $id opened (${when { d.signedIn -> "signed in"; d.mode == "own" -> "Xstream's own library"; else -> "not asked yet" }})")
+        MusicLog.add("Account: profile $id opened (${when { d.signedIn -> "signed in"; d.mode == "own" -> "${Brand.NAME}'s own library"; else -> "not asked yet" }})")
         d
     }
 
@@ -125,7 +125,7 @@ object MusicAccount {
 
     suspend fun chooseOwn(ctx: Context, id: String) {
         update(ctx, id) { it.copy(mode = "own", cookie = "", label = "", signedAt = 0L) }
-        MusicLog.add("Account: profile $id chose Xstream's own library")
+        MusicLog.add("Account: profile $id chose ${Brand.NAME}'s own library")
     }
 
     suspend fun signIn(ctx: Context, id: String, cookie: String) {
@@ -143,9 +143,9 @@ object MusicAccount {
         MusicLog.add("Account: profile $id will be asked about YouTube Music again")
     }
 
-    /** Forgets the cookie. The profile goes back to Xstream's own library and is not asked again. */
+    /** Forgets the cookie. The profile goes back to ${Brand.NAME}'s own library and is not asked again. */
     suspend fun signOut(ctx: Context, id: String) {
         update(ctx, id) { it.copy(mode = "own", cookie = "", label = "", signedAt = 0L) }
-        MusicLog.add("Account: profile $id signed out, back to Xstream's own library")
+        MusicLog.add("Account: profile $id signed out, back to ${Brand.NAME}'s own library")
     }
 }

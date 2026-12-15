@@ -61,7 +61,7 @@ internal fun LiveServerPage(vm: AppViewModel, onBack: () -> Unit) {
         PageHeader(LiveServer.NAME, onBack)
         if (!LiveServer.available(ctx)) {
             SettingsCard {
-                Text("The Live server is part of the 64-bit Xstream app. This copy is the one for every phone, so it isn't included.",
+                Text("The Live server is part of the 64-bit ${Brand.NAME} app. This copy is the one for every phone, so it isn't included.",
                     Modifier.padding(20.dp), fontSize = 14.sp, color = Muted)
             }
             return@Column
@@ -84,7 +84,7 @@ internal fun LiveServerPage(vm: AppViewModel, onBack: () -> Unit) {
         }
         SectionLabel("Streams")
         SettingsCard {
-            ToggleRow("Live server", "Runs on this phone while Xstream is open and finds streams for every title.", on) { on = it; LiveServer.setEnabled(ctx, it) }
+            ToggleRow("Live server", "Runs on this phone while ${Brand.NAME} is open and finds streams for every title.", on) { on = it; LiveServer.setEnabled(ctx, it) }
             Text("Live server links are only used in Live mode (Settings › How you watch). Turbo and Classic keep their own sources.",
                 Modifier.padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 13.sp, color = Muted)
         }

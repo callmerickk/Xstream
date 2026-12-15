@@ -447,7 +447,7 @@ private fun TopBar(title: String?, onBack: (() -> Unit)?, nav: MusicNav, avatar:
         if (onBack != null) IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
         if (title == null) {
             XMusicMark(30.dp)
-            Text("Xstream", Modifier.padding(start = 4.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+            Text(Brand.NAME, Modifier.padding(start = 4.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
             androidx.compose.material3.Text("Music", Modifier.padding(start = 4.dp), color = Color(0xFFFF8A80), fontSize = 21.sp,
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
         } else Text(title, Modifier.padding(start = 4.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

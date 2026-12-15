@@ -62,7 +62,7 @@ fun MusicLookCard(modifier: Modifier = Modifier) {
     ) {
         Text("Music look", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
-            "Only for Music. Xstream keeps its own theme.",
+            "Only for Music. ${Brand.NAME} keeps its own theme.",
             color = Color(0xFFAAAAAA), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp),
         )
         Spacer(Modifier.height(14.dp))

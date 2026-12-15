@@ -175,7 +175,7 @@ private fun MusicSignInPage(profileId: String, profileName: String, onDone: (Str
                 }
                 .padding(vertical = 15.dp),
             contentAlignment = Alignment.Center,
-        ) { Text("Use Xstream's own library", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("Use ${Brand.NAME}'s own library", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
 
         Spacer(Modifier.height(24.dp))
         Text(

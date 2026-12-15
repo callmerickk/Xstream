@@ -430,7 +430,7 @@ private suspend fun shareWeekCard(ctx: Context, bmp: Bitmap, caption: String) {
             val cv = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "appx-week-${System.currentTimeMillis()}.png")
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Xstream")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/${Brand.NAME}")
             }
             val u = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
             if (u != null) ctx.contentResolver.openOutputStream(u)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }

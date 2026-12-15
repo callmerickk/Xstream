@@ -40,7 +40,7 @@ object MusicShortcut {
 
     fun pin(ctx: Context) {
         val ok = runCatching { ShortcutManagerCompat.isRequestPinShortcutSupported(ctx) && ShortcutManagerCompat.requestPinShortcut(ctx, info(ctx), null) }.getOrDefault(false)
-        if (!ok) Snack.show("Hold the Xstream icon and drag “${Brand.NAME} Music” to your home screen")
+        if (!ok) Snack.show("Hold the ${Brand.NAME} icon and drag “${Brand.NAME} Music” to your home screen")
     }
 }
 
