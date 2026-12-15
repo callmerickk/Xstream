@@ -30,7 +30,8 @@ object SongMatch {
         return buildString {
             var pendingSpace = false
             for (char in withoutMetadata) {
-                if (Character.isLetterOrDigit(char)) {
+                val t = Character.getType(char)
+                if (Character.isLetterOrDigit(char) || t == Character.NON_SPACING_MARK.toInt() || t == Character.COMBINING_SPACING_MARK.toInt()) {
                     if (pendingSpace && isNotEmpty()) append(' ')
                     append(char)
                     pendingSpace = false
