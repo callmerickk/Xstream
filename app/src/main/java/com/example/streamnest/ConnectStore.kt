@@ -1,0 +1,340 @@
+package com.example.streamnest
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.streamnest.xconnect.XcCall
+import com.example.streamnest.xconnect.XcChat
+import com.example.streamnest.xconnect.XcMessage
+import com.example.streamnest.xconnect.XcPhoto
+import com.example.streamnest.xconnect.XcQuote
+import com.example.streamnest.xconnect.XcStore
+import com.example.streamnest.xconnect.XcTick
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.io.File
+
+/*
+ * 0.9.32 (batch 2 B2, Liquid glass theme): the bar's Connect tab shows the Xconnect screens. Until real encryption
+ * lands, your existing chats (Social: the Watch together chats) feed those screens through [SocialXcStore].
+ * What Social keeps in the cloud: messages, view-once photos, reactions (msgs/<chat>/<id>/r/<uid>) and receipts
+ * (chats/<chat>/rc/<uid> = when you last got / read it). What stays on this phone ([ConnectLocal]): pinned, favourite,
+ * archived, muted, starred, deleted for me, wallpaper and when you last read each chat. Calls ([ConnectCalls]) are the
+ * Watch together rings you got and sent.
+ */
+
+/** What Connect keeps on this phone only. */
+object ConnectLocal {
+    private var sp: SharedPreferences? = null
+    private var reads: SharedPreferences? = null
+    val changed = MutableStateFlow(0)
+    fun init(ctx: Context) {
+        if (sp != null) return
+        sp = ctx.applicationContext.getSharedPreferences("connect", Context.MODE_PRIVATE)
+        // Same "last read" as the Liquid Chats tab, so unread counts carry over.
+        reads = ctx.applicationContext.getSharedPreferences("liquidChats", Context.MODE_PRIVATE)
+    }
+    private fun set(key: String) = sp?.getStringSet(key, emptySet()).orEmpty()
+    fun has(key: String, id: String) = id in set(key)
+    fun toggle(key: String, id: String) {
+        val s = set(key).toMutableSet(); if (!s.remove(id)) s += id
+        sp?.edit()?.putStringSet(key, s)?.apply(); changed.value++
+    }
+    fun add(key: String, id: String) { if (!has(key, id)) toggle(key, id) }
+    /** For the notification check (may run before the UI did init). */
+    fun muted(ctx: Context, chatId: String) =
+        chatId in ctx.applicationContext.getSharedPreferences("connect", Context.MODE_PRIVATE).getStringSet("muted", emptySet()).orEmpty()
+    fun wallpaper(id: String) = sp?.getInt("wp_$id", 0) ?: 0
+    fun setWallpaper(id: String, i: Int) { sp?.edit()?.putInt("wp_$id", i)?.apply(); changed.value++ }
+    fun readAt(id: String) = reads?.getLong("read_$id", 0L) ?: 0L
+    fun markRead(id: String) { reads?.edit()?.putLong("read_$id", System.currentTimeMillis())?.apply() }
+    var readReceipts: Boolean
+        get() = sp?.getBoolean("receipts", true) ?: true
+        set(v) { sp?.edit()?.putBoolean("receipts", v)?.apply(); changed.value++ }
+}
+
+/** Connect › Calls: Watch together rings you got (missed until you join that room) and rang. Kept on this phone. */
+object ConnectCalls {
+    @Serializable data class Entry(val name: String, val uid: String, val title: String, val code: String, val at: Long, val incoming: Boolean)
+    val list = MutableStateFlow<List<Entry>>(emptyList())
+    val joined = MutableStateFlow<Set<String>>(emptySet())
+    private var sp: SharedPreferences? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @Synchronized fun init(ctx: Context) {
+        if (sp != null) return
+        val p = ctx.applicationContext.getSharedPreferences("connectCalls", Context.MODE_PRIVATE); sp = p
+        list.value = runCatching { Api.json.decodeFromString<List<Entry>>(p.getString("all", null) ?: "[]") }.getOrDefault(emptyList())
+        joined.value = p.getStringSet("joined", emptySet()).orEmpty()
+        scope.launch { Together.code.collect { c -> if (c != null && c !in joined.value) { joined.value = joined.value + c; sp?.edit()?.putStringSet("joined", joined.value.toList().takeLast(80).toSet())?.apply() } } }
+    }
+    fun add(ctx: Context, e: Entry) { init(ctx); note(e) }
+    @Synchronized fun note(e: Entry) {
+        val p = sp ?: return
+        if (list.value.any { it.code == e.code && it.uid == e.uid && it.incoming == e.incoming }) return
+        list.value = (listOf(e) + list.value).sortedByDescending { it.at }.take(60)
+        p.edit().putString("all", Api.json.encodeToString(list.value)).apply()
+    }
+}
+
+private val palette = listOf(0xFFFFB46B, 0xFFC7A6FF, 0xFFFF9BD2, 0xFF7BE0FF, 0xFFB9F27C, 0xFFFFE07A, 0xFF2EE6C5, 0xFFFF8A80)
+internal fun connectColor(key: String): Long = palette[(key.hashCode() and 0x7fffffff) % palette.size]
+
+/** Your existing chats (Social) as an [XcStore], for the Xconnect screens in the Connect tab. */
+object SocialXcStore : XcStore {
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var app: Context? = null
+    private const val FWD = "⤳ Forwarded\n"
+
+    private val infos = HashMap<String, ChatInfo>()
+    private val lines = HashMap<String, List<SocialLine>>()
+    /** chat -> uid -> (got, read) times. */
+    private val receipts = HashMap<String, Map<String, Pair<Long, Long>>>()
+    private val local = HashMap<String, List<XcMessage>>()
+    private val wroteGot = HashMap<String, Long>()
+    private val wroteRead = HashMap<String, Long>()
+    private val flows = HashMap<String, MutableStateFlow<List<XcMessage>>>()
+    @Volatile private var openChat: String? = null
+
+    private val chatState = MutableStateFlow<List<XcChat>>(emptyList())
+    override val chats: StateFlow<List<XcChat>> = chatState.asStateFlow()
+
+    fun init(ctx: Context) {
+        if (app != null) return
+        app = ctx.applicationContext
+        ConnectLocal.init(ctx); ConnectCalls.init(ctx)
+    }
+
+    override val calls: StateFlow<List<XcCall>> by lazy {
+        combine(ConnectCalls.list, ConnectCalls.joined, chatState) { l, j, _ ->
+            l.map { e ->
+                val dm = "dm_" + listOf(Social.me, e.uid).sorted().joinToString("_")
+                XcCall("${e.code}-${e.uid}-${e.incoming}", e.name.ifBlank { "Friend" }, connectColor(e.uid), e.incoming, missed = e.incoming && e.code !in j,
+                    video = true, at = e.at, title = e.title, code = e.code, chatId = dm.takeIf { synchronized(infos) { it in infos } })
+            }
+        }.stateIn(io, SharingStarted.Eagerly, emptyList())
+    }
+
+    /** Keeps everything fresh while the Connect tab shows: the list every 8 s, the open chat every 3 s. */
+    suspend fun live() = coroutineScope {
+        launch { runCatching { Social.refresh() }; while (isActive) { runCatching { loadAll() }; delay(8_000) } }
+        launch { while (isActive) { openChat?.let { id -> runCatching { loadChat(id) } }; delay(3_000) } }
+        launch { ConnectLocal.changed.collect { rebuild() } }
+        launch { Social.chats.collect { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; rebuild() } }
+        Unit
+    }
+
+    private fun info(id: String) = synchronized(infos) { infos[id] }
+
+    private suspend fun loadAll() {
+        val cs = synchronized(infos) { infos.values.toList() }
+        cs.forEach { c -> if (c.id != openChat) loadLines(c) }
+        rebuild()
+    }
+
+    private suspend fun loadChat(id: String) {
+        val c = info(id) ?: return
+        loadLines(c)
+        val rc = Social.get("chats/$id/rc")
+        val m = (rc as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (uid, v) ->
+            val o = v as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            uid to (((o["d"] as? JsonPrimitive)?.longOrNull ?: 0L) to ((o["r"] as? JsonPrimitive)?.longOrNull ?: 0L))
+        }?.toMap().orEmpty()
+        synchronized(receipts) { receipts[id] = m }
+        // Read receipt (when you allow them): you read up to now.
+        val newest = lines[id]?.filter { it.from != Social.me && !it.system }?.maxOfOrNull { it.at } ?: 0L
+        if (ConnectLocal.readReceipts && newest > (wroteRead[id] ?: 0L)) {
+            wroteRead[id] = newest
+            Social.send("PATCH", "chats/$id/rc/${Social.me}", buildJsonObject { val t = System.currentTimeMillis(); put("d", t); put("r", t) })
+        }
+        ConnectLocal.markRead(id)
+        rebuild()
+    }
+
+    private suspend fun loadLines(c: ChatInfo) {
+        val l = Social.lines(c)
+        synchronized(lines) { lines[c.id] = l }
+        // Delivered receipt: this phone has their newest message.
+        val newest = l.filter { it.from != Social.me && !it.system }.maxOfOrNull { it.at } ?: 0L
+        if (newest > (wroteGot[c.id] ?: 0L)) {
+            wroteGot[c.id] = newest
+            Social.send("PATCH", "chats/${c.id}/rc/${Social.me}", buildJsonObject { put("d", System.currentTimeMillis()) })
+        }
+        // Sends that are now in the cloud list leave the local list.
+        synchronized(local) { local[c.id]?.let { pend -> local[c.id] = pend.filter { p -> l.none { it.from == Social.me && it.text == p.text && kotlin.math.abs(it.at - p.at) < 120_000 } } } }
+    }
+
+    private fun title(c: ChatInfo) = if (c.group) c.name.ifBlank { "Group" } else c.members.filterKeys { it != Social.me }.values.firstOrNull()?.ifBlank { null } ?: c.name.ifBlank { "Friend" }
+    private fun peer(c: ChatInfo) = if (c.group) c.id else c.members.keys.firstOrNull { it != Social.me } ?: c.id
+
+    private fun toMsg(c: ChatInfo, l: SocialLine): XcMessage {
+        val mine = l.from == Social.me
+        var body = l.text
+        val fwd = body.startsWith(FWD); if (fwd) body = body.removePrefix(FWD)
+        var reply: XcQuote? = null
+        if (body.startsWith("↪ ")) {
+            val first = body.substringBefore('\n')
+            reply = XcQuote("", first.removePrefix("↪ ").substringBefore(": "), first.substringAfter(": ", ""))
+            body = body.substringAfter('\n', "")
+        }
+        val reacts = l.reacts.entries.groupBy({ it.value }, { if (it.key == Social.me) XcStore.ME else it.key })
+        val others = c.members.keys.filter { it != Social.me }
+        val rc = synchronized(receipts) { receipts[c.id] }.orEmpty()
+        val got = others.map { rc[it]?.first ?: 0L }
+        val read = others.map { rc[it]?.second ?: 0L }
+        val allRead = ConnectLocal.readReceipts && others.isNotEmpty() && read.all { it >= l.at }
+        val allGot = others.isNotEmpty() && (got.all { it >= l.at } || allRead)
+        val tick = when { !mine -> XcTick.Read; l.seen || allRead -> XcTick.Read; allGot -> XcTick.Delivered; else -> XcTick.Sent }
+        return XcMessage(
+            l.id, c.id, if (l.system) XcStore.SYSTEM else if (mine) XcStore.ME else l.from, if (mine) "You" else l.name.ifBlank { "Friend" }, l.at,
+            text = body,
+            photo = if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
+            reply = reply, reactions = reacts, tick = tick, forwarded = fwd, starred = ConnectLocal.has("star", "${c.id}/${l.id}"),
+            deliveredAt = if (mine && allGot) got.maxOrNull() ?: 0L else 0L, readAt = if (mine && allRead) read.maxOrNull() ?: 0L else 0L,
+            viewOnce = l.img,
+        )
+    }
+
+    private fun flowFor(id: String) = synchronized(flows) { flows.getOrPut(id) { MutableStateFlow(emptyList()) } }
+
+    override fun messages(chatId: String): StateFlow<List<XcMessage>> = flowFor(chatId).asStateFlow()
+
+    /** Rebuilds the chat list and every open message list from what was loaded. */
+    private fun rebuild() {
+        val cs = synchronized(infos) { infos.values.toList() }
+        val out = cs.map { c ->
+            val msgs = (synchronized(lines) { lines[c.id] }.orEmpty().filter { !ConnectLocal.has("hidden", "${c.id}/${it.id}") }.map { toMsg(c, it) } +
+                synchronized(local) { local[c.id] }.orEmpty()).sortedBy { it.at }
+            flowFor(c.id).value = msgs
+            val readAt = ConnectLocal.readAt(c.id)
+            val last = msgs.lastOrNull { it.from != XcStore.SYSTEM }
+            XcChat(
+                c.id, title(c), peer(c), connectColor(peer(c)), group = c.group,
+                favourite = ConnectLocal.has("fav", c.id), pinned = ConnectLocal.has("pin", c.id), archived = ConnectLocal.has("archive", c.id),
+                muted = ConnectLocal.has("muted", c.id), wallpaper = ConnectLocal.wallpaper(c.id), keepHours = if (c.group) 24 else c.ttlH,
+                unread = if (c.id == openChat) 0 else msgs.count { !it.mine && it.from != XcStore.SYSTEM && it.at > readAt },
+                last = last,
+            )
+        }.sortedByDescending { it.last?.at ?: 0L }
+        chatState.value = out
+    }
+
+    private suspend fun toast(t: String) = withContext(Dispatchers.Main) { XcToast.show(t) }
+
+    override suspend fun sendText(chatId: String, text: String, reply: XcQuote?) {
+        val c = info(chatId) ?: return
+        val full = (reply?.let { "↪ ${it.who}: ${it.what.replace('\n', ' ').take(80)}\n" } ?: "") + text
+        val tmp = XcMessage("local-${System.nanoTime()}", chatId, XcStore.ME, "You", System.currentTimeMillis(), text = text, reply = reply, tick = XcTick.Pending)
+        synchronized(local) { local[chatId] = local[chatId].orEmpty() + tmp.copy(text = full) }
+        flowFor(chatId).value = flowFor(chatId).value + tmp
+        val ok = withContext(Dispatchers.IO) { runCatching { Social.post(c, full) }.getOrDefault(false) }
+        if (!ok) { synchronized(local) { local[chatId] = local[chatId].orEmpty().filter { it.id != tmp.id } }; toast("Not sent. Check the connection") }
+        withContext(Dispatchers.IO) { runCatching { loadChat(chatId) } }
+    }
+
+    override suspend fun sendPhoto(chatId: String, file: File, caption: String, reply: XcQuote?) {
+        val c = info(chatId) ?: return
+        if (c.group) { toast("Photos go in one-to-one chats (view once)"); return }
+        val ctx = app ?: return
+        val bytes = withContext(Dispatchers.IO) { photoUpTo3Mb(ctx, android.net.Uri.fromFile(file)) }
+        val ok = bytes != null && withContext(Dispatchers.IO) { runCatching { Social.postPhoto(c, bytes) }.getOrDefault(false) }
+        file.delete()
+        toast(if (ok) "Photo sent · view once" else "Couldn't send the photo")
+        withContext(Dispatchers.IO) { runCatching { loadChat(chatId) } }
+    }
+
+    override suspend fun sendVoice(chatId: String, file: File, durationMs: Long, wave: List<Float>, reply: XcQuote?) {
+        file.delete(); toast("Voice notes come with Xconnect's own chats")
+    }
+
+    override val voiceNotes: Boolean get() = false
+    override val encrypted: Boolean get() = false
+
+    override fun react(chatId: String, messageId: String, emoji: String) {
+        val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == messageId } ?: return
+        val had = l.reacts[Social.me] == emoji
+        val next = if (had) l.reacts - Social.me else l.reacts + (Social.me to emoji)
+        synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) it.copy(reacts = next) else it } }
+        rebuild()
+        io.launch {
+            if (had) Social.send("DELETE", "msgs/$chatId/$messageId/r/${Social.me}")
+            else Social.send("PUT", "msgs/$chatId/$messageId/r/${Social.me}", JsonPrimitive(emoji))
+        }
+    }
+
+    override fun opened(chatId: String) {
+        openChat = chatId; ChatState.openId = chatId
+        ConnectLocal.markRead(chatId); rebuild()
+        io.launch { runCatching { loadChat(chatId) } }
+    }
+
+    override fun closed(chatId: String) {
+        if (openChat == chatId) openChat = null
+        if (ChatState.openId == chatId) ChatState.openId = null
+        ConnectLocal.markRead(chatId); rebuild()
+    }
+
+    override fun toggleFavourite(chatId: String) = ConnectLocal.toggle("fav", chatId)
+    override fun togglePin(chatId: String) = ConnectLocal.toggle("pin", chatId)
+    override fun toggleArchive(chatId: String) { if (ConnectLocal.has("pin", chatId)) ConnectLocal.toggle("pin", chatId); ConnectLocal.toggle("archive", chatId) }
+    override fun toggleMute(chatId: String) = ConnectLocal.toggle("muted", chatId)
+    override fun toggleStar(chatId: String, messageId: String) = ConnectLocal.toggle("star", "$chatId/$messageId")
+    override fun deleteForMe(chatId: String, messageId: String) = ConnectLocal.add("hidden", "$chatId/$messageId")
+    override fun setWallpaper(chatId: String, index: Int) = ConnectLocal.setWallpaper(chatId, index)
+    override fun markVerified(chatId: String) {}
+    override fun safetyNumber(chatId: String): String = ""
+
+    override suspend fun forward(toChatId: String, m: XcMessage): Boolean {
+        val c = info(toChatId) ?: return false
+        if (m.photo != null || m.voice != null) { toast("View-once photos can't be forwarded"); return false }
+        val ok = withContext(Dispatchers.IO) { runCatching { Social.post(c, FWD + m.text) }.getOrDefault(false) }
+        if (!ok) toast("Not sent. Check the connection")
+        io.launch { runCatching { loadLines(c); rebuild() } }
+        return ok
+    }
+
+    override fun keepChoices(chatId: String): List<Int> = if (info(chatId)?.group == false) listOf(24, 72, 120, 168) else emptyList()
+
+    override suspend fun setDisappearing(chatId: String, hours: Int) {
+        val c = info(chatId) ?: return
+        withContext(Dispatchers.IO) { runCatching { Social.setKeep(c, hours); loadChat(chatId) } }
+    }
+
+    override suspend fun photoFile(chatId: String, m: XcMessage): File? {
+        val c = info(chatId) ?: return null
+        val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == m.id } ?: return null
+        if (l.seen) { toast("This photo was opened already"); return null }
+        val ctx = app ?: return null
+        return withContext(Dispatchers.IO) {
+            val bytes = runCatching { Social.photo(c, l) }.getOrNull() ?: return@withContext null
+            File(File(ctx.cacheDir, "xc-photos").apply { mkdirs() }, "view-${m.id}.jpg").apply { writeBytes(bytes) }
+        }
+    }
+
+    override fun photoClosed(chatId: String, m: XcMessage) {
+        val ctx = app
+        ctx?.let { File(File(it.cacheDir, "xc-photos"), "view-${m.id}.jpg").delete() }
+        if (m.mine) return
+        val c = info(chatId) ?: return
+        val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == m.id } ?: return
+        io.launch { runCatching { Social.photoSeen(c, l); loadChat(chatId) } }
+    }
+}

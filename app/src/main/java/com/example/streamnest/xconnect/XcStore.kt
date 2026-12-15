@@ -44,6 +44,13 @@ data class XcMessage(
     /** emoji -> who reacted ([XcStore.ME] for you). */
     val reactions: Map<String, List<String>> = emptyMap(),
     val tick: XcTick = XcTick.Read,
+    /** 0.9.32 (batch 2 B2): forwarded from another chat; starred by you; when it reached / was read by everyone (0 = not known). */
+    val forwarded: Boolean = false,
+    val starred: Boolean = false,
+    val deliveredAt: Long = 0L,
+    val readAt: Long = 0L,
+    /** A view-once photo (opens once, then it is gone). */
+    val viewOnce: Boolean = false,
 ) {
     val mine get() = from == XcStore.ME
     /** One line for the chat list, a reply's quote or a notification. */
@@ -69,10 +76,25 @@ data class XcChat(
     /** Who is typing right now ("" = nobody). */
     val typing: String = "",
     val lastSeen: Long = 0L,
+    /** 0.9.32 (batch 2 B2): kept at the top / out of the list / no notifications; chat wallpaper (0 = default);
+     *  messages clear after this many hours (0 = kept). */
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
+    val muted: Boolean = false,
+    val wallpaper: Int = 0,
+    val keepHours: Int = 0,
 )
 
+/** One row of the Calls tab. [code]: a Watch together room the call was about ("" = none). */
+data class XcCall(
+    val id: String, val name: String, val color: Long, val incoming: Boolean, val missed: Boolean, val video: Boolean,
+    val at: Long, val title: String = "", val code: String = "", val chatId: String? = null,
+)
+
+private val noCalls = kotlinx.coroutines.flow.MutableStateFlow<List<XcCall>>(emptyList())
+
 interface XcStore {
-    companion object { const val ME = "me" }
+    companion object { const val ME = "me"; /** A note from the chat itself ("… set messages to clear after 3 days"). */ const val SYSTEM = "system" }
 
     /** Every chat, newest first. */
     val chats: StateFlow<List<XcChat>>
@@ -91,6 +113,30 @@ interface XcStore {
     fun markVerified(chatId: String)
     /** 60 digits, the same on both phones (from Xc.crypto). */
     fun safetyNumber(chatId: String): String
+
+    // ── 0.9.32 (batch 2 B2): the rest of the WhatsApp-style chat. Defaults do nothing, so a store can skip any. ──
+    /** Recent and missed calls, newest first. */
+    val calls: StateFlow<List<XcCall>> get() = noCalls
+    fun togglePin(chatId: String) {}
+    fun toggleArchive(chatId: String) {}
+    fun toggleMute(chatId: String) {}
+    fun toggleStar(chatId: String, messageId: String) {}
+    /** Hides the message on this phone only. */
+    fun deleteForMe(chatId: String, messageId: String) {}
+    /** Sends a copy of [m] to another chat; false = it can't be forwarded (the store says why). */
+    suspend fun forward(toChatId: String, m: XcMessage): Boolean = false
+    fun setWallpaper(chatId: String, index: Int) {}
+    /** Disappearing messages: the choices (hours, 0 = off) this chat offers; empty = can't be changed. */
+    fun keepChoices(chatId: String): List<Int> = listOf(0, 24, 168, 2160)
+    suspend fun setDisappearing(chatId: String, hours: Int) {}
+    /** The photo's file to show full screen (null = it couldn't be opened). */
+    suspend fun photoFile(chatId: String, m: XcMessage): File? = m.photo?.file?.let(::File)
+    /** The full-screen photo was closed (a view-once photo is then gone). */
+    fun photoClosed(chatId: String, m: XcMessage) {}
+    /** Voice notes can be sent in this store. */
+    val voiceNotes: Boolean get() = true
+    /** End-to-end encrypted (safety numbers, the lock notice). False = the chats of the Watch together system. */
+    val encrypted: Boolean get() = true
 }
 
 fun durationLabel(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return "${s / 60}:${(s % 60).toString().padStart(2, '0')}" }
@@ -204,6 +250,31 @@ object FakeXcStore : XcStore {
     override fun markVerified(chatId: String) = editChat(chatId) { it.copy(verified = true) }
 
     override fun safetyNumber(chatId: String): String = Xc.crypto.safetyNumber(chat(chatId)?.peer ?: chatId)
+
+    override fun togglePin(chatId: String) = editChat(chatId) { it.copy(pinned = !it.pinned) }
+    override fun toggleArchive(chatId: String) = editChat(chatId) { it.copy(archived = !it.archived, pinned = false) }
+    override fun toggleMute(chatId: String) = editChat(chatId) { it.copy(muted = !it.muted) }
+    override fun toggleStar(chatId: String, messageId: String) = flowFor(chatId).update { l -> l.map { if (it.id == messageId) it.copy(starred = !it.starred) else it } }
+    override fun deleteForMe(chatId: String, messageId: String) { flowFor(chatId).update { l -> l.filter { it.id != messageId } }; refresh(chatId) }
+    override suspend fun forward(toChatId: String, m: XcMessage): Boolean {
+        val c = XcMessage("local-${UUID.randomUUID()}", toChatId, XcStore.ME, "You", System.currentTimeMillis(), text = m.text, photo = m.photo, voice = m.voice,
+            forwarded = true, tick = XcTick.Pending)
+        send(toChatId, c, m.text.toByteArray())
+        return true
+    }
+    override fun setWallpaper(chatId: String, index: Int) = editChat(chatId) { it.copy(wallpaper = index) }
+    override suspend fun setDisappearing(chatId: String, hours: Int) = editChat(chatId) { it.copy(keepHours = hours) }
+
+    private val callState = MutableStateFlow(run {
+        val now = System.currentTimeMillis(); val min = 60_000L; val day = 86_400_000L
+        listOf(
+            XcCall("c1", "Aarav", 0xFFFFB46B, incoming = true, missed = false, video = true, at = now - 70 * min, chatId = "aarav"),
+            XcCall("c2", "Movie night", 0xFFC7A6FF, incoming = false, missed = false, video = true, at = now - 3 * 60 * min, chatId = "movie"),
+            XcCall("c3", "Meera", 0xFFFF9BD2, incoming = true, missed = true, video = false, at = now - day, chatId = "meera"),
+            XcCall("c4", "Kabir", 0xFF7BE0FF, incoming = false, missed = false, video = false, at = now - 3 * day, chatId = "kabir"),
+        )
+    })
+    override val calls: StateFlow<List<XcCall>> = callState.asStateFlow()
 
     private val answers = listOf("Haha nice 😄", "Okay, see you then!", "Sounds good 👍", "On my way", "Sending it now", "😂😂", "Perfect, thanks!")
 

@@ -1078,6 +1078,7 @@ object Invites {
         runCatching {
             val req = Request.Builder().url("${CloudConfig.DB_URL}/invites/${b.uid}.json?auth=$t").post(Api.json.encodeToString(inv).toRequestBody("application/json".toMediaType())).build()
             Api.http.newCall(req).execute().use { r -> if (r.isSuccessful) null else if (r.code == 401 || r.code == 403) "Not allowed — add the \"invites\" rule in Firebase" else "HTTP ${r.code}" }
+                .also { if (it == null) runCatching { ConnectCalls.note(ConnectCalls.Entry(b.name, b.uid, title, code, inv.at, incoming = false)) } }
         }.getOrElse { "Couldn't reach the cloud" }
     }
 
@@ -1094,7 +1095,11 @@ object Invites {
         val now = System.currentTimeMillis()
         var shown = 0
         all.forEach { (id, inv) ->
-            if (now - inv.at < 2 * 3600_000L && inv.code.length == 4) { post(ctx, inv); shown++ }
+            if (now - inv.at < 2 * 3600_000L && inv.code.length == 4) {
+                post(ctx, inv); shown++
+                // 0.9.32 (batch 2 B2): rings show in Connect › Calls (missed until you join that room).
+                runCatching { ConnectCalls.add(ctx, ConnectCalls.Entry(inv.fromName, inv.from, inv.title, inv.code, inv.at, incoming = true)) }
+            }
             runCatching { Api.http.newCall(Request.Builder().url("${CloudConfig.DB_URL}/invites/$uid/$id.json?auth=$t").delete().build()).execute().close() }
         }
         shown
