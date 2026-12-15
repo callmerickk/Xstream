@@ -359,7 +359,7 @@ private fun LiquidThread(c0: ChatInfo, onBack: () -> Unit) {
                         }
                         return@items
                     }
-                    @Suppress("UNCHECKED_CAST") val (l, firstOfRun) = r as Pair<SocialLine, Boolean>
+                    val pr = r as Pair<*, *>; val l = pr.first as SocialLine; val firstOfRun = pr.second as Boolean
                     if (l.system) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
                             Text(l.text, Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x991B1E25)).padding(horizontal = 12.dp, vertical = 5.dp), fontSize = 11.5.sp, color = Color(0xB3FFFFFF))

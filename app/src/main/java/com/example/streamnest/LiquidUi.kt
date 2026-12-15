@@ -3,6 +3,7 @@ package com.example.streamnest
 // 0.9.25 Liquid glass theme: the glass tab bar, the endless Home deck, the Island and the Chats tab.
 // Only used when Settings › Layout › Theme › Liquid glass is on; every other theme is unchanged.
 
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.positionChange
