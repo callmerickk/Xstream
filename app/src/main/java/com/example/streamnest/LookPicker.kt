@@ -259,7 +259,7 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
         Row3("Bottom bar", barName[bar] ?: "Orbit", { sheet = "bar" }) { MiniHome("none", bar, look, Modifier.fillMaxSize()) }
         RowDivider(20.dp)
         val tn = currentThemeName(texts).removePrefix("custom:")
-        Row3("Theme", tn + (Themes.firstOrNull { it.name == tn }?.note?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), { sheet = "theme" }) {
+        Row3("Theme", if (texts["liquid"] == "yes") "Liquid glass" else tn + (Themes.firstOrNull { it.name == tn }?.note?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), { sheet = "theme" }) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(look.tint, look.bg))), Alignment.BottomCenter) {
                 Box(Modifier.padding(8.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(look.accent))
             }
@@ -329,10 +329,27 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
                     Text(note.ifBlank { " " }, fontSize = 10.sp, color = Muted, maxLines = 1)
                 }
             }
+            // 0.9.25: Liquid glass — its own tab bar, Home deck, Island and Chats tab. Picking any other theme turns it off.
+            val liquidOn = texts["liquid"] == "yes"
+            PickCard(liquidOn, Modifier.fillMaxWidth().padding(bottom = 12.dp), onClick = {
+                if (!liquidOn) { vm.setText("liquid", "yes"); Snack.show("Liquid glass on") }
+                sheet = null
+            }) {
+                Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF4A2380), Color(0xFF1A0E33), Color(0xFF07070B))))) {
+                    Box(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth(0.86f).height(30.dp).clip(RoundedCornerShape(15.dp))
+                        .background(Color(0x33FFFFFF)).border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(15.dp)))
+                    Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(64.dp, 14.dp).clip(RoundedCornerShape(7.dp)).background(Color.Black))
+                    if (liquidOn) Tick(Modifier.align(Alignment.TopEnd).padding(6.dp))
+                    NewBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
+                }
+                Text("Liquid glass", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                Text("Glass tab bar, endless Home deck, Island and Chats", fontSize = 11.sp, color = Muted)
+            }
             Themes.chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { th ->
-                        ThemeCard(th.name, th.note.ifBlank { if (th.enhanced) "glowing" else "" }, lookOfTheme(th), cur == th.name, Modifier.weight(1f)) { applyThemeOpt(vm, th) }
+                        ThemeCard(th.name, th.note.ifBlank { if (th.enhanced) "glowing" else "" }, lookOfTheme(th), !liquidOn && cur == th.name, Modifier.weight(1f)) { vm.setText("liquid", "no"); applyThemeOpt(vm, th) }
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -348,7 +365,7 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
                             Text("Make one", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                             Text(" ", fontSize = 10.sp)
                         } else Box(Modifier.weight(1f)) {
-                            ThemeCard(t.name, "hold to edit", lookOfCustom(t), cur == "custom:" + t.name, Modifier.fillMaxWidth(), onLong = { menuFor = t }) { CustomThemes.apply(vm, t) }
+                            ThemeCard(t.name, "hold to edit", lookOfCustom(t), !liquidOn && cur == "custom:" + t.name, Modifier.fillMaxWidth(), onLong = { menuFor = t }) { vm.setText("liquid", "no"); CustomThemes.apply(vm, t) }
                             DropdownMenu(menuFor == t, { menuFor = null }) {
                                 DropdownMenuItem({ Text("Use") }, { menuFor = null; CustomThemes.apply(vm, t) })
                                 DropdownMenuItem({ Text("Edit") }, { menuFor = null; sheet = null; onEditTheme(t) })

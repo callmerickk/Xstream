@@ -150,6 +150,15 @@ fun MySpaceScreen(
                     }
                 }
             }
+            // 0.9.25 Liquid glass: Library has no tab of its own there, so Me opens it.
+            if (Liquid.on(vm.texts.value)) item {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0x1AFFFFFF))
+                    .clickable(onClick = onLibrary).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.VideoLibrary, null, Modifier.size(24.dp), tint = Color.White)
+                    Text("Library", Modifier.weight(1f).padding(start = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Watchlist, downloads, together", fontSize = 12.sp, color = Color(0x99FFFFFF))
+                }
+            }
             // StreamX: Library, Watch together, Watchlist, Notifications and Clear Continue Watching live in Library now;
             // My Space shows your charts instead.
             if (!BuildConfig.IS_TV) item { WeeklyRecap() }

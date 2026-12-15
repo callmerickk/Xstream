@@ -361,7 +361,9 @@ fun HomeScreen(
 
     Box(Modifier.fillMaxSize()) {
         // 0.9.75: Glass theme (phones): the top card's picture, small and blurred, behind the whole page (like the TV).
-        if (Palette.glass && deck.isNotEmpty()) {
+        val liquidOn = Liquid.on(Public.vm?.texts?.value)
+        if (liquidOn) LiquidPageTint()   // 0.9.25: the page takes the front poster's colour
+        else if (Palette.glass && deck.isNotEmpty()) {
             val n = deck.size
             val glassMeta = deck[((deckPager.settledPage % n) + n) % n].meta
             // 0.9.76: drawn once behind the whole app (every page follows the Glass theme); Home only sets the picture.
@@ -431,7 +433,8 @@ fun HomeScreen(
                 if (showHero) item(key = DeckKey, contentType = DeckKey) {
                     // 0.9.72: Home style (Settings › Appearance). StreamX's own cards stay the default; "Live" is Xstream's curved card.
                     Box(Modifier.tourTarget("deck")) {
-                        when (homeStyleOf(Public.vm?.texts?.value)) {
+                        if (liquidOn) LiquidDeck(vm, deck, deckOnScreen, onOpen)
+                        else when (homeStyleOf(Public.vm?.texts?.value)) {
                             "live" -> LiveHero(vm, deck, deckOnScreen, onOpen)
                             "classic" -> ClassicDeck(vm, deck, deckPager, deckOnScreen, myList, autoSlide, slideSecs, cardTrailers, onOpen) { vm.toggleList(it) }
                             else -> Deck(vm, deck, deckPager, deckOnScreen, myList, autoSlide, slideSecs, cardTrailers, onOpen) { vm.toggleList(it) }

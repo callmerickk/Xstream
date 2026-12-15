@@ -13,6 +13,15 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.25", "15 Dec 2026", "Liquid glass: a new look you can turn on", listOf(
+        "New Liquid glass look in Settings, Layout, Theme",
+        "A glass tab bar: drag the lens to a tab and lift to open it; tap the music note to open Music",
+        "An endless card deck on Home that moves on by itself; swipe it left or right",
+        "Watch Now and the add button are real glass that bends the poster behind them and squishes when pressed",
+        "An Island at the top that says hello, then shows your room or the song playing",
+        "A Chats tab with unread counts, rooms and read ticks",
+        "Library on the Me tab, and a TMDB credit on title pages",
+    )),
     Release("0.9.24", "15 Dec 2026", "Music: lyrics that move with the song", listOf(
         "Lyrics fill word by word with a soft glow; the sung line is large and sharp, the others small and soft",
         "Lyrics come from LRCLIB and YouTube Music at the same time, and the best match for the song is used",

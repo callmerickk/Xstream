@@ -635,6 +635,7 @@ fun DetailScreen(
                                 }
                             }
                             if (isOn(texts["detailRatings"] ?: "yes")) RatingsRow(ratings, meta.imdbRating)
+                            if (Liquid.on(texts)) Text("Powered by TMDB", Modifier.padding(top = 8.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.45f))
                         }
                     }
                 }

@@ -343,9 +343,25 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.Library -> GlassSheet { LibraryPage(vm, onBack = pop, onOpen = open, onPlay = { stack.add(it) }) }
             is Screen.Watchlist -> key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
             Screen.Notes -> GlassSheet { NotificationsPage(onBack = pop, onTogether = { stack.add(Screen.Together()) }, onOpen = open) }
-            null -> Box(Modifier.fillMaxSize().background(Bg).nestedScroll(scrollWatcher)) {
-                Box(Modifier.fillMaxSize().then(if (voiceOpen) Modifier.blur(10.dp) else Modifier)) {
+            null -> {
+            // 0.9.25 Liquid glass: the tab pages are recorded once, and the bar and the Island bend them.
+            val liquid = Liquid.on(texts)
+            val liquidBd = rememberBackdrop()
+            val liquidCtx = androidx.compose.ui.platform.LocalContext.current
+            val openMusic: () -> Unit = {
+                if (Feature.music) runCatching { liquidCtx.startActivity(android.content.Intent(liquidCtx, MusicActivity::class.java).apply {
+                    action = android.content.Intent.ACTION_VIEW
+                    flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("musicHome", true)
+                    MusicLibraryStore.currentProfileId()?.let { putExtra("profileId", it) }
+                }) } else tab = 2
+            }
+            CompositionLocalProvider(LocalLiquidBackdrop provides if (liquid) liquidBd else null) {
+            Box(Modifier.fillMaxSize().background(Bg).nestedScroll(scrollWatcher)) {
+                Box(Modifier.fillMaxSize().then(if (liquid) Modifier.backdropSource(liquidBd) else Modifier).then(if (voiceOpen) Modifier.blur(10.dp) else Modifier)) {
                 when (tab) {
+                    4 -> if (liquid) Box(Modifier.fillMaxSize()) { LiquidPageTint(); LiquidChatsTab(onTogether = { stack.add(Screen.Together()) }) }
+                         else LaunchedEffect(Unit) { tab = 0 }
                     0 -> HomeScreen(
                         vm, homeList, capsuleAnim, open, { stack.add(it) },
                         onLive = { stack.add(Screen.Live) },
@@ -378,7 +394,12 @@ fun App(vm: AppViewModel = viewModel()) {
                     if (it == 0 && tab == 0) { scope.launch { homeList.animateScrollToItem(0) }; vm.refresh() } else tab = it
                 }
                 // 0.9.75: Settings › Layout › Bottom bar — Orbit (Live), Horizon (StreamX) or Capsule.
-                if (!(navHidden && tab == 2)) when (barKindOf(texts)) {
+                if (liquid) {
+                    LiquidTabBar(tab, capsuleAnim, profile?.name.orEmpty(), onTab = onNavTab, onMusic = openMusic, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
+                    LiquidIsland(profile?.name.orEmpty(), onMusic = { runCatching { liquidCtx.startActivity(MusicOpen.playerIntent(liquidCtx)) } },
+                        onRoom = { stack.add(Screen.Together()) }, modifier = Modifier.align(Alignment.TopCenter))
+                }
+                else if (!(navHidden && tab == 2)) when (barKindOf(texts)) {
                     "orbit" -> PhoneOrbitBar(tab, vm, compact = capsuleAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                     "capsule" -> PhoneCapsuleBar(tab, vm, compact = barAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                     else -> BottomNav(tab, vm, compact = barAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
@@ -389,6 +410,8 @@ fun App(vm: AppViewModel = viewModel()) {
                 val voiceAsk by VoiceAskBus.pending.collectAsState()
                 voiceAsk?.let { said -> key(said) { VoiceAssistant(vm, onClose = { VoiceAskBus.pending.value = null }, onOpen = { VoiceAskBus.pending.value = null; open(it) }, firstAsk = said) } }
             }
+            }   // LocalLiquidBackdrop
+            }   // null ->
         }
         if (profile != null && stack.lastOrNull() !is Screen.Player && stack.lastOrNull() !is Screen.Trailer) voteFor?.let { m ->
             key(m.id) { VoteCapsule(m, onVote = { v -> vm.vote(m, v) }, onDismiss = { voteFor = null }) }

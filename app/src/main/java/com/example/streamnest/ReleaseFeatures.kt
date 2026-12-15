@@ -19,6 +19,9 @@ object ReleaseFeatures {
 
     // Xstream: this version's new features.
     private val xstream = listOf(
+        NewFeature("liquid25look", "Liquid glass", "A new look with glass you can see through. Turn it on in Settings, Layout, Theme.", Demo.GENERIC),
+        NewFeature("liquid25deck", "A deck that moves", "Swipe through picks on Home. Watch Now is glass that bends the poster behind it.", Demo.HOME_PICKS),
+        NewFeature("liquid25chats", "Chats and the Island", "A Chats tab for your friends and rooms, and an Island that shows what's on.", Demo.WATCH_TOGETHER),
         NewFeature("music24words", "Lyrics word by word", "Each word lights up as it is sung, the line in focus grows, and the rest go soft.", Demo.MUSIC),
         NewFeature("music24mini", "Lyrics under the cover", "Two lines right on the player. Tap them for the full lyrics.", Demo.MUSIC),
         NewFeature("music24opts", "Lyrics your way", "Fix the timing for a song, change the size, romanise, translate or try another source.", Demo.MUSIC),
