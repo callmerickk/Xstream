@@ -43,6 +43,7 @@ class MusicService : MediaSessionService() {
         super.onCreate()
         val ctx = applicationContext
         MusicChain.appCtx = ctx
+        MusicDownloads.load(ctx)
         // googlevideo songs are read in pieces (YtChunked), Live server songs straight from this phone.
         val ok = OkHttpDataSource.Factory(LiveServer.http)
         val upstream = DefaultDataSource.Factory(ctx, androidx.media3.datasource.DataSource.Factory { YtChunked(ok.createDataSource()) })
@@ -51,6 +52,8 @@ class MusicService : MediaSessionService() {
             if (uri.scheme == "ytm") {
                 // Xstream Music (SimpMusic): the song's audio in the quality the connection can carry right now.
                 val vid = uri.lastPathSegment.orEmpty()
+                // 0.9.26: a downloaded song plays from the phone.
+                MusicDownloads.saved(vid)?.let { f -> MusicLog.add("song address · $vid · downloaded copy"); return@Factory spec.withUri(Uri.fromFile(f)) }
                 val t0 = android.os.SystemClock.elapsedRealtime()
                 // 0.9.23: every source in turn (YouTube, signed-in, SimpMusic, JioSaavn); throws MusicChain.Unplayable.
                 val m = runBlocking { MusicChain.audio(vid, force = true) }

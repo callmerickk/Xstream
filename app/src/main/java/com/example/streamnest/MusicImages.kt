@@ -54,7 +54,7 @@ object MusicImages {
  * With the switch off it is the plain image, as before.
  */
 @Composable
-fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, wide: Boolean = false, px: Int = 1080) {
+fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, wide: Boolean = false, px: Int = 1080, artist: String = "") {
     val chain = remember(url) { if (Feature.musicFix1) MusicImages.frames(url) else null }
     var step by remember(url) { mutableIntStateOf(chain?.let { MusicImages.startStep(it) } ?: 0) }
     // All sizes failed: show the address we were given (never an empty, blurry placeholder).
@@ -77,6 +77,8 @@ fun HdImage(url: String?, description: String?, modifier: Modifier = Modifier, w
     if (wantArt) androidx.compose.runtime.LaunchedEffect(url, wantArt) {
         val id = url.substringAfter("/vi/").substringAfter("/vi_webp/").substringBefore('/')
         albumArt = runCatching { YtMusic.songArt(id) }.getOrNull()?.let { MusicImages.hd(it, wide, px.coerceAtLeast(544)) }
+            // 0.9.26: no album art on YouTube Music (music videos): the iTunes cover, else the small frame stays.
+            ?: if (!wide && !description.isNullOrBlank()) runCatching { ItunesArt.cover(description, artist, null) }.getOrNull() else null
     }
     // A picture that isn't a video frame and fails: try the address exactly as given once (never stay black).
     var raw by remember(url) { mutableStateOf(false) }

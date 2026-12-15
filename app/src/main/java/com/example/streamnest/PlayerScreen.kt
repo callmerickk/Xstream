@@ -6679,9 +6679,14 @@ private fun GlassBtn(
     val iconSize = if (big) 44.dp else 22.dp
     val glow = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(if (hot) Color(0xCCFFFFFF) else Color(0xCC000000), blurRadius = if (hot) 18f else 8f))
     val tint = if (hot) Color.White else Color(0xFFEDEFF4)
+    // 0.9.26 Liquid glass theme: the player's buttons become glass pills (rim, specular band, smoky tint). The video is
+    // a hardware surface that can't be bent, so the player uses the light glass, not the refraction lens.
+    val liquidPlayer = Liquid.on(Public.vm?.texts?.value)
+    val glassShape = if (label == null) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(50)
     Row(
         modifier
             .graphicsLayer { scaleX = sc; scaleY = sc }
+            .then(if (liquidPlayer) Modifier.padding(3.dp).background(Color(if (hot) 0x55FFFFFF else 0x47000000), glassShape).lightGlass(glassShape, Color.White, if (hot) 1f else 0.7f) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = src, indication = null, onClick = onClick)
             .semantics { contentDescription = desc }

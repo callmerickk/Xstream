@@ -150,13 +150,39 @@ fun MySpaceScreen(
                     }
                 }
             }
-            // 0.9.25 Liquid glass: Library has no tab of its own there, so Me opens it.
+            // 0.9.26 Liquid glass: Library has no tab of its own, so Me has a Library card with its main doors.
             if (Liquid.on(vm.texts.value)) item {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0x1AFFFFFF))
-                    .clickable(onClick = onLibrary).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.VideoLibrary, null, Modifier.size(24.dp), tint = Color.White)
-                    Text("Library", Modifier.weight(1f).padding(start = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Watchlist, downloads, together", fontSize = 12.sp, color = Color(0x99FFFFFF))
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x0DFFFFFF))))
+                    .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(26.dp)).padding(14.dp)) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onLibrary).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.VideoLibrary, null, Modifier.size(26.dp), tint = Color.White)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text("Library", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Everything you saved, downloaded and watch with friends", fontSize = 12.sp, color = Color(0x99FFFFFF))
+                        }
+                        Text("Open ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xCCFFFFFF))
+                    }
+                    val tiles = listOf(
+                        Triple(Icons.Default.Groups, "Watch together", onTogether),
+                        Triple(Icons.Default.BookmarkBorder, "Watchlist", onWatchlist),
+                        Triple(Icons.Default.Download, "Downloads", onLibrary),
+                        Triple(Icons.Default.Notifications, "Notifications", onNotifications),
+                    )
+                    tiles.chunked(2).forEach { row ->
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { (icon, label, go) ->
+                                Row(Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x14FFFFFF))
+                                    .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(18.dp)).clickable(onClick = go).padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(34.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0x22FFFFFF)), Alignment.Center) {
+                                        Icon(icon, null, Modifier.size(19.dp), tint = Color.White)
+                                    }
+                                    Text(label, Modifier.padding(start = 10.dp), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             // StreamX: Library, Watch together, Watchlist, Notifications and Clear Continue Watching live in Library now;

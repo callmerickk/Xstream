@@ -149,12 +149,14 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
         if (s.tab == -1) { onMusic(); scope.launch { target(selected).takeIf { !it.isNaN() }?.let { x.animateTo(it, settle) } } }
         else { onTab(s.tab); scope.launch { target(i).takeIf { !it.isNaN() }?.let { x.animateTo(it, settle) } } }
     }
-    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
-        .graphicsLayer { translationY = maxOf(hide.value, away) * (size.height + 60.dp.toPx()); alpha = 1f - away * 0.6f }) {
-        Box(Modifier.fillMaxWidth().height(64.dp)
-            .shadow(24.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(RoundedCornerShape(32.dp))
-            .liquidGlass(backdrop, 32.dp, tint = Color(0x8C0C0C12), level = 0.7f, blur = 10.dp)
+    // 0.9.26b: icons only, in a compact pill centred at the bottom.
+    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp)
+        .graphicsLayer { translationY = maxOf(hide.value, away) * (size.height + 60.dp.toPx()); alpha = 1f - away * 0.6f }, Alignment.Center) {
+        Box(Modifier.width((slots.size * 62 + 12).dp).height(62.dp)
+            .shadow(24.dp, RoundedCornerShape(31.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(RoundedCornerShape(31.dp))
+            .liquidGlass(backdrop, 31.dp, tint = Color(0x990C0C12), level = 0.7f, blur = 12.dp, chroma = 0.02f)
+            .padding(horizontal = 6.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -184,15 +186,15 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
             // The drop: a brighter glass lens under the chosen icon; it grows while held and stretches as it moves.
             if (!x.value.isNaN() && slotW > 0f) {
                 val w = with(density) { (slotW - 6.dp.toPx()).toDp() }
-                Box(Modifier.width(w).fillMaxHeight().padding(vertical = 5.dp)
+                Box(Modifier.width(w).fillMaxHeight().padding(vertical = 6.dp)
                     .graphicsLayer {
                         translationX = x.value - (slotW - 6.dp.toPx()) / 2f
                         val st = (abs(velocity) / 40f).coerceAtMost(0.35f)
                         scaleX = 1f + 0.10f * press + st
                         scaleY = 1f + 0.10f * press - st * 0.45f
                     }
-                    .clip(RoundedCornerShape(27.dp))
-                    .liquidGlass(backdrop, 27.dp, tint = Color(0x2EFFFFFF), level = 0.6f + 0.4f * press, blur = 1.dp))
+                    .clip(RoundedCornerShape(25.dp))
+                    .liquidGlass(backdrop, 25.dp, tint = Color(0x33FFFFFF), level = 0.5f + 0.4f * press, blur = 2.dp, chroma = 0.03f))
             }
             Row(Modifier.fillMaxSize().onGloballyPositioned { slotW = it.size.width / slots.size.toFloat() }) {
                 slots.forEachIndexed { i, s ->
@@ -201,13 +203,12 @@ fun LiquidTabBar(tab: Int, hide: State<Float>, initial: String, onTab: (Int) -> 
                     Column(Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { c -> centers[i] = c.positionInParent().x + c.size.width / 2f },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         val tint = lerp(Color(0x99FFFFFF), Color.White, near)
-                        Box(Modifier.size(28.dp).graphicsLayer { val sc = 1f + 0.12f * near; scaleX = sc; scaleY = sc }, Alignment.Center) {
-                            if (s.icon != null) Icon(s.icon, s.label, Modifier.size(24.dp), tint = tint)
-                            else Box(Modifier.size(25.dp).clip(CircleShape).background(Color(0xFFD81B60)), Alignment.Center) {
-                                Text(initial.take(1).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Box(Modifier.size(30.dp).graphicsLayer { val sc = 1f + 0.14f * near; scaleX = sc; scaleY = sc }, Alignment.Center) {
+                            if (s.icon != null) Icon(s.icon, s.label, Modifier.size(26.dp), tint = tint)
+                            else Box(Modifier.size(27.dp).clip(CircleShape).background(Color(0xFFD81B60)), Alignment.Center) {
+                                Text(initial.take(1).uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
-                        Text(s.label, Modifier.padding(top = 1.dp), fontSize = 10.5.sp, fontWeight = if (near > 0.5f) FontWeight.Bold else FontWeight.Medium, color = tint)
                     }
                 }
             }

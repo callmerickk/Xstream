@@ -187,10 +187,11 @@ object LyricsHub {
 fun rememberLyricClock(): State<Long> {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     val out = remember { mutableLongStateOf(0L) }
+    val lead = lyricLead(LocalContext.current)
     LaunchedEffect(now.posMs, now.playing, now.track?.id) {
         // 0.9.25.1: count from when the player gave the position (now.atMs), not from when this effect started: the
         // gap between the two was the lyrics' lag. LEAD_MS: words start filling a hair early, which reads as "in time".
-        val base = now.posMs + (if (now.playing) LEAD_MS else 0L); val at = now.atMs
+        val base = now.posMs + (if (now.playing) lead else 0L); val at = now.atMs
         out.longValue = base + (if (now.playing) SystemClock.elapsedRealtime() - at else 0L)
         if (now.playing) while (true) {
             withFrameMillis { }
@@ -201,6 +202,15 @@ fun rememberLyricClock(): State<Long> {
 }
 
 private const val LEAD_MS = 90L
+
+/** 0.9.26: Bluetooth headphones play the sound ~150-250 ms after the phone does: the lyrics run that much ahead. */
+private fun lyricLead(ctx: android.content.Context): Long = runCatching {
+    val am = ctx.getSystemService(android.media.AudioManager::class.java)
+    val bt = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
+        it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || (android.os.Build.VERSION.SDK_INT >= 31 && it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+    }
+    if (bt && am.isBluetoothA2dpOn) LEAD_MS + 180L else LEAD_MS
+}.getOrDefault(LEAD_MS)
 
 private fun relined(line: LyricLine, text: String): LyricLine {
     if (text == line.text) return line

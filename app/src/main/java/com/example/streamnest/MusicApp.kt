@@ -443,6 +443,7 @@ private fun Loading() = Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Ce
 
 @Composable
 private fun TopBar(title: String?, onBack: (() -> Unit)?, nav: MusicNav, avatar: String? = null) {
+    val dlCtx = LocalContext.current
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) 4.dp else 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
         if (title == null) {
@@ -454,7 +455,7 @@ private fun TopBar(title: String?, onBack: (() -> Unit)?, nav: MusicNav, avatar:
         Spacer(Modifier.weight(1f))
         IconButton({ nav.push(MPage.Search) }) { Icon(Icons.Default.Search, "Search", tint = Color.White) }
         // Music prompt 2 (musicOrbit): the profile lives in the orbit pill; top right = Search + Downloads.
-        if (Feature.musicOrbit && title == null) IconButton({ nav.push(MPage.Local("Downloads", emptyList())) }) { Icon(Icons.Default.Download, "Downloads", tint = Color.White) }
+        if (Feature.musicOrbit && title == null) IconButton({ MusicDownloads.load(dlCtx); nav.push(MPage.Local("Downloads", MusicDownloads.items.value)) }) { Icon(Icons.Default.Download, "Downloads", tint = Color.White) }
         else if (avatar != null) Box(Modifier.padding(start = 4.dp).size(30.dp).clip(CircleShape).background(Color(0xFF7C4DFF)), Alignment.Center) {
             Text(avatar.take(1).uppercase(), fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
@@ -516,6 +517,8 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
             if (songs.isNotEmpty()) MusicHeroCard(slot, songs.first().thumb, heroArtistLine(songs.map { it.subtitle.substringBefore(" • ") }),
                 onPlay = { nav.open(songs.first(), songs, slot.title) }, onOpen = { nav.open(songs.first(), songs, slot.title) })
         }
+        // 0.9.26: Listen together right on Home.
+        if (Feature.listenTogether && chip == null) item { ListenTogetherCard() }
         if (chips.isNotEmpty()) item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(chips) { _, (label, params) ->
@@ -1156,7 +1159,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                         if (q.isNotEmpty()) CoverRing(q.size, now.index.coerceIn(0, q.lastIndex), onPick = { i ->
                             if (i != now.index) { MusicLog.add("Cover ring: tapped \"${q.getOrNull(i)?.title}\""); MusicPlayer.jumpTo(i) }
                         }) { i, focused ->
-                            Box(Modifier.fillMaxSize().background(MCard)) { (if (i == now.index) nowArt else q.getOrNull(i)?.artworkURL)?.let { HdImage(it, q.getOrNull(i)?.title, Modifier.fillMaxSize(), px = if (focused) 1080 else 544) } }
+                            Box(Modifier.fillMaxSize().background(MCard)) { (if (i == now.index) nowArt else q.getOrNull(i)?.artworkURL)?.let { HdImage(it, q.getOrNull(i)?.title, Modifier.fillMaxSize(), px = if (focused) 1080 else 544, artist = q.getOrNull(i)?.artist.orEmpty()) } }
                         }
                         else SpatialCover(Modifier.size(200.dp), corner = 22.dp) {
                             Box(Modifier.fillMaxSize().background(MCard)) { nowArt?.let { HdImage(it, t?.title.orEmpty(), Modifier.fillMaxSize(), px = 1080) } }
@@ -1168,7 +1171,9 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                     }
                 }
             }
-            Text(t?.title ?: "Nothing playing", Modifier.padding(top = 18.dp).basicMarquee(), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            // 0.9.26: the two synced lines sit right under the cover, above the song name.
+            if (Feature.lyrics24 && !showVideo && t != null) MiniLyrics(t, vid, Modifier.padding(top = 14.dp)) { sheet = 1 }
+            Text(t?.title ?: "Nothing playing", Modifier.padding(top = if (Feature.lyrics24 && !showVideo && t != null) 6.dp else 18.dp).basicMarquee(), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Text(t?.artist.orEmpty(), Modifier.clickable { t?.artist?.let(onArtist) }, fontSize = 15.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Sound quality: 160 kbps on Wi-Fi (kept the whole song), auto on mobile data.
             if (t != null) Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).background(Color(0x33000000)).padding(horizontal = 9.dp, vertical = 3.dp),
@@ -1176,16 +1181,29 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                 Icon(if (wifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt, null, Modifier.size(12.dp), tint = Color(0xFFEEDDDD))
                 Text(if (wifi || MusicQuality.hi) " 160 kbps" + (if (wifi) " · Wi-Fi" else " · auto") else " 128 kbps · auto", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFEEDDDD))
             }
-            // 0.9.24: two lines of lyrics under the cover; tap opens the Lyrics tab.
-            if (Feature.lyrics24 && !showVideo && t != null) MiniLyrics(t, vid, Modifier.padding(top = 10.dp)) { sheet = 1 }
             LazyRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Pill(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, if (liked) "Liked" else "Like") {
                     item?.let { i -> kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch { liked = MusicLibraryStore.toggleLiked(ctx, i); if (Feature.musicOrbit) MusicSync.rate(i.id.let { if (it.startsWith("yt:")) it else "yt:$it" }, if (liked) 1 else 0) } }
                 } }
                 item { Pill(Icons.Default.ThumbDownOffAlt, null) { MusicLog.add("tap: dislike → next song"); MusicPlayer.next(); Snack.show("You won't hear this one again for a while") } }
-                item { Pill(Icons.AutoMirrored.Filled.PlaylistAdd, "Save") { item?.let(nav.menu) } }
-                item { Pill(Icons.Default.Share, "Share") { item?.let { shareSong(ctx, it.id, it.title) } } }
-                item { Pill(Icons.Default.Radio, "Mix") { item?.let { MusicPlayer.startRadio(ctx, it) } } }
+                // 0.9.26: Listen together, Download, Sleep and Artist (Save / Share / Mix live in the ⋮ menu).
+                if (Feature.listenTogether) item {
+                    val inRoom by ListenRoom.isMusicRoom.collectAsState()
+                    Pill(Icons.Default.Groups, if (inRoom) "Room" else "Listen together") { ListenRoomUi.fromMenu(ctx) }
+                }
+                item {
+                    val dl by MusicDownloads.progress.collectAsState()
+                    val saved by MusicDownloads.items.collectAsState()
+                    val vidNow = item?.id?.removePrefix("yt:")
+                    val p = vidNow?.let { dl[it] }
+                    val have = vidNow != null && saved.any { it.id.removePrefix("yt:") == vidNow }
+                    Pill(if (have) Icons.Default.DownloadDone else Icons.Default.Download,
+                        when { p != null -> "${(p * 100).toInt()}%"; have -> "Downloaded"; else -> "Download" }) {
+                        item?.let { i -> if (have) Snack.show("Saved on this phone · Downloads") else MusicDownloads.download(ctx, i) }
+                    }
+                }
+                item { Pill(Icons.Default.Bedtime, "Sleep 30 min") { MusicPlayer.sleepIn(30 * 60_000L); Snack.show("Music stops in 30 minutes") } }
+                item { Pill(Icons.Default.Person, "Artist") { t?.artist?.let(onArtist) } }
             }
             val dur = now.durMs.coerceAtLeast(1)
             HeartbeatBar(drag ?: (now.posMs.toFloat() / dur).coerceIn(0f, 1f), now.playing, Modifier.padding(top = 14.dp),
@@ -1979,5 +1997,27 @@ private fun PlaylistMosaic(item: YtmItem, modifier: Modifier) {
                 for (c in 0..1) AsyncImage(covers[r * 2 + c], null, Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
             }
         }
+    }
+}
+
+
+/** 0.9.26: Listen together on Music Home: start a room (friends join from your invite link), or open the room you're in. */
+@Composable
+private fun ListenTogetherCard() {
+    val ctx = LocalContext.current
+    val inRoom by ListenRoom.isMusicRoom.collectAsState()
+    val code by Together.code.collectAsState()
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
+        .background(Brush.horizontalGradient(listOf(Color(0x66E50914), Color(0x33E50914), Color(0x14FFFFFF))))
+        .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(22.dp))
+        .clickable { ListenRoomUi.fromMenu(ctx) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0x33FFFFFF)), Alignment.Center) { Icon(Icons.Default.Groups, null, Modifier.size(24.dp), tint = Color.White) }
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(if (inRoom) "Listening together · ${code.orEmpty()}" else "Listen together", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (inRoom) "Open the room: invite, queue, who controls" else "Same song, same second, with friends — they join from your invite link",
+                fontSize = 12.5.sp, color = Color(0xCCFFFFFF), maxLines = 2)
+        }
+        Text(if (inRoom) "Open" else "Start", Modifier.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 16.dp, vertical = 8.dp),
+            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.Black)
     }
 }

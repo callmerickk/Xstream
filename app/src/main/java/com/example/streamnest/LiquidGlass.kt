@@ -121,15 +121,15 @@ private object GlassShader {
  * Glass over [b]. Real refraction (bent edges, slight blur, colour split) where the phone allows it; otherwise the
  * light glass from GlassKit. [level] 1 = full lens (bars, Island, sheets, player controls, Watch Now), 0.5 = softer.
  */
-fun Modifier.liquidGlass(b: Backdrop?, corner: Dp, tint: Color = Color(0x1AFFFFFF), level: Float = 1f, blur: Dp = 3.dp): Modifier = composed {
+fun Modifier.liquidGlass(b: Backdrop?, corner: Dp, tint: Color = Color(0x1AFFFFFF), level: Float = 1f, blur: Dp = 3.dp, chroma: Float = 0.14f): Modifier = composed {
     val ctx = LocalContext.current
     val shape = RoundedCornerShape(corner)
     if (b == null || Build.VERSION.SDK_INT < 33 || !Liquid.real(ctx)) this.lightGlass(shape, Color.White, 0.8f * level + 0.2f)
-    else real(b, corner, tint, level, blur)
+    else real(b, corner, tint, level, blur, chroma)
 }
 
 @RequiresApi(33)
-private fun Modifier.real(b: Backdrop, corner: Dp, tint: Color, level: Float, blur: Dp): Modifier = composed {
+private fun Modifier.real(b: Backdrop, corner: Dp, tint: Color, level: Float, blur: Dp, chroma: Float = 0.14f): Modifier = composed {
     val shape = RoundedCornerShape(corner)
     var pos by remember { mutableStateOf(Offset.Zero) }
     val shader = remember { RuntimeShader(GlassShader.SRC) }
@@ -146,7 +146,7 @@ private fun Modifier.real(b: Backdrop, corner: Dp, tint: Color, level: Float, bl
             shader.setFloatUniform("radius", r)
             shader.setFloatUniform("depth", (size.minDimension * 0.5f).coerceAtMost(26.dp.toPx()))
             shader.setFloatUniform("strength", 16.dp.toPx() * level)
-            shader.setFloatUniform("chroma", 0.14f)
+            shader.setFloatUniform("chroma", chroma)
             val bp = blur.toPx().coerceAtLeast(0.1f)
             inner.renderEffect = RenderEffect.createChainEffect(
                 RenderEffect.createRuntimeShaderEffect(shader, "content"),
