@@ -4876,9 +4876,33 @@ fun PlayerScreen(
     // TV 0.8.8: while switching links the screen keeps the last picture (no fade to black), and the new one takes over.
     val videoAlpha by animateFloatAsState(if (firstFrame || (BuildConfig.IS_TV && switching)) 1f else 0f, tween(650, delayMillis = 180), label = "video")
 
+    // Batch 2 B1: in the Liquid glass theme a Watch together room sits beside the video (split screen): the video on the
+    // left and the room panel on the right, or the video on top and the panel below in portrait. Other themes keep the
+    // overlays over the video. The split button on the player turns it on or off (remembered).
+    val wtCode by Together.code.collectAsState()
+    remember { WtSplit.init(ctx); 0 }
+    val wtSplitOn by WtSplit.on.collectAsState()
+    val wtSplitOk = Feature.wtSplit && Liquid.on(texts) && wtCode != null && !inPip && !BuildConfig.IS_TV
+    val wtSplit = wtSplitOk && wtSplitOn
+    WtSplitOrientation(wtSplit)
+    val wtRemote by Together.remote.collectAsState()
+    val wtQueue = remember(wtRemote?.title, wtRemote?.image, wtRemote?.host, nextEp, meta?.name, p.key) {
+        val amHost = wtRemote?.host.isNullOrBlank() || wtRemote?.host == Together.me
+        buildList {
+            add(WtQueueEntry(wtRemote?.title?.takeIf { it.isNotBlank() } ?: meta?.name ?: "This video", meta?.name?.takeIf { it != wtRemote?.title }.orEmpty(),
+                wtRemote?.image ?: meta?.background ?: meta?.poster, now = true))
+            nextEp?.let { ep ->
+                val se = if (ep.season != null && ep.episode != null) "S${ep.season} E${ep.episode}" else ""
+                add(WtQueueEntry(ep.title ?: ep.name ?: se.ifBlank { "Next episode" }, listOf(se, if (amHost) "" else "The host plays it").filter { it.isNotBlank() }.joinToString(" · "),
+                    ep.thumbnail ?: meta?.background, now = false, onPlay = if (amHost) ({ playEpisode(ep) }) else null))
+            }
+        }
+    }
+
     ProvideTextStyle(TextStyle(fontFamily = InterFont, color = Color.White)) {
+      WtSplitHost(wtSplit, panel = { land -> WtSplitPanel(land, wtQueue) { WtSplit.set(false) } }) { wtPlayerMod ->
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(Color.Black)
+            wtPlayerMod.background(Color.Black)
                 .onPreviewKeyEvent { onKey(it) }
                 .focusRequester(rootFocus)
                 .onFocusChanged {
@@ -5187,11 +5211,11 @@ fun PlayerScreen(
             if (roomCode != null) ReactionsOverlay(Modifier.fillMaxSize())
             // 0.9.8 (wt2): one small emoji button you can drag anywhere, instead of the fixed bar.
             if (Feature.wt2) {
-                if (roomCode != null && !inPip && !BuildConfig.IS_TV && firstFrame) WtMovableReact(Modifier.fillMaxSize())
+                if (roomCode != null && !inPip && !BuildConfig.IS_TV && firstFrame && !wtSplit) WtMovableReact(Modifier.fillMaxSize())
             } else if (roomCode != null && !inPip && !BuildConfig.IS_TV && firstFrame) QuickReactBar(Modifier.align(Alignment.BottomStart).padding(start = side, bottom = if (controls) 150.dp else 28.dp))
-            if (roomCode != null && !inPip) ChatToasts(Modifier.align(Alignment.CenterEnd).padding(end = side, top = 40.dp))
+            if (roomCode != null && !inPip && !wtSplit) ChatToasts(Modifier.align(Alignment.CenterEnd).padding(end = side, top = 40.dp))
             // Friends' camera / voice bubbles (tap one = Watch together), and "Waiting for …" while someone buffers.
-            if (roomCode != null && !inPip) CallBubbles(Modifier.fillMaxSize(), controlsVisible = controls) { panel = "together"; controls = true; poke++ }
+            if (roomCode != null && !inPip && !wtSplit) CallBubbles(Modifier.fillMaxSize(), controlsVisible = controls) { panel = "together"; controls = true; poke++ }
             // 0.9.8 (wt2): the movie's own buffering state lets the call lower video on a weak link.
             if (Feature.wt2 && roomCode != null) DisposableEffect(buffering) { Call.movieBuffering.value = buffering; onDispose { Call.movieBuffering.value = false } }
             if (Feature.wt2) {
@@ -5199,7 +5223,11 @@ fun PlayerScreen(
                 if (roomCode != null && !inPip) WtRoomNotices { pauseNow() }
             } else if (roomCode != null && waitingFor != null) Text("Waiting for $waitingFor…", Modifier.align(Alignment.TopCenter).padding(top = 28.dp)
                 .clip(RoundedCornerShape(22.dp)).background(Color(0xB3000000)).padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            if (Feature.wt2 && roomCode != null && !inPip && !BuildConfig.IS_TV) {
+            // Batch 2 B1: the split button (Liquid theme). While split is on the panel has the chat, people and reactions.
+            if (wtSplitOk && controls)
+                WtSplitButton(wtSplitOn, Modifier.align(Alignment.TopEnd).padding(top = topY + if (wtSplitOn) 52.dp else 104.dp, end = topEnd))
+            if (wtSplit) LaunchedEffect(Unit) { Together.chatShown.value = false; if (panel == "together") panel = null }
+            if (Feature.wt2 && roomCode != null && !inPip && !BuildConfig.IS_TV && !wtSplit) {
                 val chatShown by Together.chatShown.collectAsState()
                 val chatUnread by Together.unread.collectAsState()
                 LaunchedEffect(chatShown) {
@@ -6502,6 +6530,7 @@ fun PlayerScreen(
                 }
             }
         }
+      }
     }
 }
 
