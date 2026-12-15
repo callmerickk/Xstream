@@ -138,13 +138,13 @@ class XconnectActivity : ComponentActivity() {
         enableEdgeToEdge()
         Cloud.init(applicationContext)
         FakeXcRelay.cacheDir = cacheDir
-        ActLog.add("APP", "Xconnect opened (X2 chats, stand-in encryption: ${Xc.DEBUG_FAKE})")
+        ActLog.add("APP", "Xconnect opened (X3: real encryption ${!Xc.DEBUG_FAKE}, relay on this phone ${Xc.LOCAL_RELAY})")
         setContent {
             StreamNestTheme {
                 var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val user by Cloud.user.collectAsStateWithLifecycle()
                 LaunchedEffect(user?.uid) {
-                    user?.uid?.let { Xc.myUid = it; runCatching { Xc.crypto.ensureIdentity(applicationContext) } }
+                    user?.uid?.let { uid -> runCatching { Xc.start(applicationContext, uid) { ActLog.add("APP", it) } }.onFailure { ActLog.add("APP", "Xconnect couldn't start: ${it.message}") } }
                 }
                 Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
                     when {
@@ -314,7 +314,7 @@ fun XconnectHome(
             if (id != null) XcChatScreen(store, id) { openChat = null }
             else Box(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                    if (!embedded && Xc.DEBUG_FAKE) TestBanner()
+                    if (!embedded && (Xc.DEBUG_FAKE || Xc.LOCAL_RELAY)) TestBanner()
                     if (embedded) TopTabs(tabs, tab) { tab = it }
                     AnimatedContent(tab, Modifier.weight(1f), transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "xcTab") { t ->
                         when (t) {
@@ -374,7 +374,8 @@ private fun TestBanner() {
     ) {
         Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = Color(0xFFFFB8AE))
         Spacer(Modifier.width(8.dp))
-        Text("Test build: stand-in encryption, nothing is sent", fontSize = 12.sp, color = Color(0xFFFFB8AE))
+        Text(if (Xc.DEBUG_FAKE) "Test build: stand-in encryption, nothing is sent" else "Test build: real encryption; the server isn't live yet, so only the test contact on this phone answers",
+            fontSize = 12.sp, color = Color(0xFFFFB8AE), lineHeight = 15.sp)
     }
 }
 
@@ -498,6 +499,7 @@ private fun YouTab(email: String, soon: (String) -> Unit) {
         Spacer(Modifier.weight(1f))
         Text(
             if (Xc.DEBUG_FAKE) "Xconnect test build. Messages and calls will be end-to-end encrypted; this build uses stand-ins and sends nothing."
+            else if (Xc.LOCAL_RELAY) "Messages are end-to-end encrypted with your own keys. Test build: the server isn't live yet, so nothing leaves this phone."
             else "Messages and calls are end-to-end encrypted.",
             Modifier.padding(horizontal = 24.dp, vertical = 8.dp).align(Alignment.CenterHorizontally),
             fontSize = 12.sp, color = XcColors.Sub,

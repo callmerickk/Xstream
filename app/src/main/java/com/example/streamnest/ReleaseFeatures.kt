@@ -17,9 +17,8 @@ object ReleaseFeatures {
         NewFeature("big", "Big screens", "Tablets and laptops get the TV look, with mouse support.", Demo.BIG_SCREEN),
     )
 
-    // Xstream 0.9.33 (batch 2): this version's new features.
+    // Xstream 0.9.35 (Xconnect X3): this version's new features.
     private val xstream = buildList {
-        if (Feature.wtSplit) add(NewFeature("wtSplit", "Watch together, side by side", "In the Liquid glass theme the video sits on one side and People, Chat and Queue on the other. Tap the split button to switch; Xstream remembers it.", Demo.WATCH_TOGETHER))
-        if (Feature.connect32) add(NewFeature("connect32", "Connect, all new", "In the Liquid glass theme, Connect has Chats, Calls, Rooms and You: pin, archive, star, forward, search in a chat, chat info and disappearing messages.", Demo.GENERIC))
+        if (Feature.xconnect) add(NewFeature("xconnectX3", "Xconnect, really encrypted", "Your Xconnect chats, photos and voice notes are now sealed with your own keys on your phone. Test build: until the server is live, try it with the test contact.", Demo.GENERIC))
     }
 }

@@ -135,6 +135,8 @@ interface XcStore {
     fun photoClosed(chatId: String, m: XcMessage) {}
     /** Voice notes can be sent in this store. */
     val voiceNotes: Boolean get() = true
+    /** X3: you are (or stopped) typing in this chat; the store tells the other phone (sealed). */
+    fun typing(chatId: String, typing: Boolean) {}
     /** End-to-end encrypted (safety numbers, the lock notice). False = the chats of the Watch together system. */
     val encrypted: Boolean get() = true
 }

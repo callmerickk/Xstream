@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.35", "16 Dec 2026", "Xconnect: real encryption", listOf(
+        "Xconnect chats are now end-to-end encrypted with your own keys, made on your phone the first time you open it",
+        "Photos and voice notes are sealed on your phone before they go anywhere",
+        "Ticks: one when sent, grey two when it reaches the other phone, red two when it's read; you see when they are typing",
+        "Tap a name to see your real safety number",
+        "Test build: the Xconnect server isn't live yet, so you can chat only with the test contact, which lives on your phone with its own keys",
+    )),
     Release("0.9.30", "15 Dec 2026", "Xconnect: chats", listOf(
         "Xconnect's chat list: search, filters (All, Unread, Groups, Favourites), online dots, unread counts and ticks; long-press a chat to make it a favourite",
         "The chat screen: date chips, bubbles with tails, swipe a message right (or long-press) to reply, reactions, photos and voice notes with a waveform, typing dots",
@@ -730,6 +737,13 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.35", "16 Dec 2026", "Xconnect X3: chats on the real core (versionCode 97)", listOf(
+        "xconnect/XcRealCrypto.kt: XcCrypto over main Claude's xc/XcProtocol (X3DH, Double Ratchet, sender keys, chunked AES-GCM files, safety numbers) on XcTinkPrims; identity + signed prekey + 20 one-time prekeys on first run, topped up below 5; prekey header (type 1) until the peer answers, then type 2; repeated first messages reuse the session; identity changes reported",
+        "xconnect/XcVault.kt: keys, sessions and chats kept as files sealed with an AES-256-GCM key in the Android Keystore (one folder per account)",
+        "xconnect/XcRealStore.kt: XcStore on Xc.crypto + Xc.relay; text, replies, reactions, read receipts and typing are sealed messages; photos and voice notes go through sealFile + relay upload, the key travels inside the sealed message; delivered = relay receipt",
+        "xconnect/XcLocalHub.kt + XcTestContact.kt: the hub relay isn't live (hub has only /api/xconnect/turn), so relay + prekey directory run on the phone and a test contact with its own keys answers; Xc.LOCAL_RELAY",
+        "Xc.DEBUG_FAKE = false; FakeXcCrypto/FakeXcRelay/FakeXcStore kept for DEBUG_FAKE = true; XcStore.typing(); JVM run of the whole path (text, photo, voice, ticks, safety numbers, restart) passed",
+    )),
     Release("0.9.30", "15 Dec 2026", "Xconnect X2: chat list and chat screen (versionCode 92)", listOf(
         "xconnect/XcStore.kt: XcStore interface (chats, messages, sendText / sendPhoto / sendVoice, react, opened / closed, favourite, verified, safetyNumber) and FakeXcStore (made-up chats from the preview; sends go through Xc.crypto.seal + Xc.relay.send stand-ins, FakeXcRelay receipts move the ticks; 1:1 chats type and answer with a made-up line); Xc.store",
         "XconnectChats.kt: chat list (search on names and last message, All / Unread n / Groups / Favourites, online dot, unread badge, ticks, typing…), chat screen (encryption notice, date chips, BubbleShape tails on the first of a run, swipe-right / long-press reply, reaction bar + chips, double-tap ❤️, photo bubble + viewer, voice bubble with waveform and MediaPlayer, typing dots, safety-number sheet with Mark verified)",
