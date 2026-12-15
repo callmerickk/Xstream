@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -266,64 +267,100 @@ fun XconnectLogo(size: Dp, modifier: Modifier = Modifier) { Canvas(modifier.size
 
 // ───────────────────────────── Shell ─────────────────────────────
 
-private enum class XcTab(val label: String, val icon: ImageVector) {
-    Chats("Chats", Icons.Outlined.ChatBubbleOutline), Calls("Calls", Icons.Outlined.Call), You("You", Icons.Outlined.Person)
+internal enum class XcTab(val label: String, val icon: ImageVector) {
+    Chats("Chats", Icons.Outlined.ChatBubbleOutline), Calls("Calls", Icons.Outlined.Call), Rooms("Rooms", Icons.Outlined.Groups), You("You", Icons.Outlined.Person)
 }
-
-private data class SampleCall(val name: String, val incoming: Boolean, val video: Boolean, val time: String, val missed: Boolean, val color: Color)
-
-// Sample rows only (made-up names, as in the preview); calls come in X4.
-private val sampleCalls = listOf(
-    SampleCall("Aarav", true, true, "Today 20:50", false, Color(0xFFFFB46B)),
-    SampleCall("Movie night", false, true, "Today 18:02", false, Color(0xFFC7A6FF)),
-    SampleCall("Meera", true, false, "Yesterday", true, Color(0xFFFF9BD2)),
-    SampleCall("Kabir", false, false, "Mon", false, Color(0xFF7BE0FF)),
-)
 
 @Composable
 private fun XconnectShell(email: String) {
+    fun soon(what: String) = XcToast.show("$what comes in a later test build")
+    XconnectHome(Xc.store, embedded = false, onNew = { soon("New chat, new group and new call") }, onCall = { soon("Calls") }) { YouTab(email, ::soon) }
+}
+
+/**
+ * The Xconnect screens: Chats · Calls · (Rooms) · You, and a chat opening over them. Used by the Xconnect app
+ * ([embedded] false: its own tab bar at the bottom) and, from 0.9.33 (batch 2 B2), by the Liquid glass theme's Connect tab
+ * ([embedded] true: the tabs sit at the top, the app's own bar stays at the bottom and steps aside inside a chat).
+ */
+@Composable
+fun XconnectHome(
+    store: com.example.streamnest.xconnect.XcStore,
+    embedded: Boolean,
+    onNew: () -> Unit,
+    onCall: (com.example.streamnest.xconnect.XcCall) -> Unit,
+    onChatOpen: (Boolean) -> Unit = {},
+    rooms: (@Composable () -> Unit)? = null,
+    pickNew: (@Composable (done: (String?) -> Unit) -> Unit)? = null,
+    you: @Composable () -> Unit,
+) {
+    var picking by remember { mutableStateOf(false) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(XcTab.Chats) }
     var openChat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
-    val store = Xc.store
+    val tabs = XcTab.values().filter { it != XcTab.Rooms || rooms != null }
+    val bottomPad = if (embedded) 130.dp else 110.dp
+    LaunchedEffect(openChat) { onChatOpen(openChat != null) }
     fun soon(what: String) = XcToast.show("$what comes in a later test build")
-    Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
+    Box(Modifier.fillMaxSize().background(if (embedded) Color.Transparent else XcColors.Bg)) {
         AnimatedContent(
             openChat,
             transitionSpec = {
-                if (targetState != null) (slideInHorizontally(tween(260)) { it } + fadeIn(tween(200))) togetherWith fadeOut(tween(220))
+                if (targetState != null) (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { it } + fadeIn(tween(200))) togetherWith fadeOut(tween(220))
                 else fadeIn(tween(200)) togetherWith (slideOutHorizontally(tween(240)) { it } + fadeOut(tween(220)))
             },
             label = "xcChat",
         ) { id ->
             if (id != null) XcChatScreen(store, id) { openChat = null }
-            else Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
+            else Box(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                    if (Xc.DEBUG_FAKE) TestBanner()
+                    if (!embedded && Xc.DEBUG_FAKE) TestBanner()
+                    if (embedded) TopTabs(tabs, tab) { tab = it }
                     AnimatedContent(tab, Modifier.weight(1f), transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "xcTab") { t ->
                         when (t) {
                             XcTab.Chats -> Column(Modifier.fillMaxSize()) {
-                                TopBar("Chats", brand = true) {
-                                    RoundIcon(Icons.Outlined.QrCodeScanner, "Link a device") { soon("Linked devices") }
-                                    RoundIcon(Icons.Filled.MoreVert, "More") { soon("The menu") }
+                                TopBar("Chats", brand = !embedded) {
+                                    if (!embedded) RoundIcon(Icons.Outlined.QrCodeScanner, "Link a device") { soon("Linked devices") }
+                                    if (!embedded) RoundIcon(Icons.Filled.MoreVert, "More") { soon("The menu") }
                                 }
-                                XcChatList(store, query, { query = it }, filter, { filter = it }) { openChat = it }
+                                XcChatList(store, query, { query = it }, filter, { filter = it }, bottomPad) { openChat = it }
                             }
-                            XcTab.Calls -> CallsTab(::soon)
-                            XcTab.You -> YouTab(email, ::soon)
+                            XcTab.Calls -> CallsTab(store, bottomPad, onNew, onCall)
+                            XcTab.Rooms -> rooms?.invoke()
+                            XcTab.You -> you()
                         }
                     }
                 }
                 if (tab == XcTab.Chats) Box(
-                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 96.dp).size(56.dp)
-                        .clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable { soon("New chat, new group and new call") },
+                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = if (embedded) 108.dp else 96.dp).size(56.dp)
+                        .clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable { if (pickNew != null) picking = true else onNew() },
                     Alignment.Center,
                 ) { Icon(Icons.Filled.Add, "New chat", tint = XcColors.OnAccent) }
-                TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
+                if (!embedded) TabBar(tabs, tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
             }
         }
+        if (picking && pickNew != null) pickNew { id -> picking = false; if (id != null) openChat = id }
         XcToastHost()
+    }
+}
+
+/** Embedded (Connect tab): the sections as a pill row at the top. */
+@Composable
+private fun TopTabs(tabs: List<XcTab>, tab: XcTab, onTab: (XcTab) -> Unit) {
+    Row(
+        Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
+            .background(Color(0x1AFFFFFF)).border(1.dp, XcColors.Line, RoundedCornerShape(22.dp)).padding(4.dp),
+    ) {
+        tabs.forEach { t ->
+            val on = t == tab
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0x292EE6C5) else Color.Transparent).clickable { onTab(t) }.padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(t.icon, null, Modifier.size(17.dp), tint = if (on) XcColors.Accent else XcColors.Sub)
+                Text(" ${t.label}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) XcColors.Accent else Color.White, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -342,14 +379,14 @@ private fun TestBanner() {
 }
 
 @Composable
-private fun TabBar(tab: XcTab, modifier: Modifier, onTab: (XcTab) -> Unit) {
+private fun TabBar(tabs: List<XcTab>, tab: XcTab, modifier: Modifier, onTab: (XcTab) -> Unit) {
     Row(
         modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 16.dp).fillMaxWidth()
             .clip(RoundedCornerShape(26.dp)).background(Color(0xDB12151C)).border(1.dp, XcColors.Line, RoundedCornerShape(26.dp))
             .padding(8.dp),
         horizontalArrangement = Arrangement.SpaceAround,
     ) {
-        XcTab.values().forEach { t ->
+        tabs.forEach { t ->
             val on = t == tab
             Column(
                 Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) Color(0x1A2EE6C5) else Color.Transparent)
@@ -364,7 +401,7 @@ private fun TabBar(tab: XcTab, modifier: Modifier, onTab: (XcTab) -> Unit) {
 }
 
 @Composable
-private fun TopBar(title: String, brand: Boolean, actions: @Composable RowScope.() -> Unit) {
+internal fun TopBar(title: String, brand: Boolean, actions: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f)) {
             if (brand) {
@@ -377,14 +414,14 @@ private fun TopBar(title: String, brand: Boolean, actions: @Composable RowScope.
 }
 
 @Composable
-private fun RoundIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
+internal fun RoundIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
     Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0x0FFFFFFF)).clickable(onClick = onClick), Alignment.Center) {
         Icon(icon, desc, Modifier.size(21.dp), tint = Color.White)
     }
 }
 
 @Composable
-private fun Avatar(name: String, color: Color, online: Boolean, size: Dp = 50.dp) {
+internal fun Avatar(name: String, color: Color, online: Boolean, size: Dp = 50.dp) {
     Box(Modifier.size(size)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(color), Alignment.Center) {
             Text(name.take(1), fontWeight = FontWeight.ExtraBold, color = Color(0xFF0B0D11), fontSize = (size.value * 0.36f).sp)
@@ -394,19 +431,32 @@ private fun Avatar(name: String, color: Color, online: Boolean, size: Dp = 50.dp
 }
 
 @Composable
-private fun CallsTab(soon: (String) -> Unit) {
+private fun CallsTab(store: com.example.streamnest.xconnect.XcStore, bottomPad: Dp, onNew: () -> Unit, onCall: (com.example.streamnest.xconnect.XcCall) -> Unit) {
+    val calls by store.calls.collectAsState()
+    var missedOnly by remember { mutableStateOf(false) }
+    val shown = if (missedOnly) calls.filter { it.missed } else calls
     Column(Modifier.fillMaxSize()) {
-        TopBar("Calls", brand = false) { RoundIcon(Icons.Outlined.Videocam, "New call") { soon("Calls") } }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
-            items(sampleCalls) { c ->
-                Row(Modifier.fillMaxWidth().clickable { soon("Calls") }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(c.name, c.color, false)
+        TopBar("Calls", brand = false) { RoundIcon(Icons.Outlined.Videocam, "New call", onNew) }
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(false to "Recent", true to "Missed ${calls.count { it.missed }.takeIf { it > 0 } ?: ""}".trim()).forEach { (m, label) ->
+                val on = m == missedOnly
+                Text(label, Modifier.clip(CircleShape).background(if (on) Color(0x292EE6C5) else Color(0x0FFFFFFF)).clickable { missedOnly = m }.padding(horizontal = 13.dp, vertical = 6.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) XcColors.Accent else Color.White)
+            }
+        }
+        if (shown.isEmpty()) Text(if (missedOnly) "No missed calls" else "No calls yet. Rings to watch together show here.",
+            Modifier.fillMaxWidth().padding(32.dp), color = XcColors.Sub, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
+            items(shown, key = { it.id }) { c ->
+                Row(Modifier.fillMaxWidth().clickable { onCall(c) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(c.name, Color(c.color), false)
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(c.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (c.missed) XcColors.Red else Color.White)
-                        Text((if (c.incoming) "↙ " else "↗ ") + c.time, fontSize = 14.sp, color = XcColors.Sub)
+                        Text(c.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (c.missed) XcColors.Red else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text((if (c.incoming) "↙ " else "↗ ") + xcListTime(c.at) + (if (c.title.isNotBlank()) " · ${c.title}" else ""),
+                            fontSize = 14.sp, color = if (c.missed) XcColors.Red.copy(alpha = 0.8f) else XcColors.Sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    RoundIcon(if (c.video) Icons.Outlined.Videocam else Icons.Outlined.Call, "Call ${c.name}") { soon("Calls") }
+                    RoundIcon(if (c.video) Icons.Outlined.Videocam else Icons.Outlined.Call, "Call ${c.name}") { onCall(c) }
                 }
             }
         }

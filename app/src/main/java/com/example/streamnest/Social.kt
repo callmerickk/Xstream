@@ -46,7 +46,9 @@ data class SharedItem(val id: String, val meta: Meta, val by: String, val member
 /** A chat: one-to-one (photos allowed, keep time 1–7 days) or a group (text only, cleared after 24 hours). */
 data class ChatInfo(val id: String, val members: Map<String, String>, val group: Boolean, val name: String, val ttlH: Int, val by: String)
 
-data class SocialLine(val id: String, val from: String, val name: String, val text: String, val img: Boolean, val at: Long, val seen: Boolean, val system: Boolean = false)
+data class SocialLine(val id: String, val from: String, val name: String, val text: String, val img: Boolean, val at: Long, val seen: Boolean, val system: Boolean = false,
+    /** 0.9.33 (batch 2 B2): reactions, uid -> emoji (msgs/<chat>/<id>/r). Older apps don't read or write them. */
+    val reacts: Map<String, String> = emptyMap())
 
 /**
  * Watch together's circle of people, kept in the cloud (Firebase, under social/…).
@@ -224,8 +226,11 @@ object Social {
                 }
                 "unplan" -> { PlanAlarm.cancel(ctx, m.item, m.plan); SocialNotes.post(ctx, "${m.fromName} cancelled ${m.title}", "${planTime(m.at)} is off the calendar", id) }
                 "watchnow" -> SocialNotes.post(ctx, "${m.fromName} wants to watch ${m.title} now", "Open Watch together › Shared lists to join", id, item = m.item, plan = m.plan)
-                "waiting" -> SocialNotes.post(ctx, "${m.fromName} is waiting for you in the room", "${m.title} · join fast", id, code = m.code, by = m.from)
-                "msg" -> if (!ChatState.open(m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item)
+                "waiting" -> {
+                    ConnectCalls.add(ctx, ConnectCalls.Entry(m.fromName, m.from, m.title, m.code, System.currentTimeMillis(), incoming = true))
+                    SocialNotes.post(ctx, "${m.fromName} is waiting for you in the room", "${m.title} · join fast", id, code = m.code, by = m.from)
+                }
+                "msg" -> if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item)
                 "chat" -> send("PUT", "mychats/$me/${m.item}", JsonPrimitive(true))
                 "rec" -> { Recs.incoming(ctx, m); SocialNotes.post(ctx, "${m.fromName} recommended ${m.title}", "It's in your library now. Watch it and tell ${m.fromName} what you thought", id) }
                 "recfb" -> { Recs.feedback(ctx, m); SocialNotes.post(ctx, "${m.fromName} watched ${m.title}", "“${m.aboutName}”", id) }
@@ -381,7 +386,8 @@ object Social {
             val at = m.l("at") ?: 0L
             if (at < cut) { send("DELETE", "msgs/${c.id}/$id"); send("DELETE", "imgs/${c.id}/$id"); continue }
             out += SocialLine(id, m.s("from") ?: "", m.s("n") ?: "", m.s("text") ?: "", (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
-                (m["seen"] as? JsonPrimitive)?.booleanOrNull == true, (m["sys"] as? JsonPrimitive)?.booleanOrNull == true)
+                (m["seen"] as? JsonPrimitive)?.booleanOrNull == true, (m["sys"] as? JsonPrimitive)?.booleanOrNull == true,
+                m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap().orEmpty())
         }
         return out.sortedBy { it.at }
     }

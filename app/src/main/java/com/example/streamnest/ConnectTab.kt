@@ -1,0 +1,233 @@
+package com.example.streamnest
+
+import android.app.Activity
+import android.content.ContextWrapper
+import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.streamnest.xconnect.XcCall
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * 0.9.33 (batch 2 B2): the Liquid glass theme's Connect tab shows the Xconnect screens (Chats · Calls · Rooms · You),
+ * fed by the existing Social chats through [SocialXcStore]. The app's bottom bar steps aside inside a chat
+ * ([LiquidChrome.threadOpen]) and the window resizes for the keyboard while a chat is open, so the composer sits on it.
+ */
+@Composable
+fun ConnectTab(onTogether: () -> Unit) {
+    val ctx = LocalContext.current
+    remember { SocialXcStore.init(ctx); true }
+    LaunchedEffect(Unit) { runCatching { Social.refresh() }; SocialXcStore.live() }
+    var chatOpen by remember { mutableStateOf(false) }
+    DisposableEffect(chatOpen) { LiquidChrome.threadOpen.value = chatOpen; onDispose { LiquidChrome.threadOpen.value = false } }
+    if (chatOpen) DisposableEffect(Unit) {
+        val w = generateSequence(ctx) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.window
+        val before = w?.attributes?.softInputMode
+        w?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { if (w != null && before != null) w.setSoftInputMode(before) }
+    }
+    XconnectHome(
+        SocialXcStore,
+        embedded = true,
+        onNew = {},
+        onCall = { c -> callAgain(c, onTogether) },
+        onChatOpen = { chatOpen = it },
+        rooms = { ConnectRooms(onTogether) },
+        pickNew = { done -> NewChatSheet(done) },
+    ) { ConnectYou() }
+}
+
+/** A call entry was a ring to watch together: join that room if it's recent, else start a new one. */
+private fun callAgain(c: XcCall, onTogether: () -> Unit) {
+    val fresh = System.currentTimeMillis() - c.at < 3 * 3_600_000L
+    if (c.code.isNotBlank() && fresh && Together.code.value != c.code) joinRoom(c.code, c.name, c.title) else onTogether()
+}
+
+private fun joinRoom(code: String, from: String, title: String) {
+    JoinIntent.from.value = from
+    JoinIntent.title.value = title
+    JoinIntent.asked = true
+    JoinIntent.code.value = code
+}
+
+private data class LiveRoom(val code: String, val title: String, val who: String, val at: Long, val planned: Boolean)
+
+@Composable
+private fun ConnectRooms(onTogether: () -> Unit) {
+    val myRoom by Together.code.collectAsState()
+    val music by ListenRoom.isMusicRoom.collectAsState()
+    val remote by Together.remote.collectAsState()
+    val members by Together.members.collectAsState()
+    val items by Social.items.collectAsState()
+    val calls by ConnectCalls.list.collectAsState()
+    val now = System.currentTimeMillis()
+    val rooms = remember(items, calls, myRoom) {
+        val fromPlans = items.flatMap { i ->
+            i.plans.filter { p -> p.room != null && p.by != Social.me && now - p.at in -15 * 60_000L..4 * 3_600_000L }
+                .map { p -> LiveRoom(p.room!!, i.meta.name, p.byName, p.at, true) }
+        }
+        val fromRings = calls.filter { it.incoming && it.code.isNotBlank() && now - it.at < 2 * 3_600_000L }
+            .map { LiveRoom(it.code, it.title, it.name, it.at, false) }
+        (fromPlans + fromRings).filter { it.code != myRoom }.sortedByDescending { it.at }.distinctBy { it.code }
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { TopBar("Rooms", brand = false) {} }
+        item {
+            val code = myRoom
+            if (code != null) RoomCard(
+                if (music) Icons.Outlined.Headphones else Icons.Outlined.Movie,
+                remote?.title?.takeIf { it.isNotBlank() } ?: if (music) "Listen together" else "Watch together",
+                "You're in this room · ${members.size.coerceAtLeast(1)} here · code $code",
+                "Open", live = true, onClick = onTogether,
+            ) else RoomCard(Icons.Outlined.Groups, "Start a room", "Watch or listen together and invite friends", "Start", live = false, onClick = onTogether)
+        }
+        item { Text("Friends' rooms", Modifier.padding(start = 4.dp, top = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = XcColors.Sub) }
+        if (rooms.isEmpty()) item {
+            Text("No live rooms from friends right now. When a friend rings you or a watch plan starts, it shows here.",
+                Modifier.padding(4.dp), fontSize = 14.sp, color = XcColors.Sub)
+        }
+        items(rooms, key = { it.code }) { r ->
+            RoomCard(Icons.Outlined.Movie, r.title.ifBlank { "A room" },
+                (if (r.planned) "Plan by ${r.who} · " else "${r.who} rang you · ") + xcListTime(r.at), "Join", live = true) { joinRoom(r.code, r.who, r.title) }
+        }
+    }
+}
+
+@Composable
+private fun RoomCard(icon: ImageVector, title: String, line: String, action: String, live: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0x14FFFFFF)).border(1.dp, XcColors.Line, RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x292EE6C5)), Alignment.Center) { Icon(icon, null, tint = XcColors.Accent) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (live) Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(XcColors.Red))
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(line, fontSize = 13.sp, color = XcColors.Sub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(action, Modifier.clip(CircleShape).background(XcColors.Accent).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
+            color = XcColors.OnAccent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun ConnectYou() {
+    val user by Cloud.user.collectAsState()
+    val friends by Social.friends.collectAsState()
+    val seeMe by Social.seeMe.collectAsState()
+    val iCanSee by Social.iCanSee.collectAsState()
+    val changed by ConnectLocal.changed.collectAsState()
+    val receipts = remember(changed) { ConnectLocal.readReceipts }
+    val name = Social.myName
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 130.dp)) {
+        TopBar("You", brand = false) {}
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(name, Color(connectColor(Social.me)), false, 64.dp)
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                user?.email?.let { Text(it, fontSize = 13.sp, color = XcColors.Sub) }
+            }
+        }
+        YouHeader("Privacy")
+        YouRow(Icons.Outlined.DoneAll, "Read receipts", if (receipts) "Friends see when you've read their messages" else "Off: you won't send read times either") {
+            Switch(receipts, { ConnectLocal.readReceipts = it }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
+        }
+        YouRow(Icons.Outlined.Visibility, "Who can see you", "${seeMe.size} can see what you watch · you see ${iCanSee.size}") {}
+        YouRow(Icons.Outlined.Person, "Friends", "${friends.size} friends") {}
+        YouRow(Icons.Outlined.Lock, "Encryption", "These chats are private to their members but not end-to-end encrypted") {}
+        YouHeader("Linked devices")
+        YouRow(Icons.Outlined.PhoneAndroid, "This phone", "Signed in now") {}
+        YouRow(Icons.Outlined.Devices, "Other devices", "Sign in with the same account on a TV or tablet to see your chats there") {}
+    }
+}
+
+@Composable
+private fun YouHeader(text: String) =
+    Text(text, Modifier.padding(start = 18.dp, top = 18.dp, bottom = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = XcColors.Accent)
+
+@Composable
+private fun YouRow(icon: ImageVector, title: String, line: String, end: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(22.dp), tint = XcColors.Sub)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, color = Color.White)
+            Text(line, fontSize = 13.sp, color = XcColors.Sub)
+        }
+        end()
+    }
+}
+
+/** New chat: pick a friend, open (or make) your one-to-one chat with them. */
+@Composable
+private fun NewChatSheet(done: (String?) -> Unit) {
+    val friends by Social.friends.collectAsState()
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    XcSheet(true, { done(null) }) {
+        Text("New chat", Modifier.padding(start = 18.dp, top = 6.dp, bottom = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        if (friends.isEmpty()) Text("Add friends from a profile first, then chat with them here.", Modifier.padding(18.dp), color = XcColors.Sub, fontSize = 14.sp)
+        LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            items(friends, key = { it.uid }) { p ->
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                        busy = true
+                        scope.launch {
+                            val c = runCatching { Social.dm(p) }.getOrNull()
+                            val id = c?.id?.takeIf { id -> withTimeoutOrNull(6_000) { SocialXcStore.chats.first { l -> l.any { it.id == id } } } != null }
+                            if (id == null) XcToast.show("Couldn't open the chat with ${p.name}")
+                            busy = false
+                            done(id)
+                        }
+                    }.padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(p.name, Color(connectColor(p.uid)), false, 42.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(p.name, fontSize = 16.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}

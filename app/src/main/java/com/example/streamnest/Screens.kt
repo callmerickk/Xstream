@@ -382,7 +382,7 @@ fun App(vm: AppViewModel = viewModel()) {
             Box(Modifier.fillMaxSize().background(Bg).nestedScroll(scrollWatcher)) {
                 Box(Modifier.fillMaxSize().then(if (liquid) Modifier.backdropSource(liquidBd) else Modifier).then(if (voiceOpen) Modifier.blur(10.dp) else Modifier)) {
                 when (tab) {
-                    4 -> if (liquid) Box(Modifier.fillMaxSize()) { LiquidPageTint(); LiquidChatsTab(onTogether = { stack.add(Screen.Together()) }) }
+                    4 -> if (liquid) Box(Modifier.fillMaxSize()) { LiquidPageTint(); if (Feature.connect32) ConnectTab(onTogether = { stack.add(Screen.Together()) }) else LiquidChatsTab(onTogether = { stack.add(Screen.Together()) }) }
                          else LaunchedEffect(Unit) { tab = 0 }
                     0 -> HomeScreen(
                         vm, homeList, capsuleAnim, open, { stack.add(it) },
