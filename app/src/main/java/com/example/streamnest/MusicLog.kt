@@ -77,7 +77,8 @@ object MusicLog {
                             val audio = f?.let { listOfNotNull(it.sampleMimeType?.substringAfter('/'), it.bitrate.takeIf { b -> b > 0 }?.let { b -> "${b / 1000} kbps" },
                                 it.sampleRate.takeIf { r -> r > 0 }?.let { r -> "${r / 1000} kHz" }).joinToString(" ") }.orEmpty()
                             val v = player.videoFormat?.let { " · video ${it.height}p" }.orEmpty()
-                            add("= ✓ playing ${name(player.currentMediaItem)} after %.2f s".format((now - songAt) / 1000f) +
+                            // 0.9.23: "tap-to-sound" = from the tap (or the song change) to the first sound, in ms.
+                            add("= ✓ playing ${name(player.currentMediaItem)} after %.2f s · tap-to-sound ${now - songAt} ms".format((now - songAt) / 1000f) +
                                 (if (audio.isNotBlank()) " · $audio" else "") + v + " · quality ${if (MusicQuality.hi) "high" else "low"}")
                         } else if (bufAt > 0) {
                             add("playing again after %.1f s".format((now - bufAt) / 1000f)); bufAt = 0L

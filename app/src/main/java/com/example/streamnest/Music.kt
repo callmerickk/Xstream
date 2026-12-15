@@ -42,6 +42,7 @@ class MusicService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val ctx = applicationContext
+        MusicChain.appCtx = ctx
         // googlevideo songs are read in pieces (YtChunked), Live server songs straight from this phone.
         val ok = OkHttpDataSource.Factory(LiveServer.http)
         val upstream = DefaultDataSource.Factory(ctx, androidx.media3.datasource.DataSource.Factory { YtChunked(ok.createDataSource()) })
@@ -51,7 +52,8 @@ class MusicService : MediaSessionService() {
                 // Xstream Music (SimpMusic): the song's audio in the quality the connection can carry right now.
                 val vid = uri.lastPathSegment.orEmpty()
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                val m = runBlocking { YtDirect.music(vid, force = true) ?: SimpMusic.audio(vid) } ?: run { MusicLog.add("song address failed · $vid · nothing from YouTube in ${android.os.SystemClock.elapsedRealtime() - t0} ms"); throw IOException("This song isn't available right now") }
+                // 0.9.23: every source in turn (YouTube, signed-in, SimpMusic, JioSaavn); throws MusicChain.Unplayable.
+                val m = runBlocking { MusicChain.audio(vid, force = true) }
                 val url = (if (MusicQuality.hi) m.hi ?: m.lo else m.lo ?: m.hi) ?: run { MusicLog.add("song address failed · $vid · no audio file"); throw IOException("This song isn't available right now") }
                 MusicLog.add("song address · $vid in ${android.os.SystemClock.elapsedRealtime() - t0} ms · ${if (MusicQuality.hi && m.hi != null) "high" else "low"} quality")
                 return@Factory spec.withUri(Uri.parse(url)).withRequestHeaders(mapOf("User-Agent" to m.ua))
@@ -269,6 +271,14 @@ object MusicPlayer {
                         MusicLog.add("no internet: paused at ${vid}, will continue when the connection is back")
                         YtDirect.forget(vid)
                         waitingForNet = true
+                        return
+                    }
+                    // 0.9.23: every source was already asked for this song: say so and move on (no retry, no silence).
+                    val unplayable = generateSequence(error.cause) { it.cause }.filterIsInstance<MusicChain.Unplayable>().firstOrNull()
+                    if (unplayable != null) {
+                        now.value = now.value.copy(error = unplayable.message)
+                        MusicLog.add("skipped · $vid · ${unplayable.reason}")
+                        if (mc.hasNextMediaItem()) { mc.seekToNextMediaItem(); mc.prepare(); mc.play() }
                         return
                     }
                     if (retried != id) {

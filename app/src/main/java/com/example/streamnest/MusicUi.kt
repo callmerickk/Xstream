@@ -379,6 +379,15 @@ private fun MusicSettings(look: MusicLook.Look, useLive: Boolean, onLive: (Boole
                 }
             }
             Text("Sound quality: automatic (160 kbps, 128 kbps when the connection is slow).", Modifier.padding(top = 12.dp), fontSize = 12.sp, color = Sub)
+            // 0.9.23: JioSaavn as the last backup when no other source has a song (on by default).
+            var saavn by remember { mutableStateOf(JioSaavn.enabled(ctx)) }
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp).clickable { saavn = !saavn; JioSaavn.setEnabled(ctx, saavn) }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("JioSaavn backup", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("When YouTube has no audio for a song, play the same song from JioSaavn (only a matching title, artist and length).", fontSize = 12.sp, color = Sub)
+                }
+                androidx.compose.material3.Switch(saavn, { saavn = it; JioSaavn.setEnabled(ctx, it) })
+            }
             Text("PLAYER COLOURS", Modifier.padding(top = 16.dp, bottom = 8.dp), fontSize = 12.sp, color = Sub, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicLook.all.forEach { l ->
