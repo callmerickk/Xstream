@@ -65,6 +65,8 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         LiveServer.start(this, 2_500)
         // "Xstream Music" when the app icon is held.
         MusicShortcut.publish(this)
+        // Xconnect X1: its launcher entry and "Xconnect" shortcut follow Feature.xconnect.
+        XconnectSetup.apply(this)
         // The music notification was tapped: open Now playing.
         if (intent?.getBooleanExtra("openMusic", false) == true) MusicPlayer.openNow.value = true
         if (intent?.getBooleanExtra("musicHome", false) == true) MusicPlayer.splash.value = true

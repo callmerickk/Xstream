@@ -18,18 +18,7 @@ object ReleaseFeatures {
     )
 
     // Xstream: this version's new features.
-    private val xstream = listOf(
-        NewFeature("liquid25look", "Liquid glass", "A new look with glass you can see through. Turn it on in Settings, Layout, Theme.", Demo.GENERIC),
-        NewFeature("liquid25deck", "A deck that moves", "Swipe through picks on Home. Watch Now is glass that bends the poster behind it.", Demo.HOME_PICKS),
-        NewFeature("liquid25chats", "Chats and the Island", "A Chats tab for your friends and rooms, and an Island that shows what's on.", Demo.WATCH_TOGETHER),
-        NewFeature("music24words", "Lyrics word by word", "Each word lights up as it is sung, the line in focus grows, and the rest go soft.", Demo.MUSIC),
-        NewFeature("music24mini", "Lyrics under the cover", "Two lines right on the player. Tap them for the full lyrics.", Demo.MUSIC),
-        NewFeature("music24opts", "Lyrics your way", "Fix the timing for a song, change the size, romanise, translate or try another source.", Demo.MUSIC),
-        NewFeature("music24open", "A smoother player", "It grows out of the mini player and follows your finger.", Demo.MUSIC),
-        NewFeature("music231tray", "A calmer tray", "Up next, Lyrics and Related on smoky glass. Swipe down to go back to the player.", Demo.MUSIC),
-        NewFeature("music231mix", "A fresh Up next every play", "Play a song again and its Up next comes in a new order. Songs you added stay put.", Demo.MUSIC),
-        NewFeature("music231open", "One tap to the player", "The notification, Island and widget open the Music player, every time.", Demo.MUSIC),
-        NewFeature("music23src", "More places to find a song", "If YouTube won't play a song, Music tries your account, SimpMusic and JioSaavn, and tells you what it's doing.", Demo.MUSIC),
-        NewFeature("music23art", "Sharp album covers", "HD covers from iTunes when YouTube Music has none, ready as the song starts.", Demo.MUSIC),
+    private val xstream = if (!Feature.xconnect) emptyList() else listOf(
+        NewFeature("xconnect1", "Xconnect", "A chat and calling app inside Xstream, with its own icon. Sign in with your Xstream account. This test has the first screens only.", Demo.GENERIC),
     )
 }

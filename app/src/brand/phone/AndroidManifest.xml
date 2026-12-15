@@ -62,5 +62,33 @@
                 android:resource="@xml/widget_music_info" />
         </receiver>
         <receiver android:name="com.example.streamnest.MusicWidgetControl" android:exported="false" />
+        <!-- Xconnect X1 (duet-xconnect.md): its own Activity and task, like Music; the keyboard resizes the window so the
+             message box can sit on it (X2). Feature.xconnect off: MainActivity switches the launcher entry off and the
+             Activity closes at once. -->
+        <activity
+            android:name="com.example.streamnest.XconnectActivity"
+            android:taskAffinity="${applicationId}.xconnect"
+            android:label="Xconnect"
+            android:icon="@mipmap/ic_xconnect"
+            android:roundIcon="@mipmap/ic_xconnect_round"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="true"
+            android:theme="@style/Theme.StreamX" />
+        <!-- Xconnect's launcher entry ("Xconnect" with its own icon, next to the Xstream icon). -->
+        <activity-alias
+            android:name="com.example.streamnest.XconnectLauncher"
+            android:targetActivity="com.example.streamnest.XconnectActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Xconnect"
+            android:icon="@mipmap/ic_xconnect"
+            android:roundIcon="@mipmap/ic_xconnect_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

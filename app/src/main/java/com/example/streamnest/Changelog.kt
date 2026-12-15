@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.28", "15 Dec 2026", "Xconnect: the first test", listOf(
+        "Xconnect, a chat and calling app inside Xstream, with its own icon and opening",
+        "Sign in with the same account as Xstream",
+        "Chats, Calls and You tabs (sample chats for now; messages and calls come in the next tests)",
+    )),
     Release("0.9.25", "15 Dec 2026", "Liquid glass: a new look you can turn on", listOf(
         "New Liquid glass look in Settings, Layout, Theme",
         "A glass tab bar: drag the lens to a tab and lift to open it; tap the music note to open Music",
@@ -718,6 +723,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.28", "15 Dec 2026", "Xconnect X1: shell (versionCode 90)", listOf(
+        "XconnectActivity + launcher activity-alias XconnectLauncher (phone brand manifest, own task, adjustResize); Feature.xconnect (off = alias disabled, shortcut removed, Activity finishes)",
+        "Opening = MusicLogoOpening timings with the Xconnect logo (stand-in until the owner picks A-E); sign-in = CloudGate on Cloud.user, no skip",
+        "Tabs Chats / Calls / You with sample rows; colours #2EE6C5 / #07090D",
+        "xconnect/XcApi.kt: XcCrypto / XcRelay shapes, FakeXcCrypto / FakeXcRelay behind Xc.DEBUG_FAKE (no encryption, nothing sent; a test-build banner shows)",
+    )),
     Release("0.9.10", "26 Nov 2026", "Faster starts: prepared-player rescue, first good link, ask ahead, burst start, background cap (versionCode 70)", listOf(
         "prepRescue, firstGood, askAhead, burstPlan, bgCap switches (beta first)",
     )),
