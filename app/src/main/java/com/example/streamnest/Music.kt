@@ -195,6 +195,12 @@ object MusicPlayer {
         return true
     }
 
+    /** 0.9.23: a song's video frame has no hq720 (404), so notification / lock screen / widget start on hqdefault, which always exists; upgradeArt then swaps in the album art. */
+    private fun itemArt(t: LiveServer.Track): String? {
+        val frames = MusicImages.frames(t.artworkURL)
+        return if (frames != null && t.format != "ytv") frames.last() else (MusicImages.hd(t.artworkURL, false, 544) ?: t.artworkURL)
+    }
+
     private fun item(t: LiveServer.Track): MediaItem = MediaItem.Builder().setMediaId(t.id)
         .setUri(when {
             t.id.startsWith("yt:") && t.format == "ytv" -> "ytmpd://track/${t.id.removePrefix("yt:")}"
@@ -203,7 +209,7 @@ object MusicPlayer {
         })
         .apply { if (t.format == "ytv") setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD) }
         .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
-            .setArtworkUri((MusicImages.hd(t.artworkURL, false, 544) ?: t.artworkURL)?.let(Uri::parse)).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
+            .setArtworkUri(itemArt(t)?.let(Uri::parse)).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("music", Context.MODE_PRIVATE)
 
@@ -352,36 +358,65 @@ object MusicPlayer {
     // so a song that can't play is never seen.
     private val warmed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var warming = false
+    // 0.9.23: the next song is readied as soon as the current one is playing (was: only the last 30 s) and the one after
+    // it in the last 90 s. A song is taken out of the queue only after 3 failed tries (10 s, 20 s apart) while YouTube is
+    // not limiting; while it is limiting the song just waits and is tried again.
+    private val warmFails = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val warmWaitUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun warmNext(mc: MediaController) {
         val dur = mc.duration; val pos = mc.currentPosition
-        if (dur <= 0 || dur - pos > 30_000L || warming || YtDirect.blocked()) return
-        val ni = mc.currentMediaItemIndex + 1
-        if (ni >= mc.mediaItemCount) return
-        val id = mc.getMediaItemAt(ni).mediaId
-        if (!id.startsWith("yt:") || !warmed.add(id)) return
-        val vid = id.removePrefix("yt:")
-        if (YtDirect.cached(vid)) return
+        if (dur <= 0 || pos < 3_000L || warming || YtDirect.blocked()) return
+        val cur = mc.currentMediaItemIndex
+        val nowMs = System.currentTimeMillis()
+        var id: String? = null
+        for (k in 1..2) {
+            val ni = cur + k
+            if (ni >= mc.mediaItemCount) break
+            if (k == 2 && dur - pos > 90_000L) break
+            val cand = mc.getMediaItemAt(ni).mediaId
+            if (!cand.startsWith("yt:") || cand in warmed) continue
+            if (YtDirect.cached(cand.removePrefix("yt:"))) { warmed.add(cand); continue }
+            if (nowMs < (warmWaitUntil[cand] ?: 0L)) continue
+            id = cand; break
+        }
+        val wid = id ?: return
+        if (!warmed.add(wid)) return
+        val vid = wid.removePrefix("yt:")
         warming = true
         scope.launch {
             try {
                 val ok = (runCatching { YtDirect.music(vid) }.getOrNull() ?: runCatching { SimpMusic.audio(vid) }.getOrNull()) != null
-                if (ok) MusicLog.add("next song ready · $vid")
-                else if (!YtDirect.blocked()) appCtx?.let { ctx -> withController(ctx) { c ->
-                    val at = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == id && it > c.currentMediaItemIndex } ?: return@withController
-                    c.removeMediaItem(at)
-                    queue.value = queue.value.filterIndexed { k, tr -> !(k == at && tr.id == id) }
-                    MusicLog.add("next song can't play · $vid · taken out of the queue quietly")
-                    warmed.remove(id)
-                } }
+                if (ok) { warmFails.remove(wid); MusicLog.add("next song ready · $vid") }
+                else {
+                    warmed.remove(wid)   // 0.9.23: stays eligible; the wait below stops it from being asked again at once
+                    if (YtDirect.blocked()) { warmWaitUntil[wid] = System.currentTimeMillis() + 5_000L }
+                    else {
+                        val n = (warmFails[wid] ?: 0) + 1
+                        warmFails[wid] = n
+                        if (n < 3) {
+                            warmWaitUntil[wid] = System.currentTimeMillis() + n * 10_000L
+                            MusicLog.add("next song not ready · $vid · try $n of 3, asking again soon")
+                        } else { warmWaitUntil[wid] = System.currentTimeMillis() + 30_000L; appCtx?.let { ctx -> withController(ctx) { c ->
+                            val at = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == wid && it > c.currentMediaItemIndex } ?: return@withController
+                            c.removeMediaItem(at)
+                            queue.value = queue.value.filterIndexed { k, tr -> !(k == at && tr.id == wid) }
+                            MusicLog.add("next song can't play · $vid · 3 tries failed · taken out of the queue quietly")
+                            warmed.add(wid)
+                        } } }
+                    }
+                }
             } finally { warming = false }
         }
     }
     private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private fun isAlbumArt(u: String?) = u != null && (u.contains("googleusercontent") || u.contains("ggpht"))
-    fun upgradeArt(ctx: Context, around: Int) {
+    /** 0.9.23: waits before the 2nd, 3rd and 4th try of a cover that failed (only while that song is still playing). */
+    private val artRetryMs = longArrayOf(2_000L, 8_000L, 35_000L)
+    fun upgradeArt(ctx: Context, around: Int, attempt: Int = 0) {
         val q = queue.value
         if (q.isEmpty()) return
-        if (YtDirect.blocked()) return
+        // 0.9.23: no YtDirect.blocked() guard here: songArt asks YouTube Music "next" (not the player endpoint that
+        // raises the bot check), so the 30 s block never applied to it and only left the song blurry for good.
         // 0.9.21: only the current song (was the next 6: too many requests).
         val idx = listOf(around.coerceIn(0, q.lastIndex))
         scope.launch {
@@ -389,8 +424,20 @@ object MusicPlayer {
                 val t = queue.value.getOrNull(i) ?: continue
                 if (!t.id.startsWith("yt:") || isAlbumArt(t.artworkURL) || !artDone.add(t.id)) continue
                 val vid = t.id.removePrefix("yt:")
+                val t0 = android.os.SystemClock.elapsedRealtime()
                 val art = runCatching { YtMusic.songArt(vid) }.getOrNull()?.let { MusicImages.hd(it, false, 1080) }
-                if (art == null) { if (t.format == "ytv") artDone.remove(t.id); continue }
+                if (art == null) {
+                    artDone.remove(t.id)   // 0.9.23: a failed try is never final
+                    val noArt = YtMusic.knownNoArt(vid)   // YouTube answered and has no album art (e.g. a music video): nothing to retry
+                    MusicLog.add("cover: ${if (noArt) "no album art" else "failed"} for \"${t.title}\" · try ${attempt + 1}")
+                    val wait = artRetryMs.getOrNull(attempt)
+                    if (!noArt && wait != null) retryHandler.postDelayed({
+                        val cur = queue.value
+                        val at = cur.indexOfFirst { it.id == t.id }
+                        if (at >= 0 && now.value.track?.id == t.id) appCtx?.let { upgradeArt(it, at, attempt + 1) }
+                    }, wait)
+                    continue
+                }
                 val nt = t.copy(artworkURL = art)
                 val cur = queue.value
                 val at = cur.indexOfFirst { it.id == t.id }.takeIf { it >= 0 } ?: continue
@@ -399,7 +446,7 @@ object MusicPlayer {
                     if (at < mc.mediaItemCount && mc.getMediaItemAt(at).mediaId == nt.id) runCatching { mc.replaceMediaItem(at, item(nt)) }
                     publish()
                 }
-                MusicLog.add("cover: HD album art for \"${t.title}\" (was ${t.artworkURL?.substringAfterLast('/')?.take(40)})")
+                MusicLog.add("cover: HD album art for \"${t.title}\" in ${android.os.SystemClock.elapsedRealtime() - t0} ms (was ${t.artworkURL?.substringAfterLast('/')?.take(40)})")
             }
         }
     }
