@@ -395,7 +395,12 @@ object MusicPlayer {
         warming = true
         scope.launch {
             try {
-                val ok = (runCatching { YtDirect.music(vid) }.getOrNull() ?: runCatching { SimpMusic.audio(vid) }.getOrNull()) != null
+                // 0.9.23: the whole chain (YouTube, signed-in, SimpMusic, JioSaavn), not just YouTube + SimpMusic.
+                var why: String? = null
+                val ok = try { MusicChain.audio(vid, force = false); true }
+                    catch (e: MusicChain.Unplayable) { why = e.reason; false }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: Exception) { why = e.javaClass.simpleName; false }
                 if (ok) { warmFails.remove(wid); MusicLog.add("next song ready · $vid") }
                 else {
                     warmed.remove(wid)   // 0.9.23: stays eligible; the wait below stops it from being asked again at once
@@ -410,7 +415,10 @@ object MusicPlayer {
                             val at = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == wid && it > c.currentMediaItemIndex } ?: return@withController
                             c.removeMediaItem(at)
                             queue.value = queue.value.filterIndexed { k, tr -> !(k == at && tr.id == wid) }
-                            MusicLog.add("next song can't play · $vid · 3 tries failed · taken out of the queue quietly")
+                            // 0.9.23: never silent: say which song was skipped and why.
+                            val title = c.getMediaItemAt(at).mediaMetadata.title?.toString() ?: "A song"
+                            MusicLog.add("next song can't play · $vid · 3 tries failed · skipped · ${why ?: "no source has it"}")
+                            android.widget.Toast.makeText(ctx, "Couldn't play \"$title\" — skipped · ${why ?: "no source has it"}", android.widget.Toast.LENGTH_LONG).show()
                             warmed.add(wid)
                         } } }
                     }
