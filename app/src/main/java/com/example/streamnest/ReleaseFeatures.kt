@@ -19,6 +19,7 @@ object ReleaseFeatures {
 
     // Xstream: this version's new features.
     private val xstream = listOf(
-        NewFeature("musicskip", "Music without skips", "The next song gets ready early, with a backup source, so songs no longer skip.", Demo.MUSIC),
+        NewFeature("music23src", "More places to find a song", "If YouTube won't play a song, Music tries your account, SimpMusic and JioSaavn, and tells you what it's doing.", Demo.MUSIC),
+        NewFeature("music23art", "Sharp album covers", "HD covers from iTunes when YouTube Music has none, ready as the song starts.", Demo.MUSIC),
     )
 }
