@@ -352,8 +352,11 @@ object MusicPlayer {
     }
 
     /** Plays [list] from [index] (the list becomes the queue). */
-    fun play(ctx: Context, list: List<LiveServer.Track>, index: Int) {
+    fun play(ctx: Context, list: List<LiveServer.Track>, index: Int, fromRoom: Boolean = false) {
         if (list.isEmpty()) return
+        // 0.9.31: whatever you start in a room (Home, search, a playlist, a mix) goes to everyone; [fromRoom] = the room
+        // itself is moving this phone, so nothing is shared back.
+        if (inRoom() && !fromRoom && ListenRoom.canControl()) scope.launch { ListenSync.shareQueue(list.drop(index.coerceIn(0, list.lastIndex))) }
         queue.value = list
         withController(ctx) { mc ->
             if (inRoom() && keepPlaying(mc, list, index)) { publish(); return@withController }

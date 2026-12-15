@@ -240,8 +240,8 @@ object ListenSync {
             val list = ListenRoom.queue.value
             val ids = list.map { it.entry.id }
             val j = nearest(ids, r.key, n.index)
-            if (j >= 0) MusicPlayer.play(ctx, list.map { ListenTogether.toTrack(it.entry) }, j)
-            else MusicPlayer.play(ctx, listOf(ListenTogether.toTrack(MqEntry(id = r.key, title = r.title, thumb = r.image))), 0)
+            if (j >= 0) MusicPlayer.play(ctx, list.map { ListenTogether.toTrack(it.entry) }, j, fromRoom = true)
+            else MusicPlayer.play(ctx, listOf(ListenTogether.toTrack(MqEntry(id = r.key, title = r.title, thumb = r.image))), 0, fromRoom = true)
         }
         pending = Pending(r, now)
     }
@@ -290,7 +290,7 @@ object ListenSync {
         log("updating this phone's queue (${local.size} → ${want.size} songs)")
         val st = RoomState(key = id, type = "music", pos = MusicPlayer.positionMs().toLong(), playing = n.playing, receivedAt = System.currentTimeMillis())
         pending = Pending(st, System.currentTimeMillis())
-        MusicPlayer.play(ctx, items.map { ListenTogether.toTrack(it.entry) }, idx)
+        MusicPlayer.play(ctx, items.map { ListenTogether.toTrack(it.entry) }, idx, fromRoom = true)
     }
 
     // ── the host starts a room ──
