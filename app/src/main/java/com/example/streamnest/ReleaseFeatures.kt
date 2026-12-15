@@ -17,6 +17,8 @@ object ReleaseFeatures {
         NewFeature("big", "Big screens", "Tablets and laptops get the TV look, with mouse support.", Demo.BIG_SCREEN),
     )
 
-    // Xstream 0.9.36: fixes only, no showcase.
-    private val xstream = emptyList<NewFeature>()
+    // Xstream 0.9.35 (Xconnect X3): this version's new features.
+    private val xstream = buildList {
+        if (Feature.xconnect) add(NewFeature("xconnectX3", "Xconnect, really encrypted", "Your Xconnect chats, photos and voice notes are now sealed with your own keys on your phone. Test build: until the server is live, try it with the test contact.", Demo.GENERIC))
+    }
 }

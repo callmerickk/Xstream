@@ -17,12 +17,10 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /*
- * Xconnect X1: the shapes of the XcCrypto / XcRelay API from duet-xconnect.md, so the screens can be built before the
- * real core lands (main Claude delivers it on branch xconnect-core). Nothing in this file encrypts anything.
- *
- * DEBUG_FAKE = true: every call goes to [FakeXcCrypto] / [FakeXcRelay] (on the phone only, no network, no keys).
- * When xconnect-core lands (X3), [Xc.crypto] / [Xc.relay] return adapters over the real objects and DEBUG_FAKE goes false.
- * These live in their own package so the real XcCrypto / XcRelay / FileKey / XcEvent names never clash.
+ * Xconnect: the XcCrypto / XcRelay API from duet-xconnect.md, and [Xc], where the screens get them.
+ * X3: DEBUG_FAKE is false, so [Xc.crypto] is [XcRealCrypto] over main Claude's core (xc/XcProtocol) and [Xc.store] is
+ * [XcRealStore]. The relay is still on the phone ([XcLocalHub], Xc.LOCAL_RELAY) until the hub's relay is live.
+ * The X1/X2 stand-ins ([FakeXcCrypto], [FakeXcRelay], FakeXcStore) stay below for DEBUG_FAKE = true.
  */
 
 /** A file's key (the real one: AES-256-GCM, random). The fake only carries an id. */
@@ -57,16 +55,86 @@ interface XcRelayApi {
 
 /** The one place the screens get the crypto and the relay from. */
 object Xc {
-    /** true until xconnect-core lands: stand-ins only. The app shows "Test build: stand-in encryption" while it is on. */
-    const val DEBUG_FAKE = true
+    /** X3: false = the real XcCrypto (main Claude's core, xc/XcProtocol) with keys in the Android Keystore-wrapped vault.
+     *  true = the X1/X2 stand-ins (no encryption), kept for building screens without keys. */
+    const val DEBUG_FAKE = false
+    /** X3: the hub's message relay isn't live yet, so the relay and prekey directory are on this phone ([XcLocalHub]) and
+     *  the only account it reaches is the [XcTestContact]. Goes false when Xc.relay points at the hub. */
+    const val LOCAL_RELAY = true
 
-    /** The signed-in account (Cloud.user's uid); the fake safety number needs it. */
+    /** The signed-in account (Cloud.user's uid). */
     @Volatile var myUid: String = ""
 
-    val crypto: XcCryptoApi get() = FakeXcCrypto
-    val relay: XcRelayApi get() = FakeXcRelay
-    /** X2: what the chat screens read and write. Made-up chats on the phone until X3 builds it on the real core. */
-    val store: XcStore get() = FakeXcStore
+    private class Live(val uid: String, val crypto: XcRealCrypto, val relay: XcRelayApi, val store: XcRealStore)
+    @Volatile private var live: Live? = null
+    private var hub: XcLocalHub? = null
+    private var contact: XcTestContact? = null
+
+    val crypto: XcCryptoApi get() = if (DEBUG_FAKE) FakeXcCrypto else live?.crypto ?: NotReady.crypto
+    val relay: XcRelayApi get() = if (DEBUG_FAKE) FakeXcRelay else live?.relay ?: NotReady.relay
+    /** What the chat screens read and write: X3 = [XcRealStore] on the real crypto and relay. */
+    val store: XcStore get() = if (DEBUG_FAKE) FakeXcStore else live?.store ?: NotReady
+
+    /**
+     * Opens this account's keys (made on first run) and chats. Called once the account is known; a different account
+     * on the same phone gets its own keys and chats.
+     */
+    @Synchronized fun start(ctx: Context, uid: String, log: (String) -> Unit = {}) {
+        myUid = uid
+        if (DEBUG_FAKE || live?.uid == uid) return
+        XcRealStore.logger = log
+        val root = java.io.File(ctx.applicationContext.filesDir, "xconnect")
+        val h = hub ?: XcLocalHub(root).also { hub = it }
+        if (contact == null) {
+            val cc = XcRealCrypto(XcVault(root, "test-contact"), com.example.streamnest.xc.XcTinkPrims.INSTANCE, XcTestContact.UID, h)
+            contact = XcTestContact(cc, h.relayFor(XcTestContact.UID), java.io.File(ctx.applicationContext.cacheDir, "xc-test-contact")).also { it.start() }
+        }
+        val ns = "me-" + MessageDigest.getInstance("SHA-256").digest(uid.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
+        val vault = XcVault(root, ns)
+        val crypto = XcRealCrypto(vault, com.example.streamnest.xc.XcTinkPrims.INSTANCE, uid, h)
+        val relay = h.relayFor(uid)
+        val store = XcRealStore(crypto, relay, vault, java.io.File(root, "$ns-media"), crypto.identityChanged)
+        live = Live(uid, crypto, relay, store)
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            runCatching { crypto.ensure() }.onFailure { log("Xconnect: keys couldn't be made: ${it.message}") }
+            if (LOCAL_RELAY) store.ensureChat(XcTestContact.UID, XcTestContact.NAME, 0xFF7BE0FF, online = true)
+        }
+    }
+
+    /** Before [start]: no chats, and anything sent fails with a clear reason. */
+    private object NotReady : XcStore {
+        private val none = kotlinx.coroutines.flow.MutableStateFlow<List<XcChat>>(emptyList())
+        private val noMsgs = kotlinx.coroutines.flow.MutableStateFlow<List<XcMessage>>(emptyList())
+        override val chats: kotlinx.coroutines.flow.StateFlow<List<XcChat>> = none
+        override fun messages(chatId: String): kotlinx.coroutines.flow.StateFlow<List<XcMessage>> = noMsgs
+        override suspend fun sendText(chatId: String, text: String, reply: XcQuote?) {}
+        override suspend fun sendPhoto(chatId: String, file: File, caption: String, reply: XcQuote?) {}
+        override suspend fun sendVoice(chatId: String, file: File, durationMs: Long, wave: List<Float>, reply: XcQuote?) {}
+        override fun react(chatId: String, messageId: String, emoji: String) {}
+        override fun opened(chatId: String) {}
+        override fun closed(chatId: String) {}
+        override fun toggleFavourite(chatId: String) {}
+        override fun markVerified(chatId: String) {}
+        override fun safetyNumber(chatId: String): String = ""
+        val crypto = object : XcCryptoApi {
+            private fun no(): Nothing = throw IllegalStateException("Xconnect isn't ready: sign in first")
+            override suspend fun ensureIdentity(ctx: Context) = no()
+            override suspend fun seal(to: String, plain: ByteArray): ByteArray = no()
+            override suspend fun open(from: String, sealed: ByteArray): ByteArray = no()
+            override suspend fun sealGroup(groupId: String, plain: ByteArray): ByteArray = no()
+            override suspend fun openGroup(groupId: String, from: String, sealed: ByteArray): ByteArray = no()
+            override suspend fun sealFile(input: InputStream, out: OutputStream): FileKey = no()
+            override suspend fun openFile(key: FileKey, input: InputStream, out: OutputStream) = no()
+            override fun safetyNumber(otherUid: String): String = ""
+        }
+        val relay = object : XcRelayApi {
+            private fun no(): Nothing = throw IllegalStateException("Xconnect isn't ready: sign in first")
+            override suspend fun send(to: String, type: String, sealed: ByteArray): String = no()
+            override fun events(): Flow<XcEvent> = kotlinx.coroutines.flow.emptyFlow()
+            override suspend fun upload(sealedFile: File): String = no()
+            override suspend fun download(id: String, out: File) = no()
+        }
+    }
 }
 
 /**

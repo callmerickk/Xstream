@@ -672,7 +672,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
 
             // ── Composer: sits right on the keyboard (or the navigation bar when it is closed) ──
             Composer(
-                text = text, onText = { text = it.take(4000) }, reply = reply, onCancelReply = { reply = null },
+                text = text, onText = { text = it.take(4000); store.typing(chatId, it.isNotBlank()) }, reply = reply, onCancelReply = { reply = null },
                 onSend = ::send,
                 onAttach = { attach = true },
                 attachMenu = {
@@ -722,7 +722,7 @@ private fun EncryptionNotice(chat: XcChat, encrypted: Boolean, onClick: () -> Un
         ) else Text(
             "🔒 Messages and calls are end-to-end encrypted. Only you and ${if (chat.group) "the people in this group" else chat.name} can read or listen to them. " +
                 "Tap ${if (chat.group) "here" else "the name"} to check your safety number." +
-                if (Xc.DEBUG_FAKE) "\nTest build: the encryption is a stand-in for now." else "",
+                if (Xc.DEBUG_FAKE) "\nTest build: the encryption is a stand-in for now." else if (Xc.LOCAL_RELAY) "\nTest build: the server isn't live yet; the test contact lives on this phone with its own keys." else "",
             Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(12.dp)).background(Color(0x14FFB8AE))
                 .border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
             fontSize = 12.sp, color = NoticeYellow, textAlign = TextAlign.Center, lineHeight = 16.sp,
@@ -1027,6 +1027,10 @@ private fun SafetySheet(open: Boolean, chat: XcChat, number: () -> String, onClo
                 if (Xc.DEBUG_FAKE) Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Lock, null, Modifier.size(13.dp), tint = NoticeYellow)
                     Text("  Test build: this number comes from the stand-in, not real keys.", fontSize = 12.sp, color = NoticeYellow)
+                }
+                if (!Xc.DEBUG_FAKE && digits.isEmpty()) Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Lock, null, Modifier.size(13.dp), tint = NoticeYellow)
+                    Text("  The number shows once you have swapped a message.", fontSize = 12.sp, color = NoticeYellow)
                 }
                 Text(if (chat.verified) "Done" else "Scan QR · Mark verified",
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(XcColors.Accent)
