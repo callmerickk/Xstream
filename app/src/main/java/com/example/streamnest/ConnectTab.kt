@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 0.9.32 (batch 2 B2): the Liquid glass theme's Connect tab shows the Xconnect screens (Chats · Calls · Rooms · You),
+ * 0.9.33 (batch 2 B2): the Liquid glass theme's Connect tab shows the Xconnect screens (Chats · Calls · Rooms · You),
  * fed by the existing Social chats through [SocialXcStore]. The app's bottom bar steps aside inside a chat
  * ([LiquidChrome.threadOpen]) and the window resizes for the keyboard while a chat is open, so the composer sits on it.
  */

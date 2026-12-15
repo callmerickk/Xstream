@@ -44,7 +44,7 @@ data class XcMessage(
     /** emoji -> who reacted ([XcStore.ME] for you). */
     val reactions: Map<String, List<String>> = emptyMap(),
     val tick: XcTick = XcTick.Read,
-    /** 0.9.32 (batch 2 B2): forwarded from another chat; starred by you; when it reached / was read by everyone (0 = not known). */
+    /** 0.9.33 (batch 2 B2): forwarded from another chat; starred by you; when it reached / was read by everyone (0 = not known). */
     val forwarded: Boolean = false,
     val starred: Boolean = false,
     val deliveredAt: Long = 0L,
@@ -76,7 +76,7 @@ data class XcChat(
     /** Who is typing right now ("" = nobody). */
     val typing: String = "",
     val lastSeen: Long = 0L,
-    /** 0.9.32 (batch 2 B2): kept at the top / out of the list / no notifications; chat wallpaper (0 = default);
+    /** 0.9.33 (batch 2 B2): kept at the top / out of the list / no notifications; chat wallpaper (0 = default);
      *  messages clear after this many hours (0 = kept). */
     val pinned: Boolean = false,
     val archived: Boolean = false,
@@ -114,7 +114,7 @@ interface XcStore {
     /** 60 digits, the same on both phones (from Xc.crypto). */
     fun safetyNumber(chatId: String): String
 
-    // ── 0.9.32 (batch 2 B2): the rest of the WhatsApp-style chat. Defaults do nothing, so a store can skip any. ──
+    // ── 0.9.33 (batch 2 B2): the rest of the WhatsApp-style chat. Defaults do nothing, so a store can skip any. ──
     /** Recent and missed calls, newest first. */
     val calls: StateFlow<List<XcCall>> get() = noCalls
     fun togglePin(chatId: String) {}

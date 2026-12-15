@@ -499,7 +499,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     var safety by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<XcMessage?>(null) }
     var attach by remember { mutableStateOf(false) }
-    // 0.9.32 (batch 2 B2): search in chat, forward, message info, chat info (media, links, docs, mute, wallpaper, disappearing).
+    // 0.9.33 (batch 2 B2): search in chat, forward, message info, chat info (media, links, docs, mute, wallpaper, disappearing).
     var searching by remember { mutableStateOf(false) }
     var searchQ by remember { mutableStateOf("") }
     var searchAt by remember { mutableIntStateOf(0) }
@@ -1058,7 +1058,7 @@ private fun PhotoViewer(store: XcStore, chatId: String, m: XcMessage, onClose: (
     }
 }
 
-// ───────────────────────────── 0.9.32 (batch 2 B2): wallpaper, sheets, forward, info, chat info ─────────────────────────────
+// ───────────────────────────── 0.9.33 (batch 2 B2): wallpaper, sheets, forward, info, chat info ─────────────────────────────
 
 internal val xcWallpapers: List<Pair<String, List<Color>>> = listOf(
     "Default" to listOf(Color(0x122EE6C5), Color.Transparent),

@@ -33,7 +33,7 @@ import kotlinx.serialization.json.put
 import java.io.File
 
 /*
- * 0.9.32 (batch 2 B2, Liquid glass theme): the bar's Connect tab shows the Xconnect screens. Until real encryption
+ * 0.9.33 (batch 2 B2, Liquid glass theme): the bar's Connect tab shows the Xconnect screens. Until real encryption
  * lands, your existing chats (Social: the Watch together chats) feed those screens through [SocialXcStore].
  * What Social keeps in the cloud: messages, view-once photos, reactions (msgs/<chat>/<id>/r/<uid>) and receipts
  * (chats/<chat>/rc/<uid> = when you last got / read it). What stays on this phone ([ConnectLocal]): pinned, favourite,

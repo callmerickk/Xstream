@@ -1097,7 +1097,7 @@ object Invites {
         all.forEach { (id, inv) ->
             if (now - inv.at < 2 * 3600_000L && inv.code.length == 4) {
                 post(ctx, inv); shown++
-                // 0.9.32 (batch 2 B2): rings show in Connect › Calls (missed until you join that room).
+                // 0.9.33 (batch 2 B2): rings show in Connect › Calls (missed until you join that room).
                 runCatching { ConnectCalls.add(ctx, ConnectCalls.Entry(inv.fromName, inv.from, inv.title, inv.code, inv.at, incoming = true)) }
             }
             runCatching { Api.http.newCall(Request.Builder().url("${CloudConfig.DB_URL}/invites/$uid/$id.json?auth=$t").delete().build()).execute().close() }

@@ -47,7 +47,7 @@ data class SharedItem(val id: String, val meta: Meta, val by: String, val member
 data class ChatInfo(val id: String, val members: Map<String, String>, val group: Boolean, val name: String, val ttlH: Int, val by: String)
 
 data class SocialLine(val id: String, val from: String, val name: String, val text: String, val img: Boolean, val at: Long, val seen: Boolean, val system: Boolean = false,
-    /** 0.9.32 (batch 2 B2): reactions, uid -> emoji (msgs/<chat>/<id>/r). Older apps don't read or write them. */
+    /** 0.9.33 (batch 2 B2): reactions, uid -> emoji (msgs/<chat>/<id>/r). Older apps don't read or write them. */
     val reacts: Map<String, String> = emptyMap())
 
 /**

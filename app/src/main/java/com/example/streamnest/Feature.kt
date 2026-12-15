@@ -42,11 +42,11 @@ object Feature {
     val liquid25: Boolean = on("liquid25")
     /** 0.9.31: pages open and close with a spring (scale + fade + slide); the video player opens without it. */
     val motion31: Boolean = on("motion31")
-    /** 0.9.32 (batch 2 B1): Liquid glass theme, Watch together as a split screen in the player (WtSplit.kt): video left
+    /** 0.9.33 (batch 2 B1): Liquid glass theme, Watch together as a split screen in the player (WtSplit.kt): video left
      *  (~65 %) and the room panel right (People · Chat · Queue), or video on top and the panel below in portrait.
      *  Off = the room overlays over the video, as before. */
     val wtSplit: Boolean = on("wtSplit")
-    /** 0.9.32 (batch 2 B2): Liquid glass theme, the bar's Connect tab shows the Xconnect screens (Chats · Calls · Rooms ·
+    /** 0.9.33 (batch 2 B2): Liquid glass theme, the bar's Connect tab shows the Xconnect screens (Chats · Calls · Rooms ·
      *  You) on your existing chats (SocialXcStore.kt). Off = the Liquid Chats tab (LiquidChats.kt), as before. */
     val connect32: Boolean = on("connect32") && !BuildConfig.IS_TV
     /** Xconnect X1 (duet-xconnect.md): the Xconnect chat and calling app inside Xstream (XconnectActivity.kt, its launcher

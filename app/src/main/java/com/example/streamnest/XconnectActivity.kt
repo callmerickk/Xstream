@@ -279,7 +279,7 @@ private fun XconnectShell(email: String) {
 
 /**
  * The Xconnect screens: Chats · Calls · (Rooms) · You, and a chat opening over them. Used by the Xconnect app
- * ([embedded] false: its own tab bar at the bottom) and, from 0.9.32 (batch 2 B2), by the Liquid glass theme's Connect tab
+ * ([embedded] false: its own tab bar at the bottom) and, from 0.9.33 (batch 2 B2), by the Liquid glass theme's Connect tab
  * ([embedded] true: the tabs sit at the top, the app's own bar stays at the bottom and steps aside inside a chat).
  */
 @Composable
