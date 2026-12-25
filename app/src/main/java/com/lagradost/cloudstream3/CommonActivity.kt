@@ -7,10 +7,17 @@ import android.os.Looper
 import android.widget.Toast
 
 object CommonActivity {
-    /** The screen plugins may use (Xstream's plugin settings screen while it's open). */
-    @Volatile var activity: Activity? = null
+    /** The app's screen in front (for our own use). */
+    @Volatile var host: Activity? = null
+    /** 0.9.36: more than 0 while a plugin's settings or Source Test are open. */
+    @Volatile var allowScreens = 0
+    /**
+     * The screen plugins may open their own windows on. 0.9.36: only while you're in a plugin's settings or in Source
+     * Test, never while browsing or watching (AllOtt opened its "NetMirror verification" page over the player).
+     */
+    val activity: Activity? get() = if (allowScreens > 0) host else null
     fun showToast(message: String?, duration: Int? = null) {
-        val ctx: Context = activity ?: CloudStreamApp.context ?: return
+        val ctx: Context = CloudStreamApp.context ?: return
         if (message.isNullOrBlank()) return
         Handler(Looper.getMainLooper()).post { runCatching { Toast.makeText(ctx, message, duration ?: Toast.LENGTH_SHORT).show() } }
         CsBridge.note("toast: $message")

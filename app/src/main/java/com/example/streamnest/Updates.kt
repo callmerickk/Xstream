@@ -419,7 +419,7 @@ object Updater {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             // TV 0.9.12: opened from the screen you're on, so the installer comes up on top of StreamX (from the app's
             // background side, Fire TV put its "Install?" screen behind StreamX and the update was downloaded twice).
-            val act = com.lagradost.cloudstream3.CommonActivity.activity
+            val act = com.lagradost.cloudstream3.CommonActivity.host
             if (act != null && foreground && !act.isFinishing) act.startActivity(view)
             else ctx.startActivity(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             ActLog.add("UPDATE", "installer opened" + if (act != null && foreground) "" else " (from the background)")

@@ -79,7 +79,7 @@ object CsPlugins {
         com.lagradost.cloudstream3.app.baseClient = Api.http.newBuilder().cache(null).callTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
             // 0.9.1 (pluginGuard): PluginGuard sits in front of the relay and sees the final answer: no plugin reads a whole
             // video file into memory (the big-file crash). Off = exactly as before.
-            .apply { interceptors().add(0, PageRelay); if (Feature.pluginGuard) interceptors().add(0, PluginGuard) }.build() // phone too since 0.9.78
+            .apply { interceptors().add(0, PageRelay); if (Feature.pluginGuard) interceptors().add(0, PluginGuard); interceptors().add(0, PluginShield) }.build() // phone too since 0.9.78
         val p = ctx.getSharedPreferences("cs_plugins", Context.MODE_PRIVATE); prefs = p
         repos.value = runCatching { Api.json.decodeFromString<List<CsRepo>>(p.getString("repos", null) ?: "") }.getOrNull() ?: defaultRepos.map { CsRepo(it) }
         catalog.value = runCatching { Api.json.decodeFromString<List<CsPluginEntry>>(p.getString("catalog", null) ?: "") }.getOrDefault(emptyList())
@@ -320,7 +320,7 @@ object CsPlugins {
         val reg = CsBridge.Registered(inst, e.name)
         CsBridge.loading = reg
         // Plugins get the app's screen (CNC Verse casts it to AppCompatActivity), like in CloudStream.
-        val loadCtx: Context = com.lagradost.cloudstream3.CommonActivity.activity?.takeIf { !it.isFinishing } ?: appCtx
+        val loadCtx: Context = com.lagradost.cloudstream3.CommonActivity.host?.takeIf { !it.isFinishing } ?: appCtx
         try { if (inst is Plugin) inst.load(loadCtx) else inst.load() } finally { CsBridge.loading = null }
         return reg
     }

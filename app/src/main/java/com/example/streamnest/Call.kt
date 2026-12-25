@@ -141,7 +141,37 @@ object Call {
     /** 0.9.76: relay servers (TURN) from our Cloudflare Worker — mobile networks often can't reach each other directly. */
     @Volatile private var relayServers: List<PeerConnection.IceServer> = emptyList()
     @Volatile private var relayUntil = 0L
+    /** 0.9.36: our own relay (coturn on the Oracle server): a 12-hour password for the signed-in account. */
+    @Volatile private var ownRelay: List<PeerConnection.IceServer> = emptyList()
+    @Volatile private var ownUntil = 0L
+    private fun fetchOwnRelay() {
+        if (System.currentTimeMillis() < ownUntil) return
+        runCatching {
+            val token = kotlinx.coroutines.runBlocking { Cloud.token() }
+            if (token == null) { ownUntil = System.currentTimeMillis() + 60_000; return }
+            val http = Api.http.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
+            val req = okhttp3.Request.Builder().url("https://130-210-108-240.sslip.io/api/xconnect/turn").header("Authorization", "Bearer $token").build()
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) { ActLog.add("ROOM", "call · own relay: not available (${r.code})"); ownUntil = System.currentTimeMillis() + 5 * 60_000; return }
+                val root = Api.json.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject ?: return
+                val ttl = root["ttl"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L
+                ownRelay = (root["iceServers"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val urls = (o["urls"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+                    if (urls.isEmpty()) return@mapNotNull null
+                    PeerConnection.IceServer.builder(urls).apply {
+                        o["username"]?.jsonPrimitive?.contentOrNull?.let { setUsername(it) }
+                        o["credential"]?.jsonPrimitive?.contentOrNull?.let { setPassword(it) }
+                    }.createIceServer()
+                }
+                // Half the password's life: a call that starts now always has hours left.
+                ownUntil = System.currentTimeMillis() + ttl * 500
+                ActLog.add("ROOM", "call · own relay: ready")
+            }
+        }.onFailure { ActLog.add("ROOM", "call · own relay: couldn't reach (${it.javaClass.simpleName})"); ownUntil = System.currentTimeMillis() + 2 * 60_000 }
+    }
     private fun fetchRelay() {
+        fetchOwnRelay()
         if (System.currentTimeMillis() < relayUntil) return
         runCatching {
             val req = okhttp3.Request.Builder().url("https://streamx-home.callmerick093.workers.dev/turn").header("x-sx", "sx-home-1").build()
@@ -238,6 +268,7 @@ object Call {
         val l = mutableListOf(PeerConnection.IceServer.builder(listOf("stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302")).createIceServer())
         val (u, n, pw) = AppLook.turn.value
         if (u.isNotBlank()) l += PeerConnection.IceServer.builder(u.split(",").map { it.trim() }.filter { it.isNotEmpty() }).setUsername(n).setPassword(pw).createIceServer()
+        l += ownRelay
         l += relayServers
         return l
     }
@@ -311,7 +342,7 @@ object Call {
                             if (Feature.wt2 && dataSaver.value) peer?.let { tellSaver(it) }   // 0.9.8: a new call learns we're saving
                         }
                         PeerConnection.IceConnectionState.FAILED -> {
-                            status.value = if (relayServers.isEmpty()) "Couldn't connect — trying relay" else "Couldn't connect — retrying"
+                            status.value = if (relayServers.isEmpty() && ownRelay.isEmpty()) "Couldn't connect — trying relay" else "Couldn't connect — retrying"
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { relayUntil = 0; fetchRelay() }
                         }
                         PeerConnection.IceConnectionState.DISCONNECTED -> status.value = "Reconnecting call…"

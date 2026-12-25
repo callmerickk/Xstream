@@ -29,6 +29,11 @@ private fun TabRow3(tabs: List<String>, sel: Int, onSel: (Int) -> Unit) {
 /** Developer's Corner › Source Test: Addons (as before), CloudStream plugins and Nuvio plugins, each in its own tab. */
 @Composable
 fun SourceTestHub(vm: AppViewModel, onBack: () -> Unit) {
+    // 0.9.36: here plugins may open their own pages (a site's verification you complete yourself).
+    DisposableEffect(Unit) {
+        com.lagradost.cloudstream3.CommonActivity.allowScreens++
+        onDispose { com.lagradost.cloudstream3.CommonActivity.allowScreens-- }
+    }
     var tab by remember { mutableIntStateOf(0) }
     // 0.9.3 (comboTest): a fourth tab, Combined (every addon, CloudStream and Nuvio plugin at once).
     val tabs = listOf("Addons", "CloudStream", "Nuvio") + (if (Feature.comboTest) listOf("Combined") else emptyList())

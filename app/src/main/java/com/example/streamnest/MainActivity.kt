@@ -22,7 +22,7 @@ import coil.decode.VideoFrameDecoder
 class MainActivity : androidx.appcompat.app.AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.lagradost.cloudstream3.CommonActivity.activity = this
+        com.lagradost.cloudstream3.CommonActivity.host = this
         CrashLog.install(this)
         TouchInput.on = !BuildConfig.IS_TV || packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
         ActLog.init(this)
@@ -197,7 +197,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         // 0.9.5 (bigScreen): turned to portrait → phone layout again; landscape on a tablet → TV interface.
         runCatching { BigScreen.update(this, newConfig) }
     }
-    override fun onResume() { super.onResume(); com.lagradost.cloudstream3.CommonActivity.activity = this; ActLog.add("APP", "in front"); if (BuildConfig.IS_TV) TvSmall.front(this, true); runCatching { Cloud.onAppForeground() }; LiveServer.start(this, 2_500) }
+    override fun onResume() { super.onResume(); com.lagradost.cloudstream3.CommonActivity.host = this; ActLog.add("APP", "in front"); if (BuildConfig.IS_TV) TvSmall.front(this, true); runCatching { Cloud.onAppForeground() }; LiveServer.start(this, 2_500) }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)

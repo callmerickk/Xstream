@@ -51,7 +51,9 @@ object CrashLog {
         installed = true
         val app = ctx.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+        Thread.setDefaultUncaughtExceptionHandler handler@{ thread, e ->
+            // 0.9.36: a plugin's error on a background thread is logged; the app stays open.
+            if (runCatching { PluginShield.contain(thread, e) }.getOrDefault(false)) return@handler
             runCatching {
                 val ver = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
                 val text = buildString {

@@ -1,5 +1,7 @@
 package com.example.streamnest
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** 0.9.7 (addonFirst): asks the quality-lane addons (CNCVerse, HdHub) once through the cloud finder and judges "clearly better". */
@@ -22,7 +24,19 @@ object QualityLane {
                 CloudFind.markCloud(base, l.map { it.url })
                 l.filter { !it.url.isNullOrBlank() }.map { StreamItem(a.label(), it).also { s -> StreamHeaders.remember(s) } }
             }
-            (fromCloud + SlowAddons.links.value[id].orEmpty()).distinctBy { it.stream.url }.filter { AddonFirst.qualityOnly(it) }
+            // 0.9.36: CNCVerse doesn't answer cloud servers at all ("Not available from datacenter addresses"), so the cloud
+            // never has its links: the phone asks those addons itself (shared with the title page's own request).
+            val direct = kotlinx.coroutines.coroutineScope {
+                addons.filter { m[CloudFind.baseOf(it.baseUrl)].isNullOrEmpty() }.map { a ->
+                    async {
+                        val l = withTimeoutOrNull(20_000) { runCatching { AddonCalls.streams("${a.baseUrl}/stream/$type/${android.net.Uri.encode(id, ":")}.json", retry = false) } }
+                        if (l == null || l.isFailure) ActLog.add("NET", "quality lane · ${a.label()}: " + (if (l == null) "no answer in 20 s" else "failed (${l.exceptionOrNull()?.message?.take(80)})"))
+                        l?.getOrNull().orEmpty().filter { !it.url.isNullOrBlank() }.map { StreamItem(a.label(), it).also { s -> StreamHeaders.remember(s) } }
+                            .filterNot { TitleMatch.wrong(it, type, id) }
+                    }
+                }.awaitAll().flatten()
+            }
+            (fromCloud + direct + SlowAddons.links.value[id].orEmpty()).distinctBy { it.stream.url }.filter { AddonFirst.qualityOnly(it) }
         }
     }.getOrDefault(emptyList())
 

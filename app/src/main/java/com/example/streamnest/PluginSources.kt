@@ -284,7 +284,10 @@ object PluginSources {
         } catch (e: Throwable) {
             searchErr = true
             lastTimeout = e is java.net.SocketTimeoutException || e.cause is java.net.SocketTimeoutException || e.javaClass.simpleName.contains("Timeout")
-            log("search \"$q\" failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)); null
+            // 0.9.36: a web page instead of an answer = the site wants something first (its own verification page).
+            val page = e.javaClass.simpleName.startsWith("JsonParse") && e.message.orEmpty().contains("character ('<'")
+            log(if (page) "search \"$q\" failed: the site sent a web page instead of results (it asks for its own verification: Source Test \u203a CloudStream)"
+                else "search \"$q\" failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)); null
         }
         // Each name in turn until one finds this title (the first gets 20 s, the others 12 s).
         var found: List<SearchResponse>? = null

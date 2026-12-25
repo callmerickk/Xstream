@@ -22,7 +22,8 @@ class CsSettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        CommonActivity.activity = this
+        CommonActivity.host = this
+        CommonActivity.allowScreens++
         val key = intent.getStringExtra("key")
         val plug = key?.let { CsPlugins.loaded[it]?.plugin } as? Plugin
         val open = plug?.openSettings
@@ -59,7 +60,8 @@ class CsSettingsActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (CommonActivity.activity === this) CommonActivity.activity = null
+        CommonActivity.allowScreens--
+        if (CommonActivity.host === this) CommonActivity.host = null
         super.onDestroy()
     }
 }
