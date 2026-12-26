@@ -232,6 +232,8 @@ object Social {
                 }
                 "msg" -> if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item)
                 "chat" -> send("PUT", "mychats/$me/${m.item}", JsonPrimitive(true))
+                // 0.9.37 (Xconnect calls v1): ring / accept / decline / busy / cancel / missed / end. XcCalls deletes it.
+                "call" -> if (Feature.xcCalls) { XcCalls.init(ctx); XcCalls.onInbox(id, m) }
                 "rec" -> { Recs.incoming(ctx, m); SocialNotes.post(ctx, "${m.fromName} recommended ${m.title}", "It's in your library now. Watch it and tell ${m.fromName} what you thought", id) }
                 "recfb" -> { Recs.feedback(ctx, m); SocialNotes.post(ctx, "${m.fromName} watched ${m.title}", "“${m.aboutName}”", id) }
                 else -> {}

@@ -107,7 +107,21 @@ object Together {
     private var tree: JsonElement = JsonNull
     private val sse by lazy { Api.http.newBuilder().readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).build() }
 
+    /** The watch party this phone is in (null = none, also during an Xconnect call). */
     val code = MutableStateFlow<String?>(null)
+    /** 0.9.37 (Xconnect calls v1): every room this phone is in, a watch party or a private two-person call room. */
+    private val roomCode = MutableStateFlow<String?>(null)
+    /** 0.9.37: the call room's code while this phone is in an Xconnect call (null = no call). */
+    val callRoom = MutableStateFlow<String?>(null)
+    /** 0.9.37: the current room is a call room: no video is shared, nothing about watch parties shows. */
+    @Volatile var callMode = false
+        private set
+    private fun setRoom(c: String?) {
+        roomCode.value = c
+        code.value = if (callMode) null else c
+        callRoom.value = if (callMode) c else null
+        if (c == null) callMode = false
+    }
     val remote = MutableStateFlow<RoomState?>(null)
     val members = MutableStateFlow<Map<String, RoomMember>>(emptyMap())
     val reacts = MutableSharedFlow<RoomReact>(extraBufferCapacity = 16)
@@ -177,7 +191,7 @@ object Together {
             var w = 0; while (Cloud.user.value == null && w < 40) { delay(500); w++ }
             val body = call("GET", "${base(c)}/state")
             val st = body?.takeIf { it != "null" }?.let { runCatching { Api.json.decodeFromString<RoomState>(it) }.getOrNull() }
-            if (st == null || st.host != me || code.value != null) { saveRoom(null); return@launch }
+            if (st == null || st.host != me || roomCode.value != null) { saveRoom(null); return@launch }
             isHost = true
             start(c)
             ActLog.add("TOGETHER", "back in your room $c after a restart")
@@ -262,11 +276,12 @@ object Together {
     }
 
     /** Tell the room this phone is here (and its mic / camera). */
-    fun announce() { val c = code.value ?: return; io.launch { if (Feature.wt2) putMember(c) else stamped("${base(c)}/members/$me", memberJson(), "seen") } }
+    fun announce() { val c = roomCode.value ?: return; io.launch { if (Feature.wt2) putMember(c) else stamped("${base(c)}/members/$me", memberJson(), "seen") } }
 
     /** Starts a room with what is playing now. Null = done, else why not. */
     suspend fun create(state: RoomState, fromTitle: Boolean = false): String? {
         if (Cloud.user.value == null) return "Sign in first (Settings › Account & Cloud Sync)."
+        if (callMode) return IN_CALL
         // 0.9.8 (wt2): a room made on the title page has no video yet (url = ""); the host picks a stream afterwards.
         // Listen together: a music room's song is "ytm://<id>", not a web address.
         val musicRoom = Feature.listenTogether && state.type == "music" && ListenTogether.idOf(state.url) != null
@@ -288,9 +303,47 @@ object Together {
         return "Couldn't create a room, try again."
     }
 
+    const val IN_CALL = "You're in an Xconnect call — hang up first."
+
+    /** 0.9.37 (Xconnect calls v1): a private two-person call room (no video, no title). Returns its code, null = couldn't. */
+    suspend fun createCall(): String? {
+        if (Cloud.user.value == null || roomCode.value != null) return null
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        repeat(5) {
+            val c = (1..4).map { alphabet.random() }.joinToString("")
+            if (call("GET", "${base(c)}/state") == "null") {
+                val st = RoomState(rev = System.currentTimeMillis(), by = me, host = me, type = "call")
+                stamped("${base(c)}/state", Api.json.encodeToJsonElement(RoomState.serializer(), st).jsonObject, "sat") ?: return null
+                isHost = true; invitedBy = ""
+                callMode = true
+                start(c)
+                ActLog.add("TOGETHER", "call room made")
+                return c
+            }
+        }
+        return null
+    }
+
+    /** 0.9.37: joins the caller's call room. False = the room is gone (the call ended) or couldn't be reached. */
+    suspend fun joinCall(c: String, caller: String, callerName: String): Boolean {
+        if (Cloud.user.value == null || roomCode.value != null || c.length != 4) return false
+        val body = call("GET", "${base(c)}/state") ?: return false
+        if (body == "null") return false
+        val st = runCatching { Api.json.decodeFromString<RoomState>(body) }.getOrNull() ?: return false
+        if (st.type != "call" || st.host != caller) return false
+        isHost = false; invitedBy = caller
+        Social.befriend(caller, callerName)
+        stamped("${base(c)}/members/$me", memberJson(), "seen")
+        callMode = true
+        start(c)
+        ActLog.add("TOGETHER", "joined a call room")
+        return true
+    }
+
     /** Joins a room. Returns its state (to open its video), or an error message. */
     suspend fun join(c0: String): Pair<RoomState?, String?> {
         if (Cloud.user.value == null) return null to "Sign in first (Settings › Account & Cloud Sync)."
+        if (callMode) return null to IN_CALL
         val c = c0.trim().uppercase()
         if (c.length != 4) return null to "Room codes have 4 letters."
         val body = call("GET", "${base(c)}/state") ?: return null to "Couldn't reach the room."
@@ -342,11 +395,13 @@ object Together {
             val who = o?.get("end")?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
             val msg = if (who.isNullOrBlank()) "The watch party ended" else "$who ended the watch party"
             tlog("room $c ended: ${if (o == null) "the room is gone" else "${who ?: "the host"} ended it"}")
-            withContext(Dispatchers.Main) { Snack.show(msg) }
-            if (!isHost) ended.tryEmit(msg)
+            if (!callMode) {   // 0.9.37: a call room ending is the call's news (XcCalls), not a watch party's
+                withContext(Dispatchers.Main) { Snack.show(msg) }
+                if (!isHost) ended.tryEmit(msg)
+            }
             leave(); return
         }
-        if (Feature.listenTogether) ListenRoom.onTree(c, o)   // Listen together: queue + "everyone controls"
+        if (Feature.listenTogether && !callMode) ListenRoom.onTree(c, o)   // Listen together: queue + "everyone controls"
         runCatching {
             o["state"]?.let { e ->
                 val st = Api.json.decodeFromJsonElement(RoomState.serializer(), e)
@@ -418,7 +473,7 @@ object Together {
 
     private suspend fun follow(c: String) {
         var backoff = 1000L
-        while (code.value == c) {
+        while (roomCode.value == c) {
             val t = Cloud.token()
             if (t == null) { delay(backoff); backoff = (backoff * 2).coerceAtMost(15_000); continue }
             val ok = runCatching {
@@ -427,7 +482,7 @@ object Together {
                     val src = r.body?.source() ?: return@use false
                     live.value = true
                     var event = ""
-                    while (code.value == c) {
+                    while (roomCode.value == c) {
                         val line = src.readUtf8Line() ?: break
                         if (line.startsWith("event:")) event = line.substringAfter(':').trim()
                         else if (line.startsWith("data:") && (event == "put" || event == "patch")) {
@@ -444,7 +499,7 @@ object Together {
                 }
             }.getOrDefault(false)
             live.value = false
-            if (code.value != c) break
+            if (roomCode.value != c) break
             // Couldn't stream (old rules / network): one plain read so nothing is missed, then try again.
             if (!ok) call("GET", base(c))?.let { b -> tree = runCatching { Api.json.parseToJsonElement(b) }.getOrDefault(JsonNull); onTree(c) }
             delay(backoff); backoff = (backoff * 2).coerceAtMost(15_000)
@@ -453,7 +508,7 @@ object Together {
 
     private fun start(c: String) {
         leaveQuietly()
-        code.value = c
+        setRoom(c)
         joinedAt = System.currentTimeMillis()
         seenReacts.clear(); seenSig.clear(); seenChat.clear(); tree = JsonNull; unread.value = 0
         resetWt2()
@@ -461,7 +516,7 @@ object Together {
         beat = io.launch {
             while (isActive) {
                 if (Feature.wt2) putMember(c) else stamped("${base(c)}/members/$me", memberJson(), "seen")
-                if (isHost) saveRoom(c)   // 0.9.1 (roomRejoin): nothing when off
+                if (isHost && !callMode) saveRoom(c)   // 0.9.1 (roomRejoin): nothing when off
                 // Someone else buffering for over 1.5 s (and still here): everyone waits for them.
                 repeat(20) {
                     val now = serverNow()
@@ -478,9 +533,9 @@ object Together {
                             waitingFor.value = "${hm.name.ifBlank { null } ?: "The host"} (reconnecting)"
                         if (hm == null || now - hm.seen > gone) {
                             val n = hm?.name?.ifBlank { null } ?: "The host"
-                            withContext(Dispatchers.Main) { Snack.show("$n left — the watch party ended") }
                             tlog("room $c ended: the host was gone for 2 minutes")
-                            ended.tryEmit("$n left"); leave(); return@launch
+                            if (!callMode) { withContext(Dispatchers.Main) { Snack.show("$n left — the watch party ended") }; ended.tryEmit("$n left") }
+                            leave(); return@launch
                         }
                     }
                     delay(500)
@@ -491,7 +546,7 @@ object Together {
         ticker = io.launch {
             while (isActive) {
                 delay(2000)
-                if (!isHost) continue
+                if (!isHost || callMode) continue
                 // The player may only be read on the main thread (reading it from here crashed the app).
                 val p = withContext(Dispatchers.Main) { runCatching { provider?.invoke()?.copy(sat = serverNow()) }.getOrNull() } ?: continue
                 if (!p.playing || waitingFor.value != null) continue
@@ -512,7 +567,7 @@ object Together {
     }
 
     private suspend fun send(p: RoomState) {
-        val c = code.value ?: return
+        val c = roomCode.value ?: return
         if (!p.url.startsWith("http") && !(Feature.listenTogether && ListenTogether.idOf(p.url) != null)) return
         // 0.9.15: [sat] is the (server-clock) moment the position was READ here. It used to be replaced by the server's
         // write time, which comes one upload later (0.15–0.5 s on mobile data), so every guest ran that much behind.
@@ -525,7 +580,8 @@ object Together {
     private var bufNow = false
     /** This player is buffering (or not): the others wait for it after 1.5 s. */
     fun setBuffering(b: Boolean) {
-        val c = code.value ?: return
+        if (callMode) return
+        val c = roomCode.value ?: return
         if (b == bufNow) return
         bufNow = b
         io.launch {
@@ -540,12 +596,12 @@ object Together {
 
     /** Voice / video signalling to one person in the room. */
     fun signal(to: String, msg: JsonObject) {
-        val c = code.value ?: return
+        val c = roomCode.value ?: return
         io.launch { call("POST", "${base(c)}/sig/$to", JsonObject(msg + ("from" to JsonPrimitive(me))).toString()) }
     }
 
     fun say(text: String) {
-        val c = code.value ?: return
+        val c = roomCode.value ?: return
         val t = text.trim().take(500)
         if (t.isEmpty()) return
         val m = ChatMsg(me, myName.ifBlank { "Guest" }, t, serverNow())
@@ -561,15 +617,15 @@ object Together {
 
     /** The creator ends the room: everyone sees who ended it, and their video closes. */
     fun endRoom() {
-        val c = code.value ?: return
+        val c = roomCode.value ?: return
         io.launch { call("PUT", "${base(c)}/end", Api.json.encodeToString(myName.ifBlank { "The host" })); delay(1500); call("DELETE", base(c)) }
         leaveQuietly(); Call.stop()
-        code.value = null; remote.value = null; members.value = emptyMap(); buf.value = emptyMap(); isHost = false; chat.value = emptyList(); unread.value = 0
+        setRoom(null); remote.value = null; members.value = emptyMap(); buf.value = emptyMap(); isHost = false; chat.value = emptyList(); unread.value = 0
         resetWt2()
     }
 
     fun react(kind: String) {
-        val c = code.value ?: return
+        val c = roomCode.value ?: return
         val r = RoomReact(kind, me, System.currentTimeMillis())
         reacts.tryEmit(r)
         io.launch { call("POST", "${base(c)}/reacts", Api.json.encodeToString(r)) }
@@ -587,18 +643,18 @@ object Together {
         idleJob?.cancel()
         idleJob = io.launch {
             delay(15 * 60_000L)
-            if (code.value == c && isHost && !joinedSome && provider == null) {
+            if (roomCode.value == c && isHost && !joinedSome && provider == null) {
                 ActLog.add("TOGETHER", "room $c closed: nobody joined in 15 min")
                 withContext(Dispatchers.Main) { Snack.show("Your watch party closed — nobody joined") }
                 endRoom()
-            } else if (code.value == c && provider != null) ActLog.add("TOGETHER", "room $c: 15 min without anyone, kept (you're playing)")
+            } else if (roomCode.value == c && provider != null) ActLog.add("TOGETHER", "room $c: 15 min without anyone, kept (you're playing)")
         }
     }
 
     /** 0.9.8 (wt2): my own frame (members/<me>/frame, server time). The beat carries it too; the write waits 250 ms. */
     fun publishFrame(f: Frame) {
         if (!Feature.wt2) return
-        val c = code.value ?: return
+        val c = roomCode.value ?: return
         val m = FrameMsg(f.fx, f.fy, f.r, serverNow())
         myFrame = m
         frameJob?.cancel()
@@ -608,7 +664,7 @@ object Together {
     /** 0.9.8 (wt2): "✋ wants to pause": a 6 s banner on every screen; nobody is paused by it. */
     fun raiseHand() {
         if (!Feature.wt2) return
-        val c = code.value ?: return
+        val c = roomCode.value ?: return
         val at = serverNow()
         if (at - myHand < 3000) return
         myHand = at; seenHand[me] = at
@@ -622,14 +678,14 @@ object Together {
         if (Feature.listenTogether) ListenRoom.reset() }
 
     fun leave() {
-        val c = code.value
+        val c = roomCode.value
         val host = isHost
         if (c != null) tlog(if (host) "room $c ended by you" else "left room $c")
         saveRoom(null)
         resetWt2()
         leaveQuietly()
         Call.stop()
-        code.value = null; remote.value = null; members.value = emptyMap(); buf.value = emptyMap(); isHost = false; chat.value = emptyList(); unread.value = 0
+        setRoom(null); remote.value = null; members.value = emptyMap(); buf.value = emptyMap(); isHost = false; chat.value = emptyList(); unread.value = 0
         if (c != null) io.launch { if (host) { call("PUT", "${base(c)}/end", Api.json.encodeToString(myName.ifBlank { "The host" })); delay(1500); call("DELETE", base(c)) } else { call("DELETE", "${base(c)}/members/$me"); call("DELETE", "${base(c)}/buf/$me") } }
     }
 }

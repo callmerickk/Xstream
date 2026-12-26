@@ -4,6 +4,14 @@
      adds: Music (launcher entry, background playback, widget) and the 0.8.x invite links. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- 0.9.37 Xconnect calls v1 (XcCalls.kt / XcCallUi.kt): a call stays alive in the background (microphone, and the
+         camera in a video call), the incoming-call page can show over the lock screen, the phone rings and vibrates,
+         and the sound can go to a Bluetooth headset on Android 11 and older. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- 0.9.6: lets the app see whether the VLC app is installed (the slim build's last-resort hand-off, VlcApp.kt). -->
     <queries>
         <package android:name="org.videolan.vlc" />
@@ -76,6 +84,21 @@
             android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:theme="@style/Theme.StreamX" />
+        <!-- 0.9.37 Xconnect calls v1: the call screen (incoming, calling, in a call), over the lock screen. -->
+        <activity
+            android:name="com.example.streamnest.XcCallActivity"
+            android:taskAffinity="${applicationId}.xccall"
+            android:label="Xconnect call"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.StreamX" />
+        <service android:name="com.example.streamnest.XcCallService" android:exported="false" android:foregroundServiceType="microphone|camera" />
+        <receiver android:name="com.example.streamnest.XcCallReceiver" android:exported="false" />
         <!-- Xconnect's launcher entry ("Xconnect" with its own icon, next to the Xstream icon). -->
         <activity-alias
             android:name="com.example.streamnest.XconnectLauncher"

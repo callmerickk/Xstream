@@ -603,9 +603,16 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                     }
                     Text(status, fontSize = 12.sp, color = if (chat.typing.isNotEmpty() || (chat.online && !chat.group)) XcColors.Accent else XcColors.Sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                XcHeaderIcon(Icons.Outlined.Videocam, "Video call") { XcToast.show("Video calls come in a later test build") }
+                // 0.9.37 (Xconnect calls v1): call this friend. The test contact lives on this phone and groups come later.
+                fun startCall(video: Boolean) = when {
+                    !Feature.xcCalls -> XcToast.show("${if (video) "Video" else "Voice"} calls come in a later test build")
+                    chat.group -> XcToast.show("Group calls come in a later test build")
+                    chat.peer == com.example.streamnest.xconnect.XcTestContact.UID -> XcToast.show("The test contact can't take calls. Call a friend from the Calls tab.")
+                    else -> XcCalls.call(ctx, chat.peer, chat.name, video)
+                }
+                XcHeaderIcon(Icons.Outlined.Videocam, "Video call") { startCall(true) }
                 Spacer(Modifier.width(6.dp))
-                XcHeaderIcon(Icons.Outlined.Call, "Voice call") { XcToast.show("Voice calls come in a later test build") }
+                XcHeaderIcon(Icons.Outlined.Call, "Voice call") { startCall(false) }
                 Box {
                     Box(Modifier.size(36.dp).clip(CircleShape).clickable { headMenu = true }, Alignment.Center) { Icon(Icons.Filled.MoreVert, "More", tint = Color.White) }
                     DropdownMenu(headMenu, { headMenu = false }, Modifier.background(XcColors.Card)) {
@@ -720,9 +727,10 @@ private fun EncryptionNotice(chat: XcChat, encrypted: Boolean, onClick: () -> Un
                 .border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
             fontSize = 12.sp, color = NoticeYellow, textAlign = TextAlign.Center, lineHeight = 16.sp,
         ) else Text(
-            "🔒 Messages and calls are end-to-end encrypted. Only you and ${if (chat.group) "the people in this group" else chat.name} can read or listen to them. " +
-                "Tap ${if (chat.group) "here" else "the name"} to check your safety number." +
-                if (Xc.DEBUG_FAKE) "\nTest build: the encryption is a stand-in for now." else if (Xc.LOCAL_RELAY) "\nTest build: the server isn't live yet; the test contact lives on this phone with its own keys." else "",
+            if (Xc.LOCAL_RELAY && !Xc.DEBUG_FAKE)
+                "🔒 Test build: messages with ${chat.name} are sealed with keys made on this phone. The Xconnect server isn't live yet, so the test contact lives on this phone and nothing is sent. Tap the name to see the safety number."
+            else "🔒 Messages are sealed with your own keys. Tap ${if (chat.group) "here" else "the name"} to check your safety number." +
+                if (Xc.DEBUG_FAKE) "\nTest build: the encryption is a stand-in for now." else "",
             Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(12.dp)).background(Color(0x14FFB8AE))
                 .border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
             fontSize = 12.sp, color = NoticeYellow, textAlign = TextAlign.Center, lineHeight = 16.sp,
@@ -1177,7 +1185,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     XcAvatar(chat.name, chatColor(chat), false, 96.dp)
                     Text(chat.name, Modifier.padding(top = 12.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     val people = messages.filter { !it.mine && it.from != XcStore.SYSTEM }.map { it.fromName }.distinct()
-                    Text(if (chat.group) (people + "You").joinToString(", ") else if (store.encrypted) "End-to-end encrypted" else "Watch together chat",
+                    Text(if (chat.group) (people + "You").joinToString(", ") else if (store.encrypted) "Test contact · sealed with your own keys" else "Watch together chat",
                         Modifier.padding(horizontal = 24.dp, vertical = 2.dp), fontSize = 13.sp, color = XcColors.Sub, textAlign = TextAlign.Center)
                 }
             }

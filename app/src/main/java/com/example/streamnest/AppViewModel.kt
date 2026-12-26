@@ -428,6 +428,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
         Rules.init(app)
         AutoPlayRules.init(app); Ranker.init(app); HostStats.init(app)
         if (!BuildConfig.IS_TV) { Buddies.init(app); Invites.start(app); if (Feature.roomRejoin) runCatching { Together.resumeIfRecent(app) } }
+        // 0.9.37 (Xconnect calls v1): listens for calls while the app runs (no push yet). Off in StreamX.
+        if (Feature.xcCalls) runCatching { XcCalls.init(app) }
         ProfileLock.init(app)
         AppLook.init(app); Call.init(app); Vpn.resume(app)
         Downloads.init(app)

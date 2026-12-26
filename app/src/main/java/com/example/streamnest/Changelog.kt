@@ -13,12 +13,16 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-    Release("0.9.35", "16 Dec 2026", "Xconnect: real encryption", listOf(
-        "Xconnect chats are now end-to-end encrypted with your own keys, made on your phone the first time you open it",
-        "Photos and voice notes are sealed on your phone before they go anywhere",
-        "Ticks: one when sent, grey two when it reaches the other phone, red two when it's read; you see when they are typing",
-        "Tap a name to see your real safety number",
-        "Test build: the Xconnect server isn't live yet, so you can chat only with the test contact, which lives on your phone with its own keys",
+    Release("0.9.37", "26 Dec 2026", "Xconnect: calls", listOf(
+        "Voice and video calls with your friends: the phone and camera buttons in a chat, or New call in the Calls tab",
+        "An incoming call fills the screen (also over the lock screen), rings and vibrates for 40 seconds, with Accept and Decline in the notification too",
+        "In a call: mute, speaker, earpiece or Bluetooth, and for video your own picture you can drag, flip camera and camera off",
+        "Calling, ringing, connecting, the call's timer, busy, declined, missed and reconnecting are shown on both phones; hanging up ends it on both",
+        "A voice call never turns the camera on; the mic and camera are asked for only when a call starts, and let go when it ends",
+        "Calls keep going in the background, and a normal phone call puts them on hold",
+        "The Calls tab lists your real calls: incoming, outgoing, missed and how long they were",
+        "Calls are encrypted between the phones. Setting up a call goes through the app's cloud, and your friend's phone rings only while the app is open on it",
+        "Xconnect app: the test contact chats on keys made on your phone (the Xconnect server isn't live yet, so nothing is sent)",
     )),
     Release("0.9.30", "15 Dec 2026", "Xconnect: chats", listOf(
         "Xconnect's chat list: search, filters (All, Unread, Groups, Favourites), online dots, unread counts and ticks; long-press a chat to make it a favourite",
@@ -737,7 +741,14 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
-    Release("0.9.35", "16 Dec 2026", "Xconnect X3: chats on the real core (versionCode 97)", listOf(
+    Release("0.9.37", "26 Dec 2026", "Xconnect calls v1 + X3 (versionCode 99)", listOf(
+        "Calls v1 (claude/duet-xconnect-calls.md): XcCalls.kt + XcCallUi.kt + xconnect/XcCallCore.kt (Feature.xcCalls, Xstream only). Caller: Together.createCall() (rooms/<code>, state type \"call\", no video) + Social inbox message t=call (item = call id, plan = ring/accept/decline/busy/cancel/missed/end, code, title = video|voice, at). Callee: live read of social/inbox/<me> (Firebase streaming, 6 s polling fallback) + Social.check routes t=call; Together.joinCall(); WebRTC through Call.kt (own coturn relay). No new Firebase paths",
+        "XcCallMachine: Calling / Ringing / Connecting / Connected / Reconnecting / Busy / Declined / Missed / Ended; 40 s ring, 30 s connect and reconnect limits, busy for a second call or a watch party, rings older than 60 s are only a missed call; JVM check of 37 cases",
+        "Together: call rooms kept out of Together.code (watch-party UI, ticker, saveRoom, ListenRoom, buffering, snacks); create/join refuse during a call",
+        "Call.kt: linked (connected friends), useCallAudio (USAGE_VOICE_COMMUNICATION, engine remade only with nobody connected; back to movie sound after), hdCamera 720p30 for video calls, hold() for a phone call (audio focus loss)",
+        "XcCallActivity (lock screen, keep screen on), XcCallService (foreground, microphone|camera), XcCallReceiver (Decline / Hang up), channels xc_ring / xc_ongoing / xc_missed, phone ringtone + vibration, XcAudio routes (setCommunicationDevice on 12+, speakerphone / SCO before)",
+        "Calls tab = XcCalls history (missed / declined / busy / no answer / cancelled / couldn't connect / length); New call sheet = friends; chat header buttons call chat.peer; labels say \"Encrypted\", never end-to-end",
+        "xc/XcProtocol: skipped-key names in hex instead of java.util.Base64 (API 26; minSdk 24 crashed on Android 7 with out-of-order messages)",
         "xconnect/XcRealCrypto.kt: XcCrypto over main Claude's xc/XcProtocol (X3DH, Double Ratchet, sender keys, chunked AES-GCM files, safety numbers) on XcTinkPrims; identity + signed prekey + 20 one-time prekeys on first run, topped up below 5; prekey header (type 1) until the peer answers, then type 2; repeated first messages reuse the session; identity changes reported",
         "xconnect/XcVault.kt: keys, sessions and chats kept as files sealed with an AES-256-GCM key in the Android Keystore (one folder per account)",
         "xconnect/XcRealStore.kt: XcStore on Xc.crypto + Xc.relay; text, replies, reactions, read receipts and typing are sealed messages; photos and voice notes go through sealFile + relay upload, the key travels inside the sealed message; delivered = relay receipt",

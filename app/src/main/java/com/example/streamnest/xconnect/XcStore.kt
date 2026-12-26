@@ -89,6 +89,8 @@ data class XcChat(
 data class XcCall(
     val id: String, val name: String, val color: Long, val incoming: Boolean, val missed: Boolean, val video: Boolean,
     val at: Long, val title: String = "", val code: String = "", val chatId: String? = null,
+    /** 0.9.37: the friend's uid for a real Xconnect call ("" = a Watch together ring or a made-up call). */
+    val peer: String = "",
 )
 
 private val noCalls = kotlinx.coroutines.flow.MutableStateFlow<List<XcCall>>(emptyList())

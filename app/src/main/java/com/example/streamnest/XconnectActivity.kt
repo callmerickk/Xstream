@@ -138,6 +138,7 @@ class XconnectActivity : ComponentActivity() {
         enableEdgeToEdge()
         Cloud.init(applicationContext)
         FakeXcRelay.cacheDir = cacheDir
+        if (Feature.xcCalls) XcCalls.init(applicationContext)
         ActLog.add("APP", "Xconnect opened (X3: real encryption ${!Xc.DEBUG_FAKE}, relay on this phone ${Xc.LOCAL_RELAY})")
         setContent {
             StreamNestTheme {
@@ -433,11 +434,22 @@ internal fun Avatar(name: String, color: Color, online: Boolean, size: Dp = 50.d
 
 @Composable
 private fun CallsTab(store: com.example.streamnest.xconnect.XcStore, bottomPad: Dp, onNew: () -> Unit, onCall: (com.example.streamnest.xconnect.XcCall) -> Unit) {
-    val calls by store.calls.collectAsState()
+    // 0.9.37 (Xconnect calls v1): the real call history (incoming, outgoing, missed, length); the made-up calls are gone.
+    // Off (StreamX): the old list, as before.
+    val ctx = LocalContext.current
+    val real by XcCalls.history.collectAsState()
+    val old by store.calls.collectAsState()
+    val calls = if (Feature.xcCalls) real.map { r ->
+        com.example.streamnest.xconnect.XcCall(r.id, r.name, connectColor(r.peer), r.incoming, missed = r.incoming && r.outcome == com.example.streamnest.xconnect.XcCallOutcome.Missed,
+            video = r.video, at = r.at, title = XcCalls.label(r), peer = r.peer)
+    } else old
     var missedOnly by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     val shown = if (missedOnly) calls.filter { it.missed } else calls
+    fun again(c: com.example.streamnest.xconnect.XcCall) = if (Feature.xcCalls && c.peer.isNotBlank()) XcCalls.call(ctx, c.peer, c.name, c.video) else onCall(c)
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        TopBar("Calls", brand = false) { RoundIcon(Icons.Outlined.Videocam, "New call", onNew) }
+        TopBar("Calls", brand = false) { RoundIcon(Icons.Outlined.Videocam, "New call") { if (Feature.xcCalls) picking = true else onNew() } }
         Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(false to "Recent", true to "Missed ${calls.count { it.missed }.takeIf { it > 0 } ?: ""}".trim()).forEach { (m, label) ->
                 val on = m == missedOnly
@@ -445,11 +457,12 @@ private fun CallsTab(store: com.example.streamnest.xconnect.XcStore, bottomPad: 
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) XcColors.Accent else Color.White)
             }
         }
-        if (shown.isEmpty()) Text(if (missedOnly) "No missed calls" else "No calls yet. Rings to watch together show here.",
+        if (shown.isEmpty()) Text(
+            if (missedOnly) "No missed calls" else if (Feature.xcCalls) "No calls yet. Tap the camera button to call a friend. Calls are encrypted between the phones." else "No calls yet. Rings to watch together show here.",
             Modifier.fillMaxWidth().padding(32.dp), color = XcColors.Sub, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
             items(shown, key = { it.id }) { c ->
-                Row(Modifier.fillMaxWidth().clickable { onCall(c) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable { again(c) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(c.name, Color(c.color), false)
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
@@ -457,7 +470,40 @@ private fun CallsTab(store: com.example.streamnest.xconnect.XcStore, bottomPad: 
                         Text((if (c.incoming) "↙ " else "↗ ") + xcListTime(c.at) + (if (c.title.isNotBlank()) " · ${c.title}" else ""),
                             fontSize = 14.sp, color = if (c.missed) XcColors.Red.copy(alpha = 0.8f) else XcColors.Sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    RoundIcon(if (c.video) Icons.Outlined.Videocam else Icons.Outlined.Call, "Call ${c.name}") { onCall(c) }
+                    RoundIcon(if (c.video) Icons.Outlined.Videocam else Icons.Outlined.Call, "Call ${c.name}") { again(c) }
+                }
+            }
+        }
+    }
+    if (Feature.xcCalls) NewCallSheet(picking) { picking = false }
+    }
+}
+
+/** 0.9.37: "New call": your friends, each with a voice and a video button. */
+@Composable
+private fun NewCallSheet(open: Boolean, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val friends by Social.friends.collectAsState()
+    val seeMe by Social.seeMe.collectAsState()
+    val iSee by Social.iCanSee.collectAsState()
+    LaunchedEffect(open) { if (open) runCatching { Social.refresh() } }
+    val people = remember(friends, seeMe, iSee) {
+        (friends + iSee.filter { p -> seeMe.any { it.uid == p.uid } }).distinctBy { it.uid }.filter { it.uid != Social.me }.sortedBy { it.name.lowercase() }
+    }
+    XcSheet(open, onClose) {
+        Text("New call", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+        Text("Calls are encrypted between the phones. Your friend's phone rings while ${Brand.NAME} is open on it.", fontSize = 12.sp, color = XcColors.Sub)
+        Spacer(Modifier.height(8.dp))
+        if (people.isEmpty()) Text("No friends yet. People you watch together with become your friends.", Modifier.padding(vertical = 18.dp), color = XcColors.Sub, fontSize = 14.sp)
+        LazyColumn {
+            items(people, key = { it.uid }) { p ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p.name.ifBlank { "Friend" }, Color(connectColor(p.uid)), false, 44.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(p.name.ifBlank { "Friend" }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    RoundIcon(Icons.Outlined.Call, "Voice call ${p.name}") { onClose(); XcCalls.call(ctx, p.uid, p.name, false) }
+                    Spacer(Modifier.width(6.dp))
+                    RoundIcon(Icons.Outlined.Videocam, "Video call ${p.name}") { onClose(); XcCalls.call(ctx, p.uid, p.name, true) }
                 }
             }
         }
@@ -499,8 +545,8 @@ private fun YouTab(email: String, soon: (String) -> Unit) {
         Spacer(Modifier.weight(1f))
         Text(
             if (Xc.DEBUG_FAKE) "Xconnect test build. Messages and calls will be end-to-end encrypted; this build uses stand-ins and sends nothing."
-            else if (Xc.LOCAL_RELAY) "Messages are end-to-end encrypted with your own keys. Test build: the server isn't live yet, so nothing leaves this phone."
-            else "Messages and calls are end-to-end encrypted.",
+            else if (Xc.LOCAL_RELAY) "Test build: chats with the test contact are sealed with keys made on this phone; the Xconnect server isn't live yet, so nothing is sent. Calls with friends are encrypted between the phones; setting up a call goes through ${Brand.NAME}'s cloud."
+            else "Messages are sealed with your own keys. Calls are encrypted.",
             Modifier.padding(horizontal = 24.dp, vertical = 8.dp).align(Alignment.CenterHorizontally),
             fontSize = 12.sp, color = XcColors.Sub,
         )

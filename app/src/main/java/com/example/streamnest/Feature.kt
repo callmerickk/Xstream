@@ -53,6 +53,10 @@ object Feature {
      *  entry in the phone brand manifest, the "Xconnect" shortcut on the app icon). Off = launcher entry and shortcut
      *  switched off and the Activity closes at once; nothing else runs. Phone only. */
     val xconnect: Boolean = on("xconnect") && !BuildConfig.IS_TV
+    /** 0.9.37 Xconnect calls v1 (claude/duet-xconnect-calls.md): one-to-one voice and video calls between friends
+     *  (XcCalls.kt, XcCallUi.kt, xconnect/XcCallCore.kt). Off = no call buttons do anything new, no inbox listener,
+     *  nothing rings. Xstream only for now. Phone only. */
+    val xcCalls: Boolean = on("xcCalls") && !BuildConfig.IS_TV
     /** 0.9.1: "What do you like to watch?" once per profile + Anime / K-Drama rows on Home (Taste.kt). */
     val tasteRows: Boolean = on("tasteRows")
     /** 0.9.1: "What do you love watching?" title picker once per profile, after the taste step (TastePick.kt). */

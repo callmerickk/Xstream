@@ -17,8 +17,9 @@ object ReleaseFeatures {
         NewFeature("big", "Big screens", "Tablets and laptops get the TV look, with mouse support.", Demo.BIG_SCREEN),
     )
 
-    // Xstream 0.9.35 (Xconnect X3): this version's new features.
+    // Xstream 0.9.37 (Xconnect calls v1 + X3): this version's new features.
     private val xstream = buildList {
-        if (Feature.xconnect) add(NewFeature("xconnectX3", "Xconnect, really encrypted", "Your Xconnect chats, photos and voice notes are now sealed with your own keys on your phone. Test build: until the server is live, try it with the test contact.", Demo.GENERIC))
+        if (Feature.xcCalls) add(NewFeature("xconnectCalls1", "Call your friends", "Voice and video calls in Xconnect: tap the phone or camera in a chat, or New call in Calls. Encrypted between the phones. Your friend's phone rings while the app is open on it.", Demo.GENERIC))
+        if (Feature.xconnect) add(NewFeature("xconnectX3", "Xconnect's own encryption, to try", "The Xconnect app's test contact chats on keys made on your phone. The Xconnect server isn't live yet, so nothing is sent; your chats with friends stay as they are.", Demo.GENERIC))
     }
 }

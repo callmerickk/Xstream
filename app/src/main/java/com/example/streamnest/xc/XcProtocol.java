@@ -374,7 +374,14 @@ public final class XcProtocol {
 
     static byte[] intBytes(int v) { return new byte[]{(byte) (v >>> 24), (byte) (v >>> 16), (byte) (v >>> 8), (byte) v}; }
     static int readInt(byte[] b, int o) { return ((b[o] & 0xFF) << 24) | ((b[o + 1] & 0xFF) << 16) | ((b[o + 2] & 0xFF) << 8) | (b[o + 3] & 0xFF); }
-    static String b64(byte[] b) { return java.util.Base64.getEncoder().encodeToString(b); }
+    /** Name of a skipped message key (DH public key + counter). Hex, not java.util.Base64: that class needs Android 8
+     *  (API 26) and minSdk is 24, so Android 7 crashed when messages came out of order. */
+    static String b64(byte[] b) {
+        char[] hex = "0123456789abcdef".toCharArray();
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) { sb.append(hex[(x >> 4) & 15]).append(hex[x & 15]); }
+        return sb.toString();
+    }
     static void writeBytes(DataOutputStream o, byte[] b) throws IOException { if (b == null) { o.writeInt(-1); return; } o.writeInt(b.length); o.write(b); }
     static byte[] readBytes(DataInputStream in) throws IOException { int n = in.readInt(); if (n < 0) return null; byte[] b = new byte[n]; in.readFully(b); return b; }
     static byte[] readChunk(InputStream in) throws IOException { return readN(in, CHUNK); }

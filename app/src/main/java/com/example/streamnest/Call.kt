@@ -119,6 +119,15 @@ object Call {
     val quality = MutableStateFlow<Map<String, Int>>(emptyMap())
     /** 0.9.8: true while my video is lowered (mobile data, or the movie is buffering). */
     val dataSaver = MutableStateFlow(false)
+    /** 0.9.37 (Xconnect calls v1): friends whose call is connected right now (ICE connected / completed). */
+    val linked = MutableStateFlow<Set<String>>(emptySet())
+    /** 0.9.37: Xconnect call audio (phone-call sound: earpiece, speaker or Bluetooth) instead of Watch together's
+     *  movie sound. Only changed while nobody is connected; Watch together never sees it on. */
+    @Volatile private var callAudio = false
+    /** 0.9.37: Xconnect video calls send 720p at 30 fps (Watch together keeps 480p at 15 fps). */
+    @Volatile var hdCamera = false
+    @Volatile private var held = false
+    @Volatile private var initialized = false
     /** 0.9.8: the player sets this while the movie buffers. */
     val movieBuffering = MutableStateFlow(false)
     private var saverJob: Job? = null
@@ -248,12 +257,12 @@ object Call {
             val init = PeerConnectionFactory.InitializationOptions.builder(ctx)
             // 0.9.6: load OUR checked file instead of System.loadLibrary("jingle_peerconnection_so").
             if (lib != null) init.setNativeLibraryLoader { _ -> System.load(lib.path); true }
-            PeerConnectionFactory.initialize(init.createInitializationOptions())
+            if (!initialized) { PeerConnectionFactory.initialize(init.createInitializationOptions()); initialized = true }
             val e = EglBase.create(); egl = e
             val adm0 = JavaAudioDeviceModule.builder(ctx)
                 .setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true)
                 // Friends' voices play like the movie does (loudspeaker / headphones), not like a phone call (earpiece).
-                .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(if (callAudio) android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION else android.media.AudioAttributes.USAGE_MEDIA)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .createAudioDeviceModule()
             adm0.setMicrophoneMute(!micOn.value); adm = adm0
@@ -338,14 +347,15 @@ object Call {
                     when (s) {
                         PeerConnection.IceConnectionState.CHECKING -> if (status.value != "Connected") status.value = "Connecting call…"
                         PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
-                            status.value = "Connected"; logRoute(peer)
+                            status.value = "Connected"; logRoute(peer); linked.value = linked.value + uid
                             if (Feature.wt2 && dataSaver.value) peer?.let { tellSaver(it) }   // 0.9.8: a new call learns we're saving
                         }
                         PeerConnection.IceConnectionState.FAILED -> {
                             status.value = if (relayServers.isEmpty() && ownRelay.isEmpty()) "Couldn't connect — trying relay" else "Couldn't connect — retrying"
+                            linked.value = linked.value - uid
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { relayUntil = 0; fetchRelay() }
                         }
-                        PeerConnection.IceConnectionState.DISCONNECTED -> status.value = "Reconnecting call…"
+                        PeerConnection.IceConnectionState.DISCONNECTED -> { status.value = "Reconnecting call…"; linked.value = linked.value - uid }
                         else -> {}
                     }
                 }
@@ -535,6 +545,7 @@ object Call {
 
     private fun close(uid: String) {
         val p = peers.remove(uid) ?: return
+        linked.value = linked.value - uid
         runCatching { p.pc.dispose() }
         if (Feature.wt2) quality.value = quality.value - uid
         refreshVideos()
@@ -589,7 +600,7 @@ object Call {
                 }.onFailure { ActLog.add("ROOM", "call · mic couldn't start — ${it.message}"); micOn.value = false; return@launch }
             }
             audioTrack?.setEnabled(on)
-            adm?.setMicrophoneMute(!on)
+            adm?.setMicrophoneMute(!on || held)
             renegotiate()
             Together.announce()
         }
@@ -626,7 +637,7 @@ object Call {
             val src = f.createVideoSource(false)
             cap.initialize(helper, ctx, src.capturerObserver)
             // 0.9.76: 480p at 15 fps — less memory and data during a film (a phone was closed at 580 MB with the camera on).
-            cap.startCapture(640, 480, 15)
+            if (hdCamera) cap.startCapture(1280, 720, 30) else cap.startCapture(640, 480, 15)
             capturer = cap; texHelper = helper; videoSrc = src
             videoTrack = f.createVideoTrack("cam", src)
             localVideo.value = videoTrack   // 0.9.8: for the "You" bubble
@@ -681,7 +692,32 @@ object Call {
             stopCamera()
             runCatching { audioTrack?.dispose() }; audioTrack = null
             runCatching { audioSrc?.dispose() }; audioSrc = null
-            talking.value = emptySet(); videos.value = emptyMap()
+            talking.value = emptySet(); videos.value = emptyMap(); linked.value = emptySet()
+            held = false
+        }
+    }
+
+    /** 0.9.37 (Xconnect calls v1): phone-call sound for an Xconnect call (true) or the movie sound again (false). The
+     *  calling engine is made again only when nobody is connected and the mic and camera are off. */
+    fun useCallAudio(on: Boolean) {
+        scope.launch {
+            if (callAudio == on) return@launch
+            if (factory != null) {
+                if (peers.isNotEmpty() || audioTrack != null || videoTrack != null) { ActLog.add("ROOM", "call · sound mode kept (a call is still open)"); return@launch }
+                runCatching { factory?.dispose() }; factory = null
+                runCatching { adm?.release() }; adm = null
+                runCatching { egl?.release() }; egl = null
+            }
+            callAudio = on
+        }
+    }
+
+    /** 0.9.37: a normal phone call came in: the Xconnect call is held (mic and friends' voices off), then resumed. */
+    fun hold(on: Boolean) {
+        scope.launch {
+            held = on
+            adm?.setMicrophoneMute(on || !micOn.value)
+            peers.values.forEach { it.remoteAudio?.setVolume(if (on) 0.0 else if (Feature.wt2) vol(it.uid) else if (hearOn.value) 1.0 else 0.0) }
         }
     }
 }
