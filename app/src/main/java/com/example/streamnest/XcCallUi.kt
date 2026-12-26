@@ -246,7 +246,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, onAccept: () -> Unit, onCa
             when {
                 c.phase == XcCallPhase.Ringing -> Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     BigButton(Icons.Filled.CallEnd, "Decline", Color(0x33FFFFFF), XcColors.Red) { XcCalls.decline() }
-                    BigButton(if (c.video) Icons.Filled.Videocam else Icons.Filled.Call, "Accept", XcColors.Accent, Color.White, onAccept)
+                    BigButton(if (c.video) Icons.Filled.Videocam else Icons.Filled.Call, "Accept", XcColors.Accent, Color.White, onClick = onAccept)
                 }
                 c.phase.over -> {}
                 else -> Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
