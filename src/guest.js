@@ -153,6 +153,18 @@ function sweep() {
   for (const c of qa("SELECT * FROM chats WHERE (state='new' AND last<?) OR (state='no' AND last<?)", now() - 7 * 86_400_000, now() - 86_400_000)) dropChat(c);
 }
 
+// ── the second relay (Cloudflare's, the one Watch together already uses): for networks that can't reach this server's own ──
+let second = { at: 0, l: [] };
+export const turnOnly = (l) => (Array.isArray(l) ? l : l ? [l] : []).map((s) => ({ ...s, urls: [].concat(s.urls || []).filter((u) => /^turns?:/.test(u) && !/:53(\?|$)/.test(u)) })).filter((s) => s.urls.length && s.username && s.credential).map(({ urls, username, credential }) => ({ urls, username, credential }));
+async function secondRelay() {
+  if (now() - second.at < 3_600_000) return second.l;
+  try {
+    const r = await fetch('https://streamx-home.callmerick093.workers.dev/turn', { signal: AbortSignal.timeout(5_000), headers: { 'x-sx': 'sx-home-1' } });
+    const j = await r.json(); second = { at: now(), l: r.ok ? turnOnly(j.iceServers || j) : [] };
+  } catch { second = { at: now() - 3_540_000, l: second.l }; }   // asked again in a minute
+  return second.l;
+}
+
 // ── GIFs and stickers: searched here, so only the picture itself is loaded from Tenor ──
 const gifCache = new Map();
 const TENOR = /https:\/\/media\d*\.tenor\.com\/(?:m\/)?([A-Za-z0-9_-]{8,}?)(AAAA[A-Za-z0-9])\/[A-Za-z0-9._%-]+\.gif/g;
@@ -180,21 +192,24 @@ export function mountGuest(app) {
     try { req.uid = await signedIn(req); } catch { res.status(401).json({ error: 'sign in again' }); return; }
     if (limited(`n:${req.uid}`, 60, 60_000)) { res.status(429).json({ error: 'slow down' }); return; } next();
   };
-  app.get('/api/xconnect/name', fb, (req, res) => res.json({ name: q('SELECT name FROM names WHERE uid=?', req.uid)?.name || '' }));
-  app.get('/api/xconnect/free/:name', fb, (req, res) => {
+  // Two doors: the hub's own path, and /x/api/xc/* for phones whose network can't reach this server directly (they come over
+  // the Cloudflare address, which only leads to /x/).
+  const both_ = (p) => [`/api/xconnect/${p}`, `/x/api/xc/${p}`];
+  app.get(both_('name'), fb, (req, res) => res.json({ name: q('SELECT name FROM names WHERE uid=?', req.uid)?.name || '' }));
+  app.get(both_('free/:name'), fb, (req, res) => {
     const n = cleanName(req.params.name); const h = q('SELECT uid FROM names WHERE name=?', n);
     const free = NAME.test(n) && !RESERVED.has(n) && (!h || h.uid === req.uid);
     const ideas = free ? [] : [`${n}.x`, `the${n}`, `${n}${10 + crypto.randomInt(89)}`, `${n}_1`].map((s) => s.slice(0, 20)).filter((s) => NAME.test(s) && !q('SELECT 1 FROM names WHERE name=?', s)).slice(0, 3);
     res.json({ free, ideas });
   });
-  app.post('/api/xconnect/name', fb, (req, res) => {
+  app.post(both_('name'), fb, (req, res) => {
     const n = cleanName(req.body?.name);
     if (!NAME.test(n) || RESERVED.has(n)) { res.status(400).json({ error: 'bad name' }); return; }
     // One step in the database: two people asking for the same name at the same moment can't both get it.
     try { x('INSERT INTO names(name,uid,at) VALUES(?,?,?) ON CONFLICT(uid) DO UPDATE SET name=excluded.name, at=excluded.at', n, req.uid, now()); } catch { res.status(409).json({ error: 'taken' }); return; }
     res.json({ name: n });
   });
-  app.get('/api/xconnect/find/:name', fb, (req, res) => {
+  app.get(both_('find/:name'), fb, (req, res) => {
     if (limited(`f:${req.uid}`, 30, 3_600_000)) { res.status(429).json({ error: 'slow down' }); return; }
     const h = q('SELECT uid,name FROM names WHERE name=?', cleanName(req.params.name));
     if (!h) { res.status(404).json({ error: 'nobody' }); return; } res.json({ uid: h.uid, name: h.name });
@@ -330,11 +345,11 @@ export function mountGuest(app) {
   r.delete('/chat/:id', need(), chatOf, (req, res) => { dropChat(req.c); res.json({ ok: 1 }); });
 
   // ───────── calls: only the set-up passes here, the sound and picture go through our relay ─────────
-  r.get('/chat/:id/turn', need(), chatOf, open_, (req, res) => {
+  r.get('/chat/:id/turn', need(), chatOf, open_, async (req, res) => {
     const secret = process.env.XCONNECT_TURN_SECRET; const host = process.env.XCONNECT_TURN_HOST || '130.210.108.240'; if (!secret) { res.status(503).json({ error: 'calls are not set up' }); return; }
     if (limited(`turn:${req.c.id}`, 40, 3_600_000)) { res.status(429).json({ error: 'slow down' }); return; }
     const username = `${Math.floor(now() / 1000) + 3 * 3600}:xg${rnd(6)}`;
-    res.json({ iceServers: [{ urls: [`turn:${host}:3478?transport=udp`, `turn:${host}:3478?transport=tcp`], username, credential: crypto.createHmac('sha1', secret).update(username).digest('base64') }] });
+    res.json({ iceServers: [{ urls: [`turn:${host}:3478?transport=udp`, `turn:${host}:3478?transport=tcp`], username, credential: crypto.createHmac('sha1', secret).update(username).digest('base64') }, ...await secondRelay()] });
   });
   r.post('/chat/:id/call', need(), chatOf, open_, (req, res) => {
     if (limited(`call:${req.w.r}:${req.c.id}`, 400, 60_000)) { res.status(429).json({ error: 'slow down' }); return; }
