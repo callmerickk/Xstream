@@ -4,7 +4,7 @@ package com.example.streamnest
 object AddonFirst {
     /** Quick Play default (Rules › Quick Play, one per line): the direct HLS plugins (Netflix / Prime / Hotstar type,
      *  0.3–0.5 s) first, then every CNCVerse addon (Anish for MovieBox, Salvatore as the HLS backup). */
-    val QUICK: List<String> = listOf(OTT_ANY, CNC_ANY)
+    val QUICK: List<String> = if (BuildConfig.IS_TV) listOf(OTT_ANY, CNC_ANY) else listOf(MB_ANY, VEGA_ANY, CNC_ANY)   // 0.9.48 (phone): the owner's order
 
     fun isCncName(n: String) = n.contains("cncverse", true) || n.contains("cnc verse", true)
     fun isHdHubName(n: String) = n.contains("hdhub", true)

@@ -1,0 +1,119 @@
+package com.example.streamnest
+
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * 0.9.48 (phone, owner's rule of 28 Dec 2026): a title's original language. Every play starts in the original audio when
+ * the title is Indian or English; any other title starts in English, else its original.
+ */
+object OrigLang {
+    /** The title on screen (IMDb id); set together with LangPick.current. */
+    @Volatile var title: String? = null
+    private val of = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val indian = setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "or", "as", "ur", "bh", "sa")
+    fun open(id: String) { title = id.substringBefore(':') }
+    /** "en", "hi", "ko"… of the title on screen; null = not known (yet). */
+    fun code(): String? = title?.let { of[it] }
+    fun name(): String? = code()?.let { c -> QsLanguages.keys.firstOrNull { langCodeOf(it) == c } ?: langName(c) }
+
+    suspend fun load(vm: AppViewModel, id: String, waitMs: Long = 2_500) {
+        val t = id.substringBefore(':')
+        if (!t.startsWith("tt") || of.containsKey(t)) return
+        val now = System.currentTimeMillis()
+        if (now - (asked[t] ?: 0L) < 60_000) return
+        val key = vm.tmdbKey().ifEmpty { return }
+        withTimeoutOrNull(waitMs) {
+            runCatching {
+                val f = Api.json.parseToJsonElement(Api.get("https://api.themoviedb.org/3/find/$t?api_key=$key&external_source=imdb_id")) as JsonObject
+                val o = listOf("movie_results", "tv_results").firstNotNullOfOrNull { k -> (f[k] as? JsonArray)?.firstOrNull() as? JsonObject }
+                asked[t] = now
+                o?.get("original_language")?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 2 }?.let { of[t] = if (it == "cn") "zh" else it }
+            }
+        }
+    }
+
+    /** The languages a play starts in, best first; [others] (your own order) follow. */
+    fun order(others: List<String>): List<String> {
+        val c = code(); val n = name()
+        val first = when {
+            c == null || n == null -> listOf("original", "english")
+            c == "en" -> listOf("english", "original")
+            c in indian -> listOf(n, "original", "english")
+            else -> listOf("english", n, "original")
+        }
+        return (first + others).distinct()
+    }
+    /** "original" and the original language's own name are the same thing. */
+    fun same(langs: List<String>): List<String> {
+        val n = name() ?: return langs
+        return when { "original" in langs && n !in langs -> langs + n; n in langs && "original" !in langs -> langs + "original"; else -> langs }
+    }
+}
+
+/**
+ * 0.9.48 (phone): the one order every play follows. MovieBox (every plugin and addon that has it) → VegaMovies / RogMovies →
+ * 4KHDHub → Netflix-type → HDHub4U → the rest → Nuvio (Purstream) last.
+ */
+object SrcOrder {
+    /** How long the top three have before a backup may turn the light green. */
+    const val BACKUP_MS = 4_000L
+    /** …and a copy that doesn't say its quality, or below 720p. */
+    const val WEAK_MS = 9_000L
+    private const val HD_ALONE_MS = 6_000L
+
+    fun is4kHub(n: String) = n.lowercase().replace(" ", "").contains("4khdhub")
+    fun isTop(name: String) = name.contains("moviebox", true) || isVegaName(name) || is4kHub(name)
+
+    fun tier(s: StreamItem): Int = when {
+        s.addonName.startsWith("Nuvio · ") || s.addonName.contains("purstream", true) -> 7
+        s.isMovieBox() -> 0
+        s.isVega() || AddonFirst.isCnc(s) && AddonFirst.isRocky(s) -> 1
+        is4kHub(s.addonName) -> 2
+        s.isOtt() -> 3
+        s.addonName.contains("hdhub", true) -> 4
+        else -> 5
+    }
+    /** Watch next is looked up early: the HD files first, MovieBox as their backup. */
+    fun tier(s: StreamItem, hd: Boolean): Int = tier(s).let { if (!hd) it else when (it) { 0 -> 2; 1 -> 0; 2 -> 1; else -> it } }
+
+    /** 0 = a language this play should start in (or several), 1 = the name doesn't say, 2 = one of your others, 3 = another. */
+    fun lang(vm: AppViewModel, s: StreamItem): Int {
+        val l = OrigLang.same(s.languages())
+        val want = LangPick.current?.let { listOf(it) } ?: OrigLang.order(emptyList())
+        return when {
+            l.any { it in want } || "multi" in l -> 0
+            l.isEmpty() -> if (tier(s) == 7) 3 else 1
+            l.any { it in vm.userLangs() } -> 2
+            else -> 3
+        }
+    }
+    /** No quality named (or below 720p): never the first choice. Playlists of MovieBox / Netflix-type sources adapt. */
+    fun weak(s: StreamItem): Boolean = s.effectiveRes() < 720 && !((s.isMovieBox() || s.isOtt()) && s.effectiveRes() == 0)
+
+    /** The links that may start [waited] ms after the title was asked: only those of the best source there. */
+    fun now(vm: AppViewModel, list: List<StreamItem>, waited: Long, done: Boolean, hd: Boolean = false): List<StreamItem> {
+        val ok = list.filter { s ->
+            val t = tier(s, hd); val l = lang(vm, s)
+            when {
+                done -> true
+                weak(s) || l == 3 -> waited >= WEAK_MS
+                t > 2 || l == 2 -> waited >= BACKUP_MS
+                hd && t == 2 -> waited >= HD_ALONE_MS
+                t == 0 -> true
+                else -> waited >= 1_200
+            }
+        }
+        fun cost(s: StreamItem) = listOf(lang(vm, s) / 2, if (weak(s)) 1 else 0, tier(s, hd))
+        val best = ok.map { cost(it) }.minWithOrNull(compareBy<List<Int>>({ it[0] }, { it[1] }, { it[2] })) ?: return emptyList()
+        return ok.filter { cost(it) == best }.sortedBy { lang(vm, it) }
+    }
+    /** [c] is worth replacing [cur] on the title page (before Play): a better source, in a language as good. */
+    fun better(vm: AppViewModel, c: StreamItem, cur: StreamItem, hd: Boolean): Boolean =
+        !weak(c) && tier(c, hd) <= 2 && (tier(c, hd) < tier(cur, hd) || weak(cur) || lang(vm, c) < lang(vm, cur)) && lang(vm, c) <= lang(vm, cur) &&
+            !(!hd && tier(cur) <= 2 && !weak(cur) && lang(vm, cur) <= 1)
+}

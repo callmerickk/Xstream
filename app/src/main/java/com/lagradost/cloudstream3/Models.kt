@@ -131,24 +131,25 @@ data class MovieLoadResponse(
 
 data class TvSeriesLoadResponse(
     override var name: String, override var url: String, override var apiName: String, override var type: TvType, var episodes: List<Episode>,
-    override var posterUrl: String? = null, override var year: Int? = null, override var plot: String? = null, var showStatus: ShowStatus? = null,
+    override var posterUrl: String? = null, override var year: Int? = null, override var plot: String? = null, override var showStatus: ShowStatus? = null,
     override var score: Score? = null, override var tags: List<String>? = null, override var duration: Int? = null,
     override var trailers: MutableList<TrailerData> = mutableListOf(), override var recommendations: List<SearchResponse>? = null,
     override var actors: List<ActorData>? = null, override var comingSoon: Boolean = false, override var syncData: MutableMap<String, String> = mutableMapOf(),
-    override var posterHeaders: Map<String, String>? = null, var nextAiring: Any? = null, var seasonNames: List<Any>? = null,
+    override var posterHeaders: Map<String, String>? = null, override var nextAiring: Any? = null, override var seasonNames: List<Any>? = null,
     override var backgroundPosterUrl: String? = null, override var logoUrl: String? = null, override var contentRating: String? = null,
-) : LoadResponse
+) : LoadResponse, EpisodeResponse
 
 data class AnimeLoadResponse(
     var engName: String? = null, var japName: String? = null, override var name: String, override var url: String, override var apiName: String,
     override var type: TvType, override var posterUrl: String? = null, override var year: Int? = null,
-    var episodes: MutableMap<DubStatus, List<Episode>> = mutableMapOf(), var showStatus: ShowStatus? = null, override var plot: String? = null,
+    var episodes: MutableMap<DubStatus, List<Episode>> = mutableMapOf(), override var showStatus: ShowStatus? = null, override var plot: String? = null,
     override var tags: List<String>? = null, var synonyms: List<String>? = null, override var score: Score? = null, override var duration: Int? = null,
     override var trailers: MutableList<TrailerData> = mutableListOf(), override var recommendations: List<SearchResponse>? = null,
     override var actors: List<ActorData>? = null, override var comingSoon: Boolean = false, override var syncData: MutableMap<String, String> = mutableMapOf(),
     override var posterHeaders: Map<String, String>? = null, override var backgroundPosterUrl: String? = null, override var logoUrl: String? = null,
     override var contentRating: String? = null,
-) : LoadResponse
+    override var nextAiring: Any? = null, override var seasonNames: List<Any>? = null,
+) : LoadResponse, EpisodeResponse
 
 data class LiveStreamLoadResponse(
     override var name: String, override var url: String, override var apiName: String, var dataUrl: String, override var posterUrl: String? = null,
@@ -179,3 +180,11 @@ data class SubtitleFile(var lang: String, var url: String) {
 
 /** Unused by Xstream, kept for plugins that mention it. */
 data class LoadLinksResult(val links: List<ExtractorLink>)
+
+/** 0.9.48: season names (Phisher's VegaMovies sets them); Xstream doesn't show them. */
+data class SeasonData(val season: Int, val name: String? = null, val displaySeason: Int? = null)
+interface EpisodeResponse {
+    var showStatus: ShowStatus?
+    var nextAiring: Any?
+    var seasonNames: List<Any>?
+}

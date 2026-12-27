@@ -359,7 +359,10 @@ fun AppViewModel.rankedCandidates(list: List<StreamItem>, level: String, quickOn
             // 0.9.78: sound the phone can only decode in software (found while playing) — after the copies without it.
             { if (Ranker.audioWeak(it)) 1 else 0 },
             // Plugin mode, Auto: Netflix / Prime Video / Hotstar / MPlayer first, MovieBox (DASH first) as the backup, then the rest.
-            { if (plugTiers) it.ottTier() else 0 },
+            // 0.9.48 (phone): the language this play starts in, a named quality, then the owner's order of sources.
+            { if (plugTiers && !BuildConfig.IS_TV) SrcOrder.lang(this, it) / 2 else 0 },
+            { if (plugTiers && !BuildConfig.IS_TV && SrcOrder.weak(it)) 1 else 0 },
+            { if (!plugTiers) 0 else if (BuildConfig.IS_TV) it.ottTier() else SrcOrder.tier(it) },
             // Live server: a file bigger than Telegram can deliver per second (4K remuxes) only after the ones that can.
             { if (it.liveTooHeavy()) 1 else 0 },
             // M Player's DASH link often shows nothing (its HLS starts in ~1 s): HLS first for these.

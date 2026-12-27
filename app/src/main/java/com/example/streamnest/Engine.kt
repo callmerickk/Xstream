@@ -52,6 +52,9 @@ object StreamHeaders {
         runCatching { prefs?.edit()?.putString("all", Api.json.encodeToString(keep))?.apply() }
     }
 
+    /** 0.9.48: what the host's phone sends with the room's link, unless this phone already knows better. */
+    fun fromRoom(url: String, h: Map<String, String>) { val x = Together.shareable(h); if (x.isNotEmpty() && byUrl[url] == null) byUrl[url] = x }
+
     fun forUrl(url: String): Map<String, String> = byUrl[url] ?: Uri.parse(url).host?.let { byHost[it] }.orEmpty()
 
     /**

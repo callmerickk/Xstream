@@ -13,6 +13,16 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.48", "28 Dec 2026", "MovieBox, VegaMovies and 4KHDHub first", listOf(
+        "Every title asks MovieBox, VegaMovies and 4KHDHub first, all at once. The others are the backup",
+        "VegaMovies now comes from the Phisher repository",
+        "Films and shows start in their original audio. Korean, Japanese and other foreign titles start in English when there is one",
+        "All the languages found are in Audio & Subtitles: tap one and it fades in",
+        "A better copy only fades in when its sound is really the same language",
+        "The next episode is looked up from 70 %, HD first, in the language you're hearing",
+        "Next episode: a wide card, and the screen stays sideways",
+        "Watch together: when the link is refused on a friend's phone, the host moves everyone to one that works",
+    )),
     Release("0.9.47", "28 Dec 2026", "Private space on every network", listOf("Messages and requests reach your private space on networks that block the server's own address", "A clear note when the server can't be reached", "A short invite link that opens in any browser")),
     Release("0.9.46", "28 Dec 2026", "Playing starts sooner", listOf(
         "All your sources are asked almost at once: when the first ones don't answer, the others no longer wait 20 seconds",
@@ -789,6 +799,14 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.48", "28 Dec 2026", "SrcOrder, OrigLang, strict fade, next episode at 70 % (versionCode 110)", listOf(
+        "SrcOrder: MovieBox · Vega / Rog · 4KHDHub (light, asked together) → OTT → HDHub4U → rest → Nuvio; backups after 4 s, unnamed / <720p after 9 s; used by Prepare, the player's search and rankedCandidates",
+        "OrigLang: TMDB original_language → qsLangs() order on phones (userLangs() = the picked order); LangPick.carry for the next episode",
+        "ottSwapTo (auto): the file's own track must be the language heard, else no fade; the track is selected before the fade",
+        "CsPlugins: phisher98 VegaMovies replaces CNCVerse's (phone); shim: SeasonData, EpisodeResponse, addSeasonNames",
+        "Prepare.start(hd) from 70 %, recheck at 93 %; the old player no longer resets the orientation while the next one is open",
+        "Together: RoomState.hdr (referer, origin, user agent), rooms/<code>/bad/<uid> tells the host a link was refused",
+    )),
     Release("0.9.47", "28 Dec 2026", "Invite link on Cloudflare Pages (versionCode 109)", listOf("XcHub.INVITE = xconnects.pages.dev, used by Share invite link", "XcHub.roads: private space API, live link and web page go over the short address first, the server's own second; usernames the other way about")),
     Release("0.9.46", "28 Dec 2026", "Plugin start: head start 1.5 s, FoundPages on phones, PluginRest proof (versionCode 108)", listOf(
         "HeavyGate.await: 1.5 s without a usable light link opens it (was the whole quickWaitPluginsSec, 20 s); Prepare goWide timer 1.5 s in plugin mode; backup pick after 1 s (was 6 s), VegaMovies 1.5 s (was 8 s)",

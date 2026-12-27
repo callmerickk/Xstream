@@ -194,7 +194,7 @@ internal fun ClassicDeck(
         }
     }
 
-    LaunchedEffect(Unit) { YtDirect.prefLangs = vm.qsLangs().mapNotNull { YtDirect.langCode(it) } }
+    LaunchedEffect(Unit) { YtDirect.prefLangs = vm.userLangs().mapNotNull { YtDirect.langCode(it) } }
     val tid = trailerId
     val glowColor = Accent
     // Settings › Layout › Card border (off by default): white edge + soft glow on the front card.

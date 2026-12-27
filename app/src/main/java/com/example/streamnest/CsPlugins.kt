@@ -100,6 +100,11 @@ object CsPlugins {
             p.edit().putBoolean("seededTv0914", true).putStringSet("enabled", enabled.value).apply()
             ActLog.add("PLUGIN", "TV: UHDMovies and HDHub4u switched on (${add.size})")
         }
+        // 0.9.48 (phone): the switch to phisher98's VegaMovies happens now, not at the next scheduled look at the lists.
+        if (!BuildConfig.IS_TV && !p.getBoolean("phisherVega0948", false)) {
+            defaultRepos.first().let { u -> if (repos.value.none { it.url.contains("phisher98", true) }) repos.value = repos.value + CsRepo(u) }
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch { runCatching { refresh() } }
+        }
         if (!p.getBoolean("seededMovieBox", false) && catalog.value.any { it.internalName.startsWith("MovieBoxProvider") }) {
             enabled.value = enabled.value + catalog.value.filter { it.internalName.startsWith("MovieBoxProvider") }.map { it.key }
             p.edit().putBoolean("seededMovieBox", true).putStringSet("enabled", enabled.value).apply()
@@ -171,6 +176,16 @@ object CsPlugins {
                 loaded.keys.filter { it in off }.forEach { loaded.remove(it) }
                 prefs?.edit()?.putBoolean("seeded054", true)?.apply()
             }
+            // 0.9.48 (phone): phisher98's VegaMovies and 4KHDHub on, every other VegaMovies off (once; you can switch them after).
+            if (!BuildConfig.IS_TV && prefs?.getBoolean("phisherVega0948", false) != true && out.any { isPhisher(it) && isVegaPlugin(it) }) {
+                val on = out.filter { isPhisher(it) && (isVegaPlugin(it) || it.internalName == "FourKHDHub" || it.internalName == "MovieBoxProvider") }.map { it.key } +
+                    out.filter { it.repo == CNC && it.internalName == "MovieBoxProviderIN" }.map { it.key }
+                val off = catalog.value.filter { foreignVega(it) }.map { it.key }.toSet()
+                logChange(enabled.value, enabled.value - off + on, "VegaMovies from Phisher")
+                enabled.value = enabled.value - off + on
+                off.forEach { loaded.remove(it) }
+                prefs?.edit()?.putBoolean("phisherVega0948", true)?.apply()
+            }
             save()
         }
         errors.takeIf { it.isNotEmpty() }?.joinToString(" · ")
@@ -183,7 +198,7 @@ object CsPlugins {
     }
 
     fun setEnabled(key: String, on: Boolean) {
-        if (on && catalog.value.firstOrNull { it.key == key }?.let { foreignVega(it) } == true) { ActLog.add("PLUGIN", "VegaMovies/RogMovies from another repository can't be switched on (CNCVerse's only)"); return }
+        if (on && catalog.value.firstOrNull { it.key == key }?.let { foreignVega(it) } == true) { ActLog.add("PLUGIN", "VegaMovies/RogMovies from another repository can't be switched on (${if (BuildConfig.IS_TV) "CNCVerse" else "Phisher"}'s only)"); return }
         val n = if (on) enabled.value + key else enabled.value - key
         logChange(enabled.value, n, "you"); enabled.value = n; save(); if (!on) loaded.remove(key)
         prefs?.edit()?.putStringSet("enabledBackup", n)?.apply()
@@ -349,7 +364,14 @@ object CsPlugins {
         return n == "cnc verse mobile" || n.startsWith("allott") || i == "movieboxprovider"
     }
     /** VegaMovies / RogMovies only from CNCVerse: copies from any other repository never run (they point at dead sites). */
-    fun foreignVega(e: CsPluginEntry): Boolean = e.repo != CNC && (e.internalName.contains("vega", true) || e.internalName.contains("rogmovies", true) || e.name.contains("vega", true))
+    fun foreignVega(e: CsPluginEntry): Boolean {
+        if (!isVegaPlugin(e)) return false
+        // 0.9.48 (phone, owner's rule): VegaMovies / RogMovies come from phisher98's repository; CNCVerse's only until that is there.
+        if (!BuildConfig.IS_TV && catalog.value.any { isPhisher(it) && isVegaPlugin(it) }) return !isPhisher(e)
+        return e.repo != CNC
+    }
+    private fun isPhisher(e: CsPluginEntry) = e.repo.contains("phisher98", true)
+    private fun isVegaPlugin(e: CsPluginEntry): Boolean = (e.internalName.contains("vega", true) || e.internalName.contains("rogmovies", true) || e.name.contains("vega", true))
 
     /** "Keep warm": loads the switched-on plugins and asks each provider one small search, so the first real use is fast. */
     suspend fun warmAll(log: (String) -> Unit = { ActLog.add("CSWARM", it) }) = withContext(Dispatchers.IO) {

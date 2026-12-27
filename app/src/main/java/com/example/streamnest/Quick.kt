@@ -127,7 +127,9 @@ fun AppViewModel.qsCs(): Set<String> = qsCsParse(texts.value["qsCs"])
 fun qsCsParse(raw: String?): Set<String> = (raw ?: "").split("\n").filter { it.isNotBlank() }.toSet()
 fun csProviderKey(pluginKey: String, provider: String) = "$pluginKey#$provider"
 fun AppViewModel.qsActive(): Boolean = isOn(texts.value["qsOn"] ?: "yes") && (qsAddons().isNotEmpty() || liveMode())
-fun AppViewModel.qsLangs(): List<String> = (texts.value["qsLangs"] ?: "hindi,english,original").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+/** 0.9.48: phones start every title in its original audio / English (OrigLang); your own order comes after. */
+fun AppViewModel.qsLangs(): List<String> = if (BuildConfig.IS_TV) userLangs() else OrigLang.order(userLangs())
+fun AppViewModel.userLangs(): List<String> = (texts.value["qsLangs"] ?: "hindi,english,original").split(",").map { it.trim() }.filter { it.isNotEmpty() }
 
 /** Does this stream come from a Quick Start addon? */
 fun AppViewModel.isQuick(s: StreamItem): Boolean {
@@ -149,8 +151,13 @@ fun langLabel(l: String) = when (l) { "original" -> "Original audio"; "multi" ->
 
 /** Language score: lower is better. Your order first (Hindi → English → Original audio), then multi-audio, then unlabelled files, then other languages. */
 /** The audio language you last picked for the title that is open (kept per title / series), put before your usual order. */
-object LangPick { @Volatile var current: String? = null }
+object LangPick {
+    @Volatile var current: String? = null
+    /** 0.9.48: (series, language) heard in the episode before: the next one goes on in it (this session only). */
+    @Volatile var carry: Pair<String, String>? = null
+}
 fun AppViewModel.titleLang(key: String): String? = playerPref("lang_" + key.substringBefore(':')).ifBlank { null }
+    ?: LangPick.carry?.takeIf { !BuildConfig.IS_TV && it.first == key.substringBefore(':') }?.second
 fun AppViewModel.setTitleLang(key: String, lang: String) {
     if (lang.isBlank() || lang == "multi" || lang == "unlabelled") return
     setPlayerPref("lang_" + key.substringBefore(':'), lang)
@@ -158,7 +165,7 @@ fun AppViewModel.setTitleLang(key: String, lang: String) {
 }
 
 fun AppViewModel.langRank(s: StreamItem): Int {
-    val langs = s.languages()
+    val langs = if (BuildConfig.IS_TV) s.languages() else OrigLang.same(s.languages())
     val pref = LangPick.current?.let { c -> listOf(c) + qsLangs().filter { it != c } } ?: qsLangs()
     val best = pref.indexOfFirst { it in langs }
     return when { best >= 0 -> best; "multi" in langs -> pref.size; langs.isEmpty() -> pref.size + 1; else -> pref.size + 2 }

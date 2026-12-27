@@ -774,12 +774,12 @@ object HeavyGate {
         if (at == null || now - at > 15 * 60_000L) { started[id] = now; opened -= id; lightLinks.remove(id) }
     }
     /** Named in the light list (MovieBox and the Netflix-type groups by default; "MovieBox" = MovieBox direct). */
-    fun light(name: String): Boolean = Rules.list(Rules.LIGHT_PLUGINS).any { Rules.matches(name, it) }
+    fun light(name: String): Boolean = if (!BuildConfig.IS_TV) SrcOrder.isTop(name) else Rules.list(Rules.LIGHT_PLUGINS).any { Rules.matches(name, it) }
     fun noteLight(id: String, l: List<StreamItem>) { if (l.isNotEmpty()) lightLinks.getOrPut(id) { java.util.Collections.synchronizedList(mutableListOf()) }.addAll(l) }
     private fun playable(id: String): Boolean {
         val bad = Prepare.failedFor(id)
         val l = lightLinks[id]?.let { synchronized(it) { it.toList() } }.orEmpty()
-        return l.any { s -> s.stream.url !in bad && !Ranker.isDead(s) }
+        return l.any { s -> s.stream.url !in bad && !Ranker.isDead(s) && s.languages().let { x -> x.isEmpty() || OrigLang.same(x).any { it in OrigLang.order(emptyList()) || it == "multi" || it == LangPick.current } } }
     }
     /**
      * True = run the heavy plugins now. They used to sit out the whole plugin wait (20 s) even when the light ones had

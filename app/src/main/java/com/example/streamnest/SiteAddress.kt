@@ -23,6 +23,7 @@ object SiteAddress {
     private val good = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun kind(api: MainAPI): String? = when {
+        api.javaClass.name.startsWith("com.phisher98") -> null   // 0.9.48: it finds its own address
         api.name.contains("vega", true) -> "vega"
         api.name.contains("rogmovies", true) -> "rog"
         else -> null

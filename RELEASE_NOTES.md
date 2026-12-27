@@ -1,3 +1,17 @@
+Xstream 0.9.48
+
+MovieBox, VegaMovies and 4KHDHub first:
+• Every title asks MovieBox, VegaMovies and 4KHDHub first, all at once. The others are the backup.
+• VegaMovies now comes from the Phisher repository.
+• Films and shows start in their original audio. Korean, Japanese and other foreign titles start in English when there is one.
+• All the languages found are in Audio & Subtitles: tap one and it fades in.
+• A better copy only fades in when its sound is really the same language.
+• The next episode is looked up from 70 %, HD first, in the language you're hearing.
+• Next episode: a wide card, and the screen stays sideways.
+• Watch together: when the link is refused on a friend's phone, the host moves everyone to one that works.
+
+---
+
 Xstream 0.9.47
 
 Xconnect:

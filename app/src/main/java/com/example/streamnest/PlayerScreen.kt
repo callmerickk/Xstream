@@ -638,7 +638,8 @@ fun PlayerScreen(
     fun opt(k: String) = texts[k] ?: Defaults[k] ?: ""
 
     // The audio language you last chose for this title (or series) goes first while it plays.
-    remember(p.key) { LangPick.current = vm.titleLang(p.key); 0 }
+    remember(p.key) { OrigLang.open(p.key); LangPick.current = vm.titleLang(p.key); 0 }
+    if (!BuildConfig.IS_TV) LaunchedEffect(p.key) { OrigLang.load(vm, p.key) }
     // Music stops for the movie.
     LaunchedEffect(Unit) { MusicPlayer.pauseForVideo() }
     val type = p.type.ifBlank { if (p.key.contains(":")) "series" else "movie" }
@@ -1060,6 +1061,7 @@ fun PlayerScreen(
     var heardLang by remember(p.key) { mutableStateOf<String?>(null) }
     var handUrl by remember(p.key) { mutableStateOf<String?>(null) }
     var roomBad by remember(p.key) { mutableStateOf<String?>(null) }
+    var roomAsks by remember(p.key) { mutableIntStateOf(0) }
     /** 0.9.40: a guest whose phone had to use another copy still names the room's own link: only a choice by hand moves everyone. */
     fun sharedLink(): String {
         val mine = now?.url.orEmpty()
@@ -1067,7 +1069,7 @@ fun PlayerScreen(
         return Together.remote.value?.takeIf { it.key == p.key && it.url.startsWith("http") }?.url ?: mine
     }
     fun roomState(play: Boolean, pos: Long = curPos()) =
-        RoomState(url = sharedLink(), key = p.key, title = p.title, image = p.image, type = type, pos = pos, playing = play,
+        RoomState(url = sharedLink(), hdr = Together.shareable(StreamHeaders.forUrl(sharedLink())), key = p.key, title = p.title, image = p.image, type = type, pos = pos, playing = play,
             lang = (if (Together.isHost) audioLangNow() else Together.remote.value?.lang?.ifBlank { null } ?: audioLangNow()).orEmpty(),
             aidx = if (Together.isHost) audioIdxNow() else Together.remote.value?.aidx ?: -1,
             sat = Together.serverNow())
@@ -1166,7 +1168,7 @@ fun PlayerScreen(
             override fun onError() { onEngineError("VLC_ERROR") }
             override fun onEnded() { playing = false }
         }).also { vlc = it }
-        v.preferAudio = vm.qsLangs().filter { it != "original" } + listOfNotNull(vm.playerPref("audio").takeIf { it.isNotBlank() && it != "off" }?.let { runCatching { java.util.Locale(it).displayLanguage.lowercase() }.getOrNull() })
+        v.preferAudio = vm.qsLangs().filter { it != "original" } + listOfNotNull(vm.playerPref("audio").takeIf { BuildConfig.IS_TV && it.isNotBlank() && it != "off" }?.let { runCatching { java.util.Locale(it).displayLanguage.lowercase() }.getOrNull() })
         val url = if (w.relay) Relay.wrap(n.url) else n.url
         // Small files start after 1 s of cache; big / 4K / HEVC files get more so they don't stutter.
         v.load(url, if (w.relay) emptyMap() else StreamHeaders.forUrl(n.url), n.subs, startMs, hw = w.hw, cachingMs = cachingFor(itemFor(n.url)))
@@ -1328,6 +1330,7 @@ fun PlayerScreen(
             if (st != null) roomRev = st.rev
             if (st == null || st.by == Together.me || st.rev <= appliedRev || !st.url.startsWith("http")) return@collect
             appliedRev = st.rev
+            StreamHeaders.fromRoom(st.url, st.hdr)   // 0.9.48: the page address some servers want with their link
             val expected = Together.expected(st)
             when {
                 // The room moved to another title: open it here too.
@@ -1571,6 +1574,14 @@ fun PlayerScreen(
         // …never the same file again through another link (e.g. a re-signed storage link) after it failed to open.
         val ranked0 = vm.rankedCandidates(candidates, quality, quickOnly = false)
         if (n != null && Together.active() && !Together.isHost && n.url == Together.remote.value?.url) {
+            // 0.9.48: the host is told and shares a link that opens for everyone; this phone looks by itself only after 12 s.
+            if (roomBad != n.url && roomAsks < 3) {
+                roomBad = n.url; roomAsks++
+                Together.refuse(n.url); status = "Asking the host for a link that works for everyone…"
+                ActLog.add("TOGETHER", "the room's link doesn't open on this phone ($code) · asked the host for another")
+                scope.launch { delay(12_000); if (isActive && now?.url == n.url) tryNextSource(n, start, code, quiet) }
+                return
+            }
             roomBad = n.url; ActLog.add("TOGETHER", "the room's link doesn't open on this phone ($code) · looking for the same language (${lockLang() ?: "?"})")
         }
         // 0.9.40: strictly the same language: copies that name it first, then copies that don't say; never another one.
@@ -2455,7 +2466,7 @@ fun PlayerScreen(
                 val feeds = listOf(
                     launch { SlowAddons.links.collect { m -> add(m[p.key].orEmpty()) } },
                     // 0.9.3: a backup rule asks only its sources (Rules.backupOnly() is null without one: every source).
-                    launch { runCatching { vm.streamsFlow(type, p.key, only = Rules.backupOnly()).collect { (l, d) -> add(l); if (d) allDone = true } }; allDone = true },
+                    launch { runCatching { vm.streamsFlow(type, p.key, only = Rules.backupOnly()).collect { (l, d) -> add(l); if (d && BuildConfig.IS_TV) allDone = true } }; allDone = true },
                 )
                 val rescue = launch {
                     // TV: the backup links (CNCVerse / HdHub…) race after 1.5 s if they're there — waiting 6 s made a
@@ -2469,6 +2480,7 @@ fun PlayerScreen(
                             val have = vm.filtered(pool.value).list.filter { s -> s.stream.url !in tried }
                             // Quick play (Netflix, Prime, Hotstar…) gets up to 3 s to answer with an instant playlist first.
                             val waited = SystemClock.elapsedRealtime() - findT0
+                            if (!BuildConfig.IS_TV && SrcOrder.now(vm, have, waited, allDone).any { s -> !s.slowMp4() }) break
                             if ((quickDone || waited >= Rules.int(Rules.BACKUP_HEAD_MS)) && (have.any { s -> !s.slowMp4() } || (quickDone && (have.isNotEmpty() || last.isNotEmpty())))) break
                             delay(250)
                         }
@@ -2482,6 +2494,7 @@ fun PlayerScreen(
                     while (!started) {
                         val l = vm.filtered(pool.value).list.filter { it.stream.url !in tried && !it.slowMp4() }
                             .let { tvCamFilter(it, SystemClock.elapsedRealtime() - findT0, allDone) }
+                            .let { if (BuildConfig.IS_TV) it else SrcOrder.now(vm, it.filter { x -> x.stream.url !in raced }, SystemClock.elapsedRealtime() - findT0, allDone) }
                         val fresh = l.filter { it.stream.url !in raced }
                         if (fresh.isNotEmpty()) {
                             l.forEach { it.stream.url?.let { u -> raced += u } }
@@ -2535,6 +2548,7 @@ fun PlayerScreen(
                         // Only streaming playlists start from quick play (Hindi → English → Original): they open in ~0.5 s.
                         val okList = list.filter { it.stream.url !in tried && it.isPlaylist() }
                             .let { tvCamFilter(it, SystemClock.elapsedRealtime() - findT0, false) }
+                            .let { if (BuildConfig.IS_TV) it else SrcOrder.now(vm, it, SystemClock.elapsedRealtime() - findT0, done && allDone) }
                         val q = vm.pickQuick(okList, quality) ?: vm.pickQuick(okList, "auto")
                         val instant = q != null && q.isPlaylist()
                         // A playlist arriving while the 6-second rule is racing other links: it takes over at once.
@@ -3352,7 +3366,7 @@ fun PlayerScreen(
         val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         if (groups.size < 2) return@LaunchedEffect
         audioAutoFor = u
-        val want = (listOfNotNull(vm.playerPref("audio").takeIf { it.isNotBlank() && it != "off" }?.let { runCatching { java.util.Locale(it).displayLanguage.lowercase() }.getOrNull() }) +
+        val want = (listOfNotNull(vm.playerPref("audio").takeIf { BuildConfig.IS_TV && it.isNotBlank() && it != "off" }?.let { runCatching { java.util.Locale(it).displayLanguage.lowercase() }.getOrNull() }) +
             vm.qsLangs().filter { it != "original" }).distinct()
         fun nameOf(f: androidx.media3.common.Format): String = ((f.label ?: "") + " " + (f.language?.takeIf { it != "und" }?.let { runCatching { java.util.Locale(it).displayLanguage }.getOrNull() } ?: "")).lowercase()
         val cur = groups.firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
@@ -3533,7 +3547,8 @@ fun PlayerScreen(
         delay(3_000)
         val named = itemFor(u)?.languages().orEmpty().filter { it != "multi" && it != "original" }
         val count = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
-        ((if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow())?.let { heardLang = it }
+        ((if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow()
+            ?: OrigLang.code()?.takeIf { !BuildConfig.IS_TV && count < 2 && itemFor(u)?.languages() == listOf("original") })?.let { heardLang = it }
     }
     // ───── Watch next, loaded in the corner ─────
     var wnLoad by remember { mutableStateOf<WnLoad?>(null) }
@@ -3585,8 +3600,16 @@ fun PlayerScreen(
             delay(150)
         }
     }
+    /** 0.9.48: the next episode goes on in the language you hear in this one. */
+    fun carryLang() {
+        if (BuildConfig.IS_TV) return
+        val l = heardLang?.let { langName(it) } ?: return
+        LangPick.carry = p.key.substringBefore(':') to l
+        LangPick.current = vm.titleLang(p.key)
+    }
     fun playEpisode(ep: Video) {
         val m = meta ?: return
+        carryLang()
         // Same saved place the title page would use (Continue Watching or the episode's own progress).
         val cw = vm.progress.value.firstOrNull { it.key == ep.id }
         val savedRaw = (cw ?: vm.epProgress.value[ep.id])
@@ -3628,16 +3651,19 @@ fun PlayerScreen(
     // From about 93 % the next episode is opened in the background up to its first picture, so picking it (or the end
     // of this one) starts it at once.
     var nextPrepped by remember { mutableStateOf(false) }
-    LaunchedEffect(dur > 0 && pos >= dur * 0.93) {
+    // 0.9.48 (owner): from 70 %, the HD files first (VegaMovies, 4KHDHub), in the language you hear now; checked again at 93 %.
+    LaunchedEffect(dur > 0 && pos >= dur * 0.93) { if (!BuildConfig.IS_TV && nextPrepped && dur > 60_000 && pos >= dur * 0.93) nextEp?.let { Prepare.recheck(it.id) } }
+    LaunchedEffect(dur > 0 && pos >= dur * 0.7) {
         val ep = nextEp ?: return@LaunchedEffect
-        if (nextPrepped || BuildConfig.IS_TV || type != "series" || dur <= 60_000 || pos < dur * 0.93 || wnLoad != null) return@LaunchedEffect
+        if (nextPrepped || BuildConfig.IS_TV || type != "series" || dur <= 60_000 || pos < dur * 0.7 || wnLoad != null) return@LaunchedEffect
         nextPrepped = true
         val m = meta ?: return@LaunchedEffect
         val saved = (vm.progress.value.firstOrNull { it.key == ep.id } ?: vm.epProgress.value[ep.id])
             ?.takeIf { it.durationMs <= 0 || it.positionMs < it.durationMs * 0.95 }?.positionMs ?: 0L
-        PlayTiming.late("93 %: getting S${ep.season}E${ep.episode} ready in the background")
+        carryLang()
+        PlayTiming.late("70 %: getting S${ep.season}E${ep.episode} ready in the background (HD first)")
         val level = vm.playerPref("quality").ifEmpty { vm.texts.value["qsQuality"] ?: "auto" }
-        Prepare.start(vm, ctx, "series", ep.id, saved, null, vm.qsActive(), level, m)
+        Prepare.start(vm, ctx, "series", ep.id, saved, null, vm.qsActive(), level, m, hd = true)
     }
     // The AI card: voice commands for this video ("pause", "next episode", "forward 30"); it pauses the video while you talk.
     DisposableEffect(Unit) { AiPlayerBus.open = true; AiPlayerBus.title = p.title; onDispose { AiPlayerBus.open = false; AiPlayerBus.wasPlaying = false } }
@@ -3689,6 +3715,21 @@ fun PlayerScreen(
         val keep = keepPos()
         val addonSubs = now?.subs.orEmpty().filter { sub -> st.stream.subtitles.orEmpty().none { it.url == sub.url } }
         load(Now(st.stream.url!!, st.stream.subtitles.orEmpty() + addonSubs, st.stream.name ?: st.addonName, st.addonName), keep, label)
+    }
+    // 0.9.48: a friend's phone was refused the room's link: the host moves everyone to another copy in the same language.
+    var roomMoves by remember(p.key) { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        Together.refused.collect { bad ->
+            val u = now?.url
+            if (!Together.isHost || !Together.active() || u == null || bad != Together.linkId(u) || roomMoves >= 3) return@collect
+            tried += u
+            val next = vm.rankedCandidates((candidates + known).distinctBy { it.stream.url }, quality, quickOnly = false)
+                .firstOrNull { it.stream.url != u && it.stream.url.orEmpty() !in tried && hostOf(it.stream.url) != hostOf(u) && langFit(it) == LangLock.Fit.YES }
+                ?: return@collect
+            roomMoves++
+            ActLog.add("TOGETHER", "a friend's phone was refused this link · moving the room to ${Public.streamName(next)}")
+            switchTo(next, "A link that works for everyone", why = "Watch together: refused on a friend's phone")
+        }
     }
     LaunchedEffect(tv60Plain) { tv60Plain?.let { tv60Plain = null; switchTo(it, "1080p · same moment", why = "TV 60 fps too heavy") } }
     // TV 0.9.8: start with the streaming playlist (it's usually first); if it still shows nothing after 7 s, MovieBox
@@ -3836,6 +3877,23 @@ fun PlayerScreen(
             if (asked) return false
             return true
         }
+        // 0.9.48 (phone, strict): a fade the app does by itself needs the SAME audio language, read from the file's own tracks. When
+        // either side can't be told, nothing changes.
+        if (!BuildConfig.IS_TV && auto && !langChange) {
+            val hear = (heardLang ?: audioLang)?.take(2)?.lowercase()
+            val tr = sp.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
+            fun codeOf(t: Pair<Tracks.Group, Int>) = roomLangCode(t.first.getTrackFormat(t.second))?.take(2)?.lowercase()
+            val hit = if (hear == null) null else tr.firstOrNull { codeOf(it) == hear && it.first.isTrackSupported(it.second) }
+            if (hit == null) {
+                swapFail = "lang"; swLog(true, "$why — skipped", url, "not switched: same audio not confirmed (hearing ${hear ?: "?"}, file has ${tr.joinToString { codeOf(it) ?: "?" }})"); drop(); return false
+            }
+            if (!hit.first.isTrackSelected(hit.second)) {
+                sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .setOverrideForType(TrackSelectionOverride(hit.first.mediaTrackGroup, hit.second)).build()
+                delay(300)
+                if (!ready(8_000)) { swLog(true, "$why — failed", url, "not switched: the $hear track didn't get ready"); drop(); return false }
+            }
+        }
         // The language must be there too: a copy without it is never faded in.
         if (audioLang != null) {
             val langs = sp.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).mapNotNull { g.getTrackFormat(it).language } }
@@ -3944,8 +4002,8 @@ fun PlayerScreen(
     // the highest rung that is there (OTT above 720p, else MovieBox MP4). Each step fades in at the same frame when every
     // safety check passes, else one quick switch with a still frame. 4K is never automatic (the pill offers it).
     fun hasLang(s: StreamItem, code: String?): Boolean {
-        val want = code?.let { langName(it) } ?: return true
-        val l = s.languages().filter { it != "multi" && it != "unlabelled" }
+        val want = (if (BuildConfig.IS_TV) code else heardLang ?: code)?.let { langName(it) } ?: return true
+        val l = (if (BuildConfig.IS_TV) s.languages() else OrigLang.same(s.languages())).filter { it != "multi" && it != "unlabelled" }
         return l.isEmpty() || "multi" in s.languages() || l.any { it.equals(want, true) }
     }
     // ───── 0.9.4 (hdrMode): HDR on → an HDR copy is found and faded in at the same moment; off → back to the regular copy ─────
@@ -4017,10 +4075,10 @@ fun PlayerScreen(
         if (asked) Snack.show("HDR isn't available for this title")
     }
     fun rung(s: StreamItem): Int = when {
-        s.isVega() -> 3
+        s.isVega() || (!BuildConfig.IS_TV && SrcOrder.is4kHub(s.addonName)) -> 3   // 0.9.48: 4KHDHub right after VegaMovies
         s.isOtt() -> if (s.effectiveRes() > 720) 2 else 0
         s.isMovieBox() -> if (s.mbKind() == 2) 1 else 0
-        else -> -1
+        else -> if (BuildConfig.IS_TV) -1 else 0
     }
     /** What actually plays: a playlist that tops out at 720p counts as 720p. */
     fun rungNow(s: StreamItem): Int {
@@ -4082,7 +4140,7 @@ fun PlayerScreen(
                     val curAudio = runCatching { player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                         ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } } }.getOrNull()
                     val ok = vm.rankedCandidates(pool.values.toList(), "auto", quickOnly = false).filter {
-                        it.stream.url !in tried && (failsBy[it.addonName] ?: 0) < 2 && it.effectiveRes() in 1000..1199 && vm.langRank(it) <= vm.langRank(cur) && !it.unplayableHere() &&
+                        it.stream.url !in tried && (failsBy[it.addonName] ?: 0) < 2 && it.effectiveRes() in 1000..1199 && (!BuildConfig.IS_TV || vm.langRank(it) <= vm.langRank(cur)) && !it.unplayableHere() &&
                             !Ranker.knownUnseekable(it) && !Ranker.isDead(it) && !(hdrOff && (HdrRule.named(it) || it.stream.url in hdrBlocked)) && rung(it) > here &&
                             !(Feature.addonFirst && !hdrWant && HdrRule.named(it)) &&   // 0.9.9: HDR only with HDR mode on
                             it.addonName !in wrongAddons && Ranker.groupKey(it) !in langMissGroups && hasLang(it, curAudio) &&
@@ -4142,7 +4200,7 @@ fun PlayerScreen(
         val list = vm.filtered(found).list.filter { s ->
             val u = s.stream.url
             u != null && u != cur.stream.url && !s.unplayableHere() && !Ranker.knownUnseekable(s) && !Ranker.isDead(s) &&
-                vm.langRank(s) <= vm.langRank(cur) && hasLang(s, curAudio) && !TitleMatch.wrong(s, type, p.key) &&
+                hasLang(s, curAudio) && !TitleMatch.wrong(s, type, p.key) &&
                 s.addonName !in wrongAddons && Ranker.groupKey(s) !in langMissGroups && !(!hdrOk && (HdrRule.named(s) || u in hdrBlocked))
         }.mapNotNull { s -> QualityLane.reason(cur, s, hdrOk, allow4k)?.let { s to it } }
             .sortedByDescending { QualityLane.score(it.first) }.take(2)
@@ -4914,6 +4972,8 @@ fun PlayerScreen(
             activity.window.attributes = activity.window.attributes.apply { screenBrightness = -1f }
             // Give the phone its own volume back (only when we set a starting volume).
             if (volBefore >= 0) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, volBefore, 0) }
+            // 0.9.48: the next episode's player is already open: it keeps the screen sideways and full.
+            if (!BuildConfig.IS_TV && PlayingSrc.open > 1) return@onDispose
             ctrl.show(WindowInsetsCompat.Type.systemBars())
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -6454,13 +6514,15 @@ fun PlayerScreen(
                             val cur = now?.url?.let { itemFor(it) }
                             val groups = remember(known, quickList, now) {
                                 val pool = (known + quickList).distinctBy { it.stream.url }
-                                    .filter { cur == null || it.addonName == cur.addonName || (cur.isMovieBox() && it.isMovieBox()) }
+                                    // 0.9.48 (phone): every source's languages, this source's own copies first.
+                                    .filter { cur == null || !BuildConfig.IS_TV && !SrcOrder.weak(it) || it.addonName == cur.addonName || (cur.isMovieBox() && it.isMovieBox()) }
                                 val curRes = cur?.effectiveRes() ?: 0
                                 // Per language: the link it last played from, then streaming playlists (MovieBox .mpd — start at
                                 // once), working servers, the quality closest to now. (Hindi → Original → Hindi = the same Hindi.)
                                 pool.flatMap { s -> s.languagesOrOriginal().map { it to s } }.groupBy({ it.first }, { it.second })
                                     .mapValues { (lang, l) -> l.sortedWith(compareBy<StreamItem>(
                                         { if (it.stream.url == urlByLang[lang]) 0 else 1 }, { if (Ranker.isDead(it) || Ranker.keepsFailing(it)) 1 else 0 },
+                                        { if (BuildConfig.IS_TV || cur == null || it.addonName == cur.addonName) 0 else 1 + SrcOrder.tier(it) },
                                         { if (it.isPlaylist()) 0 else 1 }, { if (it.languagesOrOriginal().size == 1) 0 else 1 },
                                         { kotlin.math.abs(it.effectiveRes() - curRes) })).take(3) }
                             }
@@ -8850,22 +8912,22 @@ private fun WatchNextLoadingCard(w: WnLoad, startedAt: Long, onCancel: () -> Uni
     val done = maxOf(byTime, if (mine?.item != null) 0.7f else 0f, mine?.progress ?: 0f)
     val left by androidx.compose.animation.core.animateFloatAsState(1f - done, tween(300), label = "wnRing")
     val cs = RoundedCornerShape(14.dp)
-    Column(Modifier.padding(top = 10.dp).width(236.dp).softHalo(14.dp, spread = 8.dp, strength = 0.4f).clip(cs).background(Color(0xF014151B))
-        .border(1.dp, Color(0x26FFFFFF), cs)) {
-        Box(Modifier.fillMaxWidth().height(110.dp)) {
+    // 0.9.48: a wide card, the picture on the left and the words beside it.
+    Row(Modifier.padding(top = 10.dp).width(330.dp).height(78.dp).softHalo(14.dp, spread = 8.dp, strength = 0.4f).clip(cs).background(Color(0xF014151B))
+        .border(1.dp, Color(0x26FFFFFF), cs), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(138.dp).fillMaxHeight()) {
             AsyncImage(w.image ?: w.poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xAA000000))))
-            Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).clip(CircleShape).background(Color(0x99000000)), Alignment.Center) {
+            Box(Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape).background(Color(0x99000000)), Alignment.Center) {
                 CircularProgressIndicator(progress = { left }, modifier = Modifier.fillMaxSize(), color = Color.White, strokeWidth = 2.5.dp, trackColor = Color(0x33FFFFFF))
                 Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp), tint = Color.White)
             }
-            Box(Modifier.align(Alignment.TopStart).padding(8.dp).size(26.dp).clip(CircleShape).background(Color(0x99000000)).clickable(onClick = onCancel), Alignment.Center) {
-                Icon(Icons.Default.Close, "Cancel", Modifier.size(14.dp), tint = Color.White)
-            }
         }
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(w.label, fontSize = 12.sp, color = Color(0xFFB8BECB), fontWeight = FontWeight.SemiBold)
-            Text(w.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(w.name, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onCancel), Alignment.Center) {
+            Icon(Icons.Default.Close, "Cancel", Modifier.size(16.dp), tint = Color(0xFFB8BECB))
         }
     }
 }

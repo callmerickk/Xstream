@@ -125,7 +125,7 @@ fun DetailScreen(
     var meta by remember { mutableStateOf(if (meta0.type == "series") vm.savedShow(meta0.id)?.takeIf { !it.videos.isNullOrEmpty() }
         ?.copy(poster = meta0.poster ?: vm.savedShow(meta0.id)?.poster) ?: meta0 else meta0) }
     // The audio language you last chose for this title goes first when its links are ranked here too.
-    remember(meta0.id) { LangPick.current = vm.titleLang(meta0.id); 0 }
+    remember(meta0.id) { OrigLang.open(meta0.id); LangPick.current = vm.titleLang(meta0.id); 0 }
     var metaLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(meta0.id) { vm.fullMeta(meta0)?.let { meta = it }; metaLoaded = true }
     val scope = rememberCoroutineScope()
@@ -449,7 +449,7 @@ fun DetailScreen(
     val launchTrailer = rememberTrailerLauncher { pendingDetailPlay.value = meta.id }
     // Trailers in your language first (Hindi before English…), then the original; a dubbed track inside a YouTube
     // video counts too (YtDirect picks it).
-    val tLangs = remember { vm.qsLangs().mapNotNull { YtDirect.langCode(it) } }
+    val tLangs = remember { vm.userLangs().mapNotNull { YtDirect.langCode(it) } }
     LaunchedEffect(tLangs) { YtDirect.prefLangs = tLangs }
     fun langOrder(v: TmVideo) = v.lang?.let { tLangs.indexOf(it) }?.takeIf { it >= 0 } ?: tLangs.size
     fun openTrailers(list: List<TmVideo>, start: Int) {

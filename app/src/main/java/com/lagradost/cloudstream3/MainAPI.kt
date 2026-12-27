@@ -197,3 +197,8 @@ fun getQualityFromString(string: String?): SearchQuality? {
         else -> null
     }
 }
+
+// 0.9.48: season names (Phisher's VegaMovies).
+fun EpisodeResponse.addSeasonNames(names: List<String>) { seasonNames = if (names.isEmpty()) null else names.mapIndexed { i, s -> SeasonData(i + 1, s) } }
+@JvmName("addSeasonNamesSeasonData")
+fun EpisodeResponse.addSeasonNames(names: List<SeasonData>) { seasonNames = names.ifEmpty { null } }

@@ -66,11 +66,20 @@ object Prepare {
     // 0.9.74: the paused player's copy is length-checked before the light turns green (a 10-min "update your app" video
     // for a 53-min episode showed green, then Play had to search again).
     private class Args(val vm: AppViewModel, val ctx: Context, val type: String, val id: String, val resumeMs: Long, val durMs: Long?,
-                       val quick: Boolean, val level: String, val meta: Meta?)
+                       val quick: Boolean, val level: String, val meta: Meta?, val hd: Boolean = false)
     @Volatile private var lastArgs: Args? = null
     /** Copies rejected for their length, per title: (addon, minutes) — two sources agreeing on a length are trusted. */
     private val offLens = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, Double>>>()
     private val trustedLen = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
+    /** 0.9.48 (phone): every sound track says its language and none is one you'd hear (Purstream's French): why, else null. */
+    private fun foreignOnly(vm: AppViewModel, s: StreamItem, p: androidx.media3.common.Player): String? {
+        if (BuildConfig.IS_TV || OrigLang.code() == null) return null
+        val codes = p.currentTracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { trackLang(g.getTrackFormat(it)) } }
+        if (codes.isEmpty() || codes.any { it == null }) return null
+        val fine = OrigLang.order(vm.userLangs()) + listOfNotNull(LangPick.current)
+        return if (codes.any { it in fine }) null else "only ${codes.filterNotNull().distinct().joinToString()} audio"
+    }
 
     /** null = fine; else why this copy is not the title (same rule as the player's wrong-title check). */
     private fun lengthProblem(a: Args, addon: String, durMs: Long): String? {
@@ -97,8 +106,25 @@ object Prepare {
         return "this copy is ${"%.0f".format(got)} min, expected about ${exp ?: (if (series) "5+" else "30+")} min"
     }
 
-    fun start(vm: AppViewModel, ctx: Context, type: String, id: String, resumeMs: Long, durMs: Long?, quick: Boolean, level: String, meta: Meta? = null) {
-        lastArgs = Args(vm, ctx, type, id, resumeMs, durMs, quick, level, meta)
+    /** 0.9.48: the next episode was made ready a while ago: its link is checked again, and looked up afresh if it expired. */
+    fun recheck(id: String) {
+        val st = state.value?.takeIf { it.key == id && it.ready } ?: return
+        val a = lastArgs?.takeIf { it.id == id } ?: return
+        val url = st.item?.stream?.url ?: return
+        a.vm.viewModelScope.launch {
+            val pr = StreamCache.probe(url)
+            if (pr.ok || pr.busy || state.value?.key != id || lastArgs !== a) { if (pr.ok) preparedAt = System.currentTimeMillis(); return@launch }
+            ActLog.add("PLAY", "next episode: the link expired (${pr.error ?: "HTTP ${pr.status}"}) — looking again")
+            failed.getOrPut(id) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.add(url)
+            forgetStreams(id)
+            if (Preloader.has(id)) Preloader.release(id)
+            job?.cancel(); job = null; state.value = null
+            start(a.vm, a.ctx, a.type, a.id, a.resumeMs, a.durMs, a.quick, a.level, a.meta, a.hd)
+        }
+    }
+
+    fun start(vm: AppViewModel, ctx: Context, type: String, id: String, resumeMs: Long, durMs: Long?, quick: Boolean, level: String, meta: Meta? = null, hd: Boolean = false) {
+        lastArgs = Args(vm, ctx, type, id, resumeMs, durMs, quick, level, meta, hd)
         val cur = state.value
         // Same title, same resume point (within 30 s), prepared or still preparing: keep it.
         val sameSpot = kotlin.math.abs(resumeMs - lastResume) < 30_000 && System.currentTimeMillis() - preparedAt < 15 * 60_000L
@@ -174,8 +200,8 @@ object Prepare {
                     launch { SlowAddons.links.collect { m -> if (m[id].orEmpty().isNotEmpty()) publish() } }
                     // 0.9.3 (devRules): a backup rule asks only its sources (not remembered as "every source"); none = as before.
                     val bOnly = Rules.backupOnly()
-                    if (bOnly != null) runCatching { vm.streamsFlow(type, id, only = bOnly).collect { (l0, d) -> val l = vm.filtered(l0).list; wideL = (wideL + l).distinctBy { it.stream.url }; wideDone = d; publish() } }
-                    else runCatching { vm.progressiveStreams(type, id, false).collect { (l, d) -> wideL = (wideL + l).distinctBy { it.stream.url }; wideDone = d; publish() } }
+                    if (bOnly != null) runCatching { vm.streamsFlow(type, id, only = bOnly).collect { (l0, d) -> val l = vm.filtered(l0).list; wideL = (wideL + l).distinctBy { it.stream.url }; wideDone = d && BuildConfig.IS_TV; publish() } }
+                    else runCatching { vm.progressiveStreams(type, id, false).collect { (l, d) -> wideL = (wideL + l).distinctBy { it.stream.url }; wideDone = d && BuildConfig.IS_TV; publish() } }
                     wideDone = true; publish()
                 }
             }
@@ -195,7 +221,7 @@ object Prepare {
                 // 0.9.3: the waits come from the rules (defaults 20 s / 6 s, as before).
                 // 0.9.46 (phone): the picked plugins get 1.5 s alone, not 20 (Suits S1E2: only Netflix-type sources were asked, none
                 // answered, and HDHub4U wasn't even asked for 18 s). Their links still win when they come.
-                val timer = launch { delay(if (plug && !BuildConfig.IS_TV) minOf(1_500L, Rules.ms(Rules.QUICK_WAIT_PLUGINS)) else Rules.ms(if (plug) Rules.QUICK_WAIT_PLUGINS else Rules.QUICK_WAIT_ADDONS)); if (if (plug) quickL.isEmpty() else quickL.none { it.startsFast() }) goWide("Quick play is slow — preparing a backup server…") }
+                val timer = launch { delay(if (plug && !BuildConfig.IS_TV) 0L else Rules.ms(if (plug) Rules.QUICK_WAIT_PLUGINS else Rules.QUICK_WAIT_ADDONS)); if (if (plug) quickL.isEmpty() else quickL.none { it.startsFast() }) goWide("Quick play is slow — preparing a backup server…") }
                 runCatching { vm.progressiveStreams(type, id, true).collect { (l, d) -> quickL = l; quickDone = d; if (l.isNotEmpty() || wideOn) publish() } }
                 quickDone = true
                 // Quick play's addons had nothing (MovieBox empty / busy): straight on with every addon.
@@ -334,7 +360,43 @@ object Prepare {
             // ── Plugin mode: Netflix / Prime Video / Hotstar / MPlayer first. MovieBox (DASH first) is readied at once as the
             //    backup; a Netflix-type link that gets ready afterwards (up to 30 s) replaces it before Play. Played on
             //    MovieBox anyway: the player swaps to the Netflix-type link at the same frame once it's loaded.
-            if (ottFirst) {
+            // 0.9.48 (phone): the owner's order (SrcOrder). MovieBox, VegaMovies and 4KHDHub are asked together; the best of them that
+            //    works turns the light green. A backup may do so after 4 s, and is replaced when one of the three comes before Play.
+            if (ottFirst && !BuildConfig.IS_TV) {
+                val t0 = System.currentTimeMillis()
+                OrigLang.load(vm, id, 1_000)
+                var got: StreamItem? = null
+                val limit = if (hd) 90_000L else 45_000L
+                while (isActive) {
+                    if (got != null && !Preloader.has(id)) return@launch   // Play was pressed (or no player is kept ready)
+                    list = live.value.first.ifEmpty { list }
+                    val waited = System.currentTimeMillis() - t0
+                    val done = live.value.second
+                    val ranked = withContext(Dispatchers.Default) { vm.rankedCandidates(list, level, quickOnly = false) }.filter { it.stream.url !in tried && it.stream.url !in bad }
+                    val cur = got
+                    val pick = (if (cur == null) SrcOrder.now(vm, ranked, waited, done, hd)
+                        else SrcOrder.now(vm, ranked.filter { SrcOrder.better(vm, it, cur, hd) }, waited, done, hd)).distinctBy { hostOf(it.stream.url) }.take(3)
+                    var won = false
+                    for ((i, s) in pick.withIndex()) {
+                        s.stream.url?.let { tried += it }
+                        quiet = cur != null
+                        if (attempt(s, i, pick.size, replace = cur != null)) {
+                            got = s; won = true
+                            PlayTiming.mark("${if (cur == null) "ready" else "better source"}: ${s.addonName} in ${System.currentTimeMillis() - t0} ms")
+                            break
+                        }
+                    }
+                    quiet = false
+                    val g = got
+                    if (g != null && SrcOrder.tier(g, hd) <= (if (hd) 1 else 2) && !SrcOrder.weak(g) && SrcOrder.lang(vm, g) <= 1) return@launch
+                    if (won || pick.isNotEmpty()) continue
+                    if (waited > limit || (done && live.value.second)) break
+                    val size0 = live.value.first.size
+                    withTimeoutOrNull(if (waited < 10_000) 300 else 1_000) { live.first { it.first.size != size0 || (it.second && !done) } }
+                }
+                if (got != null) return@launch
+                list = live.value.first.ifEmpty { list }
+            } else if (ottFirst) {
                 val t0 = System.currentTimeMillis()
                 var backup: StreamItem? = null
                 var shown = 0
@@ -499,6 +561,7 @@ object Prepare {
                     val cur = state.value?.takeIf { it.key == id && !it.playerReady } ?: return
                     val a = lastArgs?.takeIf { it.id == id }
                     val why = a?.let { lengthProblem(it, s.addonName, p.duration) }
+                        ?: a?.let { foreignOnly(it.vm, s, p) }
                     if (why == null) {
                         state.value = cur.copy(playerReady = true)
                         // 0.9.1 (detailTiming): where the time went, from the title page opening to green.
@@ -517,7 +580,7 @@ object Prepare {
                         job?.cancel(); job = null
                         state.value = Prepared(id, "Checking another link…", list = cur.list, subs = cur.subs)
                         val x = lastArgs!!
-                        start(x.vm, x.ctx, x.type, x.id, x.resumeMs, x.durMs, x.quick, x.level, x.meta)
+                        start(x.vm, x.ctx, x.type, x.id, x.resumeMs, x.durMs, x.quick, x.level, x.meta, x.hd)
                     }
                 }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {

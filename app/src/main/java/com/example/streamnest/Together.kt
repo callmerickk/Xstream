@@ -76,6 +76,8 @@ data class RoomState(
     val lang: String = "",
     /** 0.9.15: which audio track (its place among the file's audio tracks), for copies whose tracks have no language. */
     val aidx: Int = -1,
+    /** 0.9.48: the page address and browser name the link wants (never cookies or sign-ins). */
+    val hdr: Map<String, String> = emptyMap(),
     @Transient val receivedAt: Long = 0,
 )
 
@@ -460,6 +462,11 @@ object Together {
             chat.value = all.map { it.second }.takeLast(200)
             all.forEach { (k, m) -> if (seenChat.add(k) && m.by != me && m.at >= joinedAt - 60_000 && Social.approved(m.by)) { chatIn.tryEmit(m); if (!chatOpen) unread.value = unread.value + 1 } }
         }
+        if (isHost) (o["bad"] as? JsonObject)?.forEach { (uid, v) ->
+            val x = runCatching { v.jsonPrimitive.content }.getOrNull() ?: return@forEach
+            val at = x.substringAfter(':').toLongOrNull() ?: 0L
+            if (uid != me && serverNow() - at < 60_000 && seenRefuse.add("$uid|$x")) refused.tryEmit(x.substringBefore(':'))
+        }
         buf.value = (o["buf"] as? JsonObject)?.mapNotNull { (k, v) -> v.jsonPrimitive.longOrNull?.let { k to it } }?.toMap() ?: emptyMap()
         ((o["sig"] as? JsonObject)?.get(me) as? JsonObject)?.forEach { (k, v) ->
             if (seenSig.add(k)) {
@@ -577,6 +584,15 @@ object Together {
         stamped("${base(c)}/state", Api.json.encodeToJsonElement(RoomState.serializer(), st).jsonObject, "wat")
     }
 
+    /** 0.9.48: links a friend's phone was refused (their short id), for the host. */
+    val refused = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    private val seenRefuse = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun linkId(url: String): String = Integer.toHexString(url.hashCode())
+    fun shareable(h: Map<String, String>): Map<String, String> = h.filterKeys { it.lowercase() in setOf("referer", "origin", "user-agent") }
+    fun refuse(url: String) {
+        val c = roomCode.value ?: return
+        io.launch { call("PUT", "${base(c)}/bad/$me", Api.json.encodeToString(linkId(url) + ":" + serverNow())) }
+    }
     private var bufNow = false
     /** This player is buffering (or not): the others wait for it after 1.5 s. */
     fun setBuffering(b: Boolean) {
