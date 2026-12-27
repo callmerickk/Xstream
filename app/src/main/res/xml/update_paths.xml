@@ -10,4 +10,6 @@
     <files-path name="lab" path="refresh-lab/" />
     <!-- 0.9.3: Combined source test reports (Developer's Corner › Source Test › Combined) -->
     <files-path name="combo" path="combo-tests/" />
+    <!-- 0.9.41: Xconnect, a photo taken in a chat -->
+    <cache-path name="xcphotos" path="xc-photos/" />
 </paths>

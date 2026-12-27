@@ -103,10 +103,34 @@ object XcCalls {
     /** Called by the call screen once the permissions were answered. */
     internal fun dial(peer: String, name: String, video: Boolean) {
         cannotCall()?.let { notice.value = it; return }
+        noCamera = false
         dispatch(XcCallEvent.Dial(java.util.UUID.randomUUID().toString().take(12), peer, name.ifBlank { "Friend" }, video))
     }
 
-    fun accept() = dispatch(XcCallEvent.Accept)
+    /** 0.9.41: this video call is answered (or starts) with your camera off. */
+    @Volatile private var noCamera = false
+    fun accept(withCamera: Boolean = true) { noCamera = !withCamera; dispatch(XcCallEvent.Accept) }
+
+    /** Brings the call screen back (from its small window, or from behind). */
+    fun show(ctx: Context) { runCatching { ctx.startActivity(Intent(ctx, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+
+    /** 0.9.41: your camera on or off during any call. Only your side changes: nobody is asked, and a friend can stay on
+     *  audio. The call goes on when it's turned off. A video call's sound moves from the earpiece to the speaker. */
+    fun camera(ctx: Context, on: Boolean) {
+        if (state.value?.phase?.over != false) return
+        if (on) {
+            Call.hdCamera = true
+            Call.setCam(true)
+            if (XcAudio.route.value == XcAudio.Route.Earpiece) XcAudio.set(ctx, XcAudio.Route.Speaker)
+            XcCallService.start(ctx, true)
+            XcSound.camOn(ctx)
+        } else {
+            Call.setCam(false)
+            XcCallService.start(ctx, false)
+            XcSound.camOff(ctx)
+        }
+        ActLog.add("XCALL", "camera ${if (on) "on" else "off"} during the call")
+    }
     fun decline() = dispatch(XcCallEvent.Decline)
     fun hangup() = dispatch(XcCallEvent.Hangup)
     internal fun refused(why: String) = dispatch(XcCallEvent.MediaRefused(why))
@@ -163,11 +187,11 @@ object XcCalls {
         if (!granted(ctx, android.Manifest.permission.RECORD_AUDIO)) { dispatch(XcCallEvent.MediaRefused("Microphone permission is off")); return }
         Call.init(ctx)
         Call.useCallAudio(true)
-        Call.hdCamera = video
+        Call.hdCamera = true
         Call.setMic(true)
-        val cam = video && granted(ctx, android.Manifest.permission.CAMERA)
+        val cam = video && !noCamera && granted(ctx, android.Manifest.permission.CAMERA)
         if (cam) Call.setCam(true)   // a voice call never turns the camera on
-        XcAudio.start(ctx, video)
+        XcAudio.start(ctx, video)   // a video call uses the speaker, also with the camera off
         XcCallService.start(ctx, cam)
     }
 

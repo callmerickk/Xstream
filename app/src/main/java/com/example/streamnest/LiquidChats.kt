@@ -238,7 +238,7 @@ private fun LiquidChatList(onOpenChat: (ChatInfo) -> Unit, onTogether: () -> Uni
                             val preview = when {
                                 l == null -> if (c.group) "${c.members.size} people" else "Say hello 👋"
                                 l.img -> "📷 Photo"
-                                else -> (parseQuote(l.text)?.body ?: l.text).replace('\n', ' ')
+                                else -> com.example.streamnest.xconnect.XcRich.plain(parseQuote(l.text)?.body ?: l.text).replace('\n', ' ')
                             }
                             Text((if (c.group && l != null && !mine) "${l.name.substringBefore(' ')}: " else "") + preview, Modifier.weight(1f),
                                 fontSize = 14.sp, color = if (u > 0) Color.White else Color(0x99FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)

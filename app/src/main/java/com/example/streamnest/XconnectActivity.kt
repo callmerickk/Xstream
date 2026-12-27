@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Backup
@@ -52,6 +53,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,16 +75,14 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.streamnest.xconnect.FakeXcRelay
-import com.example.streamnest.xconnect.Xc
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
- * Xconnect X1 (duet-xconnect.md): the shell. Its own Activity, launcher entry ("Xconnect", activity-alias in the phone
- * brand manifest) and opening, like Xstream Music; sign-in with the same Firebase account (Cloud.user); Chats · Calls ·
- * You as in the approved preview. X2 (XconnectChats.kt): the chat list and chat screen on XcStore (made-up chats); the
- * real store comes in X3, calls in X4. Encryption is the stand-in from xconnect/XcApi.kt (Xc.DEBUG_FAKE) until main Claude's xconnect-core lands.
+ * Xconnect: its own Activity, launcher entry ("Xconnect", activity-alias in the phone brand manifest) and opening; sign-in
+ * with the same Firebase account (Cloud.user). 0.9.41 (the owner's final preview): one app inside and outside. The shortcut
+ * and Xstream's Connect tab show the same [ConnectScreens] with your real friends (SocialXcStore); the shortcut adds the
+ * opening, Xstream adds an arrow back. The test contact on this phone (Xc, LOCAL_RELAY) isn't started any more.
  * Feature.xconnect off: the launcher entry and shortcut are switched off and this Activity closes at once.
  */
 
@@ -137,25 +137,29 @@ class XconnectActivity : ComponentActivity() {
         if (!Feature.xconnect) { finish(); return }
         enableEdgeToEdge()
         Cloud.init(applicationContext)
-        FakeXcRelay.cacheDir = cacheDir
+        SocialXcStore.init(applicationContext)
         if (Feature.xcCalls) XcCalls.init(applicationContext)
-        ActLog.add("APP", "Xconnect opened (X3: real encryption ${!Xc.DEBUG_FAKE}, relay on this phone ${Xc.LOCAL_RELAY})")
+        XconnectSetup.apply(this)   // 0.9.41: the shortcut gets the new icon here too
+        ActLog.add("APP", "Xconnect opened (friends' chats, same screens as in Xstream)")
         setContent {
             StreamNestTheme {
                 var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                var under by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val user by Cloud.user.collectAsStateWithLifecycle()
-                LaunchedEffect(user?.uid) {
-                    user?.uid?.let { uid -> runCatching { Xc.start(applicationContext, uid) { ActLog.add("APP", it) } }.onFailure { ActLog.add("APP", "Xconnect couldn't start: ${it.message}") } }
-                }
                 Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
-                    when {
-                        !openingDone -> XconnectOpening { openingDone = true }
-                        user == null -> XconnectSignIn()
-                        else -> XconnectShell(user?.email.orEmpty())
+                    // Drawn once the logo has landed, so its first frame never disturbs the opening.
+                    if (under || openingDone) {
+                        if (user == null) XconnectSignIn() else ConnectScreens(onExit = null, onTogether = { toXstream(room = true) }, onJoin = { toXstream(room = false) })
                     }
+                    if (!openingDone) XconnectOpening(onLanded = { under = true }) { openingDone = true }
                 }
             }
         }
+    }
+
+    /** Watch together lives in Xstream: opens it, on its Watch together page ([room]) or with the invite just set. */
+    private fun toXstream(room: Boolean) {
+        runCatching { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("social", room)) }
     }
 }
 
@@ -172,99 +176,54 @@ private fun XconnectSignIn() {
 // ───────────────────────────── Opening ─────────────────────────────
 
 /**
- * Xconnect opening: Xstream Music's opening (MusicLogoOpening) with its timings and easing, in Xconnect's colours and
- * with Xconnect's logo: the logo pops in, the wordmark slides in, the X pops while the waves pulse out, then everything
- * fades and the X zooms toward you.
+ * Xconnect's opening (0.9.41, logo A): the bubble draws itself, the two ribbons of the X land, the CONNECT pill pops, the
+ * name comes up, then the bubble opens into your chats. Under two seconds; everything runs in the drawing step only.
  */
 @Composable
-private fun XconnectOpening(onDone: () -> Unit) {
-    val bg = remember { Animatable(0f) }
-    val mark = remember { Animatable(0f) }
+private fun XconnectOpening(onLanded: () -> Unit, onDone: () -> Unit) {
+    val bubble = remember { Animatable(0f) }
+    val left = remember { Animatable(0f) }
+    val right = remember { Animatable(0f) }
+    val pill = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }
-    val x = remember { Animatable(0f) }
-    val pulse = remember { Animatable(0f) }
-    val zoom = remember { Animatable(1f) }
-    val out = remember { Animatable(1f) }
-    val xAlpha = remember { Animatable(1f) }
+    val zoom = remember { Animatable(0f) }
+    val landed by rememberUpdatedState(onLanded)
     val done by rememberUpdatedState(onDone)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     LaunchedEffect(Unit) {
-        launch { bg.animateTo(1f, tween(600)) }
-        launch { delay(260); mark.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f)) }
-        launch { delay(780); word.animateTo(1f, tween(480, easing = FastOutSlowInEasing)) }
-        delay(980)
-        launch { pulse.animateTo(3f, tween(900, easing = LinearEasing)) }
-        x.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 300f))
-        delay(650)
-        launch { out.animateTo(0f, tween(320)) }
-        launch { delay(250); bg.animateTo(0f, tween(800)) }
-        launch { delay(260); xAlpha.animateTo(0f, tween(700)) }
-        zoom.animateTo(26f, tween(950, easing = CubicBezierEasing(0.6f, 0f, 0.8f, 0.4f)))
+        launch { bubble.animateTo(1f, tween(560, easing = FastOutSlowInEasing)) }
+        launch { delay(320); left.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 330f)) }
+        launch { delay(420); right.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 330f)) }
+        launch { delay(640); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+        launch { delay(700); pill.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 480f)) }
+        launch { delay(760); word.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 300f)) }
+        delay(1280)
+        landed()
+        delay(260)
+        zoom.animateTo(1f, tween(430, easing = CubicBezierEasing(0.6f, 0f, 0.85f, 0.6f)))
         done()
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = bg.value }) {
-            drawRect(Brush.linearGradient(listOf(Color(0xFF230609), Color(0xFF12060A), XcColors.Bg), Offset.Zero, Offset(size.width, size.height)))
-            drawRect(Brush.radialGradient(listOf(Color(0x66E8323F), Color.Transparent), Offset(size.width * 0.5f, size.height * 0.2f), size.maxDimension * 0.6f))
-            drawRect(Brush.radialGradient(listOf(Color(0x55B3121F), Color.Transparent), Offset(size.width * 0.5f, size.height * 0.9f), size.maxDimension * 0.8f))
-        }
-        Row(Modifier.align(Alignment.Center).offset(y = (-20).dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.graphicsLayer {
-                val v = mark.value
-                alpha = v.coerceIn(0f, 1f) * out.value
-                scaleX = 0.5f + 0.5f * v; scaleY = scaleX
-            }) {
-                Canvas(Modifier.size(76.dp)) {
-                    xconnectLogo()
-                    for (i in 0..2) {
-                        val p = pulse.value - i
-                        if (p > 0f && p < 1f) drawCircle(XcColors.Accent.copy(alpha = (1f - p) * 0.7f), size.minDimension * (0.36f + 0.5f * p), style = Stroke(3.dp.toPx() * (1f - p) + 1f))
-                    }
-                }
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = 1f - ((zoom.value - 0.4f) / 0.6f).coerceIn(0f, 1f) }
+            .drawBehind {
+                drawRect(XcColors.Bg)
+                drawRect(Brush.radialGradient(listOf(Color(0xFF3B0C16), XcColors.Bg), Offset(size.width / 2f, size.height * 0.46f), size.maxDimension * 0.5f), alpha = bubble.value)
+            },
+        Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(Modifier.size(240.dp).graphicsLayer { val z = 1f + 9f * zoom.value * zoom.value; scaleX = z; scaleY = z; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.46f) }) {
+                xconnectLogo(tile = false, bubble = bubble.value, left = left.value, right = right.value, pill = pill.value)
             }
-            Spacer(Modifier.width(14.dp))
-            // The X: pops, then zooms toward you (one text layer, scaled; never redrawn bigger).
-            Box(Modifier.size((44 * 0.62f).dp, (44 * 1.2f).dp), Alignment.Center) {
-                Box(Modifier.wrapContentSize(unbounded = true).graphicsLayer {
-                    val v = x.value
-                    alpha = v.coerceIn(0f, 1f) * xAlpha.value
-                    val s = (0.4f + 0.6f * v) * zoom.value / 6f
-                    scaleX = s; scaleY = s
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                }, Alignment.Center) {
-                    Box(Modifier.size((44 * 6 * 1.5f).dp).background(Brush.radialGradient(listOf(Color(0x88E8323F), Color(0x22E8323F), Color.Transparent))))
-                    Text("X", fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = (44 * 6).sp, color = Color.White)
-                }
+            Row(Modifier.graphicsLayer { alpha = (word.value * (1f - zoom.value * 3f)).coerceIn(0f, 1f); translationY = (1f - word.value) * 34.dp.toPx() }) {
+                Text("X", fontSize = 40.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = (-1).sp)
+                Text("connect", fontSize = 40.sp, fontWeight = FontWeight.Black, color = XcColors.Accent, letterSpacing = (-1).sp)
             }
-            Text(
-                "connect",
-                Modifier.graphicsLayer { alpha = word.value * out.value; translationX = (1f - word.value) * -18.dp.toPx() },
-                fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 44.sp, letterSpacing = (-1).sp, color = XcColors.Accent,
-            )
         }
     }
 }
-
-/**
- * STAND-IN logo (until the owner picks A–E): a dark rounded tile with a teal speech bubble and three dots. Drawn on the
- * whole canvas. Same art as res/drawable/ic_xconnect_*.xml.
- */
-internal fun DrawScope.xconnectLogo() {
-    val s = size.minDimension
-    drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF301216), Color(0xFF150A0C), XcColors.Bg)), Offset.Zero, Size(s, s), CornerRadius(s * 0.225f))
-    drawRoundRect(Color.White.copy(alpha = 0.08f), Offset(s * 0.005f, s * 0.005f), Size(s * 0.99f, s * 0.99f), CornerRadius(s * 0.22f), style = Stroke(s * 0.01f))
-    // bubble
-    drawRoundRect(Brush.verticalGradient(listOf(XcColors.Accent, XcColors.Accent2)), Offset(s * 0.2f, s * 0.24f), Size(s * 0.6f, s * 0.44f), CornerRadius(s * 0.2f))
-    val tail = androidx.compose.ui.graphics.Path().apply {
-        moveTo(s * 0.32f, s * 0.62f); lineTo(s * 0.28f, s * 0.78f); lineTo(s * 0.46f, s * 0.66f); close()
-    }
-    drawPath(tail, XcColors.Accent2)
-    for (i in 0..2) drawCircle(XcColors.OnAccent, s * 0.045f, Offset(s * (0.37f + 0.13f * i), s * 0.46f))
-}
-
-@Composable
-fun XconnectLogo(size: Dp, modifier: Modifier = Modifier) { Canvas(modifier.size(size)) { xconnectLogo() } }
 
 // ───────────────────────────── Shell ─────────────────────────────
 
@@ -272,139 +231,124 @@ internal enum class XcTab(val label: String, val icon: ImageVector) {
     Chats("Chats", Icons.Outlined.ChatBubbleOutline), Calls("Calls", Icons.Outlined.Call), Rooms("Rooms", Icons.Outlined.Groups), You("You", Icons.Outlined.Person)
 }
 
-@Composable
-private fun XconnectShell(email: String) {
-    fun soon(what: String) = XcToast.show("$what comes in a later test build")
-    XconnectHome(Xc.store, embedded = false, onNew = { soon("New chat, new group and new call") }, onCall = { soon("Calls") }) { YouTab(email, ::soon) }
-}
-
 /**
- * The Xconnect screens: Chats · Calls · (Rooms) · You, and a chat opening over them. Used by the Xconnect app
- * ([embedded] false: its own tab bar at the bottom) and, from 0.9.33 (batch 2 B2), by the Liquid glass theme's Connect tab
- * ([embedded] true: the tabs sit at the top, the app's own bar stays at the bottom and steps aside inside a chat).
+ * The Xconnect screens: Chats · Calls · Rooms · You, and a chat opening over them. The same everywhere (0.9.41): the
+ * Xconnect app and Xstream's Connect tab. [onExit]: inside Xstream, the arrow back to it (null in the Xconnect app).
  */
 @Composable
 fun XconnectHome(
     store: com.example.streamnest.xconnect.XcStore,
-    embedded: Boolean,
-    onNew: () -> Unit,
+    onExit: (() -> Unit)?,
     onCall: (com.example.streamnest.xconnect.XcCall) -> Unit,
-    onChatOpen: (Boolean) -> Unit = {},
-    rooms: (@Composable () -> Unit)? = null,
-    pickNew: (@Composable (done: (String?) -> Unit) -> Unit)? = null,
+    rooms: @Composable () -> Unit,
+    pickNew: @Composable (done: (String?) -> Unit) -> Unit,
     you: @Composable () -> Unit,
 ) {
+    val ctx = LocalContext.current
     var picking by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(XcTab.Chats) }
     var openChat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
-    val tabs = XcTab.values().filter { it != XcTab.Rooms || rooms != null }
-    val bottomPad = if (embedded) 130.dp else 110.dp
-    LaunchedEffect(openChat) { onChatOpen(openChat != null) }
-    fun soon(what: String) = XcToast.show("$what comes in a later test build")
-    Box(Modifier.fillMaxSize().background(if (embedded) Color.Transparent else XcColors.Bg)) {
-        AnimatedContent(
-            openChat,
-            transitionSpec = {
-                if (targetState != null) (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { it } + fadeIn(tween(200))) togetherWith fadeOut(tween(220))
-                else fadeIn(tween(200)) togetherWith (slideOutHorizontally(tween(240)) { it } + fadeOut(tween(220)))
-            },
-            label = "xcChat",
-        ) { id ->
-            if (id != null) XcChatScreen(store, id) { openChat = null }
-            else Box(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                    if (!embedded && (Xc.DEBUG_FAKE || Xc.LOCAL_RELAY)) TestBanner()
-                    if (embedded) TopTabs(tabs, tab) { tab = it }
-                    AnimatedContent(tab, Modifier.weight(1f), transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "xcTab") { t ->
+    val bottomPad = 110.dp
+    val call by XcCalls.state.collectAsState()
+    val inCall = call?.phase?.over == false
+    androidx.activity.compose.BackHandler(picking) { picking = false }
+    androidx.activity.compose.BackHandler(!picking && openChat == null && tab != XcTab.Chats) { tab = XcTab.Chats }
+    Column(Modifier.fillMaxSize().background(XcColors.Bg)) {
+        // A call is on (in its small window or behind): one tap brings it back.
+        androidx.compose.animation.AnimatedVisibility(inCall) {
+            Row(
+                Modifier.fillMaxWidth().background(XcColors.Accent2).clickable { XcCalls.show(ctx) }.statusBarsPadding().padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Call, null, Modifier.size(16.dp), tint = Color.White)
+                Text("  Tap to return to the call", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().then(if (inCall) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
+            AnimatedContent(
+                openChat,
+                transitionSpec = {
+                    // The chat slides over the list while the list moves back a little and dims; back is the same, reversed.
+                    val move = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.95f, stiffness = 380f)
+                    if (targetState != null) (slideInHorizontally(move) { it } togetherWith (slideOutHorizontally(move) { -it / 4 } + fadeOut(tween(260), 0.35f))).apply { targetContentZIndex = 1f }
+                    else ((slideInHorizontally(move) { -it / 4 } + fadeIn(tween(260), 0.35f)) togetherWith slideOutHorizontally(move) { it }).apply { targetContentZIndex = -1f }
+                },
+                label = "xcChat",
+            ) { id ->
+                if (id != null) XcChatScreen(store, id) { openChat = null }
+                else Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
+                    AnimatedContent(tab, Modifier.fillMaxSize().statusBarsPadding(), transitionSpec = {
+                        val d = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        val move = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.95f, stiffness = 420f)
+                        (slideInHorizontally(move) { d * it / 3 } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(move) { -d * it / 3 } + fadeOut(tween(140)))
+                    }, label = "xcTab") { t ->
                         when (t) {
                             XcTab.Chats -> Column(Modifier.fillMaxSize()) {
-                                TopBar("Chats", brand = !embedded) {
-                                    if (!embedded) RoundIcon(Icons.Outlined.QrCodeScanner, "Link a device") { soon("Linked devices") }
-                                    if (!embedded) RoundIcon(Icons.Filled.MoreVert, "More") { soon("The menu") }
+                                TopBar("Chats", brand = true, onBack = onExit) {
+                                    Box {
+                                        RoundIcon(Icons.Filled.MoreVert, "More") { menu = true }
+                                        androidx.compose.material3.DropdownMenu(menu, { menu = false }, Modifier.background(XcColors.Card)) {
+                                            @Composable fun row(label: String, icon: ImageVector, act: () -> Unit) = androidx.compose.material3.DropdownMenuItem(
+                                                text = { Text(label, color = Color.White) }, leadingIcon = { Icon(icon, null, tint = Color.White) }, onClick = { menu = false; act() })
+                                            row("New chat", Icons.Outlined.ChatBubbleOutline) { picking = true }
+                                            row("New call", Icons.Outlined.Call) { tab = XcTab.Calls }
+                                            row("Settings", Icons.Outlined.Person) { tab = XcTab.You }
+                                        }
+                                    }
                                 }
                                 XcChatList(store, query, { query = it }, filter, { filter = it }, bottomPad) { openChat = it }
                             }
-                            XcTab.Calls -> CallsTab(store, bottomPad, onNew, onCall)
-                            XcTab.Rooms -> rooms?.invoke()
+                            XcTab.Calls -> CallsTab(store, bottomPad, onNew = {}, onCall)
+                            XcTab.Rooms -> rooms()
                             XcTab.You -> you()
                         }
                     }
+                    androidx.compose.animation.AnimatedVisibility(tab == XcTab.Chats, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 96.dp),
+                        enter = androidx.compose.animation.scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f)) + fadeIn(), exit = androidx.compose.animation.scaleOut(tween(140)) + fadeOut(tween(140))) {
+                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable { picking = true }, Alignment.Center) {
+                            Icon(Icons.Filled.Add, "New chat", tint = XcColors.OnAccent)
+                        }
+                    }
+                    TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
                 }
-                if (tab == XcTab.Chats) Box(
-                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = if (embedded) 108.dp else 96.dp).size(56.dp)
-                        .clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable { if (pickNew != null) picking = true else onNew() },
-                    Alignment.Center,
-                ) { Icon(Icons.Filled.Add, "New chat", tint = XcColors.OnAccent) }
-                if (!embedded) TabBar(tabs, tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
             }
-        }
-        if (picking && pickNew != null) pickNew { id -> picking = false; if (id != null) openChat = id }
-        XcToastHost()
-    }
-}
-
-/** Embedded (Connect tab): the sections as a pill row at the top. */
-@Composable
-private fun TopTabs(tabs: List<XcTab>, tab: XcTab, onTab: (XcTab) -> Unit) {
-    Row(
-        Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(Color(0x1AFFFFFF)).border(1.dp, XcColors.Line, RoundedCornerShape(22.dp)).padding(4.dp),
-    ) {
-        tabs.forEach { t ->
-            val on = t == tab
-            Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0x29E8323F) else Color.Transparent).clickable { onTab(t) }.padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(t.icon, null, Modifier.size(17.dp), tint = if (on) XcColors.Accent else XcColors.Sub)
-                Text(" ${t.label}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) XcColors.Accent else Color.White, maxLines = 1)
-            }
+            if (picking) pickNew { id -> picking = false; if (id != null) openChat = id }
+            XcToastHost()
         }
     }
 }
 
-/** While the stand-ins are on: nothing here is encrypted yet, and nothing is sent. */
+/** The floating bar: the red shape glides to the tab you pick. */
 @Composable
-private fun TestBanner() {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(12.dp))
-            .background(Color(0x14FFB8AE)).border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun TabBar(tab: XcTab, modifier: Modifier, onTab: (XcTab) -> Unit) {
+    val tabs = XcTab.values()
+    BoxWithConstraints(
+        modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 16.dp).fillMaxWidth().height(62.dp)
+            .clip(RoundedCornerShape(31.dp)).background(Color(0xF512151C)).border(1.dp, XcColors.Line, RoundedCornerShape(31.dp)).padding(5.dp),
     ) {
-        Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = Color(0xFFFFB8AE))
-        Spacer(Modifier.width(8.dp))
-        Text(if (Xc.DEBUG_FAKE) "Test build: stand-in encryption, nothing is sent" else "Test build: real encryption; the server isn't live yet, so only the test contact on this phone answers",
-            fontSize = 12.sp, color = Color(0xFFFFB8AE), lineHeight = 15.sp)
-    }
-}
-
-@Composable
-private fun TabBar(tabs: List<XcTab>, tab: XcTab, modifier: Modifier, onTab: (XcTab) -> Unit) {
-    Row(
-        modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 16.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp)).background(Color(0xDB12151C)).border(1.dp, XcColors.Line, RoundedCornerShape(26.dp))
-            .padding(8.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
-    ) {
-        tabs.forEach { t ->
-            val on = t == tab
-            Column(
-                Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) Color(0x1AE8323F) else Color.Transparent)
-                    .clickable { onTab(t) }.padding(horizontal = 18.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(t.icon, t.label, Modifier.size(22.dp), tint = if (on) XcColors.Accent else XcColors.Sub)
-                Text(t.label, fontSize = 11.sp, color = if (on) XcColors.Accent else XcColors.Sub)
+        val w = maxWidth / tabs.size
+        val at = androidx.compose.animation.core.animateFloatAsState(tab.ordinal.toFloat(), spring(dampingRatio = 0.72f, stiffness = 420f), label = "xcTabAt")
+        Box(Modifier.width(w).fillMaxHeight().graphicsLayer { translationX = at.value * w.toPx() }.clip(RoundedCornerShape(26.dp)).background(Color(0x33E8323F)))
+        Row(Modifier.fillMaxSize()) {
+            tabs.forEach { t ->
+                val on = t == tab
+                val c by androidx.compose.animation.animateColorAsState(if (on) Color(0xFFFF5A66) else XcColors.Sub, tween(200), label = "xcTabColour")
+                Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp)).clickable { onTab(t) }, Arrangement.Center, Alignment.CenterHorizontally) {
+                    Icon(t.icon, null, Modifier.size(22.dp), tint = c)
+                    Text(t.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c)
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun TopBar(title: String, brand: Boolean, actions: @Composable RowScope.() -> Unit) {
+internal fun TopBar(title: String, brand: Boolean, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) { RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back to ${Brand.NAME}", onBack); Spacer(Modifier.width(10.dp)) }
         Row(Modifier.weight(1f)) {
             if (brand) {
                 Text("X", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = (-0.5).sp)
@@ -507,48 +451,5 @@ private fun NewCallSheet(open: Boolean, onClose: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun YouTab(email: String, soon: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(bottom = 110.dp)) {
-        TopBar("You", brand = false) {}
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(XcColors.Card).padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            XconnectLogo(52.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Signed in with your ${Brand.NAME} account", fontSize = 13.sp, color = XcColors.Sub)
-                Text(email.ifBlank { "Signed in" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        listOf(
-            Triple(Icons.Outlined.Lock, "Privacy", "Last seen, online, read receipts"),
-            Triple(Icons.Outlined.Timer, "Disappearing messages", "Off · 24 h · 7 days"),
-            Triple(Icons.Outlined.Backup, "Encrypted backup", "With your own passphrase"),
-            Triple(Icons.Outlined.Devices, "Linked devices", "Scan a code to link a laptop"),
-            Triple(Icons.Outlined.Videocam, "Calls", "HD video, data saver, always relay"),
-        ).forEach { (icon, title, line) ->
-            Row(Modifier.fillMaxWidth().clickable { soon(title) }.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, Modifier.size(22.dp), tint = XcColors.Accent)
-                Spacer(Modifier.width(16.dp))
-                Column {
-                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(line, fontSize = 13.sp, color = XcColors.Sub)
-                }
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        Text(
-            if (Xc.DEBUG_FAKE) "Xconnect test build. Messages and calls will be end-to-end encrypted; this build uses stand-ins and sends nothing."
-            else if (Xc.LOCAL_RELAY) "Test build: chats with the test contact are sealed with keys made on this phone; the Xconnect server isn't live yet, so nothing is sent. Calls with friends are encrypted between the phones; setting up a call goes through ${Brand.NAME}'s cloud."
-            else "Messages are sealed with your own keys. Calls are encrypted.",
-            Modifier.padding(horizontal = 24.dp, vertical = 8.dp).align(Alignment.CenterHorizontally),
-            fontSize = 12.sp, color = XcColors.Sub,
-        )
     }
 }

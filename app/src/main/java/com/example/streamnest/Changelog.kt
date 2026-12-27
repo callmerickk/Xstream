@@ -13,6 +13,15 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.41", "27 Dec 2026", "Xconnect: one app, a new look and freer calls", listOf(
+        "Xconnect has its real logo: on the icon, the shortcut and a new opening",
+        "Inside Xstream and from its own icon, Xconnect is now the same app with the same friends and chats",
+        "The message box: emoji, GIFs and stickers on the left, then the paperclip, camera and a round mic",
+        "Voice notes to your friends: hold the mic, slide left to cancel, play at 1×, 1.5× or 2×",
+        "Turn on video in the middle of a voice call. Your friend can stay on audio, and either of you can turn video off and keep talking",
+        "Answer a video call with your camera off, send reactions in a call, and make the call a small window while you chat",
+        "Messages, reactions, tabs and pictures in calls all move smoothly",
+    )),
     Release("0.9.37", "26 Dec 2026", "Xconnect: calls", listOf(
         "Voice and video calls with your friends: the phone and camera buttons in a chat, or New call in the Calls tab",
         "An incoming call fills the screen (also over the lock screen), rings and vibrates for 40 seconds, with Accept and Decline in the notification too",

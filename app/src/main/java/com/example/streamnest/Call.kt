@@ -126,6 +126,9 @@ object Call {
     @Volatile private var callAudio = false
     /** 0.9.37: Xconnect video calls send 720p at 30 fps (Watch together keeps 480p at 15 fps). */
     @Volatile var hdCamera = false
+    /** 0.9.41: emojis a friend sent during a call; the call screen lets them float up. */
+    val callReacts = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+    fun sendReact(to: String, e: String) = Together.signal(to, buildJsonObject { put("t", "react"); put("e", e) })
     @Volatile private var held = false
     @Volatile private var initialized = false
     /** 0.9.8: the player sets this while the movie buffers. */
@@ -224,6 +227,7 @@ object Call {
         var videoT: RtpTransceiver? = null
         var remoteAudio: AudioTrack? = null
         var remoteSet = false
+        var again = false               // 0.9.41: a change waits for the last offer to finish
         val pendingIce = mutableListOf<IceCandidate>()
         val made = System.currentTimeMillis()
         var askedLow = false            // 0.9.8: this friend asked me for lighter video
@@ -390,7 +394,11 @@ object Call {
                     }
                 }
             }
-            override fun onSignalingChange(s: PeerConnection.SignalingState) {}
+            override fun onSignalingChange(s: PeerConnection.SignalingState) {
+                // 0.9.41: a camera or mic change that came while the phones were still agreeing on the last one is sent now
+                // (it used to be dropped, so a camera turned on right then never showed on the other phone).
+                if (s == PeerConnection.SignalingState.STABLE) scope.launch { peer?.takeIf { it.again && peers[uid] === it && it.pc.signalingState() == PeerConnection.SignalingState.STABLE }?.let { it.again = false; attachTracks(it); sendOffer(it) } }
+            }
             override fun onIceConnectionReceivingChange(b: Boolean) {}
             override fun onIceGatheringChange(s: PeerConnection.IceGatheringState) {}
             override fun onIceCandidatesRemoved(c: Array<out IceCandidate>) {}
@@ -541,14 +549,16 @@ object Call {
     private fun renegotiate() {
         peers.values.forEach { p ->
             attachTracks(p)
-            if (p.offerer) { if (p.pc.signalingState() == PeerConnection.SignalingState.STABLE) sendOffer(p) }
+            if (p.offerer) { if (p.pc.signalingState() == PeerConnection.SignalingState.STABLE) sendOffer(p) else p.again = true }
             else Together.signal(p.uid, buildJsonObject { put("t", "reneg") })
         }
     }
 
     private fun onSignal(from: String, msg: JsonObject) {
         when (msg["t"]?.jsonPrimitive?.contentOrNull) {
-            "reneg" -> { peers[from]?.takeIf { it.offerer && it.pc.signalingState() == PeerConnection.SignalingState.STABLE }?.let { attachTracks(it); sendOffer(it) } }
+            "reneg" -> peers[from]?.takeIf { it.offerer }?.let { if (it.pc.signalingState() == PeerConnection.SignalingState.STABLE) { attachTracks(it); sendOffer(it) } else it.again = true }
+            // 0.9.41: a friend's reaction in a call (older apps ignore it).
+            "react" -> msg["e"]?.jsonPrimitive?.contentOrNull?.take(8)?.let { callReacts.tryEmit(it) }
             "offer" -> {
                 val cid = msg["c"]?.jsonPrimitive?.contentOrNull ?: ""
                 val old = peers[from]

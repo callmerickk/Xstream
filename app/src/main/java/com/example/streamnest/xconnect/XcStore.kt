@@ -51,13 +51,15 @@ data class XcMessage(
     val readAt: Long = 0L,
     /** A view-once photo (opens once, then it is gone). */
     val viewOnce: Boolean = false,
+    /** 0.9.41: stays the same when a sent message gets its cloud id, so its bubble isn't drawn as a new one. */
+    val key: String = id,
 ) {
     val mine get() = from == XcStore.ME
     /** One line for the chat list, a reply's quote or a notification. */
     fun summary(): String = when {
         voice != null -> "🎤 Voice message (${durationLabel(voice.durationMs)})"
         photo != null -> if (text.isNotBlank()) "📷 $text" else "📷 Photo"
-        else -> text
+        else -> XcRich.plain(text)
     }
 }
 

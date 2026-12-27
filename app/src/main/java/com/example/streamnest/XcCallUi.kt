@@ -21,10 +21,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -52,7 +51,9 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Headset
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -73,19 +74,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -131,7 +132,29 @@ class XcCallActivity : ComponentActivity() {
         Cloud.init(applicationContext)
         XcCalls.init(applicationContext)
         asked.value = intent
-        setContent { StreamNestTheme { XcCallScreen(asked, onClose = { finish() }) } }
+        // Back makes the call small instead of leaving it.
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { if (live()) small() else finish() }
+        })
+        setContent { StreamNestTheme { XcCallScreen(asked, inSmall, onSmall = ::small, onClose = { finish() }) } }
+    }
+
+    /** 0.9.41: the call in Android's small floating window (over any app; drag it anywhere, tap it to return). */
+    private val inSmall = MutableStateFlow(false)
+    private fun live() = XcCalls.state.value?.phase.let { it == XcCallPhase.Connected || it == XcCallPhase.Reconnecting || it == XcCallPhase.Connecting || it == XcCallPhase.Calling }
+    private fun small() {
+        val ok = Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) && runCatching {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(9, 14)).build())
+        }.getOrDefault(false)
+        if (!ok) moveTaskToBack(true)   // no small window on this phone: the call goes on behind, its notification brings it back
+    }
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); if (live() && !inSmall.value && !asking) small() }
+    /** A permission question is on screen (it must not turn the call small). */
+    @Volatile internal var asking = false
+    @Deprecated("Deprecated in Java")
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
+        @Suppress("DEPRECATION") super.onPictureInPictureModeChanged(isInPictureInPictureMode)
+        inSmall.value = isInPictureInPictureMode
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -144,8 +167,11 @@ class XcCallActivity : ComponentActivity() {
 private fun has(ctx: Context, p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-private fun XcCallScreen(asked: MutableStateFlow<Intent?>, onClose: () -> Unit) {
+private fun XcCallScreen(asked: MutableStateFlow<Intent?>, inSmall: MutableStateFlow<Boolean>, onSmall: () -> Unit, onClose: () -> Unit) {
     val ctx = LocalContext.current
+    val tiny by inSmall.collectAsState()
+    var camFor by remember { mutableStateOf(false) }   // the camera question is for turning video on during the call
+    var withCam by remember { mutableStateOf(true) }   // an incoming video call can be answered with the camera off
     val call by XcCalls.state.collectAsState()
     val ask by asked.collectAsState()
     var waiting by remember { mutableStateOf(false) }   // the permission question is up
@@ -154,6 +180,11 @@ private fun XcCallScreen(asked: MutableStateFlow<Intent?>, onClose: () -> Unit) 
 
     val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         waiting = false
+        if (camFor) {
+            camFor = false
+            if (res[Manifest.permission.CAMERA] == true) XcCalls.camera(ctx, true) else XcToast.show("Allow the camera to turn on video")
+            return@rememberLauncherForActivityResult
+        }
         val mic = res[Manifest.permission.RECORD_AUDIO] ?: has(ctx, Manifest.permission.RECORD_AUDIO)
         val dial = pendingDial; pendingDial = null
         val video = dial?.third ?: call?.video ?: false
@@ -162,17 +193,19 @@ private fun XcCallScreen(asked: MutableStateFlow<Intent?>, onClose: () -> Unit) 
             if (mic) XcCalls.dial(dial.first, dial.second, dial.third)
             else { XcToast.show("Allow the microphone to make calls"); onClose() }
         } else {
-            if (mic) XcCalls.accept() else XcCalls.refused("Microphone permission is off")
+            if (mic) XcCalls.accept(withCam) else XcCalls.refused("Microphone permission is off")
         }
     }
     fun need(video: Boolean): Array<String> = (listOf(Manifest.permission.RECORD_AUDIO) + if (video) listOf(Manifest.permission.CAMERA) else emptyList())
         .filter { !has(ctx, it) }.toTypedArray()
     fun acceptNow() {
         val c = XcCalls.state.value ?: return
-        val p = need(c.video)
-        if (p.isEmpty()) XcCalls.accept() else { waiting = true; perms.launch(p) }
+        val p = need(c.video && withCam)
+        if (p.isEmpty()) XcCalls.accept(withCam) else { waiting = true; (ctx as? XcCallActivity)?.asking = true; perms.launch(p) }
     }
 
+    LaunchedEffect(call?.id) { withCam = true; camNote = null }
+    LaunchedEffect(waiting) { (ctx as? XcCallActivity)?.asking = waiting }
     // What this screen was opened for: dial a friend, or accept from the notification.
     LaunchedEffect(ask) {
         val i = ask ?: return@LaunchedEffect
@@ -182,7 +215,7 @@ private fun XcCallScreen(asked: MutableStateFlow<Intent?>, onClose: () -> Unit) 
             val name = i.getStringExtra(XcCallActivity.DIAL_NAME).orEmpty()
             val video = i.getBooleanExtra(XcCallActivity.DIAL_VIDEO, false)
             val p = need(video)
-            if (p.isEmpty()) XcCalls.dial(peer, name, video) else { pendingDial = Triple(peer, name, video); waiting = true; perms.launch(p) }
+            if (p.isEmpty()) XcCalls.dial(peer, name, video) else { pendingDial = Triple(peer, name, video); waiting = true; (ctx as? XcCallActivity)?.asking = true; perms.launch(p) }
         } else if (i.getBooleanExtra(XcCallActivity.ACCEPT, false)) acceptNow()
     }
     // Nothing to show (the call ended and its last word was shown, or it was never there): close.
@@ -194,15 +227,18 @@ private fun XcCallScreen(asked: MutableStateFlow<Intent?>, onClose: () -> Unit) 
 
     val c = call
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2A070C), Color(0xFF14060A), XcColors.Bg)))) {
-        if (c != null) CallBody(c, camNote, onAccept = { acceptNow() }, onCamOn = {
-            if (has(ctx, Manifest.permission.CAMERA)) Call.setCam(true) else { waiting = true; perms.launch(arrayOf(Manifest.permission.CAMERA)) }
+        if (c != null) CallBody(c, camNote, tiny, withCam, onWithCam = { withCam = it }, onSmall = onSmall, onAccept = { acceptNow() }, onCam = { on ->
+            if (!on || has(ctx, Manifest.permission.CAMERA)) XcCalls.camera(ctx, on)
+            else { camFor = true; waiting = true; (ctx as? XcCallActivity)?.asking = true; perms.launch(arrayOf(Manifest.permission.CAMERA)) }
         })
-        XcToastHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
+        if (!tiny) XcToastHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
     }
 }
 
+private class Floating(val id: Long, val emoji: String, val x: Float)
+
 @Composable
-private fun CallBody(c: XcCallInfo, camNote: String?, onAccept: () -> Unit, onCamOn: () -> Unit) {
+private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Boolean, onWithCam: (Boolean) -> Unit, onSmall: () -> Unit, onAccept: () -> Unit, onCam: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val videos by Call.videos.collectAsState()
     val mine by Call.localVideo.collectAsState()
@@ -210,70 +246,153 @@ private fun CallBody(c: XcCallInfo, camNote: String?, onAccept: () -> Unit, onCa
     val cam by Call.camOn.collectAsState()
     val front by Call.frontCam.collectAsState()
     val route by XcAudio.route.collectAsState()
-    val remote = videos[c.peer]
-    val showRemote = c.video && remote != null && (c.phase == XcCallPhase.Connected || c.phase == XcCallPhase.Reconnecting)
-    val self = mine.takeIf { c.video && cam && !c.phase.over }
-    // 0.9.40: tap the small window: you and your friend change places. Tap the big picture: the buttons hide.
+    val members by Together.members.collectAsState()
+    val quality by Call.quality.collectAsState()
+    val talking by Call.talking.collectAsState()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val linked = c.phase == XcCallPhase.Connected || c.phase == XcCallPhase.Reconnecting
+    val friendCam = members[c.peer]?.cam == true
+    // 0.9.41: what shows follows each side's own camera, not how the call began: a voice call can get your picture, your
+    // friend's, both or none at any time, and nobody is made to turn theirs on.
+    val remote = videos[c.peer].takeIf { linked && friendCam }
+    val self = mine.takeIf { cam && !c.phase.over }
     var selfBig by remember(c.id) { mutableStateOf(false) }
     var controls by remember(c.id) { mutableStateOf(true) }
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val selfAlone = !showRemote && self != null   // while it rings: your own camera fills the screen
-    val videoOn = showRemote || selfAlone
-    LaunchedEffect(showRemote) { if (!showRemote) controls = true }
+    val both = remote != null && self != null
+    LaunchedEffect(both) { if (!both) selfBig = false }
+    LaunchedEffect(remote == null && self == null) { controls = true }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(c.phase) { while (true) { nowMs = System.currentTimeMillis(); delay(500) } }
 
-    Box(Modifier.fillMaxSize()) {
-        val swapped = selfBig && self != null
-        val big = if (showRemote) (if (swapped) self else remote) else self
-        if (big != null) CallVideo(big, mirror = big === self && front, Modifier.fillMaxSize()
-            .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, enabled = showRemote) { controls = !controls })
-        // A big picture of the friend when there's no video (and while it rings).
-        if (controls) Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = if (videoOn) 18.dp else 70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.clip(CircleShape).background(Color(0x33000000)).border(1.dp, Color(0x22FFFFFF), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Lock, null, Modifier.size(12.dp), tint = XcColors.Seen)
-                Spacer(Modifier.width(5.dp))
-                Text("Encrypted", fontSize = 12.sp, color = Color(0xD9FFFFFF))
+    // Your friend turned video on while yours is off: a quiet note with a choice.
+    var ask by remember(c.id) { mutableStateOf(false) }
+    var hadFriendCam by remember(c.id) { mutableStateOf(c.video) }
+    LaunchedEffect(friendCam, linked) {
+        if (!linked) return@LaunchedEffect
+        if (friendCam && !hadFriendCam) { XcSound.camOn(ctx); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); if (!Call.camOn.value) ask = true }
+        if (!friendCam && hadFriendCam && c.phase == XcCallPhase.Connected && nowMs - c.connectedAt > 4_000) XcSound.camOff(ctx)
+        if (!friendCam) ask = false
+        hadFriendCam = friendCam
+    }
+    LaunchedEffect(cam) { if (cam) ask = false }
+    LaunchedEffect(ask) { if (ask) { delay(12_000); ask = false } }
+
+    // Reactions that float up, yours and your friend's.
+    val floats = remember(c.id) { androidx.compose.runtime.mutableStateListOf<Floating>() }
+    var pickReact by remember(c.id) { mutableStateOf(false) }
+    fun float(e: String) { repeat(4) { floats += Floating(System.nanoTime() + it, e, 0.2f + 0.6f * Math.random().toFloat()) } }
+    LaunchedEffect(c.id) { Call.callReacts.collect { float(it) } }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val W = maxWidth; val H = maxHeight
+        // While it rings (or your friend has no picture and the call isn't connected yet) your own camera fills the screen.
+        val selfFull = self != null && remote == null && !linked
+        if (remote == null && self == null || remote == null && !selfFull || tiny && remote == null) Box(Modifier.fillMaxSize(), Alignment.Center) {
+            val ringing = c.phase == XcCallPhase.Ringing || c.phase == XcCallPhase.Calling
+            val size = if (tiny) 64.dp else 128.dp
+            val t = rememberInfiniteTransition(label = "ring").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = androidx.compose.animation.core.LinearEasing)), label = "p")
+            val live = ringing || c.peer in talking
+            val ring = androidx.compose.animation.core.animateFloatAsState(if (live) 1f else 0f, tween(300), label = "ringOn")
+            for (i in 0..1) Box(Modifier.size(size).graphicsLayer { val p = (t.value + i * 0.5f) % 1f; scaleX = 1f + p; scaleY = scaleX; alpha = (1f - p) * 0.6f * ring.value }.border(2.dp, Color(0xFFFF6F79), CircleShape))
+            XcAvatar(c.peerName, Color(connectColor(c.peer)), false, size)
+        }
+        // The two pictures. Each is one layer that moves and scales, so swapping never blinks or restarts the video.
+        if (remote != null) Picture(remote, false, big = !selfBig, tiny = tiny, W, H, onBig = { controls = !controls; pickReact = false }) {
+            selfBig = !selfBig; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+        }
+        if (self != null && !(tiny && !selfFull)) Picture(self, front, big = selfFull || (both && selfBig), tiny = tiny, W, H, onBig = { controls = !controls; pickReact = false }) {
+            if (both) { selfBig = !selfBig; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+        }
+
+        if (tiny) {
+            Text(if (linked) statusLine(c, nowMs) else c.peerName, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).clip(CircleShape).background(Color(0x80000000)).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 12.sp, color = Color.White)
+            return@BoxWithConstraints
+        }
+
+        // ── Top: small window, name, time, encrypted, flip ──
+        val show = androidx.compose.animation.core.animateFloatAsState(if (controls) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 420f), label = "callBars")
+        Column(
+            Modifier.fillMaxWidth().graphicsLayer { alpha = show.value; translationY = -(1f - show.value) * 60.dp.toPx() }
+                .background(Brush.verticalGradient(listOf(Color(if (remote != null || self != null) 0x8C000000 else 0x00000000L), Color.Transparent)))
+                .pointerInput(Unit) { var d = 0f; androidx.compose.foundation.gestures.detectVerticalDragGestures(onDragStart = { d = 0f }, onDragEnd = { if (d > 60.dp.toPx() && !c.phase.over && c.phase != XcCallPhase.Ringing) onSmall() }) { ch, dy -> ch.consume(); d += dy } }
+                .statusBarsPadding().padding(top = 10.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                if (!c.phase.over && c.phase != XcCallPhase.Ringing) Round(Icons.Filled.KeyboardArrowDown, "Make the call small", Modifier.align(Alignment.TopStart), onSmall)
+                Column(Modifier.align(Alignment.TopCenter).padding(horizontal = 54.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(c.peerName, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(statusLine(c, nowMs), fontSize = 15.sp, color = if (c.phase.over) XcColors.Seen else Color(0xE0FFFFFF), textAlign = TextAlign.Center)
+                    Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x55000000)).padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val weak = linked && quality[c.peer] == 1
+                        Icon(Icons.Filled.Lock, null, Modifier.size(11.dp), tint = XcColors.Seen)
+                        Text(if (weak) "  Weak connection" else "  Encrypted", fontSize = 12.sp, color = if (weak) Color(0xFFFFC46B) else Color(0xD9FFFFFF))
+                    }
+                    camNote?.takeIf { c.video && !cam }?.let { Text(it, Modifier.padding(top = 6.dp), fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center) }
+                }
+                if (self != null) Round(Icons.Filled.Cameraswitch, "Flip the camera", Modifier.align(Alignment.TopEnd)) { Call.flip() }
             }
-            if (!videoOn) {
-                Spacer(Modifier.height(34.dp))
-                val ringing = c.phase == XcCallPhase.Ringing || c.phase == XcCallPhase.Calling
-                val pulse = rememberInfiniteTransition(label = "ring").animateFloat(1f, 1.12f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
-                Box(Modifier.size(150.dp).scale(if (ringing) pulse.value else 1f), Alignment.Center) {
-                    Box(Modifier.fillMaxSize().clip(CircleShape).background(Color(0x22E8323F)))
-                    XcAvatar(c.peerName, Color(connectColor(c.peer)), false, 120.dp)
+        }
+
+        // ── Floating reactions ──
+        floats.forEach { f ->
+            androidx.compose.runtime.key(f.id) {
+                val p = remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(Unit) { delay((0..260).random().toLong()); p.animateTo(1f, tween(1900, easing = androidx.compose.animation.core.LinearOutSlowInEasing)); floats.remove(f) }
+                Text(f.emoji, Modifier.align(Alignment.BottomStart).graphicsLayer {
+                    translationX = f.x * W.toPx() - 20.dp.toPx(); translationY = -150.dp.toPx() - p.value * H.toPx() * 0.5f
+                    val s = 0.5f + 0.8f * (p.value * 4f).coerceAtMost(1f); scaleX = s; scaleY = s
+                    alpha = if (p.value == 0f) 0f else ((1f - p.value) * 2f).coerceIn(0f, 1f)
+                }, fontSize = 36.sp)
+            }
+        }
+
+        // ── Bottom ──
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer { translationY = (1f - show.value) * size.height; alpha = show.value }.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            val pop = androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.65f, stiffness = 420f), 0.8f) + androidx.compose.animation.fadeIn()
+            val gone = androidx.compose.animation.scaleOut(tween(140), 0.9f) + androidx.compose.animation.fadeOut(tween(140))
+            androidx.compose.animation.AnimatedVisibility(ask && !c.phase.over, enter = pop, exit = gone) {
+                Column(Modifier.padding(bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xF21D212E)).padding(16.dp)) {
+                    Text("${c.peerName} turned on video", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Your camera is off. You can stay like this.", fontSize = 14.sp, color = XcColors.Sub)
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Turn on mine" to true, "Stay on audio" to false).forEach { (t, on) ->
+                            Box(Modifier.weight(1f).height(44.dp).clip(CircleShape).background(if (on) XcColors.Accent else Color(0x24FFFFFF)).clickable { ask = false; if (on) onCam(true) }, Alignment.Center) { Text(t, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(18.dp))
-            Text(c.peerName, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Spacer(Modifier.height(6.dp))
-            Text(statusLine(c, nowMs), fontSize = 15.sp, color = if (c.phase.over) XcColors.Seen else Color(0xC8FFFFFF), textAlign = TextAlign.Center)
-            camNote?.takeIf { c.video }?.let { Text(it, Modifier.padding(top = 6.dp, start = 30.dp, end = 30.dp), fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center) }
-        }
-        // Your own camera: a small window you can drag anywhere.
-        if (showRemote && remote != null && self != null) (if (swapped) remote else self).let { small ->
-            SelfView(small, small === self && front) { selfBig = !selfBig; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
-        }
-        // Buttons
-        if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            androidx.compose.animation.AnimatedVisibility(pickReact && linked, enter = pop, exit = gone) {
+                Row(Modifier.padding(bottom = 12.dp).clip(CircleShape).background(Color(0xF21D212E)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    listOf("❤️", "😂", "👏", "🔥", "😮", "👍").forEach { e -> Text(e, Modifier.xcPress { float(e); Call.sendReact(c.peer, e) }.padding(8.dp), fontSize = 26.sp) }
+                }
+            }
             when {
-                c.phase == XcCallPhase.Ringing -> Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    BigButton(Icons.Filled.CallEnd, "Decline", Color(0x33FFFFFF), XcColors.Red) { XcCalls.decline() }
-                    BigButton(if (c.video) Icons.Filled.Videocam else Icons.Filled.Call, "Accept", XcColors.Accent, Color.White, onClick = onAccept)
+                c.phase == XcCallPhase.Ringing -> {
+                    if (c.video) Text(if (withCam) "Turn off my video" else "Answering without video", Modifier.padding(bottom = 26.dp).xcPress { onWithCam(!withCam) }.clip(CircleShape)
+                        .background(if (withCam) Color(0x24FFFFFF) else Color.White).padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (withCam) Color.White else Color(0xFF14060A))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 36.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        BigButton(Icons.Filled.CallEnd, "Decline", XcColors.Red, Color.White) { XcCalls.decline() }
+                        BigButton(if (c.video && withCam) Icons.Filled.Videocam else Icons.Filled.Call, "Accept", Color(0xFF1F9D63), Color.White, onClick = onAccept)
+                    }
                 }
                 c.phase.over -> {}
-                else -> Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    if (c.video) {
-                        SmallButton(Icons.Filled.Cameraswitch, "Flip", false) { Call.flip() }
-                        SmallButton(if (cam) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (cam) "Camera" else "Camera off", !cam) { if (cam) Call.setCam(false) else onCamOn() }
-                    }
-                    SmallButton(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Muted", !mic) { Call.setMic(!mic) }
+                else -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(34.dp)).background(Color(0xE614161F)).padding(horizontal = 6.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    SmallButton(if (cam) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (cam) "Stop video" else "Video", cam) { onCam(!cam) }
                     SmallButton(routeIcon(route), route.label, route != XcAudio.Route.Earpiece) { XcAudio.next(ctx) }
-                    BigButton(Icons.Filled.CallEnd, "", XcColors.Red, Color.White, size = 64) { XcCalls.hangup() }
+                    SmallButton(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Muted", !mic) { Call.setMic(!mic) }
+                    SmallButton(Icons.Filled.EmojiEmotions, "React", pickReact) { if (linked) pickReact = !pickReact }
+                    SmallButton(Icons.Filled.CallEnd, "End", false, XcColors.Red) { XcCalls.hangup() }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Round(icon: ImageVector, desc: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.size(44.dp).xcPress(onClick).clip(CircleShape).background(Color(0x66000000)), Alignment.Center) { Icon(icon, desc, Modifier.size(24.dp), tint = Color.White) }
 }
 
 private fun routeIcon(r: XcAudio.Route): ImageVector = when (r) {
@@ -309,30 +428,64 @@ private fun BigButton(icon: ImageVector, label: String, bg: Color, tint: Color, 
 }
 
 @Composable
-private fun SmallButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(54.dp).clip(CircleShape).background(if (on) Color.White else Color(0x2EFFFFFF)).clickable(onClick = onClick), Alignment.Center) {
-            Icon(icon, label, Modifier.size(24.dp), tint = if (on) Color(0xFF14060A) else Color.White)
+private fun SmallButton(icon: ImageVector, label: String, on: Boolean, colour: Color? = null, onClick: () -> Unit) {
+    val bg by androidx.compose.animation.animateColorAsState(colour ?: if (on) Color.White else Color(0x2EFFFFFF), tween(200), label = "callBtn")
+    Column(Modifier.width(66.dp).xcPress(onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(52.dp).clip(CircleShape).background(bg), Alignment.Center) {
+            Icon(icon, null, Modifier.size(24.dp), tint = if (on && colour == null) Color(0xFF14060A) else Color.White)
         }
-        Text(label, Modifier.padding(top = 6.dp), fontSize = 11.sp, color = Color(0xB3FFFFFF), maxLines = 1)
+        Text(label, Modifier.padding(top = 5.dp), fontSize = 12.sp, color = Color(0xD9FFFFFF), maxLines = 1)
     }
 }
 
+/** The part of a full-screen picture that its small window shows: a centred box, rounded. */
+private class WindowCut(private val top: Float, private val r: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
+        androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(0f, top, size.width, size.height - top, androidx.compose.ui.geometry.CornerRadius(r)))
+}
+
+/**
+ * One side's video. [big]: it fills the screen; else a small window you can drag anywhere, which settles at the nearer
+ * side. Changing between them only moves and scales the layer (the video itself keeps running at full size).
+ */
 @Composable
-private fun SelfView(track: VideoTrack, mirror: Boolean, onTap: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val d = LocalDensity.current
-        val w = 108.dp; val h = 160.dp
-        val maxX = with(d) { (maxWidth - w - 16.dp).toPx() }
-        val maxY = with(d) { (maxHeight - h - 200.dp).toPx() }
-        var pos by remember { mutableStateOf(Offset(maxX, with(d) { 90.dp.toPx() })) }
-        Box(
-            Modifier.offset { IntOffset(pos.x.toInt(), pos.y.toInt()) }.size(w, h).clip(RoundedCornerShape(18.dp))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp)).background(Color.Black)
-                .pointerInput(Unit) { detectDragGestures { ch, dd -> ch.consume(); pos = Offset((pos.x + dd.x).coerceIn(0f, maxX), (pos.y + dd.y).coerceIn(0f, maxY.coerceAtLeast(0f))) } }
-                .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Swap the two pictures", onClick = onTap)
-        ) { CallVideo(track, mirror = mirror, Modifier.fillMaxSize()) }
-    }
+private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Boolean, W: androidx.compose.ui.unit.Dp, H: androidx.compose.ui.unit.Dp, onBig: () -> Unit, onSmall: () -> Unit) {
+    val d = LocalDensity.current
+    val w = with(d) { W.toPx() }; val h = with(d) { H.toPx() }
+    val sw = with(d) { 108.dp.toPx() }; val sh = with(d) { 160.dp.toPx() }
+    val edge = with(d) { 14.dp.toPx() }; val topMin = with(d) { 60.dp.toPx() }; val bottomMax = (h - sh - with(d) { 190.dp.toPx() }).coerceAtLeast(topMin)
+    val scale = sw / w
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pos = remember(W, H) { androidx.compose.animation.core.Animatable(Offset(w - sw - edge, with(d) { 118.dp.toPx() }), Offset.VectorConverter) }
+    val f = androidx.compose.animation.core.animateFloatAsState(if (big || tiny) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 360f), label = "pic")
+    val born = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { born.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 340f)) }
+    val isBig by androidx.compose.runtime.rememberUpdatedState(big || tiny)
+    val tapBig by androidx.compose.runtime.rememberUpdatedState(onBig)
+    val tapSmall by androidx.compose.runtime.rememberUpdatedState(onSmall)
+    Box(
+        Modifier.zIndex(if (big || tiny) 0f else 1f).fillMaxSize()
+            .graphicsLayer {
+                val k = f.value; val b = born.value
+                val s = scale + (1f - scale) * k
+                // What the window keeps of the picture's height, in the picture's own pixels.
+                val cut = ((h - (sh / scale).coerceAtMost(h)) / 2f) * (1f - k).coerceIn(0f, 1f)
+                val grow = if (k > 0.98f) 1f else 0.3f + 0.7f * b
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                scaleX = s * grow; scaleY = s * grow
+                translationX = pos.value.x * (1f - k) + sw * (1f - grow) * (1f - k)
+                translationY = (pos.value.y - cut * s * grow) * (1f - k) - cut * s * k
+                alpha = b.coerceIn(0f, 1f)
+                shape = WindowCut(cut, (18.dp.toPx() / s) * (1f - k).coerceIn(0f, 1f)); clip = true
+            }
+            .pointerInput(W, H) {
+                detectDragGestures(
+                    onDragEnd = { if (!isBig) scope.launch { val p = pos.value; pos.animateTo(Offset(if (p.x + sw / 2f < w / 2f) edge else w - sw - edge, p.y.coerceIn(topMin, bottomMax)), androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 380f)) } },
+                ) { ch, dd -> if (!isBig) { ch.consume(); scope.launch { pos.snapTo(pos.value + dd * scale) } } }
+            }
+            .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = if (big) "Show or hide the buttons" else "Swap the two pictures") { if (isBig) tapBig() else tapSmall() }
+            .background(Color.Black),
+    ) { CallVideo(track, mirror = mirror, Modifier.fillMaxSize()) }
 }
 
 @Composable
@@ -421,7 +574,7 @@ object XcCallNotify {
         channels(ctx)
         val b = NotificationCompat.Builder(ctx, ONGOING).setSmallIcon(R.drawable.ic_stat_signal)
             .setContentTitle(c?.peerName ?: "Xconnect call")
-            .setContentText(when (c?.phase) { XcCallPhase.Connected -> "Encrypted ${if (c.video) "video" else "voice"} call · tap to return"; XcCallPhase.Calling -> "Calling…"; else -> "Connecting…" })
+            .setContentText(when (c?.phase) { XcCallPhase.Connected -> "Encrypted call · tap to return"; XcCallPhase.Calling -> "Calling…"; else -> "Connecting…" })
             .setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setOnlyAlertOnce(true)
             .setContentIntent(screen(ctx, req = 5))
             .addAction(0, "Hang up", action(ctx, XcCallReceiver.HANGUP, 6))

@@ -479,7 +479,7 @@ fun ChatScreen(c0: ChatInfo, onBack: () -> Unit) {
                         Text(label, Modifier.clip(shape).background(if (mine) Color(0x55E50914) else Color(0xFF1F232C))
                             .clickable(enabled = !mine && !l.seen) { scope.launch { Social.photo(c, l)?.let { viewing = l to it } ?: Snack.show("This photo is no longer available") } }
                             .padding(horizontal = 12.dp, vertical = 9.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    } else Text(l.text, Modifier.widthIn(max = 280.dp).clip(shape).background(if (mine) WtRed else Color(0xFF1F232C)).padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 13.5.sp)
+                    } else Text(com.example.streamnest.xconnect.XcRich.plain(l.text), Modifier.widthIn(max = 280.dp).clip(shape).background(if (mine) WtRed else Color(0xFF1F232C)).padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 13.5.sp)
                 }
             }
         }

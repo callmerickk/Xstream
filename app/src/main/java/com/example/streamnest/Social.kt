@@ -398,7 +398,7 @@ object Social {
         val t = text.trim().take(1000); if (t.isEmpty()) return false
         val body = buildJsonObject { put("from", me); put("n", myName); put("text", t); put("at", System.currentTimeMillis()); if (system) put("sys", true) }
         send("POST", "msgs/${c.id}", body) ?: return false
-        if (!system) c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = t.take(80))) }
+        if (!system) c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = com.example.streamnest.xconnect.XcRich.plain(t).take(80))) }
         return true
     }
 
@@ -410,6 +410,16 @@ object Social {
         send("PUT", "imgs/${c.id}/$id", JsonPrimitive(android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP))) ?: return false
         c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, aboutName = "📷 Photo · view once")) }
         return true
+    }
+
+    /** 0.9.41: a voice note: a text line ([text] = XcRich.voice) and its sound where photos are kept, so it clears with the
+     *  message. Returns the message's id, or null when it couldn't be sent (then nothing is left behind). */
+    suspend fun postVoice(c: ChatInfo, text: String, sound: ByteArray): String? {
+        val r = send("POST", "msgs/${c.id}", buildJsonObject { put("from", me); put("n", myName); put("text", text); put("at", System.currentTimeMillis()) }) ?: return null
+        val id = runCatching { Api.json.parseToJsonElement(r).jsonObject["name"].str() }.getOrNull() ?: return null
+        if (send("PUT", "imgs/${c.id}/$id", JsonPrimitive(android.util.Base64.encodeToString(sound, android.util.Base64.NO_WRAP))) == null) { send("DELETE", "msgs/${c.id}/$id"); return null }
+        c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = com.example.streamnest.xconnect.XcRich.plain(text))) }
+        return id
     }
 
     suspend fun photo(c: ChatInfo, line: SocialLine): ByteArray? =

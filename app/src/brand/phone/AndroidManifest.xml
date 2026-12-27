@@ -88,6 +88,8 @@
         <activity
             android:name="com.example.streamnest.XcCallActivity"
             android:taskAffinity="${applicationId}.xccall"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:label="Xconnect call"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"

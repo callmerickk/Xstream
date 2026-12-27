@@ -44,38 +44,42 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 0.9.33 (batch 2 B2): the Liquid glass theme's Connect tab shows the Xconnect screens (Chats · Calls · Rooms · You),
- * fed by the existing Social chats through [SocialXcStore]. The app's bottom bar steps aside inside a chat
- * ([LiquidChrome.threadOpen]) and the window resizes for the keyboard while a chat is open, so the composer sits on it.
+ * Xstream's Connect tab: the Xconnect app itself (0.9.41, the same screens as the shortcut), with an arrow back to Xstream.
+ * Xstream's own bottom bar steps aside while it shows ([LiquidChrome.threadOpen]); the window resizes for the keyboard.
  */
 @Composable
-fun ConnectTab(onTogether: () -> Unit) {
+fun ConnectTab(onExit: () -> Unit, onTogether: () -> Unit) {
     val ctx = LocalContext.current
-    remember { SocialXcStore.init(ctx); true }
-    LaunchedEffect(Unit) { runCatching { Social.refresh() }; SocialXcStore.live() }
-    var chatOpen by remember { mutableStateOf(false) }
-    DisposableEffect(chatOpen) { LiquidChrome.threadOpen.value = chatOpen; onDispose { LiquidChrome.threadOpen.value = false } }
-    if (chatOpen) DisposableEffect(Unit) {
+    DisposableEffect(Unit) {
+        LiquidChrome.threadOpen.value = true
         val w = generateSequence(ctx) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.window
         val before = w?.attributes?.softInputMode
         w?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        onDispose { if (w != null && before != null) w.setSoftInputMode(before) }
+        onDispose { LiquidChrome.threadOpen.value = false; if (w != null && before != null) w.setSoftInputMode(before) }
     }
+    ConnectScreens(onExit, onTogether, onJoin = {})
+}
+
+/** Xconnect with your real friends, for the shortcut app and for the Connect tab. [onJoin]: an invite was just set
+ *  ([JoinIntent]); outside Xstream that opens Xstream, which then joins the room. */
+@Composable
+fun ConnectScreens(onExit: (() -> Unit)?, onTogether: () -> Unit, onJoin: () -> Unit) {
+    val ctx = LocalContext.current
+    remember { SocialXcStore.init(ctx); true }
+    LaunchedEffect(Unit) { SocialXcStore.live() }
     XconnectHome(
         SocialXcStore,
-        embedded = true,
-        onNew = {},
-        onCall = { c -> callAgain(c, onTogether) },
-        onChatOpen = { chatOpen = it },
-        rooms = { ConnectRooms(onTogether) },
+        onExit = onExit,
+        onCall = { c -> callAgain(c, onTogether, onJoin) },
+        rooms = { ConnectRooms(onTogether, onJoin) },
         pickNew = { done -> NewChatSheet(done) },
     ) { ConnectYou() }
 }
 
 /** A call entry was a ring to watch together: join that room if it's recent, else start a new one. */
-private fun callAgain(c: XcCall, onTogether: () -> Unit) {
+private fun callAgain(c: XcCall, onTogether: () -> Unit, onJoin: () -> Unit) {
     val fresh = System.currentTimeMillis() - c.at < 3 * 3_600_000L
-    if (c.code.isNotBlank() && fresh && Together.code.value != c.code) joinRoom(c.code, c.name, c.title) else onTogether()
+    if (c.code.isNotBlank() && fresh && Together.code.value != c.code) { joinRoom(c.code, c.name, c.title); onJoin() } else onTogether()
 }
 
 private fun joinRoom(code: String, from: String, title: String) {
@@ -88,7 +92,7 @@ private fun joinRoom(code: String, from: String, title: String) {
 private data class LiveRoom(val code: String, val title: String, val who: String, val at: Long, val planned: Boolean)
 
 @Composable
-private fun ConnectRooms(onTogether: () -> Unit) {
+private fun ConnectRooms(onTogether: () -> Unit, onJoin: () -> Unit) {
     val myRoom by Together.code.collectAsState()
     val music by ListenRoom.isMusicRoom.collectAsState()
     val remote by Together.remote.collectAsState()
@@ -123,7 +127,7 @@ private fun ConnectRooms(onTogether: () -> Unit) {
         }
         items(rooms, key = { it.code }) { r ->
             RoomCard(Icons.Outlined.Movie, r.title.ifBlank { "A room" },
-                (if (r.planned) "Plan by ${r.who} · " else "${r.who} rang you · ") + xcListTime(r.at), "Join", live = true) { joinRoom(r.code, r.who, r.title) }
+                (if (r.planned) "Plan by ${r.who} · " else "${r.who} rang you · ") + xcListTime(r.at), "Join", live = true) { joinRoom(r.code, r.who, r.title); onJoin() }
         }
     }
 }
@@ -135,7 +139,7 @@ private fun RoomCard(icon: ImageVector, title: String, line: String, action: Str
             .clickable(onClick = onClick).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x292EE6C5)), Alignment.Center) { Icon(icon, null, tint = XcColors.Accent) }
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x29E8323F)), Alignment.Center) { Icon(icon, null, tint = XcColors.Accent) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -8,7 +8,9 @@ import com.example.streamnest.xconnect.XcMessage
 import com.example.streamnest.xconnect.XcPhoto
 import com.example.streamnest.xconnect.XcQuote
 import com.example.streamnest.xconnect.XcStore
+import com.example.streamnest.xconnect.XcRich
 import com.example.streamnest.xconnect.XcTick
+import com.example.streamnest.xconnect.XcVoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,6 +68,9 @@ object ConnectLocal {
     fun setWallpaper(id: String, i: Int) { sp?.edit()?.putInt("wp_$id", i)?.apply(); changed.value++ }
     fun readAt(id: String) = reads?.getLong("read_$id", 0L) ?: 0L
     fun markRead(id: String) { reads?.edit()?.putLong("read_$id", System.currentTimeMillis())?.apply() }
+    var myName: String
+        get() = sp?.getString("myName", "").orEmpty()
+        set(v) { sp?.edit()?.putString("myName", v)?.apply() }
     var readReceipts: Boolean
         get() = sp?.getBoolean("receipts", true) ?: true
         set(v) { sp?.edit()?.putBoolean("receipts", v)?.apply(); changed.value++ }
@@ -109,6 +114,10 @@ object SocialXcStore : XcStore {
     /** chat -> uid -> (got, read) times. */
     private val receipts = HashMap<String, Map<String, Pair<Long, Long>>>()
     private val local = HashMap<String, List<XcMessage>>()
+    /** 0.9.41: a sent message's local id -> the text it was sent with, and a cloud id -> the local id it had (so the bubble stays the same one). */
+    private val sentAs = HashMap<String, String>()
+    private val keyOf = HashMap<String, String>()
+    private val voiceBusy = java.util.Collections.synchronizedSet(HashSet<String>())
     private val wroteGot = HashMap<String, Long>()
     private val wroteRead = HashMap<String, Long>()
     private val flows = HashMap<String, MutableStateFlow<List<XcMessage>>>()
@@ -121,6 +130,8 @@ object SocialXcStore : XcStore {
         if (app != null) return
         app = ctx.applicationContext
         ConnectLocal.init(ctx); ConnectCalls.init(ctx)
+        // 0.9.41: opened from the shortcut, Xstream's profile isn't loaded: the name you used last is remembered.
+        if (Together.myName.isBlank()) Together.myName = ConnectLocal.myName else ConnectLocal.myName = Together.myName
     }
 
     override val calls: StateFlow<List<XcCall>> by lazy {
@@ -178,8 +189,18 @@ object SocialXcStore : XcStore {
             wroteGot[c.id] = newest
             Social.send("PATCH", "chats/${c.id}/rc/${Social.me}", buildJsonObject { put("d", System.currentTimeMillis()) })
         }
-        // Sends that are now in the cloud list leave the local list.
-        synchronized(local) { local[c.id]?.let { pend -> local[c.id] = pend.filter { p -> l.none { it.from == Social.me && it.text == p.text && kotlin.math.abs(it.at - p.at) < 120_000 } } } }
+        fetchVoices(c, l)
+        // Sends that are now in the cloud list leave the local list; the bubble keeps its key, so it doesn't blink.
+        synchronized(local) {
+            local[c.id]?.let { pend ->
+                local[c.id] = pend.filter { p ->
+                    val text = sentAs[p.id] ?: p.text
+                    val hit = l.firstOrNull { it.from == Social.me && it.id !in keyOf && it.text == text && kotlin.math.abs(it.at - p.at) < 120_000 }
+                    if (hit != null) keyOf[hit.id] = p.id
+                    hit == null
+                }
+            }
+        }
     }
 
     private fun title(c: ChatInfo) = if (c.group) c.name.ifBlank { "Group" } else c.members.filterKeys { it != Social.me }.values.firstOrNull()?.ifBlank { null } ?: c.name.ifBlank { "Friend" }
@@ -203,9 +224,12 @@ object SocialXcStore : XcStore {
         val allRead = ConnectLocal.readReceipts && others.isNotEmpty() && read.all { it >= l.at }
         val allGot = others.isNotEmpty() && (got.all { it >= l.at } || allRead)
         val tick = when { !mine -> XcTick.Read; l.seen || allRead -> XcTick.Read; allGot -> XcTick.Delivered; else -> XcTick.Sent }
+        val note = XcRich.voiceOf(body)
         return XcMessage(
             l.id, c.id, if (l.system) XcStore.SYSTEM else if (mine) XcStore.ME else l.from, if (mine) "You" else l.name.ifBlank { "Friend" }, l.at,
-            text = body,
+            text = if (note != null) "" else body,
+            voice = note?.let { (ms, w) -> XcVoice(ms, w, voiceFile(l.id)?.takeIf { it.exists() }?.absolutePath) },
+            key = synchronized(local) { keyOf[l.id] } ?: l.id,
             photo = if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
             reply = reply, reactions = reacts, tick = tick, forwarded = fwd, starred = ConnectLocal.has("star", "${c.id}/${l.id}"),
             deliveredAt = if (mine && allGot) got.maxOrNull() ?: 0L else 0L, readAt = if (mine && allRead) read.maxOrNull() ?: 0L else 0L,
@@ -243,10 +267,10 @@ object SocialXcStore : XcStore {
         val c = info(chatId) ?: return
         val full = (reply?.let { "↪ ${it.who}: ${it.what.replace('\n', ' ').take(80)}\n" } ?: "") + text
         val tmp = XcMessage("local-${System.nanoTime()}", chatId, XcStore.ME, "You", System.currentTimeMillis(), text = text, reply = reply, tick = XcTick.Pending)
-        synchronized(local) { local[chatId] = local[chatId].orEmpty() + tmp.copy(text = full) }
-        flowFor(chatId).value = flowFor(chatId).value + tmp
+        synchronized(local) { local[chatId] = local[chatId].orEmpty() + tmp; sentAs[tmp.id] = full.trim().take(1000) }
+        rebuild()
         val ok = withContext(Dispatchers.IO) { runCatching { Social.post(c, full) }.getOrDefault(false) }
-        if (!ok) { synchronized(local) { local[chatId] = local[chatId].orEmpty().filter { it.id != tmp.id } }; toast("Not sent. Check the connection") }
+        if (!ok) { synchronized(local) { local[chatId] = local[chatId].orEmpty().filter { it.id != tmp.id } }; rebuild(); toast("Not sent. Check the connection") }
         withContext(Dispatchers.IO) { runCatching { loadChat(chatId) } }
     }
 
@@ -262,10 +286,33 @@ object SocialXcStore : XcStore {
     }
 
     override suspend fun sendVoice(chatId: String, file: File, durationMs: Long, wave: List<Float>, reply: XcQuote?) {
-        file.delete(); toast("Voice notes come with Xconnect's own chats")
+        val c = info(chatId) ?: return
+        if (file.length() > 3_000_000) { file.delete(); toast("That voice note is too long. Keep it under 6 minutes"); return }
+        val text = XcRich.voice(durationMs, wave)
+        val tmp = XcMessage("local-${System.nanoTime()}", chatId, XcStore.ME, "You", System.currentTimeMillis(), voice = XcVoice(durationMs, wave, file.absolutePath), tick = XcTick.Pending)
+        synchronized(local) { local[chatId] = local[chatId].orEmpty() + tmp; sentAs[tmp.id] = text }
+        rebuild()
+        val id = withContext(Dispatchers.IO) { runCatching { Social.postVoice(c, text, file.readBytes()) }.getOrNull() }
+        if (id != null) { withContext(Dispatchers.IO) { runCatching { file.copyTo(voiceFile(id)!!, true) } } }
+        else { synchronized(local) { local[chatId] = local[chatId].orEmpty().filter { it.id != tmp.id } }; rebuild(); toast("Voice note not sent. Check the connection") }
+        withContext(Dispatchers.IO) { runCatching { loadChat(chatId) } }
     }
 
-    override val voiceNotes: Boolean get() = false
+    private fun voiceFile(id: String): File? = app?.let { File(File(it.cacheDir, "xc-voice").apply { mkdirs() }, "note-$id.m4a") }
+
+    /** Gets the sound of new voice notes (one read each); a note that isn't there yet is asked for again on the next look. */
+    private fun fetchVoices(c: ChatInfo, l: List<SocialLine>) = l.filter { XcRich.voiceOf(it.text) != null }.forEach { line ->
+        val f = voiceFile(line.id) ?: return@forEach
+        if (f.exists() || !voiceBusy.add(line.id)) return@forEach
+        io.launch {
+            try {
+                val b = runCatching { Social.photo(c, line) }.getOrNull()
+                if (b != null) { val part = File(f.path + ".part"); part.writeBytes(b); part.renameTo(f); rebuild() } else delay(5_000)
+            } finally { voiceBusy.remove(line.id) }
+        }
+    }
+
+    override val voiceNotes: Boolean get() = true
     override val encrypted: Boolean get() = false
 
     override fun react(chatId: String, messageId: String, emoji: String) {
@@ -304,7 +351,7 @@ object SocialXcStore : XcStore {
 
     override suspend fun forward(toChatId: String, m: XcMessage): Boolean {
         val c = info(toChatId) ?: return false
-        if (m.photo != null || m.voice != null) { toast("View-once photos can't be forwarded"); return false }
+        if (m.photo != null || m.voice != null) { toast(if (m.voice != null) "Voice notes can't be forwarded yet" else "View-once photos can't be forwarded"); return false }
         val ok = withContext(Dispatchers.IO) { runCatching { Social.post(c, FWD + m.text) }.getOrDefault(false) }
         if (!ok) toast("Not sent. Check the connection")
         io.launch { runCatching { loadLines(c); rebuild() } }
