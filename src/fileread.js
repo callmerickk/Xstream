@@ -118,11 +118,11 @@ export function readFile(file, name, mime = '') {
       const few = words(t) < 30;
       return { text: fence(name, t.slice(0, TOTAL)), summary: `pdf · ${pages ? `${pages} pages` : 'text'} read${few ? ' (looks scanned: little text)' : ''}` };
     }
-    if (IMG.test(name) || /^image\//.test(mime)) return { text: `Image: ${name} (${size} bytes) — given to vision models as a picture.`, summary: 'image · shown to vision models' };
+    if (IMG.test(name) || /^image\//.test(mime)) return { text: `Image: ${name} (${size} bytes)`, summary: 'image · looked at by a vision model' };
     if (AV.test(name) || /^(audio|video)\//.test(mime)) {
       let secs = 0; try { secs = Number(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]).trim()) || 0; } catch { /* no ffprobe */ }
       const len = secs ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, '0')}` : '';
-      return { text: `Media: ${name} (${size} bytes${len ? `, ${len} long` : ''}) — no transcript.`, summary: `${/\.(mp4|mkv|mov|webm|avi|3gp)$/i.test(name) ? 'video' : 'audio'}${len ? ` · ${len}` : ''} · named only` };
+      return { text: `Media: ${name} (${size} bytes${len ? `, ${len} long` : ''})`, summary: `${/\.(mp4|mkv|mov|webm|avi|3gp)$/i.test(name) ? 'video' : 'audio'}${len ? ` · ${len}` : ''} · looked at by a vision model` };
     }
     const s = fs.readFileSync(file).subarray(0, TOTAL).toString('utf8');
     if (isTexty(s)) return { text: fence(name, s + (size > TOTAL ? '\n… (cut)' : '')), summary: `${(path.extname(name).slice(1) || 'text')} · ${s.split('\n').length.toLocaleString('en')} lines read` };

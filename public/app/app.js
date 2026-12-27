@@ -168,7 +168,7 @@ function msgHtml(m, i) {
   if (working) body = '';
   return `<div class="msg ai" data-i="${i}"><div class="who">● ${esc(m.model || 'Xcoder')}</div><div class="actrow" data-i="${i}">${actHtml(m, i)}</div><div class="body md">${body}</div>
    ${paused ? `<div class="cont sub">${m.jobStatus === 'paused' ? 'Paused: every model is out of limits. It carries on by itself when one frees up.' : 'Stopped.'} <button class="btn sm white" data-act="cont">▶ Continue</button></div>` : ''}
-   ${m.jobStatus !== 'running' && m.text ? `<div class="acts"><button data-act="copyall">Copy</button>${isWebReply(m.text) ? '<button data-act="eye">👁 Preview</button>' : ''}<button data-act="claude">Send to Claude</button></div>` : ''}</div>`;
+   ${m.jobStatus !== 'running' && m.text ? `<div class="acts"><button data-act="copyall">Copy</button>${isWebReply(m.text) ? '<button data-act="eye">👁 Preview</button>' : ''}<button data-act="claude">Send to Claude</button><button data-act="task">Add to tasks</button></div>` : ''}</div>`;
 }
 // 0.6.1 live activity: a shimmering verb + detail + timer while working; "Worked for 38s · 6 steps" after.
 const GENERIC = ['Thinking…', 'Sleuthing…', 'Pondering…', 'Working on it…', 'Connecting the dots…'];
@@ -219,9 +219,20 @@ function bindMsgs(el) {
         if (a === 'eye') buildPreview(m, Number(d.dataset.i));
         if (a === 'cont') continueJob(m);
         if (a === 'claude') toClaude(m.text);
+        if (a === 'task') addTask(m, b);
       };
     });
   });
+}
+/** 0.9.3: nothing goes to the team by itself; this button (or saying "add this to tasks") does it. */
+async function addTask(m, b) {
+  if (b.disabled) return;
+  const i = S.msgs.indexOf(m); const said = S.msgs.slice(0, i).filter((x) => x.role === 'user' || (x.role === 'ai' && x.text));
+  let q = said.length - 1; while (q >= 0 && said[q].role !== 'user') q -= 1;
+  const out = (x) => ({ role: x.role === 'user' ? 'user' : 'assistant', content: String(x.text || '').slice(0, 3000) });
+  b.disabled = true; b.textContent = 'Adding…';
+  try { const r = await post('/tasks', { ask: q >= 0 ? said[q].text : '', reply: m.text, before: said.slice(Math.max(0, q - 6), Math.max(0, q)).map(out) }); b.textContent = `Added · task #${r.id}`; }
+  catch (e) { b.disabled = false; b.textContent = 'Add to tasks'; modal(`<h3>Not added</h3><p class="sub">${esc(e.message)}</p>`); }
 }
 async function saveChat() {
   if (!S.msgs.length) return;
@@ -485,6 +496,16 @@ async function pClaude(m) {
     const hd = $('#hd'); if (hd) hd.onclick = async () => { await post(`/claude/handoff/${h.id}/done`); render(); };
   }
 }
+async function kaggleCard() {
+  const el = $('#kg'); if (!el) return;
+  const j = await api('/llm').catch(() => null);
+  if (!j) { el.textContent = "Couldn't load the links."; return; }
+  el.innerHTML = j.links.map((l, i) => `<div style="margin:10px 0 16px"><div class="row"><b class="grow" style="color:#fff">${esc(l.label)}</b><span class="chip">${l.online ? '🟢 On' : '⚪ Off'} · about ${l.hoursThisWeek} h this week</span></div>
+    <div style="margin:6px 0;word-break:break-all">${esc(l.base)}</div>
+    <div class="row wrap"><button class="btn sm white" data-kg="linkKey" data-i="${i}">Copy notebook key</button><button class="btn sm" data-kg="base" data-i="${i}">Copy address</button><button class="btn sm" data-kg="appKey" data-i="${i}">Copy API key</button><button class="btn sm" data-kg="model" data-i="${i}">Copy model name</button></div></div>`).join('')
+    + '<div>The notebook key goes into Kaggle → Add-ons → Secrets as XCODER_LINK_KEY. The address, API key and model name are for other apps.</div>';
+  el.querySelectorAll('[data-kg]').forEach((b) => { b.onclick = async () => { const t = b.textContent; try { await navigator.clipboard.writeText(j.links[Number(b.dataset.i)][b.dataset.kg]); b.textContent = 'Copied'; } catch { b.textContent = 'Copy failed'; } setTimeout(() => { b.textContent = t; }, 1500); }; });
+}
 async function pSettings(m) {
   const g = await api('/gemini').catch(() => ({}));
   const u = await api('/update?current=web').catch(() => ({}));
@@ -493,9 +514,11 @@ async function pSettings(m) {
     <div class="row"><input id="gk" type="password" placeholder="Gemini API key (AIza… or AQ.…)"><button class="btn white" id="gs">Save</button><button class="btn" id="gt">Test</button></div><div id="gm" style="margin-top:8px"></div></div>
    <div class="glass card"><div class="lbl">Parallel chat (swarm) · Code mode</div><p class="sub">Auto: bigger Code requests are split into parts that free workers write at the same time, then one strong model merges them. Small requests still go to one fast model.</p>
     <div class="seg" id="swarm"><button data-s="auto">Auto</button><button data-s="off">Off</button></div></div>
+   <div class="glass card"><div class="lbl">Kaggle models · permanent links</div><div id="kg" class="sub">Loading…</div></div>
    <div class="glass card"><div class="lbl">Profile picture</div><div class="row wrap"><div class="avatar" id="av2" style="width:64px;height:64px">${$('#avatar').innerHTML}</div><input type="file" id="af" accept="image/*" style="max-width:260px"><input id="al" placeholder="…or paste an image / GIF link" style="max-width:320px"><button class="btn" id="as">Use link</button><button class="btn danger" id="ar">Remove</button></div><div id="am" class="err"></div></div>
    <div class="glass card"><div class="lbl">Phone app</div><p>Newest on the hub: ${u.version ? `Xcoder AI ${esc(u.version)}` : 'none'}</p>${u.notes ? `<div class="md sub">${md(u.notes)}</div>` : ''}</div>
    <div class="glass card"><button class="btn danger" id="so">Sign out of this browser</button></div></div>`;
+  void kaggleCard();
   const sw = await api('/settings/swarm').catch(() => ({ mode: 'auto' }));
   const paintSw = (mode) => document.querySelectorAll('#swarm button').forEach((b) => b.classList.toggle('on', b.dataset.s === mode));
   paintSw(sw.mode); $('#swarm').onclick = async (e) => { const v = e.target.dataset.s; if (!v) return; const r = await post('/settings/swarm', { mode: v }); paintSw(r.mode); };

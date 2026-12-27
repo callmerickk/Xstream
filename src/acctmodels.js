@@ -387,7 +387,7 @@ export function autoTestStatus(provider) {
 }
 
 async function autoTestProvider(provider) {
-  const accs = all("SELECT * FROM accounts WHERE provider = ? AND status = 'ready' AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY id ASC", provider, Date.now());
+  const accs = all("SELECT * FROM accounts WHERE provider = ? AND alias NOT IN ('cu-MUSE', 'cu-QWEN') AND status = 'ready' AND (cooldown_until IS NULL OR cooldown_until < ?) ORDER BY id ASC", provider, Date.now());
   if (!accs.length) return;
   const prev = get('SELECT account_id FROM app_autotest WHERE provider = ?', provider)?.account_id || 0;
   const a = accs.find((x) => x.id > prev) || accs[0];   // rotate, so no single account's limit is burned

@@ -116,7 +116,7 @@ export async function discoverAll() {
   for (const provider of Object.values(PROVIDERS)) {
     if (!provider.discover || !provider.wired) continue;
     const account = get(
-      "SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled', 'needs_check') ORDER BY uses_today ASC, id ASC LIMIT 1",
+      "SELECT * FROM accounts WHERE provider = ? AND status NOT IN ('disabled', 'needs_check') AND alias NOT IN ('cu-MUSE', 'cu-QWEN') ORDER BY uses_today ASC, id ASC LIMIT 1",   // the notebook models list themselves
       provider.id,
     );
     if (!account) continue;
