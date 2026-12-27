@@ -85,7 +85,7 @@ object Prepare {
         val bad = if (exp == null) got < (if (series) 5.0 else 30.0)
             else if (!series && exp < 40) false else if (series && exp < 10) false
             else { val (lo, hi) = if (series) 0.6 to 1.4 else 0.75 to 1.35; got < exp * lo || got > exp * hi }
-        if (!bad) return null
+        if (!bad || (series && longOpening(a.id, got, exp))) return null
         val list = offLens.getOrPut(a.id) { java.util.Collections.synchronizedList(mutableListOf()) }
         val agree = list.firstOrNull { (ad, m) -> ad != addon && kotlin.math.abs(m - got) <= 3.0 }
         if (agree != null) {
@@ -270,6 +270,11 @@ object Prepare {
                     readyPlayer(vm, ctx, id, s, url, mime, subs, list, resumeMs, replace)
                     return true
                 }
+                // 0.9.42 (phone): a tiny file is never the film (MovieBox now sends an 800 KB clip instead of the movie).
+                if (!BuildConfig.IS_TV && pr.size in 1 until Rules.int(Rules.CHECK_FAKE_MB) * 1024L * 1024) {
+                    lastWhy = "only a ${pr.size / 1024} KB clip"; bad += url; Ranker.markDeadUrl(url)
+                    ActLog.add("PLAY", "prepare · ${s.addonName}: $lastWhy, not the title"); return false
+                }
                 if (!pr.seekable) { lastWhy = "file can't be jumped inside (not seekable)"; bad += url; return false }
                 // One minute from the start (or from your resume point); very big files: ~15 seconds.
                 val perMin = minuteBytes(s, pr.size, durMs)
@@ -353,10 +358,14 @@ object Prepare {
                     if (backup == null && ott.isEmpty()) {
                         // MovieBox's instant playlist first; no MovieBox (all answered, or 8 s gone): VegaMovies 1080p;
                         // MovieBox's MP4 only when neither exists.
-                        val late = doneNow || System.currentTimeMillis() - t0 > 8_000
+                        val waited = System.currentTimeMillis() - t0
+                        val late = doneNow || waited > 8_000
                         val pick = ranked.filter { it.ottTier() == 1 }.take(3)
                             .ifEmpty { if (late) ranked.filter { it.isVega() && it.effectiveRes() in 720..1080 }.take(3) else emptyList() }
                             .ifEmpty { if (late && ranked.none { it.ottTier() in 1..3 }) ranked.filter { it.ottTier() == 4 }.take(2) else emptyList() }
+                            // 0.9.42: whatever does work gets ready after 6 s (HDHub4U, Rogmovies, 4KHDHub…). It used to wait up to
+                            // 30 s for the picked sources to give up, so on a day they don't answer the light stayed grey.
+                            .ifEmpty { if (!BuildConfig.IS_TV && (doneNow || waited > 6_000)) ranked.filter { !it.slowMp4() }.ifEmpty { ranked }.distinctBy { hostOf(it.stream.url) }.take(3) else emptyList() }
                         for (s in pick) {
                             s.stream.url?.let { tried += it }
                             if (attempt(s, 0, 1)) { backup = s; PlayTiming.mark("plugin: backup (${Public.streamName(s)}) ready in ${System.currentTimeMillis() - t0} ms"); break }

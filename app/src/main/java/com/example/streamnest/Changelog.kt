@@ -13,6 +13,15 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.42", "27 Dec 2026", "Videos ready sooner, and Xconnect fixes", listOf(
+        "When a source doesn't answer, the next working one gets ready after a few seconds instead of half a minute",
+        "Sources that keep failing rest for a while, and tiny placeholder clips are skipped",
+        "Long first episodes are no longer turned away",
+        "The app stops looking for links while your screen is off",
+        "Xconnect: a message notification opens that chat in Xconnect",
+        "Ticks: one when sent, two when it reaches your friend, coloured when they've read it",
+        "A reaction no longer covers the message",
+    )),
     Release("0.9.41", "27 Dec 2026", "Xconnect: one app, a new look and freer calls", listOf(
         "Xconnect has its real logo: on the icon, the shortcut and a new opening",
         "Inside Xstream and from its own icon, Xconnect is now the same app with the same friends and chats",

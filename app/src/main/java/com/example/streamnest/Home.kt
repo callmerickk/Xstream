@@ -186,6 +186,8 @@ fun HomeScreen(
     LaunchedEffect(cwKey) {
         val k = cwKey ?: return@LaunchedEffect
         delay(3_000)
+        AppFront.await()
+        if (!BuildConfig.IS_TV) runCatching { SavedLinks.check(progress.take(3)) }
         if (vm.qsActive()) runCatching { vm.quickStreams(if (k.contains(":")) "series" else "movie", k) }
     }
     // 0.9.4 (cloudPrep): the Continue-watching titles (type + IMDb id only) go to the Worker once a day, so the cloud prepares them.
@@ -196,7 +198,7 @@ fun HomeScreen(
     // 0.9.1 (linkMemory): keep Continue watching's links fresh while the phone sits idle on Wi-Fi (Xstream 0.8.18).
     if (Feature.linkMemory && !BuildConfig.IS_TV) LaunchedEffect(Unit) {
         delay(20_000)
-        while (true) { runCatching { LinkMemory.refreshCw(vm) }; delay(60_000) }
+        while (true) { AppFront.await(); runCatching { LinkMemory.refreshCw(vm) }; delay(60_000) }
     }
     val myList by vm.myList.collectAsStateWithLifecycle()
     val profile by vm.current.collectAsStateWithLifecycle()
@@ -458,7 +460,7 @@ fun HomeScreen(
                         items(progress.take(30), key = { it.key }, contentType = { "cw" }) { p ->
                             Box(Modifier.animateItem().onGloballyPositioned { cwRects[p.key] = it.boundsInRoot() }
                                 .graphicsLayer { alpha = if (lifted == p.key && !BuildConfig.IS_TV) 0f else 1f }) {
-                                ContinueCard(p, cwStyle, vm = vm, onClick = { if (p.finished()) onOpen(p.toMeta()) else onPlay(Screen.Player(p.title, p.url, p.subs, p.key, p.image, p.positionMs, source = p.source, addon = p.addon)) }, onRemove = { vm.removeProgress(p.key) },
+                                ContinueCard(p, cwStyle, vm = vm, onClick = { if (p.finished()) onOpen(p.toMeta()) else onPlay(Screen.Player(p.title, SavedLinks.url(p.url), p.subs, p.key, p.image, p.positionMs, source = p.source, addon = p.addon)) }, onRemove = { vm.removeProgress(p.key) },
                                     onLongClick = { actionsFor = p })
                             }
                         }
@@ -523,7 +525,7 @@ fun HomeScreen(
     addFor?.let { m -> AddToWatchlistSheet(vm, m) { addFor = null } }
     if (cwAll) ContinueAllPage(vm, progress, continueTitle, onClose = { cwAll = false }, onDetails = { p -> cwAll = false; onOpen(p.toMeta()) }) { p ->
         cwAll = false
-        if (p.finished()) onOpen(p.toMeta()) else onPlay(Screen.Player(p.title, p.url, p.subs, p.key, p.image, p.positionMs, source = p.source, addon = p.addon))
+        if (p.finished()) onOpen(p.toMeta()) else onPlay(Screen.Player(p.title, SavedLinks.url(p.url), p.subs, p.key, p.image, p.positionMs, source = p.source, addon = p.addon))
     }
     val liftFrom = actionsFor?.let { cwRects[it.key] }
     if (!BuildConfig.IS_TV && actionsFor != null && liftFrom != null) {
@@ -538,7 +540,7 @@ fun HomeScreen(
                 listOf(
                     TitleAction("Go to details", Icons.Default.Info) { onOpen(p.toMeta()) },
                     TitleAction("Play manually", Icons.Default.PlayArrow) { onManual(p.toMeta(), p.key) },
-                    TitleAction("Start from beginning", Icons.Default.Replay) { onPlay(Screen.Player(p.title, p.url, p.subs, p.key, p.image, 0L)) },
+                    TitleAction("Start from beginning", Icons.Default.Replay) { onPlay(Screen.Player(p.title, SavedLinks.url(p.url), p.subs, p.key, p.image, 0L)) },
                     TitleAction("Remove", Icons.Default.DeleteOutline, danger = true) { },
                 ),
                 onRemove = { vm.removeProgress(p.key) },
@@ -550,7 +552,7 @@ fun HomeScreen(
             p,
             onDetails = { onOpen(p.toMeta()) },
             onManual = { onManual(p.toMeta(), p.key) },
-            onStartOver = { onPlay(Screen.Player(p.title, p.url, p.subs, p.key, p.image, 0L)) },
+            onStartOver = { onPlay(Screen.Player(p.title, SavedLinks.url(p.url), p.subs, p.key, p.image, 0L)) },
             onRemove = { vm.removeProgress(p.key) },
             onDismiss = { actionsFor = null },
         )
@@ -889,6 +891,7 @@ private fun Deck(
     // 2 s has its links looked up quietly (remembered 20 minutes), so Play starts at once.
     LaunchedEffect(pager.settledPage, items.size) {
         delay(2_000)
+        AppFront.await()
         val m = items.getOrNull(pager.settledPage % n)?.meta ?: return@LaunchedEffect
         if (m.type == "movie" && vm.qsActive()) runCatching { vm.quickStreams("movie", m.id) }
     }

@@ -278,10 +278,16 @@ object PluginSources {
         }
         var lastTimeout = false
         suspend fun searchOnce(q: String, ms: Long, page: Int = 1): List<SearchResponse>? = try {
-            withDeadline(ms) {
+            var back = false
+            val res = withDeadline(ms) {
                 val paged = try { api.search(q, page) } catch (_: NotImplementedError) { null }
-                paged?.items ?: (if (page > 1) null else try { api.search(q) } catch (e: NotImplementedError) { if (paged == null) throw e else null })
+                val l = paged?.items ?: (if (page > 1) null else try { api.search(q) } catch (e: NotImplementedError) { if (paged == null) throw e else null })
+                back = true
+                l
             }
+            // 0.9.42: our own time limit ran out (it gives null, not an error): the site didn't answer.
+            if (!back && !BuildConfig.IS_TV) { siteDown = true; searchErr = true; log("no answer to \"$q\" in ${ms / 1000} s") }
+            res
         } catch (e: NotImplementedError) { throw e
         } catch (e: Throwable) {
             searchErr = true
@@ -300,7 +306,7 @@ object PluginSources {
                 // TV 0.9.3: a site that was only slow (Netflix / Prime / Hotstar timing out at 10 s) is asked the same
                 // name once more before trying other spellings.
                 lastTimeout = false
-                val f = searchOnce(q, if (i == 0) 20_000 else 12_000)
+                val f = searchOnce(q, if (!BuildConfig.IS_TV) (if (i == 0 && !PluginRest.shaky(apiKey(api))) 15_000 else 8_000) else if (i == 0) 20_000 else 12_000)
                     ?: (if (BuildConfig.IS_TV && i == 0 && lastTimeout) { log("slow — asking \"$q\" again"); searchOnce(q, 20_000) } else null)
                     ?: if (!BuildConfig.IS_TV && siteDown) break else continue
                 found = (found.orEmpty() + f).distinctBy { it.url }
@@ -328,7 +334,8 @@ object PluginSources {
             }
         }
         if (!BuildConfig.IS_TV) {
-            if (found != null) PluginRest.ok(apiKey(api))
+            if (found != null && cands.isEmpty()) PluginRest.ok(apiKey(api))   // it answers; its links decide the rest (linksFromPage)
+            else if (found != null) {}
             else if (siteDown && ActLog.netHandle() != 0L) {
                 val ms = PluginRest.failed(apiKey(api), altKey(name), System.currentTimeMillis())
                 if (ms > 0) log("no answer or a check page for two titles: left alone for ${ms / 60_000} min")
@@ -420,8 +427,9 @@ object PluginSources {
         val links = java.util.concurrent.CopyOnWriteArrayList<ExtractorLink>()
         val subs = java.util.concurrent.CopyOnWriteArrayList<Subtitle>()
         val out = java.util.concurrent.CopyOnWriteArrayList<StreamItem>()
+        var finished = false
         try {
-            withDeadline(45_000) {
+            withDeadline(if (BuildConfig.IS_TV) 45_000 else 30_000) {
                 api.loadLinks(data, false, { s -> if (subs.none { it.url == s.url }) subs += Subtitle(id = s.url, url = s.url, lang = s.lang) },
                     cb@{ l ->
                         if (l is com.lagradost.cloudstream3.utils.DrmExtractorLink) return@cb   // protected: can't play
@@ -430,8 +438,16 @@ object PluginSources {
                         if (!keep(item)) return@cb
                         links += l; out += item; onLink?.invoke(item)
                     })
+                finished = true
             }
-        } catch (e: Throwable) { log("links failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)) }
+        } catch (e: Throwable) { finished = !PluginRest.noAnswer(e); log("links failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)) }
+        if (!BuildConfig.IS_TV) {
+            if (finished || out.isNotEmpty()) PluginRest.ok(apiKey(api))
+            else if (ActLog.netHandle() != 0L) {
+                val ms = PluginRest.failed(apiKey(api), altKey(name), System.currentTimeMillis())
+                if (ms > 0) log("no links in time for two titles: left alone for ${ms / 60_000} min")
+            }
+        }
         // Subtitles often arrive after the first links: every link gets all of them.
         val res = if (subs.isEmpty()) out.toList() else links.map { it.toItem(api.name, subs.toList()) }
         log("${res.size} links, ${subs.size} subtitles for \"${hit.name.take(60)}\"")

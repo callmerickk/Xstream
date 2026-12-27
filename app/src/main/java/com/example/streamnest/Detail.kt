@@ -250,6 +250,7 @@ fun DetailScreen(
     val level = vm.playerPref("quality").ifEmpty { texts["qsQuality"] ?: "auto" }
     val instantOn = !external && (quick || autoMode != "manual")
     LaunchedEffect(playTarget.target.videoId, quick, level) {
+        AppFront.await()
         // CNCVerse (Vegamovies…) is asked from the moment the page opens, alongside MovieBox: its server needs time to
         // collect the links, so they are there for the HD upgrade once the video plays.
         SlowAddons.watch(vm, meta.type, playTarget.target.videoId)

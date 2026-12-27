@@ -570,6 +570,10 @@ fun roomLangCode(f: androidx.media3.common.Format): String? =
         ?.let { androidx.media3.common.util.Util.normalizeLanguageCode(it) })?.substringBefore('-')?.lowercase()?.takeIf { it.isNotBlank() }
 
 /** "2h 32min" / "152 min" / "PT2H32M" → minutes. */
+/** 0.9.42: a season's first episode is often a double one (Suits S1E1: 73 to 81 min, while the show's usual length is 43). */
+fun longOpening(videoId: String, got: Double, usual: Int?): Boolean =
+    usual != null && videoId.substringAfterLast(':', "") == "1" && got > usual && got <= usual * 2.3
+
 fun runtimeMinutes(r: String?): Int? {
     if (r.isNullOrBlank()) return null
     val h = Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(r)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -1889,7 +1893,7 @@ fun PlayerScreen(
         val (lo, hi) = if (type == "movie") Rules.num(Rules.CHECK_MOVIE_MIN) to Rules.num(Rules.CHECK_MOVIE_MAX) else Rules.num(Rules.CHECK_SERIES_MIN) to Rules.num(Rules.CHECK_SERIES_MAX)
         val addon0 = itemFor(n.url)?.addonName ?: n.addon.orEmpty()
         trustedLen.value?.let { t -> if (kotlin.math.abs(got - t) <= 3.0) return@LaunchedEffect }
-        if (got < expMin * lo || got > expMin * hi) {
+        if ((got < expMin * lo || got > expMin * hi) && !(type == "series" && longOpening(p.key, got, expMin))) {
             val agree = offLens.firstOrNull { (a, m) -> a != addon0 && kotlin.math.abs(m - got) <= 3.0 }
             if (agree != null) {
                 trustedLen.value = got

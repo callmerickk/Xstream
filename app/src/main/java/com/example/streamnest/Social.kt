@@ -200,6 +200,20 @@ object Social {
         inbox(p.uid, SocialMsg(t = "hidden"))
     }
 
+    /** 0.9.42: the second tick: this phone has the message, also when Xconnect isn't open. */
+    private suspend fun gotMessage(chat: String) {
+        if (send("PATCH", "chats/$chat/rc/$me", buildJsonObject { put("d", System.currentTimeMillis()) }) == null) ActLog.add("SYNC", "chat: the delivered tick couldn't be saved")
+    }
+    /** The coloured ticks: you have this chat open (only when read receipts are on). */
+    suspend fun readChat(ctx: Context, chat: String) {
+        ConnectLocal.init(ctx); if (!ConnectLocal.readReceipts) return
+        val t = System.currentTimeMillis()
+        send("PATCH", "chats/$chat/rc/$me", buildJsonObject { put("d", t); put("r", t) })
+    }
+    private val checking = kotlinx.coroutines.sync.Mutex()
+    /** 0.9.42: a message just arrived on the live inbox: handled now instead of at the next 20 s look. */
+    suspend fun checkNow(ctx: Context) { if (checking.tryLock()) try { check(ctx) } finally { checking.unlock() } }
+
     // ───────────── inbox ─────────────
 
     /** Reads the inbox: applies what can be applied, keeps questions for you, shows notifications. */
@@ -230,7 +244,7 @@ object Social {
                     ConnectCalls.add(ctx, ConnectCalls.Entry(m.fromName, m.from, m.title, m.code, System.currentTimeMillis(), incoming = true))
                     SocialNotes.post(ctx, "${m.fromName} is waiting for you in the room", "${m.title} · join fast", id, code = m.code, by = m.from)
                 }
-                "msg" -> if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item)
+                "msg" -> { gotMessage(m.item); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
                 "chat" -> send("PUT", "mychats/$me/${m.item}", JsonPrimitive(true))
                 // 0.9.37 (Xconnect calls v1): ring / accept / decline / busy / cancel / missed / end. XcCalls deletes it.
                 "call" -> if (Feature.xcCalls) { XcCalls.init(ctx); XcCalls.onInbox(id, m) }
@@ -452,6 +466,8 @@ object SocialNotes {
         if (code.isNotBlank()) open.putExtra("joinCode", code).putExtra("joinBy", by).putExtra("joinFrom", title.substringBefore(" is waiting"))
         if (item.isNotBlank()) open.putExtra("planItem", item).putExtra("planId", plan)
         if (chat.isNotBlank()) open.putExtra("chatId", chat)
+        // 0.9.42: a message opens its chat in Xconnect (it opened the Watch together page's old chat).
+        if (chat.isNotBlank() && Feature.xconnect) open.setClass(ctx, XconnectActivity::class.java)
         val pi = android.app.PendingIntent.getActivity(ctx, tag.hashCode(), open, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val n = androidx.core.app.NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_signal)
             .setContentTitle(title).setContentText(text).setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)

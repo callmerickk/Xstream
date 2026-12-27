@@ -492,6 +492,10 @@ fun App(vm: AppViewModel = viewModel()) {
             if (profile == null || BuildConfig.IS_TV || (!socialOpen && socialChat == null && socialPlan == null)) return@LaunchedEffect
             val c = socialChat; val pl = socialPlan
             SocialIntent.chat.value = null; SocialIntent.plan.value = null; SocialIntent.open.value = false
+            // 0.9.42: a message opens in Xconnect, never on the Watch together page.
+            if (c != null && Feature.xconnect) {
+                joinCtxForName.startActivity(XconnectSetup.intent(joinCtxForName).putExtra("chatId", c)); return@LaunchedEffect
+            }
             // A plan reminder without a room yet: you start it (opens the title and plays; the room starts by itself).
             if (pl != null) {
                 val it0 = Social.item(pl.first)

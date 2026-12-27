@@ -247,6 +247,7 @@ suspend fun timedGet(url: String, timeoutMs: Long): Pair<Int, String?> = suspend
 
 /** One CNCVerse ask with a time limit: the links, or empty (timeout / error). */
 suspend fun askSlowOnce(vm: AppViewModel, a: Addon, type: String, id: String, timeoutMs: Long): List<StreamItem> {
+    if (!BuildConfig.IS_TV && PluginRest.resting(PluginRest.hostKey(a.baseUrl), System.currentTimeMillis())) return emptyList()   // 0.9.42
     val (_, body) = timedGet(vm.streamUrl(a, type, id), timeoutMs)
     if (body == null) return emptyList()
     return runCatching {

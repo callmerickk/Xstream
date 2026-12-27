@@ -157,19 +157,27 @@ object SocialXcStore : XcStore {
 
     private suspend fun loadAll() {
         val cs = synchronized(infos) { infos.values.toList() }
-        cs.forEach { c -> if (c.id != openChat) loadLines(c) }
+        cs.forEach { c -> if (c.id != openChat) {
+            loadLines(c)
+            // 0.9.42: the list's ticks move too, while your last message there isn't read yet.
+            if (synchronized(lines) { lines[c.id] }?.lastOrNull { !it.system }?.from == Social.me) readRc(c.id)
+        } }
         rebuild()
+    }
+
+    /** When each member last got and read this chat. */
+    private suspend fun readRc(id: String) {
+        val m = (Social.get("chats/$id/rc") as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (uid, v) ->
+            val o = v as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            uid to (((o["d"] as? JsonPrimitive)?.longOrNull ?: 0L) to ((o["r"] as? JsonPrimitive)?.longOrNull ?: 0L))
+        }?.toMap().orEmpty()
+        synchronized(receipts) { receipts[id] = m }
     }
 
     private suspend fun loadChat(id: String) {
         val c = info(id) ?: return
         loadLines(c)
-        val rc = Social.get("chats/$id/rc")
-        val m = (rc as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (uid, v) ->
-            val o = v as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
-            uid to (((o["d"] as? JsonPrimitive)?.longOrNull ?: 0L) to ((o["r"] as? JsonPrimitive)?.longOrNull ?: 0L))
-        }?.toMap().orEmpty()
-        synchronized(receipts) { receipts[id] = m }
+        readRc(id)
         // Read receipt (when you allow them): you read up to now.
         val newest = lines[id]?.filter { it.from != Social.me && !it.system }?.maxOfOrNull { it.at } ?: 0L
         if (ConnectLocal.readReceipts && newest > (wroteRead[id] ?: 0L)) {
@@ -221,7 +229,9 @@ object SocialXcStore : XcStore {
         val rc = synchronized(receipts) { receipts[c.id] }.orEmpty()
         val got = others.map { rc[it]?.first ?: 0L }
         val read = others.map { rc[it]?.second ?: 0L }
-        val allRead = ConnectLocal.readReceipts && others.isNotEmpty() && read.all { it >= l.at }
+        // 0.9.42: someone who wrote back after your message has seen it, also from an app without receipts.
+        val answered = synchronized(lines) { lines[c.id] }.orEmpty().filter { it.from != Social.me && !it.system && it.at > l.at }.map { it.from }.toSet()
+        val allRead = ConnectLocal.readReceipts && others.isNotEmpty() && others.indices.all { read[it] >= l.at || others[it] in answered }
         val allGot = others.isNotEmpty() && (got.all { it >= l.at } || allRead)
         val tick = when { !mine -> XcTick.Read; l.seen || allRead -> XcTick.Read; allGot -> XcTick.Delivered; else -> XcTick.Sent }
         val note = XcRich.voiceOf(body)

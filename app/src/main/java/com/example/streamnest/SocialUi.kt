@@ -434,6 +434,10 @@ fun ChatScreen(c0: ChatInfo, onBack: () -> Unit) {
     val list = rememberLazyListState()
     BackHandler { onBack() }
     DisposableEffect(c.id) { ChatState.openId = c.id; onDispose { if (ChatState.openId == c.id) ChatState.openId = null } }
+    val rcCtx = LocalContext.current
+    // 0.9.42: reading here counts as read too (the friend's ticks only moved when you used Xconnect).
+    val newestTheirs = lines.filter { it.from != Social.me && !it.system }.maxOfOrNull { it.at } ?: 0L
+    LaunchedEffect(c.id, newestTheirs) { if (newestTheirs > 0) Social.readChat(rcCtx, c.id) }
     LaunchedEffect(c.id) { while (true) { lines = Social.lines(c); delay(4_000) } }
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) list.animateScrollToItem(lines.lastIndex) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->

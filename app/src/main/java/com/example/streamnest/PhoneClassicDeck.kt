@@ -172,6 +172,7 @@ internal fun ClassicDeck(
     // 2 s has its links looked up quietly (remembered 20 minutes), so Play starts at once.
     LaunchedEffect(pager.settledPage, items.size) {
         delay(2_000)
+        AppFront.await()
         val m = items.getOrNull(pager.settledPage % n)?.meta ?: return@LaunchedEffect
         if (m.type == "movie" && vm.qsActive()) runCatching { vm.quickStreams("movie", m.id) }
     }

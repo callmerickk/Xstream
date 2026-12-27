@@ -26,6 +26,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         CrashLog.install(this)
         TouchInput.on = !BuildConfig.IS_TV || packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
         ActLog.init(this)
+        AppFront.init(application)
         runCatching { FrameStats.attach(this) }
         // 0.9.2: crash reports (Crashlytics): keys, account code and log lines; set up on a background thread.
         CrashReports.start(this)

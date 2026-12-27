@@ -30,8 +30,24 @@ object AddonCalls {
         return d.await()
     }
 
+    /** 0.9.42 (phone): a server that didn't answer for two titles in a row rests; the other sources aren't held up by it. */
+    private suspend fun ask(url: String): Result<List<StreamInfo>> {
+        val key = PluginRest.hostKey(url)
+        val r = runCatching { Api.fetch<StreamResponse>(url).streams }
+        if (!BuildConfig.IS_TV) {
+            if (r.isSuccess) PluginRest.ok(key)
+            else if (PluginRest.noAnswer(r.exceptionOrNull()) && ActLog.netHandle() != 0L) {
+                val ms = PluginRest.failed(key, url.substringAfterLast('/').substringBefore(':').removeSuffix(".json"), System.currentTimeMillis())
+                if (ms > 0) ActLog.add("NET", "${key.removePrefix("host:")}: no answer for two titles, left alone for ${ms / 60_000} min")
+            }
+        }
+        return r
+    }
+
     private suspend fun fetch(url: String, retry: Boolean): List<StreamInfo> {
-        val first = runCatching { Api.fetch<StreamResponse>(url).streams }
+        if (!BuildConfig.IS_TV && PluginRest.resting(PluginRest.hostKey(url), System.currentTimeMillis())) return emptyList()
+        val first = ask(url)
+        if (!BuildConfig.IS_TV && PluginRest.noAnswer(first.exceptionOrNull())) throw first.exceptionOrNull()!!   // slow server: a second 20 s wait doesn't help
         val l = first.getOrNull()
         if (!retry || (l != null && l.isNotEmpty())) return l ?: throw first.exceptionOrNull()!!
         // Busy (429) → wait a little longer; empty / other error → a short pause. Then once more.

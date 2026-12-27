@@ -312,6 +312,7 @@ object XcCalls {
     }
 
     private suspend fun take(entries: Map<String, kotlinx.serialization.json.JsonElement>) {
+        if (entries.values.any { (it as? JsonObject)?.get("t")?.jsonPrimitive?.contentOrNull == "msg" }) app?.let { c -> io.launch { runCatching { Social.checkNow(c) } } }
         entries.mapNotNull { (k, v) ->
             val o = v as? JsonObject ?: return@mapNotNull null
             if (o["t"]?.jsonPrimitive?.contentOrNull != "call") return@mapNotNull null

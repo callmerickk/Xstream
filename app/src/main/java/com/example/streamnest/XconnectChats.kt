@@ -844,7 +844,7 @@ private fun XcBubble(m: XcMessage, group: Boolean, first: Boolean, onReply: () -
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (mine) 1f else 0f, 1f)
                 scaleX = 0.6f + 0.4f * v; scaleY = scaleX; alpha = (v * 1.6f).coerceIn(0f, 1f); translationY = (1f - v) * 40.dp.toPx()
             }
-        }.padding(top = if (first) 6.dp else 1.5.dp, bottom = if (hasReactions) 14.dp else 0.dp)
+        }.padding(top = if (first) 6.dp else 1.5.dp, bottom = if (hasReactions) 4.dp else 0.dp)
             .pointerInput(m.id) {
                 val limit = 72.dp.toPx(); var buzzed = false
                 detectHorizontalDragGestures(
@@ -861,7 +861,7 @@ private fun XcBubble(m: XcMessage, group: Boolean, first: Boolean, onReply: () -
         Icon(Icons.AutoMirrored.Filled.Reply, null, Modifier.align(Alignment.CenterStart).padding(start = 6.dp).size(22.dp)
             .graphicsLayer { alpha = (pull.value / 72.dp.toPx()).coerceIn(0f, 1f); scaleX = alpha; scaleY = alpha }, tint = XcColors.Accent)
         Box(Modifier.fillMaxWidth().offset { IntOffset(pull.value.roundToInt(), 0) }, if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-            Box(Modifier.padding(start = if (mine) 56.dp else 0.dp, end = if (mine) 0.dp else 56.dp)) {
+            Column(Modifier.padding(start = if (mine) 56.dp else 0.dp, end = if (mine) 0.dp else 56.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                 val shape = BubbleShape(mine, first)
                 val tailPad = BubbleShape.TAIL
                 if (pic != null || bigEmoji > 0) Column(
@@ -908,7 +908,9 @@ private fun XcBubble(m: XcMessage, group: Boolean, first: Boolean, onReply: () -
                     val pop = remember(m.key) { Animatable(0.3f) }
                     LaunchedEffect(label) { pop.snapTo(0.3f); pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 500f)) }
                     Text(label,
-                        Modifier.align(if (mine) Alignment.BottomEnd else Alignment.BottomStart).offset(x = if (mine) (-14).dp else 14.dp, y = 13.dp)
+                        // Its own line under the bubble, touching only the bubble's edge: never over the words, whatever the phone's font.
+                        Modifier.layout { m, c -> val p = m.measure(c); val up = 4.dp.roundToPx(); layout(p.width, p.height - up) { p.place(0, -up) } }
+                            .padding(horizontal = 14.dp)
                             .graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(RoundedCornerShape(12.dp)).background(XcColors.Card).border(1.dp, XcColors.Line, RoundedCornerShape(12.dp))
                             .clickable { m.reactions.entries.firstOrNull { XcStore.ME in it.value }?.let { onReaction(it.key) } ?: onLong() }
                             .padding(horizontal = 6.dp, vertical = 1.dp),

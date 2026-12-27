@@ -69,10 +69,12 @@ object SlowAddons {
             return
         }
         jobs[id] = vm.viewModelScope.launch {
+            AppFront.await()
             val t0 = System.currentTimeMillis()
             try {
                 while (isActive) {
                     for (a in slow) {
+                        if (!BuildConfig.IS_TV && PluginRest.resting(PluginRest.hostKey(a.baseUrl), System.currentTimeMillis())) continue
                         val got = runCatching {
                             Api.fetch<StreamResponse>(vm.streamUrl(a, type, id)).streams
                                 .filter { !it.url.isNullOrBlank() }.map { StreamItem(a.label(), it).also { si -> StreamHeaders.remember(si) } }

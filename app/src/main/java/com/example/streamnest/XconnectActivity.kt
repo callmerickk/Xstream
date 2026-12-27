@@ -76,6 +76,7 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /*
@@ -136,6 +137,8 @@ class XconnectActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (!Feature.xconnect) { finish(); return }
         enableEdgeToEdge()
+        AppFront.init(application)
+        askedChat(intent)
         Cloud.init(applicationContext)
         SocialXcStore.init(applicationContext)
         if (Feature.xcCalls) XcCalls.init(applicationContext)
@@ -143,7 +146,7 @@ class XconnectActivity : ComponentActivity() {
         ActLog.add("APP", "Xconnect opened (friends' chats, same screens as in Xstream)")
         setContent {
             StreamNestTheme {
-                var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ConnectOpen.chat.value != null) }   // from a notification: straight to the chat
                 var under by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val user by Cloud.user.collectAsStateWithLifecycle()
                 Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
@@ -156,6 +159,9 @@ class XconnectActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); askedChat(intent) }
+    private fun askedChat(i: Intent?) { i?.getStringExtra("chatId")?.let { ConnectOpen.chat.value = it; i.removeExtra("chatId") } }
 
     /** Watch together lives in Xstream: opens it, on its Watch together page ([room]) or with the invite just set. */
     private fun toXstream(room: Boolean) {
@@ -251,6 +257,14 @@ fun XconnectHome(
     var openChat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
+    // A chat asked for by a notification: opened as soon as it's in the list.
+    val asked by ConnectOpen.chat.collectAsState()
+    LaunchedEffect(asked) {
+        val id = asked ?: return@LaunchedEffect
+        val there = kotlinx.coroutines.withTimeoutOrNull(12_000) { store.chats.first { l -> l.any { it.id == id } } } != null
+        if (there) { tab = XcTab.Chats; openChat = id }
+        if (ConnectOpen.chat.value == id) ConnectOpen.chat.value = null
+    }
     val bottomPad = 110.dp
     val call by XcCalls.state.collectAsState()
     val inCall = call?.phase?.over == false

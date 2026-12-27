@@ -1,14 +1,13 @@
-Xstream 0.9.41
+Xstream 0.9.42
+
+Videos:
+• When a source doesn't answer, the next working one gets ready after a few seconds instead of half a minute.
+• Sources that keep failing rest for a while, and tiny placeholder clips are skipped.
+• Long first episodes (a double pilot) are no longer turned away.
+• Saved links that are gone are noticed before you press Play.
+• No more link look-ups while your screen is off.
 
 Xconnect:
-• The real logo at last: on the icon, the shortcut and a new opening.
-• One app: inside Xstream and from its own icon you get the same screens, friends and chats.
-• New message box: emoji, GIFs and stickers, paperclip, camera and a round mic.
-• Voice notes to your friends, played at 1×, 1.5× or 2×.
-
-Calls:
-• Turn on video during a voice call. Your friend can stay on audio, and turning video off keeps the call going.
-• Answer a video call with your camera off, or send reactions while you talk.
-• Make the call a small window and keep chatting.
-
-Messages, tabs and call pictures now move smoothly. To send stickers and voice notes, both phones should have this version.
+• A message notification opens that chat in Xconnect.
+• Ticks: one when sent, two when it reaches your friend, coloured when they've read it.
+• A reaction no longer covers the message.
