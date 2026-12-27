@@ -385,7 +385,7 @@ object Updater {
                                         val now = System.currentTimeMillis()
                                         if (now - winT >= 5_000) {
                                             val mine = (got - winB) * 1000 / (now - winT)
-                                            if (UpdateRules.crawls(mine, speed.value, to - from - got)) error("crawling")
+                                            if (UpdateRules.crawls(mine, doneBytes.get() * 1000 / (now - t0).coerceAtLeast(1), to - from - got)) error("crawling")
                                             winT = now; winB = got
                                         }
                                     }
@@ -644,6 +644,6 @@ private fun DialogBtn(text: String, primary: Boolean, modifier: Modifier, onClic
 
 /** 0.9.43: when one connection of the update download isn't worth keeping. */
 object UpdateRules {
-    /** [mine] and [all]: bytes per second of this connection and of the whole download; [left]: what this piece still needs. */
+    /** [mine] and [all]: bytes per second of this connection and of the whole download so far (so the last piece counts too); [left]: what this piece still needs. */
     fun crawls(mine: Long, all: Long, left: Long) = left > 256 * 1024 && mine < 40 * 1024 && all > mine * 10
 }
