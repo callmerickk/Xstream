@@ -329,6 +329,12 @@ export function mountGuest(app) {
     const re = JSON.parse(m.react); const e = String(req.body?.e || '').slice(0, 16); if (!e || re[req.w.r] === e) delete re[req.w.r]; else re[req.w.r] = e;
     x('UPDATE msgs SET react=? WHERE id=?', JSON.stringify(re), m.id); both(req.c, { t: 'react', id: m.id, react: re }); res.json({ ok: 1 });
   });
+  r.post('/chat/:id/edit/:m', need(), chatOf, open_, (req, res) => {
+    const m = q("SELECT * FROM msgs WHERE id=? AND chat=? AND who=? AND kind='text'", Number(req.params.m), req.c.id, req.w.r); if (!m) { res.status(404).json({ error: 'gone' }); return; }
+    const text = String(req.body?.text || '').trim().slice(0, 4000); if (!text) { res.status(400).json({ error: 'nothing to send' }); return; }
+    if (limited(`w:${req.w.r}:${req.c.id}`, 40, 30_000)) { res.status(429).json({ error: 'slow down' }); return; }
+    if (text !== m.text) { x('UPDATE msgs SET text=?, meta=? WHERE id=?', text, JSON.stringify({ ...JSON.parse(m.meta), ed: 1 }), m.id); both(req.c, { t: 'edit', id: m.id, text }); } res.json({ ok: 1 });
+  });
   r.delete('/chat/:id/msg/:m', need(), chatOf, (req, res) => {
     const m = q('SELECT * FROM msgs WHERE id=? AND chat=? AND who=?', Number(req.params.m), req.c.id, req.w.r); if (m) { dropMsgs([m]); both(req.c, { t: 'del', id: m.id }); } res.json({ ok: 1 });
   });
@@ -353,7 +359,7 @@ export function mountGuest(app) {
   });
   r.post('/chat/:id/call', need(), chatOf, open_, (req, res) => {
     if (limited(`call:${req.w.r}:${req.c.id}`, 400, 60_000)) { res.status(429).json({ error: 'slow down' }); return; }
-    const a = String(req.body?.a || ''); if (!['ring', 'accept', 'decline', 'end', 'offer', 'answer', 'ice', 'cam', 'react'].includes(a)) { res.status(400).json({ error: 'what?' }); return; }
+    const a = String(req.body?.a || ''); if (!['ring', 'accept', 'decline', 'end', 'offer', 'answer', 'ice', 'cam', 'react', 'heal'].includes(a)) { res.status(400).json({ error: 'what?' }); return; }
     const data = req.body?.d ?? null; if (JSON.stringify(data).length > 60_000) { res.status(413).json({ error: 'too big' }); return; }
     if (a === 'ring') {
       const r0 = rings.get(req.c.id); if (r0 && r0.by !== req.w.r && now() - r0.at < RING_MS) { res.status(409).json({ error: 'they are calling you' }); return; }
