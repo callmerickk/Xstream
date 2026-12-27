@@ -67,6 +67,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 object XcHub {
     const val HOST = "130-210-108-240.sslip.io"
     const val URL = "https://$HOST"
+    /** 0.9.46: the short address people open in a browser (Cloudflare Pages, passes everything on to this server). */
+    const val INVITE = "https://xconnects.pages.dev"
     private val JSONT = "application/json; charset=utf-8".toMediaType()
     /** The answer's code (0 = no internet) and body. */
     suspend fun ask(method: String, path: String, token: String, body: JsonObject? = null): Pair<Int, JsonObject?> = withContext(Dispatchers.IO) {

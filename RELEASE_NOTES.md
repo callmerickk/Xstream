@@ -1,3 +1,10 @@
+Xstream 0.9.46
+
+Xconnect:
+• The private space shares a short link that opens in any browser.
+
+---
+
 Xstream 0.9.45
 
 Xconnect:

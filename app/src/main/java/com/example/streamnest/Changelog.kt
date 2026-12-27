@@ -13,6 +13,7 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.46", "28 Dec 2026", "Shorter invite link", listOf("Xconnect's private space shares a short link that opens in any browser")),
     Release("0.9.45", "28 Dec 2026", "Xconnect: backgrounds, GIF search, usernames and a private space", listOf(
         "Chat backgrounds: a picture, GIF or 15 second video from your gallery, a link or the GIF search",
         "GIF and sticker search in chats",
@@ -782,6 +783,7 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.46", "28 Dec 2026", "Invite link on Cloudflare Pages (versionCode 108)", listOf("XcHub.INVITE = xconnects.pages.dev, used by Share invite link")),
     Release("0.9.45", "28 Dec 2026", "Xconnect: XcWalls, XcGifs, XcNames, private space (versionCode 107)", listOf(
         "XcWalls.kt: per-chat background file (img / gif / video up to 15 s), dim; XcGifs.kt: Tenor search, only tenor.com media addresses are sent or shown (XcRich.gif, marks g: and k:)",
         "XcNames.kt: usernames on the hub (/api/xconnect/name, free, find); the gate shows only when the server says there is none",
