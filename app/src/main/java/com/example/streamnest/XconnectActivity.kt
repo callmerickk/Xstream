@@ -142,6 +142,7 @@ class XconnectActivity : ComponentActivity() {
         if (!Feature.xconnect) { finish(); return }
         enableEdgeToEdge()
         AppFront.init(application)
+        XcImages.init(this)
         askedChat(intent)
         Cloud.init(applicationContext)
         SocialXcStore.init(applicationContext)

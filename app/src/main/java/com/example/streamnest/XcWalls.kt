@@ -101,3 +101,17 @@ internal fun XcWallView(chat: String) {
         Box(Modifier.fillMaxSize().background(XcColors.Bg.copy(alpha = dim)))
     }
 }
+
+/** 0.9.49: the picture loader that plays GIFs. Only Xstream's and Music's own screens set it, so in Xconnect opened from its
+ *  own icon every GIF (backgrounds, chats) stood still. */
+object XcImages {
+    @Volatile var ready = false
+    fun init(ctx: Context) {
+        if (ready) return
+        ready = true
+        coil.Coil.setImageLoader(coil.ImageLoader.Builder(ctx.applicationContext).components {
+            if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory(enforceMinimumFrameDelay = true)) else add(coil.decode.GifDecoder.Factory(enforceMinimumFrameDelay = true))
+            add(coil.decode.VideoFrameDecoder.Factory())
+        }.crossfade(120).build())
+    }
+}

@@ -1,3 +1,17 @@
+Xstream 0.9.49
+
+Xconnect:
+• Video calls carry on when the internet gets weak: the picture gets smaller, then grows back. No blank or black screens.
+• Switching between Wi-Fi and mobile data no longer interrupts a call.
+• GIF backgrounds and GIFs in chats play everywhere in Xconnect.
+• The name bar and the message box float with round ends, so your background fills the whole screen.
+• Hold a message: reactions beside it, and reply, copy, edit and delete on top. Tap more messages to choose several.
+• Edit your messages, or delete them for both. Undo for 5 seconds.
+• Hold an emoji to make it a favourite: it comes first in your quick reactions.
+• Private chats open at once.
+
+---
+
 Xstream 0.9.48
 
 MovieBox, VegaMovies and 4KHDHub first:

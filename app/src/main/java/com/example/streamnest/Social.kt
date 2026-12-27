@@ -48,7 +48,9 @@ data class ChatInfo(val id: String, val members: Map<String, String>, val group:
 
 data class SocialLine(val id: String, val from: String, val name: String, val text: String, val img: Boolean, val at: Long, val seen: Boolean, val system: Boolean = false,
     /** 0.9.33 (batch 2 B2): reactions, uid -> emoji (msgs/<chat>/<id>/r). Older apps don't read or write them. */
-    val reacts: Map<String, String> = emptyMap())
+    val reacts: Map<String, String> = emptyMap(),
+    /** 0.9.49: changed after it was sent (msgs/<chat>/<id>/ed). */
+    val edited: Boolean = false)
 
 /**
  * Watch together's circle of people, kept in the cloud (Firebase, under social/…).
@@ -421,7 +423,8 @@ object Social {
             if (at < cut) { if (dropped.add(id)) { send("DELETE", "msgs/${c.id}/$id"); send("DELETE", "imgs/${c.id}/$id") }; continue }
             out += SocialLine(id, m.s("from") ?: "", m.s("n") ?: "", m.s("text") ?: "", (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
                 (m["seen"] as? JsonPrimitive)?.booleanOrNull == true, (m["sys"] as? JsonPrimitive)?.booleanOrNull == true,
-                m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap().orEmpty())
+                m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap().orEmpty(),
+                (m["ed"] as? JsonPrimitive)?.booleanOrNull == true)
         }
         return out.sortedBy { it.at }
     }
@@ -435,7 +438,8 @@ object Social {
         val last = have.maxByOrNull { it.id }?.id
         val o = get("msgs/${c.id}", q = if (last == null) "" else "&orderBy=%22%24key%22&startAt=%22" + java.net.URLEncoder.encode(last, "UTF-8") + "%22") ?: return null
         val got = read(c, o); val cut = System.currentTimeMillis() - c.ttlH * 3_600_000L
-        return (have.filter { h -> h.at >= cut && got.none { it.id == h.id } } + got).sortedBy { it.at }
+        // 0.9.49: the newest one this phone has is always asked for again; when it doesn't come back it was deleted.
+        return (have.filter { h -> h.at >= cut && h.id != last && got.none { it.id == h.id } } + got).sortedBy { it.at }
     }
     /** After sending: a live chat shows it by itself. */
     suspend fun after(c: ChatInfo, now: List<SocialLine>): List<SocialLine> = if (Feature.smallSync) now else lines(c)
@@ -448,6 +452,16 @@ object Social {
         send("POST", "msgs/${c.id}", body) ?: return false
         if (!system) c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = com.example.streamnest.xconnect.XcRich.plain(t).take(80))) }
         return true
+    }
+
+    /** 0.9.49: changes the words of your own message, for everyone. Rules that don't know "ed" still take the new words. */
+    suspend fun editLine(chat: String, id: String, text: String): Boolean =
+        send("PATCH", "msgs/$chat/$id", buildJsonObject { put("text", text.take(1000)); put("ed", true) }, quiet = true) != null ||
+            send("PATCH", "msgs/$chat/$id", buildJsonObject { put("text", text.take(1000)) }) != null
+    /** 0.9.49: takes your own message back for everyone, with its photo or voice. */
+    suspend fun deleteLine(chat: String, id: String): Boolean {
+        send("DELETE", "msgs/$chat/$id") ?: return false
+        send("DELETE", "imgs/$chat/$id", quiet = true); return true
     }
 
     /** A view-once photo (one-to-one chats only): kept in the cloud until the other person has opened and closed it. */

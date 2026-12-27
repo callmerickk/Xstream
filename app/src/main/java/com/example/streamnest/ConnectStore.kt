@@ -284,7 +284,7 @@ object SocialXcStore : XcStore {
             photo = if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
             reply = reply, reactions = reacts, tick = tick, forwarded = fwd, starred = ConnectLocal.has("star", "${c.id}/${l.id}"),
             deliveredAt = if (mine && allGot) got.maxOrNull() ?: 0L else 0L, readAt = if (mine && allRead) read.maxOrNull() ?: 0L else 0L,
-            viewOnce = l.img,
+            viewOnce = l.img, edited = l.edited,
         )
     }
 
@@ -372,6 +372,27 @@ object SocialXcStore : XcStore {
 
     override val voiceNotes: Boolean get() = true
     override val encrypted: Boolean get() = false
+    override val editable: Boolean get() = true
+
+    /** Only the words change: a reply's quote and "forwarded" in front of them stay. */
+    override fun edit(chatId: String, messageId: String, text: String) {
+        val c = info(chatId) ?: return
+        val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == messageId && it.from == Social.me } ?: return
+        val shown = toMsg(c, l).text; val t = text.trim(); if (t.isEmpty() || t == shown || !l.text.endsWith(shown)) return
+        val full = (l.text.removeSuffix(shown) + t).take(1000)
+        fun show(x: SocialLine) { synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) x else it } }; rebuild() }
+        show(l.copy(text = full, edited = true))
+        io.launch { if (!Social.editLine(chatId, messageId, full)) { show(l); toast("Not changed. Check the connection") } }
+    }
+
+    override fun deleteForAll(chatId: String, messageIds: List<String>) {
+        val was = synchronized(lines) { lines[chatId] }.orEmpty().filter { it.id in messageIds && it.from == Social.me }; if (was.isEmpty()) return
+        synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().filter { l -> was.none { it.id == l.id } } }; rebuild()
+        io.launch {
+            val back = was.filter { !Social.deleteLine(chatId, it.id) }
+            if (back.isNotEmpty()) { synchronized(lines) { lines[chatId] = (lines[chatId].orEmpty() + back).distinctBy { it.id }.sortedBy { it.at } }; rebuild(); toast("Not deleted. Check the connection") }
+        }
+    }
 
     override fun react(chatId: String, messageId: String, emoji: String) {
         val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == messageId } ?: return

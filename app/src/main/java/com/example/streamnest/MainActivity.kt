@@ -38,6 +38,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         // App icon picked with "Later": apply it now that the app was fully closed and opened again.
         if (!started) { started = true; AppIcons.signalOnce(this); AppIcons.applyPendingOnColdStart(this); AppIcons.keepOne(this) }
         // Image loader that can also play GIFs and show video thumbnails (for profile pictures).
+        XcImages.ready = true
         Coil.setImageLoader(
             ImageLoader.Builder(this).components {
                 if (Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory(enforceMinimumFrameDelay = true)) else add(GifDecoder.Factory(enforceMinimumFrameDelay = true))

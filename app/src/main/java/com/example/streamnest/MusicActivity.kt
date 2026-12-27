@@ -69,6 +69,7 @@ class MusicActivity : ComponentActivity() {
         MusicPlayer.init(applicationContext)
         enableEdgeToEdge()
         // 0.9.14: GIF decoder too (live profile pictures were still; the loader is shared with Xstream in this process).
+        XcImages.ready = true
         Coil.setImageLoader(ImageLoader.Builder(this).components {
             add(HdPoster)
             if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory(enforceMinimumFrameDelay = true))

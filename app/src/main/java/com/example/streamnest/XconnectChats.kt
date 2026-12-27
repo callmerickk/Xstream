@@ -55,6 +55,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
@@ -79,9 +80,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.material.icons.outlined.Search
@@ -533,6 +536,51 @@ private object XcVoicePlayer {
 
 private val reactionList = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
 
+/** 0.9.49: the floating bars: see-through enough for the background, dark enough to read on. */
+private val XcBar = Color(0xD917131A)
+private val XcBarLine = Color(0x1FFFFFFF)
+
+@Composable
+private fun XcBarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).xcPress(onClick), Alignment.Center) { Icon(icon, desc, Modifier.size(22.dp), tint = Color.White) }
+}
+
+@Composable
+private fun SheetRow(text: String, colour: Color, onClick: () -> Unit) {
+    Text(text, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 14.dp, horizontal = 8.dp), fontSize = 17.sp, color = colour)
+}
+
+/** The reactions beside a held message: your favourites first, then the usual ones, then any emoji. */
+@Composable
+private fun XcQuickReact(m: XcMessage, top: androidx.compose.ui.unit.Dp, onPick: (String) -> Unit, onMore: () -> Unit) {
+    val ctx = LocalContext.current
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    val topPx = with(d) { top.roundToPx() }; val gap = with(d) { 6.dp.roundToPx() }
+    val where = remember(m.id, topPx) { object : androidx.compose.ui.window.PopupPositionProvider {
+        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): IntOffset {
+            val above = anchorBounds.top - popupContentSize.height - gap; val below = anchorBounds.bottom + gap
+            val y = if (above >= topPx) above else if (below + popupContentSize.height < windowSize.height * 3 / 4) below else topPx
+            return IntOffset(if (m.mine) (anchorBounds.right - popupContentSize.width).coerceAtLeast(gap) else anchorBounds.left, y)
+        }
+    } }
+    val favs = remember { XcEmojiFav.get(ctx) }
+    val all = remember(favs) { favs + reactionList.filter { it !in favs } }
+    androidx.compose.ui.window.Popup(where, properties = androidx.compose.ui.window.PopupProperties(focusable = false, dismissOnClickOutside = false)) {
+        val born = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { born.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 460f)) }
+        Row(Modifier.graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (m.mine) 1f else 0f, 1f); scaleX = 0.6f + 0.4f * born.value; scaleY = scaleX; alpha = born.value.coerceIn(0f, 1f) }
+            .clip(CircleShape).background(Color(0xFA221D26)).border(1.dp, Color(0x26FFFFFF), CircleShape).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.widthIn(max = 262.dp).horizontalScroll(rememberScrollState())) {
+                all.forEach { e ->
+                    val on = m.reactions[e]?.contains(XcStore.ME) == true
+                    Box(Modifier.size(43.dp).clip(CircleShape).background(if (on) Color(0x40E8323F) else Color.Transparent).xcPress { onPick(e) }, Alignment.Center) { Text(e, fontSize = 25.sp, maxLines = 1) }
+                }
+            }
+            Box(Modifier.padding(start = 3.dp).size(38.dp).clip(CircleShape).background(Color(0x1FFFFFFF)).xcPress(onMore), Alignment.Center) { Icon(Icons.Filled.Add, "Any emoji", Modifier.size(21.dp), tint = Color.White) }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
@@ -540,12 +588,18 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val clip = LocalClipboardManager.current
+    val focusMan = androidx.compose.ui.platform.LocalFocusManager.current
     val chats by store.chats.collectAsState()
     val chat = chats.firstOrNull { it.id == chatId } ?: run { LaunchedEffect(Unit) { onBack() }; return }
-    val messages by store.messages(chatId).collectAsState()
+    val allMessages by store.messages(chatId).collectAsState()
     var text by rememberSaveable(chatId) { mutableStateOf("") }
     var reply by remember { mutableStateOf<XcQuote?>(null) }
-    var menuFor by remember { mutableStateOf<String?>(null) }
+    // 0.9.49: the held messages (their ids), what to change, what is about to be deleted for both (5 s to undo).
+    var picked by remember(chatId) { mutableStateOf<List<String>>(emptyList()) }
+    var editing by remember { mutableStateOf<XcMessage?>(null) }
+    var reactTo by remember { mutableStateOf<String?>(null) }
+    var going by remember(chatId) { mutableStateOf<List<String>>(emptyList()) }
+    var askDelete by remember { mutableStateOf<List<XcMessage>>(emptyList()) }
     var safety by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<XcMessage?>(null) }
     var attach by remember { mutableStateOf(false) }
@@ -558,9 +612,14 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     var chatInfo by remember { mutableStateOf(false) }
     var headMenu by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
+    val messages = remember(allMessages, going) { if (going.isEmpty()) allMessages else allMessages.filter { it.id !in going } }
+    val goingNow by rememberUpdatedState(going)
+    LaunchedEffect(going) { if (going.isNotEmpty()) { delay(5_000); store.deleteForAll(chatId, going); going = emptyList() } }
+    LaunchedEffect(messages) { if (picked.any { p -> messages.none { it.id == p } }) picked = picked.filter { p -> messages.any { it.id == p } } }
 
-    DisposableEffect(chatId) { store.opened(chatId); onDispose { store.closed(chatId); XcVoicePlayer.stop() } }
+    DisposableEffect(chatId) { store.opened(chatId); onDispose { if (goingNow.isNotEmpty()) store.deleteForAll(chatId, goingNow); store.closed(chatId); XcVoicePlayer.stop() } }
     BackHandler { when { viewing != null -> viewing = null; forwardOf != null -> forwardOf = null; infoOf != null -> infoOf = null; chatInfo -> chatInfo = false
+        askDelete.isNotEmpty() -> askDelete = emptyList(); reactTo != null -> reactTo = null; picked.isNotEmpty() -> picked = emptyList(); editing != null -> { editing = null; text = "" }
         safety -> safety = false; searching -> { searching = false; searchQ = "" }; reply != null -> reply = null; else -> onBack() } }
 
     // Oldest first: the notice, then each day's chip and its messages; the list is drawn bottom-up (reverseLayout),
@@ -604,6 +663,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     fun quoteOf(m: XcMessage) = XcQuote(m.id, if (m.mine) "You" else m.fromName, m.summary())
     fun send() {
         val t = text.trim(); if (t.isEmpty()) return
+        editing?.let { m -> editing = null; text = ""; store.typing(chatId, false); store.edit(chatId, m.id, t); return }
         val r = reply
         text = ""; reply = null; store.typing(chatId, false)
         XcSound.sent(ctx); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -639,10 +699,56 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(XcColors.Bg).background(xcWallpaper(chat.wallpaper))) {
         XcWallView(chatId)
-        Column(Modifier.fillMaxSize()) {
-            // ── Header ──
-            if (searching) Row(
-                Modifier.fillMaxWidth().background(Color(0xF20C0E13)).statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
+            // ── The message box floats over the end of the messages, right on the keyboard ──
+            Composer(
+                text = text, onText = { text = it.take(4000); if (editing == null) store.typing(chatId, it.isNotBlank()) }, reply = editing?.let { XcQuote("", "Editing your message", it.text) } ?: reply, onCancelReply = { if (editing != null) { editing = null; text = "" } else reply = null },
+                onSend = ::send,
+                onAttach = { attach = true }, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
+                onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
+                voice = store.voiceNotes, editing = editing != null,
+            ) { barPad ->
+            // ── Messages ──
+            val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 74.dp
+            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = topPad, bottom = barPad + 4.dp)) {
+                item(key = "typing") {
+                    AnimatedVisibility(chat.typing.isNotEmpty(), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
+                        TypingBubble(if (chat.group) chat.typing else null)
+                    }
+                }
+                items(rows.size, key = { i -> rows[i].let { r -> if (r is String) "$r#${rows.size - i}" else ((r as Pair<*, *>).first as XcMessage).key } }) { i ->
+                    when (val r = rows[i]) {
+                        "e2e" -> EncryptionNotice(chat, store.encrypted) { if (store.encrypted) safety = true else chatInfo = true }
+                        is String -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
+                            Text(r.removePrefix("day:"), Modifier.clip(RoundedCornerShape(9.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 4.dp), fontSize = 12.sp, color = XcColors.Sub)
+                        }
+                        else -> {
+                            val pr = r as Pair<*, *>; val m = pr.first as XcMessage; val first = pr.second as Boolean
+                            if (m.from == XcStore.SYSTEM) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
+                                Text(m.text, Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(10.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 5.dp),
+                                    fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center)
+                            } else Box(Modifier.graphicsLayer { alpha = if (picked.isEmpty() || m.id in picked) 1f else 0.5f }.animateItem(fadeInSpec = null, placementSpec = spring(dampingRatio = 0.9f, stiffness = 420f), fadeOutSpec = tween(160)).then(if (hits.getOrNull(searchAt) == i) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33E8323F)) else Modifier)) {
+                                XcBubble(m, chat.group, first,
+                                    onReply = { reply = quoteOf(m); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                                    onLong = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!m.id.startsWith("local-")) { focusMan.clearFocus(); picked = if (m.id in picked) picked - m.id else picked + m.id } },
+                                    onDouble = { store.react(chatId, m.id, "❤️") },
+                                    onReaction = { e -> store.react(chatId, m.id, e) },
+                                    onPhoto = { viewing = m })
+                                // While choosing, a tap anywhere on the line adds it or takes it off.
+                                if (picked.isNotEmpty()) Box(Modifier.matchParentSize().clip(RoundedCornerShape(14.dp)).background(if (m.id in picked) Color(0x2EFF8D95) else Color.Transparent)
+                                    .clickable(remember { MutableInteractionSource() }, null) { if (!m.id.startsWith("local-")) picked = if (m.id in picked) picked - m.id else picked + m.id })
+                                if (picked.size == 1 && picked[0] == m.id) XcQuickReact(m, topPad, onPick = { e -> store.react(chatId, m.id, e); picked = emptyList() }, onMore = { reactTo = m.id; picked = emptyList() })
+                            }
+                        }
+                    }
+                }
+            }
+            }
+            // ── The name bar floats over the messages; holding a message turns it into that message's actions ──
+            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0x8007090D), Color.Transparent))).statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
+                AnimatedContent(if (picked.isNotEmpty()) 2 else if (searching) 1 else 0, Modifier.fillMaxWidth().height(58.dp).clip(CircleShape).background(XcBar).border(1.dp, XcBarLine, CircleShape),
+                    transitionSpec = { val d = if (targetState != 0) 1 else -1; val m = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 420f); (slideInVertically(m) { -d * it } + fadeIn(tween(140))) togetherWith (slideOutVertically(m) { d * it } + fadeOut(tween(120))) }, label = "xcBar") { k -> when (k) {
+            1 -> Row(
+                Modifier.fillMaxSize().padding(start = 6.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(42.dp).clip(CircleShape).clickable { searching = false; searchQ = "" }, Alignment.Center) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search", tint = Color.White) }
@@ -658,8 +764,31 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                     Icon(Icons.Filled.KeyboardArrowUp, "Older match", tint = if (searchAt + 1 < hits.size) Color.White else XcColors.Sub) }
                 Box(Modifier.size(38.dp).clip(CircleShape).clickable(enabled = searchAt > 0) { searchAt-- }, Alignment.Center) {
                     Icon(Icons.Filled.KeyboardArrowDown, "Newer match", tint = if (searchAt > 0) Color.White else XcColors.Sub) }
-            } else Row(
-                Modifier.fillMaxWidth().background(Color(0xF20C0E13)).statusBarsPadding().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
+            }
+            2 -> {
+                val on = messages.filter { it.id in picked }; val one = on.singleOrNull()
+                Row(Modifier.fillMaxSize().padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    XcBarIcon(Icons.Filled.Close, "Stop choosing") { picked = emptyList() }
+                    Text("${picked.size}", Modifier.weight(1f).padding(start = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    if (one != null) XcBarIcon(Icons.AutoMirrored.Filled.Reply, "Reply") { reply = quoteOf(one); picked = emptyList() }
+                    val words = on.filter { it.text.isNotBlank() && XcRich.stickerId(it.text) == null && XcRich.gifOf(it.text) == null }
+                    if (words.isNotEmpty() && words.size == on.size) XcBarIcon(Icons.Filled.ContentCopy, "Copy") { clip.setText(AnnotatedString(words.joinToString("\n") { it.text })); picked = emptyList(); XcToast.show("Copied") }
+                    if (one != null && one.mine && store.editable && words.isNotEmpty() && !one.id.startsWith("local-")) XcBarIcon(Icons.Outlined.Edit, "Edit") { editing = one; reply = null; text = one.text; picked = emptyList() }
+                    XcBarIcon(Icons.Outlined.Delete, "Delete") { askDelete = on; picked = emptyList() }
+                    var more by remember { mutableStateOf(false) }
+                    if (one != null) Box {
+                        XcBarIcon(Icons.Filled.MoreVert, "More") { more = true }
+                        DropdownMenu(more, { more = false }, Modifier.background(XcColors.Card)) {
+                            DropdownMenuItem(text = { Text("Forward", color = Color.White) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Forward, null, tint = Color.White) }, onClick = { forwardOf = one; picked = emptyList() })
+                            DropdownMenuItem(text = { Text(if (one.starred) "Unstar" else "Star", color = Color.White) }, leadingIcon = { Icon(if (one.starred) Icons.Filled.Star else Icons.Outlined.StarOutline, null, tint = Color.White) },
+                                onClick = { store.toggleStar(chatId, one.id); picked = emptyList(); XcToast.show(if (one.starred) "Unstarred" else "Starred ★") })
+                            DropdownMenuItem(text = { Text("Info", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Info, null, tint = Color.White) }, onClick = { infoOf = one; picked = emptyList() })
+                        }
+                    }
+                }
+            }
+            else -> Row(
+                Modifier.fillMaxSize().padding(start = 6.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onBack), Alignment.Center) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
@@ -701,69 +830,8 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                 }
             }
 
-            // ── Messages ──
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 6.dp)) {
-                item(key = "typing") {
-                    AnimatedVisibility(chat.typing.isNotEmpty(), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
-                        TypingBubble(if (chat.group) chat.typing else null)
-                    }
-                }
-                items(rows.size, key = { i -> rows[i].let { r -> if (r is String) "$r#${rows.size - i}" else ((r as Pair<*, *>).first as XcMessage).key } }) { i ->
-                    when (val r = rows[i]) {
-                        "e2e" -> EncryptionNotice(chat, store.encrypted) { if (store.encrypted) safety = true else chatInfo = true }
-                        is String -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
-                            Text(r.removePrefix("day:"), Modifier.clip(RoundedCornerShape(9.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 4.dp), fontSize = 12.sp, color = XcColors.Sub)
-                        }
-                        else -> {
-                            val pr = r as Pair<*, *>; val m = pr.first as XcMessage; val first = pr.second as Boolean
-                            if (m.from == XcStore.SYSTEM) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
-                                Text(m.text, Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(10.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 5.dp),
-                                    fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center)
-                            } else Box(Modifier.animateItem(fadeInSpec = null, placementSpec = spring(dampingRatio = 0.9f, stiffness = 420f), fadeOutSpec = tween(160)).then(if (hits.getOrNull(searchAt) == i) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33E8323F)) else Modifier)) {
-                                XcBubble(m, chat.group, first,
-                                    onReply = { reply = quoteOf(m); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                                    onLong = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menuFor = m.id },
-                                    onDouble = { store.react(chatId, m.id, "❤️") },
-                                    onReaction = { e -> store.react(chatId, m.id, e) },
-                                    onPhoto = { viewing = m })
-                                DropdownMenu(menuFor == m.id, { menuFor = null }, Modifier.background(XcColors.Card)) {
-                                    Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        reactionList.forEachIndexed { n, e ->
-                                            val mineR = m.reactions[e]?.contains(XcStore.ME) == true
-                                            val pop = remember(e) { Animatable(0f) }
-                                            LaunchedEffect(e) { delay(40L + n * 32L); pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f)) }
-                                            Text(e, Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value; translationY = (1f - pop.value) * 14.dp.toPx() }.clip(CircleShape).background(if (mineR) Color(0x33E8323F) else Color.Transparent)
-                                                .clickable { store.react(chatId, m.id, e); menuFor = null }.padding(6.dp), fontSize = 22.sp)
-                                        }
-                                    }
-                                    DropdownMenuItem(text = { Text("Reply", color = Color.White) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Reply, null, tint = Color.White) },
-                                        onClick = { reply = quoteOf(m); menuFor = null })
-                                    DropdownMenuItem(text = { Text("Forward", color = Color.White) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Forward, null, tint = Color.White) },
-                                        onClick = { forwardOf = m; menuFor = null })
-                                    if (m.text.isNotBlank() && XcRich.stickerId(m.text) == null && XcRich.gifOf(m.text) == null) DropdownMenuItem(text = { Text("Copy", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = Color.White) },
-                                        onClick = { clip.setText(AnnotatedString(m.text)); menuFor = null; XcToast.show("Copied") })
-                                    DropdownMenuItem(text = { Text(if (m.starred) "Unstar" else "Star", color = Color.White) }, leadingIcon = { Icon(if (m.starred) Icons.Filled.Star else Icons.Outlined.StarOutline, null, tint = Color.White) },
-                                        onClick = { store.toggleStar(chatId, m.id); menuFor = null; XcToast.show(if (m.starred) "Unstarred" else "Starred ★") })
-                                    DropdownMenuItem(text = { Text("Info", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Info, null, tint = Color.White) },
-                                        onClick = { infoOf = m; menuFor = null })
-                                    DropdownMenuItem(text = { Text("Delete for me", color = XcColors.Red) }, leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = XcColors.Red) },
-                                        onClick = { store.deleteForMe(chatId, m.id); menuFor = null; XcToast.show("Deleted for you") })
-                                }
-                            }
-                        }
-                    }
-                }
+            } }
             }
-
-            // ── Composer: sits right on the keyboard (or the navigation bar when it is closed) ──
-            Composer(
-                text = text, onText = { text = it.take(4000); store.typing(chatId, it.isNotBlank()) }, reply = reply, onCancelReply = { reply = null },
-                onSend = ::send,
-                onAttach = { attach = true }, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
-                onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
-                voice = store.voiceNotes,
-            )
-        }
 
         // ── Chat info: media, links, docs, mute, wallpaper, disappearing messages ──
         AnimatedVisibility(chatInfo, enter = slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { it } + fadeIn(), exit = slideOutHorizontally(tween(220)) { it } + fadeOut()) {
@@ -790,6 +858,21 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                 }
                 pick(0, "Photo", Icons.Outlined.Image, Color(0xFF8A5FBF)) { if (chat.group) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }
                 pick(1, "Camera", Icons.Outlined.PhotoCamera, Color(0xFFB3446C)) { camera() }
+            }
+        }
+        // ── Any emoji as a reaction ──
+        XcSheet(reactTo != null, { reactTo = null }) { reactTo?.let { id -> Box(Modifier.height(320.dp)) { XcEmojiGrid { e -> store.react(chatId, id, e); reactTo = null } } } }
+        // ── Delete: for me, or for both when they are all yours ──
+        XcSheet(askDelete.isNotEmpty(), { askDelete = emptyList() }) {
+            val l = askDelete; val many = l.size > 1
+            Text(if (many) "Delete ${l.size} messages?" else "Delete this message?", Modifier.padding(bottom = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            if (store.editable && l.isNotEmpty() && l.all { it.mine }) SheetRow(if (chat.group) "Delete for everyone" else "Delete for both", XcColors.Red) { if (going.isNotEmpty()) store.deleteForAll(chatId, going); going = l.map { it.id }; askDelete = emptyList() }
+            SheetRow("Delete only for me", Color.White) { l.forEach { store.deleteForMe(chatId, it.id) }; askDelete = emptyList(); XcToast.show("Deleted for you") }
+            SheetRow("Cancel", XcColors.Sub) { askDelete = emptyList() }
+        }
+        AnimatedVisibility(going.isNotEmpty(), Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 84.dp), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
+            Row(Modifier.clip(CircleShape).background(Color(0xFFF6F3F4)).clickable { going = emptyList() }.padding(horizontal = 18.dp, vertical = 11.dp)) {
+                Text("Deleted   ", fontSize = 15.sp, color = Color(0xFF14060A)); Text("Undo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB01526))
             }
         }
         // ── Forward and message info ──
@@ -960,7 +1043,7 @@ private fun nameColor(name: String) = nameColors[(name.hashCode() and 0x7fffffff
 private fun XcMeta(m: XcMessage) {
     Row(Modifier.padding(bottom = 1.dp), verticalAlignment = Alignment.CenterVertically) {
         if (m.starred) Text("★ ", fontSize = 10.sp, color = XcColors.Sub)
-        Text(clock(m.at), fontSize = 11.sp, color = XcColors.Sub)
+        Text(if (m.edited) "edited · ${clock(m.at)}" else clock(m.at), fontSize = 11.sp, color = XcColors.Sub)
         if (m.mine) { Spacer(Modifier.width(3.dp)); Ticks(m.tick, 12) }
     }
 }
@@ -1010,7 +1093,8 @@ private fun VoiceRow(id: String, v: XcVoice, mine: Boolean) {
 @Composable
 private fun Composer(
     text: String, onText: (String) -> Unit, reply: XcQuote?, onCancelReply: () -> Unit, onSend: () -> Unit,
-    onAttach: () -> Unit, onCamera: () -> Unit, onPic: (XcPic) -> Unit, onGif: (String, Boolean) -> Unit, onVoice: (File, Long, List<Float>) -> Unit, voice: Boolean = true,
+    onAttach: () -> Unit, onCamera: () -> Unit, onPic: (XcPic) -> Unit, onGif: (String, Boolean) -> Unit, onVoice: (File, Long, List<Float>) -> Unit, voice: Boolean = true, editing: Boolean = false,
+    messages: @Composable BoxScope.(androidx.compose.ui.unit.Dp) -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1037,12 +1121,17 @@ private fun Composer(
     val value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
     fun put(v: TextFieldValue) { field = v; if (v.text != text) onText(v.text) }
     BackHandler(panel) { panel = false }
+    LaunchedEffect(editing) { if (editing) { delay(120); runCatching { focus.requestFocus() }; keyboard?.show() } }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var barH by remember { mutableIntStateOf(with(density) { 70.dp.roundToPx() }) }   // changes only when the box grows, never while the keyboard moves
     val ime = WindowInsets.ime
     val nav = WindowInsets.navigationBars
 
-    Column(Modifier.fillMaxWidth().background(XcColors.Bg)) {
-        Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(XcColors.Card)) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        messages(with(density) { barH.toDp() })
+        Row(Modifier.align(Alignment.BottomCenter).onSizeChanged { barH = it.height }.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(XcBar).border(1.dp, XcBarLine, RoundedCornerShape(26.dp))) {
                 if (reply != null && !recording) {
                     Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x22FFFFFF)).height(IntrinsicSize.Min),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -1139,6 +1228,7 @@ private fun Composer(
                         tint = if (recording) Color.White else XcColors.OnAccent)
                 }
             }
+        }
         }
         // The keyboard, the panel or the navigation bar: whichever is tallest right now.
         Box(Modifier.fillMaxWidth().clipToBounds().layout { m, c ->

@@ -67,6 +67,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,7 +136,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         super.onCreate(null)   // never restored into an unlocked state
         if (!Feature.xconnect) { finish(); return }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        enableEdgeToEdge()
+        enableEdgeToEdge(); XcImages.init(this)
         Cloud.init(applicationContext); SocialXcStore.init(applicationContext); XcPriv.start(applicationContext)
         if (Feature.xcCalls) XcCalls.init(applicationContext)
         wanted = intent.getStringExtra("open"); intent.removeExtra("open")
@@ -147,7 +148,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         val id = wanted ?: return; wanted = null
         if (XcPriv.chats.value.any { it.id == id && it.state == "ok" }) { friend = null; chat = id } else if (XcPriv.hidden(id)) { chat = null; friend = id }
     }
-    private fun unlock() { XcPriv.good(this); at = At.Real; XcPriv.open = true; XcPrivNotes.clear(this); openWanted(); lifecycleScope.launch { XcPriv.refresh(applicationContext) } }
+    private fun unlock() { XcPriv.good(this); at = At.Real; XcPriv.open = true; XcPrivNotes.clear(this); openWanted(); if (at_.isEmpty() && XcPriv.token(this) != null) warm(); lifecycleScope.launch { XcPriv.refresh(applicationContext) } }
     private fun lock() { XcPriv.open = false; if (!isFinishing) finishAndRemoveTask() }
 
     override fun onStart() {
@@ -380,9 +381,11 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
     // ───────────────────────────── A guest's chat: the server's page ─────────────────────────────
 
     /** What the page may ask of the app. Only the Xconnect server's page is ever loaded in this view. */
-    private inner class Bridge(private val id: String, private val key: String) {
+    private inner class Bridge(private val key: String) {
         @JavascriptInterface fun token() = key
-        @JavascriptInterface fun chat() = id
+        @JavascriptInterface fun chat(): String { booted = at_; return booted }
+        /** 0.9.49: the chat's messages are on the page. */
+        @JavascriptInterface fun shown() = runOnUiThread { drawn = true }
         @JavascriptInterface fun back() = runOnUiThread { chat = null }
         @JavascriptInterface fun calling(on: Boolean, video: Boolean) = runOnUiThread { calling = on; if (on) { window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (has(Manifest.permission.RECORD_AUDIO)) XcPrivCallService.start(this@XcPrivateActivity) } else { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); XcPrivCallService.stop(this@XcPrivateActivity); if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) lock() } }
         @JavascriptInterface fun save(name: String, type: String, b64: String) { lifecycleScope.launch(Dispatchers.IO) { val ok = runCatching { keep(name, type, android.util.Base64.decode(b64, android.util.Base64.DEFAULT)) }.isSuccess; withContext(Dispatchers.Main) { XcToast.show(if (ok) "Saved in Downloads" else "Couldn't save it") } } }
@@ -395,54 +398,95 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         } else File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), n).writeBytes(b)
     }
 
+    // 0.9.49: the page is made ready behind the list and kept, so a tap on a chat only tells it which one to show. It used to
+    // be loaded from the start after the tap, which was the blank screen.
+    @Volatile private var at_ = ""             // the chat the page should show ("" = none, you're in the list)
+    private var drawn by mutableStateOf(false) // its messages are there
+    private var whole by mutableStateOf(false) // a page that draws from edge to edge itself (an older page doesn't)
+    private var bad by mutableStateOf(false)
+    private var way = 0
+    private val ways by lazy { XcHub.roads("/x/") }
+    private var pads = "0,0"
+    private var up = false                     // the page has loaded
+    @Volatile private var booted = ""          // the chat it started with
+    private fun lost(v: WebView) { if (way + 1 < ways.size) { way++; v.post { v.loadUrl(ways[way]) } } else bad = true }
+    private fun tellPage() {
+        val w = web ?: return; val id = at_.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        val name = kotlinx.serialization.json.JsonPrimitive(XcPriv.chats.value.firstOrNull { it.id == id }?.peer.orEmpty()).toString()
+        w.evaluateJavascript("window.xgGo?(xgPad($pads),xgGo('$id',$name),1):0") { r ->
+            if (r == "1") { whole = true; bad = false }
+            // An older page only shows the chat it started with: it is loaded again for this one.
+            else if (up && id.isNotEmpty() && web === w) { if (booted != id) { booted = id; up = false; w.loadUrl(ways[way]) } else drawn = true }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
+    private fun warm() {
+        if (web != null) return
+        val key = XcPriv.token(this) ?: return
+        way = 0; bad = false; drawn = false; up = false; booted = ""
+        web = WebView(this).apply {
+                setBackgroundColor(0xFF07090D.toInt())
+                settings.apply { javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false; setSupportMultipleWindows(false) }
+                addJavascriptInterface(Bridge(key), "XG")
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(v: WebView, u: String) { up = true; tellPage() }
+                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                        if (r.url.scheme == "https" && r.url.host in XcHub.HOSTS) return false
+                        if (r.isForMainFrame && (r.url.scheme == "https" || r.url.scheme == "http")) runCatching { startActivity(Intent(Intent.ACTION_VIEW, r.url)) }
+                        return true
+                    }
+                    override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) lost(v) }
+                    override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: android.webkit.WebResourceResponse) { if (r.isForMainFrame) lost(v) }
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onPermissionRequest(q: PermissionRequest) = runOnUiThread {
+                        if (q.origin.host !in XcHub.HOSTS) { q.deny(); return@runOnUiThread }
+                        val need = q.resources.mapNotNull { when (it) { PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO; PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA; else -> null } }.toTypedArray()
+                        asked = q to need; if (need.all(::has)) grant() else perms.launch(need)
+                    }
+                    override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+                        files?.onReceiveValue(null); files = cb
+                        val i = if (p.isCaptureEnabled && has(Manifest.permission.CAMERA)) {
+                            val f = File(File(cacheDir, "xc-photos").apply { mkdirs() }, "priv-${System.nanoTime()}.jpg"); val u = androidx.core.content.FileProvider.getUriForFile(this@XcPrivateActivity, "$packageName.updates", f); shot = u
+                            Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, u).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        } else Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                            .apply { val t = p.acceptTypes.flatMap { it.split(',') }.map { it.trim() }.filter { it.contains('/') }; if (t.isNotEmpty()) putExtra(Intent.EXTRA_MIME_TYPES, t.toTypedArray()) }
+                        return runCatching { pick.launch(i); true }.getOrElse { files = null; shot = null; false }
+                    }
+                }
+                loadUrl(ways[way])
+            }
+    }
+
     @Composable
     private fun Web(id: String) {
+        val dens = LocalDensity.current
+        val top = WindowInsets.statusBars.getTop(dens); val nav = WindowInsets.navigationBars.getBottom(dens); val kb = WindowInsets.ime.getBottom(dens) > nav
+        LaunchedEffect(top, nav, kb) { pads = "${(top / dens.density).toInt()},${if (kb) 0 else (nav / dens.density).toInt()}"; web?.evaluateJavascript("window.xgPad&&xgPad($pads)", null) }
+        DisposableEffect(id) { at_ = id; drawn = false; warm(); tellPage(); onDispose { if (at_ == id) { at_ = ""; if (whole) tellPage() else { web?.destroy(); web = null } } } }
+        BackHandler { val w = web; if (w == null || bad) chat = null else w.evaluateJavascript("window.xgBack?xgBack():false") { r -> if (r != "true") chat = null } }
         val key = remember { XcPriv.token(this) }
-        var bad by remember { mutableStateOf(false) }
-        // The short address first; the server's own when that one doesn't open.
-        val ways = remember { XcHub.roads("/x/") }
-        var way by remember { mutableIntStateOf(0) }
-        fun lost(v: WebView) { if (way + 1 < ways.size) { way++; v.post { v.loadUrl(ways[way]) } } else bad = true }
-        BackHandler { val w = web; if (w == null) chat = null else w.evaluateJavascript("window.xgBack?xgBack():false") { r -> if (r != "true") chat = null } }
-        Box(Modifier.fillMaxSize().background(Color(0xFF0C0E13)).statusBarsPadding().navigationBarsPadding().imePadding()) {
-            if (key != null) AndroidView(factory = { c ->
-                WebView(c).apply {
-                    web = this; setBackgroundColor(0xFF07090D.toInt())
-                    settings.apply { javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false; setSupportMultipleWindows(false) }
-                    addJavascriptInterface(Bridge(id, key), "XG")
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
-                            if (r.url.scheme == "https" && r.url.host in XcHub.HOSTS) return false
-                            if (r.isForMainFrame && (r.url.scheme == "https" || r.url.scheme == "http")) runCatching { startActivity(Intent(Intent.ACTION_VIEW, r.url)) }
-                            return true
-                        }
-                        override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) lost(v) }
-                        override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: android.webkit.WebResourceResponse) { if (r.isForMainFrame) lost(v) }
+        val name = remember { XcPriv.chats.value.firstOrNull { it.id == id }?.peer.orEmpty() }
+        var slow by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { delay(6_000); slow = true }   // never keeps an older page covered
+        Box(Modifier.fillMaxSize().background(Color(0xFF07090D)).then(if (whole) Modifier.imePadding() else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())) {
+            if (key != null) AndroidView(factory = { warm(); android.widget.FrameLayout(it).apply { web?.let { w -> (w.parent as? android.view.ViewGroup)?.removeView(w); addView(w, android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT) } } },
+                modifier = Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
+            // Until the page has drawn: the same bars with the name, never a blank screen.
+            androidx.compose.animation.AnimatedVisibility(!drawn && !slow && !bad && key != null, enter = androidx.compose.animation.EnterTransition.None, exit = androidx.compose.animation.fadeOut(tween(160))) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF07090D)).then(if (whole) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier).padding(horizontal = 10.dp)) {
+                    Row(Modifier.padding(top = 6.dp).fillMaxWidth().height(58.dp).clip(CircleShape).background(Color(0xFF17131A)).padding(start = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFFF9BD2)), Alignment.Center) { Text(name.take(1).uppercase(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF12060A)) }
+                        Text(name, Modifier.padding(start = 11.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
                     }
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onPermissionRequest(q: PermissionRequest) = runOnUiThread {
-                            if (q.origin.host !in XcHub.HOSTS) { q.deny(); return@runOnUiThread }
-                            val need = q.resources.mapNotNull { when (it) { PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO; PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA; else -> null } }.toTypedArray()
-                            asked = q to need; if (need.all(::has)) grant() else perms.launch(need)
-                        }
-                        override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
-                            files?.onReceiveValue(null); files = cb
-                            val i = if (p.isCaptureEnabled && has(Manifest.permission.CAMERA)) {
-                                val f = File(File(cacheDir, "xc-photos").apply { mkdirs() }, "priv-${System.nanoTime()}.jpg"); val u = androidx.core.content.FileProvider.getUriForFile(this@XcPrivateActivity, "$packageName.updates", f); shot = u
-                                Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, u).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                            } else Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
-                                .apply { val t = p.acceptTypes.flatMap { it.split(',') }.map { it.trim() }.filter { it.contains('/') }; if (t.isNotEmpty()) putExtra(Intent.EXTRA_MIME_TYPES, t.toTypedArray()) }
-                            return runCatching { pick.launch(i); true }.getOrElse { files = null; shot = null; false }
-                        }
-                    }
-                    loadUrl(ways[way])
+                    Box(Modifier.align(Alignment.BottomStart).padding(bottom = 10.dp, end = 57.dp).fillMaxWidth().height(52.dp).clip(CircleShape).background(Color(0xFF17131A)))
                 }
-            }, modifier = Modifier.fillMaxSize(), onRelease = { if (web === it) web = null; it.destroy() })
+            }
             if (bad || key == null) Column(Modifier.fillMaxSize().background(XcColors.Bg), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text("Can't reach the chat right now", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Text("Check your internet and try again.", Modifier.padding(vertical = 8.dp), fontSize = 15.sp, color = XcColors.Sub)
-                Pill("Try again", true, Modifier.width(180.dp)) { bad = false; way = 0; web?.loadUrl(ways[0]) }
+                Pill("Try again", true, Modifier.width(180.dp)) { bad = false; way = 0; if (web == null) warm() else web?.loadUrl(ways[0]) }
             }
         }
     }

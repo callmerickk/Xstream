@@ -255,10 +255,17 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     val talking by Call.talking.collectAsState()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val linked = c.phase == XcCallPhase.Connected || c.phase == XcCallPhase.Reconnecting
-    val friendCam = members[c.peer]?.cam == true
+    // 0.9.49: while the line is weak or changing, what was on the screen stays: the friend's camera counts as on until their
+    // phone says otherwise, and the last picture is kept until the next one comes. Never a blank or black screen.
+    var camKnown by remember(c.id) { mutableStateOf(false) }
+    val saysCam = members[c.peer]?.cam
+    LaunchedEffect(saysCam) { if (saysCam != null) camKnown = saysCam }
+    val friendCam = saysCam ?: camKnown
     // 0.9.41: what shows follows each side's own camera, not how the call began: a voice call can get your picture, your
     // friend's, both or none at any time, and nobody is made to turn theirs on.
-    val remote = videos[c.peer].takeIf { linked && friendCam }
+    var lastTrack by remember(c.id) { mutableStateOf<VideoTrack?>(null) }
+    LaunchedEffect(videos[c.peer]) { videos[c.peer]?.let { lastTrack = it } }
+    val remote = (videos[c.peer] ?: lastTrack).takeIf { linked && friendCam }
     val self = mine.takeIf { cam && !c.phase.over }
     var selfBig by remember(c.id) { mutableStateOf(false) }
     var controls by remember(c.id) { mutableStateOf(true) }
@@ -338,7 +345,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                     Text(c.peerName, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(statusLine(c, nowMs), fontSize = 15.sp, color = if (c.phase.over) XcColors.Seen else Color(0xE0FFFFFF), textAlign = TextAlign.Center)
                     Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x55000000)).padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val weak = linked && quality[c.peer] == 1
+                        val weak = linked && (quality[c.peer] == 1 || c.phase == XcCallPhase.Reconnecting && nowMs - c.phaseAt > 6_000)
                         Icon(Icons.Filled.Lock, null, Modifier.size(11.dp), tint = XcColors.Seen)
                         Text(if (weak) "  Weak connection" else "  Encrypted", fontSize = 12.sp, color = if (weak) Color(0xFFFFC46B) else Color(0xD9FFFFFF))
                     }
@@ -428,7 +435,7 @@ private fun statusLine(c: XcCallInfo, now: Long): String = when {
         XcCallPhase.Ringing -> if (c.video) "Xconnect video call" else "Xconnect voice call"
         XcCallPhase.Connecting -> "Connecting…"
         XcCallPhase.Connected -> XcCalls.duration(now - c.connectedAt)
-        XcCallPhase.Reconnecting -> "Reconnecting…"
+        XcCallPhase.Reconnecting -> XcCalls.duration(now - c.connectedAt)   // 0.9.49: the call just goes on (a small "Weak connection" shows after 6 s)
         XcCallPhase.Busy -> "Busy · ${c.reason}"
         XcCallPhase.Declined -> c.reason
         XcCallPhase.Missed -> if (c.incoming) "Missed call" else "Missed call · no answer"

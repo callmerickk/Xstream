@@ -102,8 +102,8 @@ class XcCallMachine(private val now: () -> Long) {
         const val RING_MS = 40_000L
         /** Answered but not connected after 30 s: "Couldn't connect". */
         const val CONNECT_MS = 30_000L
-        /** Connected, then lost for 30 s: "Call dropped". */
-        const val RECONNECT_MS = 30_000L
+        /** Connected, then lost for 60 s (0.9.49, was 30): "Call dropped". */
+        const val RECONNECT_MS = 60_000L
         /** How long the screen shows how the call ended. */
         const val LINGER_MS = 2_500L
         /** A ring older than this (the app wasn't running) is only a missed call. */

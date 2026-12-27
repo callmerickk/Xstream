@@ -230,8 +230,11 @@ object Call {
         var again = false               // 0.9.41: a change waits for the last offer to finish
         val pendingIce = mutableListOf<IceCandidate>()
         val made = System.currentTimeMillis()
+        var rated = false
         var askedLow = false            // 0.9.8: this friend asked me for lighter video
         var statAt = 0L; var statSent = 0L; var statGot = 0L   // 0.9.40
+        var lostAt = 0L; var healAt = 0L   // 0.9.49: since when the link is gone, and when it was last asked to find a new way
+        var step = 0; var stepUpAt = 0L   // 0.9.49: the picture's size step (0 = full 720p)
         var qRecv = 0L; var qLost = 0L; var qLoss = 0.0   // 0.9.8: loss window for the signal dots
     }
 
@@ -302,9 +305,11 @@ object Call {
 
     /** 0.9.39: a connection that never got going (its offer or answer was lost), or that failed. */
     private fun isStuck(p: Peer): Boolean = System.currentTimeMillis().let { now -> when (p.pc.iceConnectionState()) {
-        PeerConnection.IceConnectionState.FAILED, PeerConnection.IceConnectionState.CLOSED -> now - p.made > 8_000
+        // 0.9.49: a call that was connected keeps its connection (and its last picture) while it looks for a new way; only after
+        // 25 s without one is it built again.
+        PeerConnection.IceConnectionState.FAILED, PeerConnection.IceConnectionState.CLOSED -> if (Together.callMode && p.lostAt > 0L && p.pc.iceConnectionState() != PeerConnection.IceConnectionState.CLOSED) now - p.lostAt > 25_000 else now - p.made > 8_000
         PeerConnection.IceConnectionState.NEW -> now - p.made > (if (Together.callMode) 4_000 else 8_000)
-        PeerConnection.IceConnectionState.CHECKING -> now - p.made > 15_000
+        PeerConnection.IceConnectionState.CHECKING -> if (Together.callMode && p.lostAt > 0L) now - p.lostAt > 25_000 else now - p.made > 15_000
         else -> false
     } }
 
@@ -321,10 +326,58 @@ object Call {
             offers.clear(); earlyIce.clear()
             relayJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { fetchRelay() } }
             watchJob?.cancel()
-            watchJob = scope.launch { while (isActive && room == code) { delay(if (Together.callMode) 1_000 else 3_000); if (peers.values.any { isStuck(it) }) onMembers(Together.members.value.filterKeys { Social.approved(it) }) } }
+            watchJob = scope.launch { while (isActive && room == code) { delay(if (Together.callMode) 1_000 else 3_000); if (Together.callMode) peers.values.toList().forEach { heal(it) }; if (peers.values.any { isStuck(it) }) onMembers(Together.members.value.filterKeys { Social.approved(it) }) } }
             if (statsJob == null) statsJob = scope.launch { statsLoop() }
             if (Feature.wt2) startSaver()
+            watchNet()
         }
+    }
+
+    // ── 0.9.49: a call goes on through a weak or changing network ──
+
+    private var netCb: android.net.ConnectivityManager.NetworkCallback? = null
+    /** Wi-Fi to mobile data (or back): the call looks for its new way at once, instead of waiting until the old one is dead. */
+    private fun watchNet() {
+        if (netCb != null || !Together.callMode || android.os.Build.VERSION.SDK_INT < 24) return
+        val cm = app?.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            private var last: android.net.Network? = null
+            override fun onAvailable(n: android.net.Network) {
+                val was = last; last = n
+                if (was != null && was != n) scope.launch { ActLog.add("ROOM", "call · the network changed, finding a new way"); peers.values.toList().forEach { it.healAt = 0L; heal(it, true) } }
+            }
+        }
+        if (runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess) netCb = cb
+    }
+    private fun unwatchNet() { netCb?.let { cb -> runCatching { (app?.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)?.unregisterNetworkCallback(cb) } }; netCb = null }
+
+    /** The same connection looks for a new way (an ICE restart), every 3 s while it is lost: sound and picture carry on where
+     *  they were, nothing is taken off the screen. Only the side that called may ask; the other one asks it to. */
+    private fun heal(p: Peer, now: Boolean = false) {
+        val t = System.currentTimeMillis()
+        if (!now && (p.lostAt == 0L || t - p.lostAt < 800)) return
+        if (t - p.healAt < (if (p.pc.iceConnectionState() == PeerConnection.IceConnectionState.CHECKING) 8_000 else 3_000) || peers[p.uid] !== p) return
+        p.healAt = t
+        if (!p.offerer) { Together.signal(p.uid, buildJsonObject { put("t", "heal") }); return }
+        when (p.pc.signalingState()) {
+            PeerConnection.SignalingState.STABLE -> { runCatching { p.pc.restartIce() }; sendOffer(p) }
+            // The last offer or its answer was lost on the way: sent again as it is.
+            PeerConnection.SignalingState.HAVE_LOCAL_OFFER -> p.pc.localDescription?.let { d -> Together.signal(p.uid, buildJsonObject { put("t", "offer"); put("sdp", d.description); put("c", p.cid) }) }
+            else -> {}
+        }
+    }
+
+    /** Pictures get smaller step by step when the line gets thin, and grow back when it is good again (each step up waits 4 s). */
+    private fun ladder(p: Peer, rep: RTCStatsReport) {
+        val v = rep.statsMap.values
+        val pair = v.firstOrNull { it.type == "candidate-pair" && it.members["nominated"] == true && it.members["state"] == "succeeded" } ?: return
+        val can = (pair.members["availableOutgoingBitrate"] as? Number)?.toLong() ?: return
+        val want = CallSteps.step(can, p.step); val now = System.currentTimeMillis()
+        if (want == p.step) { p.stepUpAt = 0L; return }
+        if (want < p.step) { if (p.stepUpAt == 0L) { p.stepUpAt = now; return }; if (now - p.stepUpAt < 4_000) return; p.step -= 1 } else p.step = want
+        p.stepUpAt = 0L
+        ActLog.add("ROOM", "call · picture step ${p.step} of ${CallSteps.last} (line carries ${can / 1000} kbps)")
+        applySend(p)
     }
 
     /** Everyone present (StreamX with voice/video): connect to them; people who left: hang up. */
@@ -333,7 +386,7 @@ object Call {
             if (room == null) return@launch
             val me = Together.me
             val now = Together.serverNow()
-            val here = m.filter { (uid, v) -> uid != me && v.rtc && now - v.seen < 40_000 }.keys
+            val here = m.filter { (uid, v) -> uid != me && v.rtc && now - v.seen < (if (Together.callMode) 75_000 else 40_000) }.keys
             peers.keys.filter { it !in here }.forEach { close(it) }
             // 0.9.39: a first offer waits at most 1.5 s for the call servers (usually they are ready).
             if (here.any { me < it && it !in peers }) relayJob?.takeIf { it.isActive }?.let { j -> kotlinx.coroutines.withTimeoutOrNull(1_500) { j.join() } }
@@ -382,14 +435,16 @@ object Call {
                         PeerConnection.IceConnectionState.CHECKING -> if (status.value != "Connected") status.value = "Connecting call…"
                         PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
                             offers.remove(uid); status.value = "Connected"; logRoute(peer); linked.value = linked.value + uid
+                            peer?.let { if (it.lostAt > 0L) ActLog.add("ROOM", "call · back after ${(System.currentTimeMillis() - it.lostAt) / 100 / 10.0} s"); it.lostAt = 0L }
                             if (Feature.wt2 && dataSaver.value) peer?.let { tellSaver(it) }   // 0.9.8: a new call learns we're saving
                         }
                         PeerConnection.IceConnectionState.FAILED -> {
                             status.value = if (relayServers.isEmpty() && ownRelay.isEmpty()) "Couldn't connect — trying relay" else "Couldn't connect — retrying"
                             linked.value = linked.value - uid
+                            if (linkedOnce(peer)) peer?.let { heal(it) }
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { relayUntil = 0; fetchRelay() }
                         }
-                        PeerConnection.IceConnectionState.DISCONNECTED -> { status.value = "Reconnecting call…"; linked.value = linked.value - uid }
+                        PeerConnection.IceConnectionState.DISCONNECTED -> { status.value = "Reconnecting call…"; linked.value = linked.value - uid; if (Together.callMode) peer?.let { if (it.lostAt == 0L) it.lostAt = System.currentTimeMillis() } }
                         else -> {}
                     }
                 }
@@ -436,10 +491,14 @@ object Call {
             // 0.9.40: a call sends real 720p at 30 pictures a second (it was held to 450 kbps, and 120 kbps on mobile data).
             // WebRTC lowers it by itself when the network can't carry it and climbs again when it can.
             if (Together.callMode) {
+                // 0.9.49: the lowest speed was 150 kbps, and below that WebRTC sends no picture at all (the friend saw it stop or go
+                // blank). Now it goes down to 30 kbps, sound first, with a smaller picture for a thin line.
+                val st = CallSteps.of(p.step)
+                p.audioT?.sender?.let { a -> val ap = a.parameters; ap.encodings.forEach { it.bitratePriority = 4.0; it.networkPriority = org.webrtc.Priority.HIGH }; a.parameters = ap }
                 prm.degradationPreference = RtpParameters.DegradationPreference.BALANCED
-                prm.encodings.forEach { it.maxBitrateBps = 2_500_000; it.minBitrateBps = 150_000; it.maxFramerate = 30; it.scaleResolutionDownBy = 1.0 }
+                prm.encodings.forEach { it.maxBitrateBps = st.max; it.minBitrateBps = 30_000; it.maxFramerate = st.fps; it.scaleResolutionDownBy = st.scale }
                 s.parameters = prm
-                p.pc.setBitrate(150_000, 1_200_000, 3_000_000)   // starts at 1.2 Mbps instead of creeping up from 300 kbps
+                if (!p.rated) { p.rated = true; p.pc.setBitrate(30_000, 1_200_000, 3_000_000) }   // starts at 1.2 Mbps instead of creeping up from 300 kbps
                 return@runCatching
             }
             val low = dataSaver.value || p.askedLow
@@ -558,6 +617,8 @@ object Call {
         when (msg["t"]?.jsonPrimitive?.contentOrNull) {
             "reneg" -> peers[from]?.takeIf { it.offerer }?.let { if (it.pc.signalingState() == PeerConnection.SignalingState.STABLE) { attachTracks(it); sendOffer(it) } else it.again = true }
             // 0.9.41: a friend's reaction in a call (older apps ignore it).
+            // 0.9.49: the friend's phone lost the way to us (older apps never send it).
+            "heal" -> peers[from]?.takeIf { it.offerer }?.let { heal(it, true) }
             "react" -> msg["e"]?.jsonPrimitive?.contentOrNull?.take(8)?.let { callReacts.tryEmit(it) }
             "offer" -> {
                 val cid = msg["c"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -608,6 +669,8 @@ object Call {
         }
     }
 
+    private fun linkedOnce(p: Peer?) = Together.callMode && p != null && p.lostAt > 0L
+
     private fun close(uid: String) {
         val p = peers.remove(uid) ?: return
         linked.value = linked.value - uid
@@ -641,7 +704,7 @@ object Call {
                             .maxOfOrNull { (it.members["audioLevel"] as? Number)?.toDouble() ?: 0.0 } ?: 0.0
                         // 0.9.8: a muted friend doesn't light the ring or lower the movie.
                         if (lvl > 0.04 && !(Feature.wt2 && p.uid in _peerMuted.value)) synchronized(now) { now += p.uid }
-                        if (Together.callMode) runCatching { callStats(p, rep) }
+                        if (Together.callMode) { runCatching { callStats(p, rep) }; scope.launch { runCatching { if (peers[p.uid] === p && p.lostAt == 0L) ladder(p, rep) } } }
                         if (Feature.wt2) runCatching { val q = rate(p, rep); synchronized(qs) { qs[p.uid] = q } }
                         latch.countDown()
                     }
@@ -753,7 +816,7 @@ object Call {
             sigJob?.cancel(); sigJob = null
             statsJob?.cancel(); statsJob = null
             if (Feature.wt2) { saverJob?.cancel(); saverJob = null; dataSaver.value = false; quality.value = emptyMap() }
-            room = null
+            room = null; unwatchNet()
             peers.keys.toList().forEach { close(it) }
             stopCamera()
             runCatching { audioTrack?.dispose() }; audioTrack = null

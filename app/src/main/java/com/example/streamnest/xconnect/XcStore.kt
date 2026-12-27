@@ -51,6 +51,8 @@ data class XcMessage(
     val readAt: Long = 0L,
     /** A view-once photo (opens once, then it is gone). */
     val viewOnce: Boolean = false,
+    /** 0.9.49: changed after it was sent. */
+    val edited: Boolean = false,
     /** 0.9.41: stays the same when a sent message gets its cloud id, so its bubble isn't drawn as a new one. */
     val key: String = id,
 ) {
@@ -127,6 +129,10 @@ interface XcStore {
     fun toggleStar(chatId: String, messageId: String) {}
     /** Hides the message on this phone only. */
     fun deleteForMe(chatId: String, messageId: String) {}
+    /** 0.9.49: your own messages can be changed or taken back for everyone in the chat. */
+    val editable: Boolean get() = false
+    fun edit(chatId: String, messageId: String, text: String) {}
+    fun deleteForAll(chatId: String, messageIds: List<String>) {}
     /** Sends a copy of [m] to another chat; false = it can't be forwarded (the store says why). */
     suspend fun forward(toChatId: String, m: XcMessage): Boolean = false
     fun setWallpaper(chatId: String, index: Int) {}
