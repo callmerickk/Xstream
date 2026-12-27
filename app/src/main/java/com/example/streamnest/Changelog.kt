@@ -13,6 +13,12 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.45", "28 Dec 2026", "Xconnect: backgrounds, GIF search, usernames and a private space", listOf(
+        "Chat backgrounds: a picture, GIF or 15 second video from your gallery, a link or the GIF search",
+        "GIF and sticker search in chats",
+        "Usernames: choose yours, and add friends by theirs. Friend requests can be answered in Xconnect",
+        "A private space for the chats you want to keep to yourself, with its own code",
+    )),
     Release("0.9.44", "27 Dec 2026", "Live sync, and developer access", listOf(
         "Your place in a video reaches your other devices live, every few seconds, and at once when you pause",
         "A dropped connection no longer loads your whole account again: far less data, and quicker to come back",
@@ -776,6 +782,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.45", "28 Dec 2026", "Xconnect: XcWalls, XcGifs, XcNames, private space (versionCode 107)", listOf(
+        "XcWalls.kt: per-chat background file (img / gif / video up to 15 s), dim; XcGifs.kt: Tenor search, only tenor.com media addresses are sent or shown (XcRich.gif, marks g: and k:)",
+        "XcNames.kt: usernames on the hub (/api/xconnect/name, free, find); the gate shows only when the server says there is none",
+        "XcPrivate.kt + XcPrivateActivity.kt + xconnect/XcCode.kt: three taps on the title, 6-digit code (one digit in place = empty space), pause after 5 wrong tries, FLAG_SECURE, not in recents, locks on leaving or face down; hidden chats = ConnectLocal set priv",
+        "Guests: hub src/guest.js + web/x, shown in a WebView with the XG bridge; alerts off / hidden / normal; own shortcut",
+    )),
     Release("0.9.44", "27 Dec 2026", "Small live sync, access per app (versionCode 106)", listOf(
         "Feature.smallSync: SmallSync.kt (pure), SmallCloud.kt (users/<uid>/x: s = field times, pos = one line per title, live), DbLive.kt (one place followed, DbMeter = downloaded bytes by part, 'data · firebase' in the log). print=silent on writes. The whole account is read once per device. Older versions: their fields' at is read when the app comes to the front and when a title opens or closes; the full lists are written when a title closes",
         "Chats: Social.follow (open chat as a stream), Social.newer (chat list: only messages after the last one), Social.arrived",

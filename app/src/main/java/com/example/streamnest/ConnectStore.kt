@@ -309,8 +309,13 @@ object SocialXcStore : XcStore {
                 last = last, typing = synchronized(typers) { typers[c.id]?.takeIf { it.second > System.currentTimeMillis() }?.first }.orEmpty(),
             )
         }.sortedByDescending { it.last?.at ?: 0L }
-        chatState.value = out
+        // 0.9.45: chats moved into the private space show only there.
+        chatState.value = out.filter { !ConnectLocal.has("priv", it.id) }
+        hiddenState.value = out.filter { ConnectLocal.has("priv", it.id) }
     }
+    private val hiddenState = MutableStateFlow<List<XcChat>>(emptyList())
+    internal val hiddenChats: StateFlow<List<XcChat>> = hiddenState.asStateFlow()
+    internal fun redo() = rebuild()
 
     private suspend fun toast(t: String) = withContext(Dispatchers.Main) { XcToast.show(t) }
 

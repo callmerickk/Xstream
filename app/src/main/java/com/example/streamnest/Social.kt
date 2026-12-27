@@ -256,7 +256,7 @@ object Social {
                     ConnectCalls.add(ctx, ConnectCalls.Entry(m.fromName, m.from, m.title, m.code, System.currentTimeMillis(), incoming = true))
                     SocialNotes.post(ctx, "${m.fromName} is waiting for you in the room", "${m.title} · join fast", id, code = m.code, by = m.from)
                 }
-                "msg" -> { arrived.tryEmit(m.item); gotMessage(m.item); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) if (Feature.xconnect) XcChatNotes.message(ctx, m) else SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
+                "msg" -> { arrived.tryEmit(m.item); gotMessage(m.item); ConnectLocal.init(ctx); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) if (Feature.xconnect && XcPriv.hidden(m.item)) { if (!XcPriv.open) XcPrivNotes.show(ctx, m.item, m.fromName.ifBlank { "Friend" }, m.aboutName.ifBlank { "New message" }, call = false) } else if (Feature.xconnect) XcChatNotes.message(ctx, m) else SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
                 // 0.9.43: heard live by XcCalls.take; what is left here is old. Nothing to reload for these.
                 "typing" -> { send("DELETE", "inbox/$me/$id", quiet = true); continue }
                 "pic" -> { XcFaces.heard(ctx, m); send("DELETE", "inbox/$me/$id", quiet = true); continue }

@@ -77,6 +77,7 @@ object XcCalls {
         loadHistory()
         io.launch { for (list in effects) list.forEach { e -> runCatching { run(e) }.onFailure { ActLog.add("XCALL", "step failed: ${it.javaClass.simpleName} ${it.message}") } } }
         inbox = io.launch { listen() }
+        ConnectLocal.init(ctx); XcPriv.start(ctx)   // 0.9.45: alerts of the private space, when there is one
         io.launch { repeat(20) { if (Cloud.user.value != null) { Call.warmRelay(); return@launch }; delay(3000) } }   // 0.9.39: call servers ready before the first call
     }
 
@@ -184,7 +185,7 @@ object XcCalls {
             is XcCallEffect.Log -> {
                 addHistory(e.record)
                 XcCallNotify.cancelIncoming(ctx)
-                if (e.record.incoming && e.record.outcome == XcCallOutcome.Missed) XcCallNotify.missed(ctx, e.record)
+                if (e.record.incoming && e.record.outcome == XcCallOutcome.Missed) if (XcPriv.hiddenPeer(e.record.peer)) XcPrivNotes.show(ctx, XcFaces.dmOf(e.record.peer), e.record.name, "Missed call", call = false) else XcCallNotify.missed(ctx, e.record)
                 ActLog.add("XCALL", "call over: ${e.record.outcome.name.lowercase()}${if (e.record.durationMs > 0) " · ${e.record.durationMs / 1000} s" else ""}")
             }
         }

@@ -106,6 +106,18 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
             android:exported="false"
             android:theme="@style/Theme.StreamX" />
+        <!-- 0.9.45: the private space: its own task, never in recent apps; only this app and its shortcuts open it. -->
+        <activity
+            android:name="com.example.streamnest.XcPrivateActivity"
+            android:taskAffinity="${applicationId}.xcp"
+            android:label="Xconnect"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false"
+            android:theme="@style/Theme.StreamX" />
+        <service android:name="com.example.streamnest.XcPrivCallService" android:exported="false" android:foregroundServiceType="microphone|camera" />
         <service android:name="com.example.streamnest.XcCallService" android:exported="false" android:foregroundServiceType="microphone|camera" />
         <receiver android:name="com.example.streamnest.XcCallReceiver" android:exported="false" />
         <!-- 0.9.43: Reply, heart and Mark as read on a message notification. -->

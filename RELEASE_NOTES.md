@@ -1,3 +1,13 @@
+Xstream 0.9.45
+
+Xconnect:
+• Chat backgrounds: a picture, GIF or 15 second video from your gallery, a link or the GIF search.
+• GIF and sticker search in chats.
+• Usernames: choose yours, and add friends by theirs. Friend requests can be answered in Xconnect.
+• A private space for the chats you want to keep to yourself, with its own code.
+
+---
+
 Xstream 0.9.44
 
 Sync:

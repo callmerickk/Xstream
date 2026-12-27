@@ -91,7 +91,8 @@ fun WatchTogetherPage(vm: AppViewModel, onBack: () -> Unit, onOpen: (Meta) -> Un
     val friends by Social.friends.collectAsStateWithLifecycle()
     val pending by Social.pending.collectAsStateWithLifecycle()
     val items by Social.items.collectAsStateWithLifecycle()
-    val chats by Social.chats.collectAsStateWithLifecycle()
+    val allChats by Social.chats.collectAsStateWithLifecycle()
+    val chats = remember(allChats) { allChats.filter { !XcPriv.hidden(it.id) } }
     val seeMe by Social.seeMe.collectAsStateWithLifecycle()
     val iCanSee by Social.iCanSee.collectAsStateWithLifecycle()
     val err by Social.error.collectAsStateWithLifecycle()

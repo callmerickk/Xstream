@@ -65,7 +65,9 @@ internal fun Modifier.xcPress(onClick: () -> Unit): Modifier {
 }
 
 @Composable
-internal fun XcPanel(onEmoji: (String) -> Unit, onPic: (XcPic) -> Unit) {
+internal fun XcPanel(onEmoji: (String) -> Unit, onPic: (XcPic) -> Unit, onGif: (String, Boolean) -> Unit) {
+    var search by remember { mutableStateOf<Boolean?>(null) }   // full-page search: false = GIFs, true = stickers
+    search?.let { st -> XcGifSearch(st, { search = null }) { h -> search = null; onGif(h.full, st) } }
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     val names = listOf("Emoji", "GIFs", "Stickers")
@@ -95,19 +97,21 @@ internal fun XcPanel(onEmoji: (String) -> Unit, onPic: (XcPic) -> Unit) {
                     if (recent.isNotEmpty()) part("Recent", recent)
                     emojiSets.forEach { (n, l) -> part(n, l) }
                 }
-                1 -> LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(xcLoops, key = { it.id }) { p ->
-                        XcPicView(p, Modifier.aspectRatio(200f / 138f).xcPress { onPic(p) }.clip(RoundedCornerShape(14.dp)).semantics { contentDescription = "Send ${p.name}" })
+                // 0.9.45: real search. The app's own drawings stay as the first row of stickers.
+                1 -> Column(Modifier.fillMaxSize()) { SearchPill("Search GIFs") { search = false }; XcGifGrid("", false, Modifier.weight(1f).fillMaxWidth()) { onGif(it.full, false) } }
+                else -> Column(Modifier.fillMaxSize()) {
+                    SearchPill("Search stickers") { search = true }
+                    androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(xcStickers.size) { k -> val p = xcStickers[k]; Box(Modifier.size(66.dp).xcPress { onPic(p) }.semantics { contentDescription = "Send ${p.name}" }, Alignment.Center) { XcPicView(p, Modifier.size(56.dp)) } }
                     }
-                    item(span = { GridItemSpan(maxLineSpan) }) { Text("GIF search comes once we've picked a GIF service.", Modifier.padding(4.dp), fontSize = 12.sp, color = XcColors.Sub) }
-                }
-                else -> LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-                    items(xcStickers, key = { it.id }) { p ->
-                        Box(Modifier.height(104.dp).xcPress { onPic(p) }.semantics { contentDescription = "Send ${p.name}" }, Alignment.Center) { XcPicView(p, Modifier.size(90.dp)) }
-                    }
+                    XcGifGrid("", true, Modifier.weight(1f).fillMaxWidth()) { onGif(it.full, true) }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SearchPill(text: String, onClick: () -> Unit) {
+    Text(text, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).fillMaxWidth().clip(CircleShape).background(Color(0xFF1A1E28)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp), fontSize = 15.sp, color = XcColors.Sub)
 }

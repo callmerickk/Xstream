@@ -25,6 +25,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,6 +65,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -283,6 +287,7 @@ fun XconnectHome(
     val inCall = call?.phase?.over == false
     androidx.activity.compose.BackHandler(picking) { picking = false }
     androidx.activity.compose.BackHandler(!picking && openChat == null && tab != XcTab.Chats) { tab = XcTab.Chats }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(XcColors.Bg)) {
         // A call is on (in its small window or behind): one tap brings it back.
         androidx.compose.animation.AnimatedVisibility(inCall) {
@@ -326,6 +331,7 @@ fun XconnectHome(
                                         }
                                     }
                                 }
+                                XcFriendAsks()
                                 XcChatList(store, query, { query = it }, filter, { filter = it }, bottomPad) { openChat = it }
                             }
                             XcTab.Calls -> CallsTab(store, bottomPad, onNew = {}, onCall)
@@ -345,6 +351,9 @@ fun XconnectHome(
             if (picking) pickNew { id -> picking = false; if (id != null) openChat = id }
             XcToastHost()
         }
+    }
+    XcDragged()
+    XcNameGate()
     }
 }
 
@@ -376,12 +385,17 @@ private fun TabBar(tab: XcTab, modifier: Modifier, onTab: (XcTab) -> Unit) {
 internal fun TopBar(title: String, brand: Boolean, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) { RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back to ${Brand.NAME}", onBack); Spacer(Modifier.width(10.dp)) }
-        Row(Modifier.weight(1f)) {
+        val ctx = LocalContext.current
+        val drop = androidx.compose.animation.core.animateFloatAsState(if (brand && XcDrop.over) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 420f), label = "drop")
+        // 0.9.45: three quick taps on the title open the private space; a chat dropped on it moves there. Nothing hints at it.
+        Row(if (!brand) Modifier.weight(1f) else Modifier.graphicsLayer { val z = 1f + 0.16f * drop.value; scaleX = z; scaleY = z }.onGloballyPositioned { XcDrop.title = it.boundsInRoot() }
+            .pointerInput(Unit) { var n = 0; var t = 0L; detectTapGestures { val now = System.currentTimeMillis(); n = if (now - t < 500) n + 1 else 1; t = now; if (n == 3) { n = 0; ctx.startActivity(Intent(ctx, XcPrivateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } }) {
             if (brand) {
                 Text("X", fontSize = 26.sp, fontWeight = FontWeight.Black, color = BrandRed, letterSpacing = (-0.5).sp)
                 Text("connect", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = (-0.5).sp)
             } else Text(title, fontSize = 26.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp)
         }
+        if (brand) Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), content = actions)
     }
 }
@@ -409,7 +423,8 @@ private fun CallsTab(store: com.example.streamnest.xconnect.XcStore, bottomPad: 
     // 0.9.37 (Xconnect calls v1): the real call history (incoming, outgoing, missed, length); the made-up calls are gone.
     // Off (StreamX): the old list, as before.
     val ctx = LocalContext.current
-    val real by XcCalls.history.collectAsState()
+    val all by XcCalls.history.collectAsState()
+    val real = remember(all) { all.filter { !XcPriv.hiddenPeer(it.peer) } }
     val old by store.calls.collectAsState()
     val calls = if (Feature.xcCalls) real.map { r ->
         com.example.streamnest.xconnect.XcCall(r.id, r.name, connectColor(r.peer), r.incoming, missed = r.incoming && r.outcome == com.example.streamnest.xconnect.XcCallOutcome.Missed,
@@ -460,7 +475,7 @@ private fun NewCallSheet(open: Boolean, onClose: () -> Unit) {
     val iSee by Social.iCanSee.collectAsState()
     LaunchedEffect(open) { if (open) runCatching { Social.refresh() } }
     val people = remember(friends, seeMe, iSee) {
-        (friends + iSee.filter { p -> seeMe.any { it.uid == p.uid } }).distinctBy { it.uid }.filter { it.uid != Social.me }.sortedBy { it.name.lowercase() }
+        (friends + iSee.filter { p -> seeMe.any { it.uid == p.uid } }).distinctBy { it.uid }.filter { it.uid != Social.me && !XcPriv.hiddenPeer(it.uid) }.sortedBy { it.name.lowercase() }
     }
     XcSheet(open, onClose) {
         Text("New call", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
@@ -478,6 +493,62 @@ private fun NewCallSheet(open: Boolean, onClose: () -> Unit) {
                     RoundIcon(Icons.Outlined.Videocam, "Video call ${p.name}") { onClose(); XcCalls.call(ctx, p.uid, p.name, true) }
                 }
             }
+        }
+    }
+}
+
+/** 0.9.45: a chat held and dragged. On the title it goes into the private space (XcPriv); anywhere else nothing happens. */
+internal object XcDrop {
+    var id by mutableStateOf<String?>(null); private set
+    var at by mutableStateOf(Offset.Zero); private set
+    var over by mutableStateOf(false); private set
+    var eaten by mutableStateOf(false); private set
+    var title = androidx.compose.ui.geometry.Rect.Zero
+    var name = ""; private set
+    var color = 0L; private set
+    var uid = ""; private set
+    fun start(i: String, n: String, c: Long, u: String) { eaten = false; name = n; color = c; uid = u; id = i }
+    fun move(p: Offset, onOver: () -> Unit) { at = p; val o = !title.isEmpty && title.inflate(70f).contains(p); if (o && !over) onOver(); over = o }
+    fun end() { if (over) eaten = true else clear() }
+    fun clear() { id = null; over = false; eaten = false }
+}
+
+/** The chat under the finger; let go on the title and it shrinks into it. */
+@Composable
+private fun XcDragged() {
+    val id = XcDrop.id ?: return
+    val ctx = LocalContext.current
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val eat = remember(id) { Animatable(0f) }
+    LaunchedEffect(id, XcDrop.eaten) {
+        if (!XcDrop.eaten) return@LaunchedEffect
+        eat.animateTo(1f, tween(260, easing = CubicBezierEasing(0.5f, 0f, 0.8f, 0.3f)))
+        XcPriv.hide(ctx, id, true); XcDrop.clear()
+        // The first time there is no code yet: it's chosen now, or the chat couldn't be reached.
+        if (!XcPriv.hasCode(ctx)) ctx.startActivity(Intent(ctx, XcPrivateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
+        Row(Modifier.graphicsLayer {
+            val p = XcDrop.at - origin; val e = eat.value; val end = XcDrop.title.center - origin
+            translationX = (p.x + (end.x - p.x) * e) - size.width / 2; translationY = (p.y + (end.y - p.y) * e) - size.height * (0.5f + 0.35f * (1f - e))
+            val z = (if (XcDrop.over) 0.86f else 1.03f) * (1f - 0.94f * e); scaleX = z; scaleY = z; alpha = 1f - 0.8f * e
+        }.clip(RoundedCornerShape(24.dp)).background(Color(0xF22A232C)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(XcDrop.name, Color(XcDrop.color), false, 42.dp, XcDrop.uid)
+            Text(XcDrop.name, Modifier.padding(start = 12.dp, end = 8.dp).widthIn(max = 180.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Friend requests, answered right in Xconnect. */
+@Composable
+private fun XcFriendAsks() {
+    val asks by Social.pending.collectAsState()
+    asks.filter { it.second.t == "freq" }.take(3).forEach { (id, m) ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x1FE8323F)).padding(start = 12.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(m.fromName.ifBlank { "Friend" }, Color(connectColor(m.from)), false, 40.dp)
+            Text("${m.fromName.ifBlank { "Someone" }} wants to be friends", Modifier.weight(1f).padding(horizontal = 11.dp), fontSize = 15.sp, color = Color.White, maxLines = 2)
+            Text("Accept", Modifier.clip(CircleShape).background(XcColors.Accent).clickable { Social.answer(id, m, true) }.padding(horizontal = 15.dp, vertical = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("No", Modifier.clip(CircleShape).clickable { Social.answer(id, m, false) }.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = XcColors.Sub)
         }
     }
 }

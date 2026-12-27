@@ -11,6 +11,12 @@ object XcRich {
     private const val LETTERS = "abcdefghijklmnopqrstuvwxyz"
 
     fun sticker(id: String, emoji: String) = "${M}s:$id$M$emoji"
+    /** 0.9.45: a GIF or sticker found by search: <mark>g:<address><mark>GIF <address> (k: = a sticker). An older app shows the address. */
+    fun gif(url: String, sticker: Boolean) = "$M${if (sticker) "k" else "g"}:$url$M${if (sticker) "Sticker" else "GIF"} $url"
+    private val tenor = Regex("""https://media\d*\.tenor\.com/[A-Za-z0-9._%/-]{10,200}\.gif""")
+    /** The address and whether it's a sticker; null for any other message, also when it isn't on Tenor's own servers. */
+    fun gifOf(t: String): Pair<String, Boolean>? = mark(t)?.takeIf { it.startsWith("g:") || it.startsWith("k:") }?.let { p -> p.drop(2).takeIf { tenor.matches(it) }?.let { it to (p[0] == 'k') } }
+
     fun voice(ms: Long, wave: List<Float>) =
         "${M}v:$ms:${wave.take(48).joinToString("") { LETTERS[(it.coerceIn(0f, 1f) * 25).toInt()].toString() }}$M🎤 Voice message (${durationLabel(ms)})"
 
@@ -28,6 +34,7 @@ object XcRich {
 
     /** What people read: the text without the mark. */
     fun plain(t: String): String = when {
+        gifOf(t) != null -> if (gifOf(t)!!.second) "Sticker" else "GIF"
         stickerId(t) != null -> "Sticker " + t.substring(t.indexOf(M, 1) + 1)
         mark(t) != null -> t.substring(t.indexOf(M, 1) + 1)
         else -> t

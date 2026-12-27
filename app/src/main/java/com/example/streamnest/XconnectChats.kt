@@ -81,6 +81,9 @@ import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.Videocam
@@ -327,12 +330,31 @@ fun XcChatList(store: XcStore, query: String, onQuery: (String) -> Unit, filter:
             }
             items(shown, key = { it.id }) { c ->
                 Box(Modifier.animateItem()) {
+                var spot by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
                 Row(
                     Modifier.fillMaxWidth()
-                        .combinedClickable(onClick = { onOpen(c.id) }, onLongClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menuFor = c.id
-                        })
+                        .onGloballyPositioned { spot = it }.graphicsLayer { alpha = if (XcDrop.id == c.id) 0.3f else 1f }
+                        // Tap: open. Hold: the menu. Hold and move: the chat follows the finger; on the title it goes to the private space.
+                        .semantics(mergeDescendants = true) { onClick("Open") { onOpen(c.id); true }; onLongClick("Options") { menuFor = c.id; true } }
+                        .pointerInput(c.id, c.name) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                var cancelled = false
+                                val up = try { withTimeout(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation().also { if (it == null) cancelled = true } } } catch (_: androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException) { null }
+                                if (up != null) { up.consume(); onOpen(c.id); return@awaitEachGesture }
+                                if (cancelled) return@awaitEachGesture
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                var moved = false
+                                while (true) {
+                                    val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) { ch.consume(); break }
+                                    if (!moved && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) { moved = true; XcDrop.start(c.id, c.name, c.color, if (c.group) "" else c.peer) }
+                                    if (moved) spot?.takeIf { it.isAttached }?.let { XcDrop.move(it.localToRoot(ch.position)) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } }
+                                    ch.consume()
+                                }
+                                if (!moved) menuFor = c.id else XcDrop.end()
+                            }
+                        }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -587,6 +609,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
         XcSound.sent(ctx); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         scope.launch { store.sendText(chatId, t, r) }
     }
+    fun sendGif(u: String, s: Boolean) { val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.gif(u, s), r) } }
     fun sendPic(p: XcPic) { val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.sticker(p.id, p.emoji), r) } }
     // A soft sound when a friend's message arrives while you look at the chat (not for the ones already there).
     var heard by remember { mutableStateOf<String?>(null) }
@@ -615,6 +638,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(XcColors.Bg).background(xcWallpaper(chat.wallpaper))) {
+        XcWallView(chatId)
         Column(Modifier.fillMaxSize()) {
             // ── Header ──
             if (searching) Row(
@@ -672,7 +696,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                         DropdownMenuItem(text = { Text("Chat info", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Info, null, tint = Color.White) }, onClick = { headMenu = false; chatInfo = true })
                         DropdownMenuItem(text = { Text(if (chat.muted) "Unmute" else "Mute", color = Color.White) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeOff, null, tint = Color.White) },
                             onClick = { headMenu = false; store.toggleMute(chatId); XcToast.show(if (chat.muted) "Notifications on" else "Muted") })
-                        DropdownMenuItem(text = { Text("Wallpaper", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Wallpaper, null, tint = Color.White) }, onClick = { headMenu = false; chatInfo = true })
+                        DropdownMenuItem(text = { Text("Background", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.Wallpaper, null, tint = Color.White) }, onClick = { headMenu = false; chatInfo = true })
                     }
                 }
             }
@@ -716,7 +740,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                                         onClick = { reply = quoteOf(m); menuFor = null })
                                     DropdownMenuItem(text = { Text("Forward", color = Color.White) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Forward, null, tint = Color.White) },
                                         onClick = { forwardOf = m; menuFor = null })
-                                    if (m.text.isNotBlank() && XcRich.stickerId(m.text) == null) DropdownMenuItem(text = { Text("Copy", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = Color.White) },
+                                    if (m.text.isNotBlank() && XcRich.stickerId(m.text) == null && XcRich.gifOf(m.text) == null) DropdownMenuItem(text = { Text("Copy", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = Color.White) },
                                         onClick = { clip.setText(AnnotatedString(m.text)); menuFor = null; XcToast.show("Copied") })
                                     DropdownMenuItem(text = { Text(if (m.starred) "Unstar" else "Star", color = Color.White) }, leadingIcon = { Icon(if (m.starred) Icons.Filled.Star else Icons.Outlined.StarOutline, null, tint = Color.White) },
                                         onClick = { store.toggleStar(chatId, m.id); menuFor = null; XcToast.show(if (m.starred) "Unstarred" else "Starred ★") })
@@ -735,7 +759,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             Composer(
                 text = text, onText = { text = it.take(4000); store.typing(chatId, it.isNotBlank()) }, reply = reply, onCancelReply = { reply = null },
                 onSend = ::send,
-                onAttach = { attach = true }, onCamera = ::camera, onPic = ::sendPic,
+                onAttach = { attach = true }, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
                 onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
                 voice = store.voiceNotes,
             )
@@ -835,6 +859,7 @@ private fun XcBubble(m: XcMessage, group: Boolean, first: Boolean, onReply: () -
     val haptic = LocalHapticFeedback.current
     val hasReactions = m.reactions.isNotEmpty()
     val pic = remember(m.text) { XcRich.stickerId(m.text)?.let(::xcPic) }
+    val gif = remember(m.text) { XcRich.gifOf(m.text) }
     val bigEmoji = remember(m.text) { if (m.reply == null && m.photo == null && m.voice == null) XcRich.bigEmojis(m.text) else 0 }
     // A message that just came grows out of the message box (yours) or out of its corner (theirs).
     val born = remember(m.key) { Animatable(if (System.currentTimeMillis() - m.at < 4_000 && m.key !in xcShown) 0f else 1f) }
@@ -866,12 +891,14 @@ private fun XcBubble(m: XcMessage, group: Boolean, first: Boolean, onReply: () -
             Column(Modifier.padding(start = if (mine) 56.dp else 0.dp, end = if (mine) 0.dp else 56.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                 val shape = BubbleShape(mine, first)
                 val tailPad = BubbleShape.TAIL
-                if (pic != null || bigEmoji > 0) Column(
+                if (pic != null || gif != null || bigEmoji > 0) Column(
                     Modifier.combinedClickable(onClick = {}, onLongClick = onLong, onDoubleClick = onDouble).padding(horizontal = 6.dp, vertical = 2.dp),
                     horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
                 ) {
                     if (group && !mine && first) Text(m.fromName, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = nameColor(m.fromName))
-                    if (pic != null) XcPicView(pic, (if (pic.w > 150f) Modifier.size(210.dp, 145.dp).clip(RoundedCornerShape(18.dp)) else Modifier.size(136.dp)).semantics { contentDescription = "Sticker: ${pic.name}" })
+                    if (gif != null) AsyncImage(gif.first, if (gif.second) "Sticker" else "GIF", (if (gif.second) Modifier.size(150.dp) else Modifier.width(230.dp).heightIn(min = 110.dp, max = 300.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x14FFFFFF))),
+                        contentScale = if (gif.second) ContentScale.Fit else ContentScale.FillWidth)
+                    else if (pic != null) XcPicView(pic, (if (pic.w > 150f) Modifier.size(210.dp, 145.dp).clip(RoundedCornerShape(18.dp)) else Modifier.size(136.dp)).semantics { contentDescription = "Sticker: ${pic.name}" })
                     else Text(m.text.trim(), fontSize = (if (bigEmoji == 1) 58 else 42).sp, lineHeight = (if (bigEmoji == 1) 68 else 52).sp)
                     Box(Modifier.clip(CircleShape).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 2.dp)) { XcMeta(m) }
                 } else Column(
@@ -983,7 +1010,7 @@ private fun VoiceRow(id: String, v: XcVoice, mine: Boolean) {
 @Composable
 private fun Composer(
     text: String, onText: (String) -> Unit, reply: XcQuote?, onCancelReply: () -> Unit, onSend: () -> Unit,
-    onAttach: () -> Unit, onCamera: () -> Unit, onPic: (XcPic) -> Unit, onVoice: (File, Long, List<Float>) -> Unit, voice: Boolean = true,
+    onAttach: () -> Unit, onCamera: () -> Unit, onPic: (XcPic) -> Unit, onGif: (String, Boolean) -> Unit, onVoice: (File, Long, List<Float>) -> Unit, voice: Boolean = true,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1123,7 +1150,7 @@ private fun Composer(
         }) {
             if (showPanel) XcPanel(
                 onEmoji = { e -> val a = value.selection.min; val b = value.selection.max; put(TextFieldValue(value.text.replaceRange(a, b, e).take(4000), TextRange((a + e.length).coerceAtMost(4000)))) },
-                onPic = { panel = false; onPic(it) },
+                onPic = { panel = false; onPic(it) }, onGif = { u, s -> panel = false; onGif(u, s) },
             )
         }
     }
@@ -1300,6 +1327,14 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
     var tone by remember { mutableStateOf<String?>(null) }
     val tones by XcTones.changed.collectAsState()
     tone?.let { XcToneSheet(it, chat.name, null) { tone = null } }
+    // 0.9.45: the chat's own background, from the gallery, a link or the GIF search.
+    val walls by XcWalls.changed.collectAsState()
+    var wallLink by remember { mutableStateOf<String?>(null) }
+    var wallGif by remember { mutableStateOf(false) }
+    var wallBusy by remember { mutableStateOf(false) }
+    fun wall(get: suspend () -> String?) { wallBusy = true; scope.launch { val why = get(); wallBusy = false; if (why != null) XcToast.show(why) else wallLink = null } }
+    val pickBack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) wall { XcWalls.fromUri(ctx, chat.id, u) } }
+    if (wallGif) XcGifSearch(false, { wallGif = false }) { h -> wallGif = false; wall { XcWalls.fromLink(ctx, chat.id, h.full) } }
     val linkRe = remember { Regex("""https?://[^\s]+""") }
     val media = messages.filter { it.photo != null }
     val links = messages.flatMap { m -> linkRe.findAll(m.text).map { it.value.trimEnd('.', ',', ')') to m }.toList() }
@@ -1325,7 +1360,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     InfoRow(Icons.AutoMirrored.Outlined.VolumeOff, "Mute notifications", if (chat.muted) "On" else "Off") { store.toggleMute(chat.id) }
                     if (!chat.group) InfoRow(Icons.Outlined.Call, "Ringtone", remember(tone, tones) { XcTones.label(ctx, "r_${chat.peer}") }) { tone = "r_${chat.peer}" }
                     InfoRow(Icons.Outlined.MusicNote, "Message sound", remember(tone, tones) { XcTones.label(ctx, "m_${chat.id}") }) { tone = "m_${chat.id}" }
-                    InfoRow(Icons.Outlined.Wallpaper, "Wallpaper", xcWallpapers.getOrNull(chat.wallpaper)?.first ?: "Default") { pickWall = true }
+                    InfoRow(Icons.Outlined.Wallpaper, "Chat background", remember(walls) { when (XcWalls.kind(ctx, chat.id)) { "video" -> "Your video"; "gif" -> "Your GIF"; "img" -> "Your picture"; else -> xcWallpapers.getOrNull(chat.wallpaper)?.first ?: "Default" } }) { pickWall = true }
                     InfoRow(Icons.Outlined.Timer, "Disappearing messages", if (keep.isEmpty()) "${xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }}, fixed" else xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }) {
                         if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${xcKeepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true
                     }
@@ -1375,14 +1410,37 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
             }
         }
         XcSheet(pickWall, { pickWall = false }) {
-            Text("Wallpaper", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("Only on this phone", Modifier.padding(bottom = 12.dp), fontSize = 13.sp, color = XcColors.Sub)
+            Text("Chat background", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (wallBusy) "Getting it ready…" else "Only you see it. A video can be 15 seconds and plays without sound.", Modifier.padding(bottom = 10.dp), fontSize = 13.sp, color = if (wallBusy) XcColors.Accent else XcColors.Sub)
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf<Pair<String, () -> Unit>>("Gallery" to { runCatching { pickBack.launch(arrayOf("image/*", "video/*")) } }, "Link" to { wallLink = if (wallLink == null) "" else null }, "GIFs" to { wallGif = true }).forEach { (t, act) ->
+                    Box(Modifier.weight(1f).height(44.dp).clip(CircleShape).background(Color(0x1FFFFFFF)).clickable(enabled = !wallBusy, onClick = act), Alignment.Center) { Text(t, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+                }
+            }
+            wallLink?.let { l ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color(0x14FFFFFF)).padding(horizontal = 14.dp, vertical = 13.dp)) {
+                        if (l.isEmpty()) Text("https://…", fontSize = 16.sp, color = XcColors.Sub)
+                        BasicTextField(l, { wallLink = it.take(2000) }, Modifier.fillMaxWidth(), singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(XcColors.Accent))
+                    }
+                    Text("Get", Modifier.padding(start = 8.dp).clip(CircleShape).background(XcColors.Accent).clickable(enabled = !wallBusy && l.isNotBlank()) { wall { XcWalls.fromLink(ctx, chat.id, l) } }.padding(horizontal = 18.dp, vertical = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+            if (remember(walls) { XcWalls.kind(ctx, chat.id) != null }) {
+                var dim by remember(walls) { mutableFloatStateOf(XcWalls.dim(ctx, chat.id)) }
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Darker", fontSize = 15.sp, color = Color.White)
+                    androidx.compose.material3.Slider(dim, { dim = it }, Modifier.weight(1f).padding(horizontal = 12.dp), valueRange = 0f..0.85f, onValueChangeFinished = { XcWalls.setDim(ctx, chat.id, dim) },
+                        colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = XcColors.Accent, inactiveTrackColor = Color(0x33FFFFFF)))
+                    Text("Remove", Modifier.clip(CircleShape).clickable { XcWalls.clear(ctx, chat.id) }.padding(8.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = XcColors.Seen)
+                }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 xcWallpapers.forEachIndexed { i, (name, _) ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(72.dp, 120.dp).clip(RoundedCornerShape(14.dp)).background(XcColors.Bg).background(xcWallpaper(i))
                             .border(2.dp, if (chat.wallpaper == i) XcColors.Accent else XcColors.Line, RoundedCornerShape(14.dp))
-                            .clickable { store.setWallpaper(chat.id, i); pickWall = false })
+                            .clickable { XcWalls.clear(ctx, chat.id); store.setWallpaper(chat.id, i); pickWall = false })
                         Text(name, Modifier.padding(top = 4.dp), fontSize = 12.sp, color = if (chat.wallpaper == i) XcColors.Accent else XcColors.Sub)
                     }
                 }

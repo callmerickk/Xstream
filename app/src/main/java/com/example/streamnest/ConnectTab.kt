@@ -74,6 +74,7 @@ fun ConnectScreens(onExit: (() -> Unit)?, onTogether: () -> Unit, onJoin: () -> 
     // Only while these screens are really on the phone's screen: no reading in the background, and a message that comes then
     // still gives a notification (an open chat used to keep it quiet).
     val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    LaunchedEffect(Unit) { Cloud.user.first { it != null }; XcNames.load(ctx) }
     LaunchedEffect(life) { life.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { SocialXcStore.live() } }
     XconnectHome(
         SocialXcStore,
@@ -175,6 +176,8 @@ private fun ConnectYou() {
     val tones by XcTones.changed.collectAsState()
     var tone by remember { mutableStateOf<String?>(null) }
     tone?.let { XcToneSheet(it, "", null) { tone = null } }
+    var rename by remember { mutableStateOf(false) }
+    if (rename) androidx.compose.ui.window.Dialog({ rename = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { XcNameGate(change = true) { rename = false } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 130.dp)) {
         TopBar("You", brand = false) {}
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -182,6 +185,8 @@ private fun ConnectYou() {
             Spacer(Modifier.width(14.dp))
             Column {
                 Text(name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                val nick by XcNames.mine.collectAsState()
+                nick?.let { Text(if (it.isBlank()) "Set your username" else "@$it · change", Modifier.clip(RoundedCornerShape(8.dp)).clickable { rename = true }.padding(vertical = 3.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = XcColors.Accent) }
                 user?.email?.let { Text(it, fontSize = 13.sp, color = XcColors.Sub) }
             }
         }
@@ -230,12 +235,28 @@ private fun YouRow(icon: ImageVector, title: String, line: String, onClick: (() 
 /** New chat: pick a friend, open (or make) your one-to-one chat with them. */
 @Composable
 private fun NewChatSheet(done: (String?) -> Unit) {
-    val friends by Social.friends.collectAsState()
+    val every by Social.friends.collectAsState()
+    val friends = remember(every) { every.filter { !XcPriv.hiddenPeer(it.uid) } }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var who by remember { mutableStateOf("") }; var said by remember { mutableStateOf("") }
     XcSheet(true, { done(null) }) {
         Text("New chat", Modifier.padding(start = 18.dp, top = 6.dp, bottom = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        if (friends.isEmpty()) Text("Add friends from a profile first, then chat with them here.", Modifier.padding(18.dp), color = XcColors.Sub, fontSize = 14.sp)
+        // 0.9.45: add a friend by their username.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x14FFFFFF)).padding(start = 15.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("@", fontSize = 17.sp, color = XcColors.Sub)
+            Box(Modifier.weight(1f).padding(vertical = 11.dp, horizontal = 2.dp)) {
+                if (who.isEmpty()) Text("add by username", fontSize = 17.sp, color = XcColors.Sub)
+                androidx.compose.foundation.text.BasicTextField(who, { who = XcNames.clean(it); said = "" }, Modifier.fillMaxWidth(), singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 17.sp), cursorBrush = androidx.compose.ui.graphics.SolidColor(XcColors.Accent))
+            }
+            if (XcNames.valid(who)) Text("Add", Modifier.clip(CircleShape).background(XcColors.Accent).clickable(enabled = !busy) {
+                busy = true; said = "Looking…"
+                scope.launch { val (p, why) = XcNames.find(who); busy = false
+                    said = when { p == null -> why.orEmpty(); p.uid == Social.me -> "That's you"; Social.isFriend(p.uid) -> "You're already friends"; else -> { Social.requestFriend(p); who = ""; "Request sent to ${p.name}" } } }
+            }.padding(horizontal = 18.dp, vertical = 10.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        Text(said, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 14.sp, color = XcColors.Seen)
+        if (friends.isEmpty()) Text("Add a friend by username, then chat with them here.", Modifier.padding(18.dp), color = XcColors.Sub, fontSize = 14.sp)
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
             items(friends, key = { it.uid }) { p ->
                 Row(

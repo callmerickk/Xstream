@@ -150,7 +150,8 @@ fun LiquidChatsTab(onTogether: () -> Unit) {
 @Composable
 private fun LiquidChatList(onOpenChat: (ChatInfo) -> Unit, onTogether: () -> Unit) {
     val ctx = LocalContext.current
-    val chats by Social.chats.collectAsState()
+    val allChats by Social.chats.collectAsState()
+    val chats = remember(allChats) { ConnectLocal.init(ctx); allChats.filter { !XcPriv.hidden(it.id) } }
     val room by Together.code.collectAsState()
     val roomTitle = Together.remote.collectAsState().value?.title
     var filter by remember { mutableStateOf("All") }
