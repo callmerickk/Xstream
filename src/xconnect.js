@@ -40,7 +40,7 @@ export async function verifyFirebase(token) {
   return String(body.sub);
 }
 
-async function signedIn(req) {
+export async function signedIn(req) {
   const h = String(req.headers.authorization || '');
   const token = h.startsWith('Bearer ') ? h.slice(7) : '';
   return verifyFirebase(token);

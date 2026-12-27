@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Xconnect</title><meta name="robots" content="noindex"><meta name="theme-color" content="#07090d"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Xconnect"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><link rel="stylesheet" href="app.css"></head>
+<body>
+<main id="start" class="pg" hidden>
+ <img src="icon-192.png" width="82" height="82" alt="">
+ <section id="s1"><h1>Who do you want to chat with?</h1><p>Enter the username you were given.</p>
+  <form id="f1"><label class="fd" id="d1"><span>@</span><input id="to" maxlength="21" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-label="Username you were given"></label><p class="er" id="e1" role="alert"></p><button class="pri">Continue</button></form>
+  <button class="lnk" id="back1">I was here before</button></section>
+ <section id="s2" hidden><h1>What should they call you?</h1><p>Any name you like. No number, no email.</p>
+  <form id="f2"><label class="fd"><input id="nm" maxlength="20" autocomplete="off" enterkeyhint="done" aria-label="Your name in this chat"></label>
+  <label class="ck"><input type="checkbox" id="ad"><span>I'm 18 or older</span></label><p class="er" id="e2" role="alert"></p><button class="pri">Open the chat</button></form><button class="lnk" data-s="s1">Back</button></section>
+ <section id="s3" hidden><h1>Welcome back</h1><p>The name and PIN you used in that chat.</p>
+  <form id="f3"><label class="fd"><span>@</span><input id="b1" maxlength="21" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="their username" aria-label="Their username"></label><label class="fd"><input id="b2" maxlength="20" autocomplete="off" placeholder="your name there" aria-label="Your name in that chat"></label><label class="fd"><input id="b3" maxlength="8" inputmode="numeric" type="password" autocomplete="off" placeholder="your PIN" aria-label="Your PIN"></label><p class="er" id="e3" role="alert"></p><button class="pri">Open my chat</button></form><button class="lnk" data-s="s1">Back</button></section>
+</main>
+<main id="chat" hidden><div id="wall" aria-hidden="true"></div>
+ <header><button class="ic" id="bk" aria-label="Back"></button><button id="hd"><i id="av"></i><span><b id="pn"></b><small id="ps"></small></span></button><button class="ic" id="cv" aria-label="Video call"></button><button class="ic" id="ca" aria-label="Voice call"></button><button class="ic" id="mo" aria-label="Chat options"></button></header>
+ <div id="tip" hidden><span></span><button></button><button class="xx" aria-label="Not now"></button></div>
+ <div id="ls" role="log" aria-label="Messages"></div><div id="ty" hidden><i></i><i></i><i></i></div>
+ <div id="rp" hidden><span></span><button class="ic" aria-label="Don't reply"></button></div>
+ <footer id="ft"><div id="bx"><button class="ic" id="em" aria-label="Emoji, GIFs and stickers"></button><textarea id="tx" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="ic" id="at" aria-label="Attach"></button><button class="ic" id="ph" aria-label="Camera"></button><span id="rc" hidden><i></i><b>0:00</b><em>Slide left to cancel</em></span></div><button id="sd" aria-label="Hold to record a voice note"></button></footer>
+ <div id="pn2" hidden><nav><button data-p="e" aria-pressed="true">Emoji</button><button data-p="g" aria-pressed="false">GIFs</button><button data-p="s" aria-pressed="false">Stickers</button></nav><input id="gq" type="search" placeholder="Search" enterkeyhint="search" aria-label="Search GIFs or stickers" hidden><div id="pb"></div></div>
+ <input type="file" id="fi" hidden multiple><input type="file" id="fc" hidden accept="image/*" capture="environment"><input type="file" id="fw" hidden accept="image/*,video/*">
+</main>
+<div id="call" hidden><video id="vr" autoplay playsinline></video><video id="vl" autoplay playsinline muted></video><div id="cw"><i id="cav"></i><b id="cn"></b><span id="cs" role="status"></span></div><div id="cb"></div></div>
+<div id="dim" hidden></div><div id="sh" role="dialog" aria-modal="true" hidden></div><div id="vw" hidden><button class="ic" aria-label="Close"></button><div></div></div><div id="ts" role="status"></div>
+<script src="app.js" type="module"></script></body></html>

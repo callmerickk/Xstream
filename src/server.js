@@ -39,6 +39,7 @@ import { mountAppApi3 } from './appapi3.js';
 import { mountAppApi4 } from './appapi4.js';
 import { mountAppApi5 } from './appapi5.js';
 import { mountXconnect } from './xconnect.js';
+import { mountGuest } from './guest.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -402,6 +403,8 @@ mountAppApi3(app);
 mountAppApi4(app);
 mountAppApi5(app);
 mountXconnect(app);   // Xconnect: Firebase-signed-in phones, not the owner key
+// Usernames and the private space. A fault in here must never stop the hub from starting.
+try { mountGuest(app); } catch (e) { logEvent('error', `xconnect private space is off: ${e.message}`); }
 
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);
