@@ -1135,7 +1135,7 @@ fun PlayerScreen(
         (langFit(c) == LangLock.Fit.UNKNOWN && now?.url?.let { itemFor(it) }?.languagesOrOriginal() == c.languagesOrOriginal())
 
     LaunchedEffect(now) { now?.let { n -> PlayingSrc.url = n.url; PlayingSrc.source = n.source; PlayingSrc.addon = n.addon } }
-    DisposableEffect(Unit) { PlayingSrc.open++; onDispose { PlayingSrc.open-- } }
+    DisposableEffect(Unit) { PlayingSrc.open++; PlayingSrc.count++; onDispose { PlayingSrc.open-- } }
     // 0.9.7: per-play data line when the player closes; a hand-picked stream's head saving stops with it.
     DisposableEffect(Unit) {
         if (Feature.dataDiet && !BuildConfig.IS_TV) DataDiet.beginPlay(p.title)

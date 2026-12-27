@@ -86,7 +86,7 @@ fun SettingsHost(vm: AppViewModel, start: String = "root", onClose: () -> Unit) 
         "live" -> LiveServerPage(vm, back)
         "health" -> SourceHealthPage(back)
         // 0.9.1 (accessGate): the developer's Access requests page. Prompt 7 (accessDevices): per device, grouped by account.
-        "access" -> if (Feature.accessGate) Page(if (Feature.accessDevices) "Access" else "Access requests", back) { if (Feature.accessDevices) AccessDevicesAdmin() else AccessAdmin() } else SettingsRootPage(vm, onClose, open, query) { query = it }
+        "access" -> if (Feature.accessGate) Page("Access", back) { AccessDevicesAdmin() } else SettingsRootPage(vm, onClose, open, query) { query = it }
         "notifications" -> NotificationsPage(vm, back)
         "updates" -> UpdateLogPage(vm, back, open)
         "playback" -> PlaybackPage(vm, back)
@@ -1058,7 +1058,7 @@ private fun AdvancedPage(vm: AppViewModel, onBack: () -> Unit, open: (String) ->
                 // 0.9.1 (accessGate): approve who may use the app (approval itself stays off until switched on there).
                 if (Feature.accessGate) {
                     RowDivider(20.dp)
-                    SettingRow(null, "Access requests", "Approve who can use ${Brand.NAME}, and turn approval on or off.") { open("access") }
+                    SettingRow(null, "Access", "Approve who can use StreamX, and who gets developer access to Xstream.") { open("access") }
                 }
             }
         }

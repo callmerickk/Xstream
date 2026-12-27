@@ -53,11 +53,13 @@ object AccessDevices {
         return if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model".trim()
     }
 
+    const val XSTREAM = "x_"
     /** The device id. Note: an Android system update changes Build.FINGERPRINT, so the phone then counts as a new device. */
     fun hash(uid: String): String {
         val raw = "$uid|${Build.MANUFACTURER}|${Build.MODEL}"   // owner: account + model only, so updates/reinstalls stay the same device
         val d = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-        return d.joinToString("") { "%02x".format(it) }.take(32)
+        // 0.9.44: Xstream's devices have their own records (x_…): being let into StreamX doesn't open Xstream.
+        return (if (Brand.IS_BETA) XSTREAM else "") + d.joinToString("") { "%02x".format(it) }.take(32)
     }
 
     /** null = could not ask (same meaning as Access.call). */
@@ -133,7 +135,7 @@ object AccessDevices {
      * [fallbackName] = what the old request used (profile name or the start of the email).
      */
     suspend fun migrate(ctx: Context, uid: String, email: String, fallbackName: String): Boolean {
-        if (prefs(ctx).getString("allowedUid", null) != uid) return false
+        if (Brand.IS_BETA || prefs(ctx).getString("allowedUid", null) != uid) return false
         if (mine(uid) !is Mine.None) return false
         val now = System.currentTimeMillis()
         val body = buildJsonObject {
@@ -159,13 +161,13 @@ object AccessDevices {
     // ── Developer side ──
 
     /** Every device of every account. null = could not ask (so "nothing there" is not shown by mistake). */
-    suspend fun all(): List<Rec>? {
+    suspend fun all(xstream: Boolean? = null): List<Rec>? {
         val body = call("GET", "devices")?.trim() ?: return null
         if (body == "null") return emptyList()
         val root = runCatching { Api.json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
         val out = ArrayList<Rec>()
         root.forEach { (uid, devs) ->
-            (devs as? JsonObject)?.forEach { (h, v) -> parse(uid, h, v)?.let { out += it } }
+            (devs as? JsonObject)?.filterKeys { xstream == null || it.startsWith(XSTREAM) == xstream }?.forEach { (h, v) -> parse(uid, h, v)?.let { out += it } }
         }
         return out.sortedByDescending { it.lastSeen }
     }

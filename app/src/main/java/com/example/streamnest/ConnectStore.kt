@@ -73,6 +73,10 @@ object ConnectLocal {
     var myName: String
         get() = sp?.getString("myName", "").orEmpty()
         set(v) { sp?.edit()?.putString("myName", v)?.apply() }
+    /** 0.9.43: friends see when you're typing. */
+    var showTyping: Boolean
+        get() = sp?.getBoolean("typing", true) ?: true
+        set(v) { sp?.edit()?.putBoolean("typing", v)?.apply(); changed.value++ }
     var readReceipts: Boolean
         get() = sp?.getBoolean("receipts", true) ?: true
         set(v) { sp?.edit()?.putBoolean("receipts", v)?.apply(); changed.value++ }
@@ -163,6 +167,7 @@ object SocialXcStore : XcStore {
             launch { runCatching { Social.refresh() }; while (isActive) { runCatching { loadAll() }; delay(8_000) } }
             launch { while (isActive) { openChat?.let { id -> runCatching { loadChat(id) } }; delay(3_000) } }
         }
+        launch { delay(2_500); while (isActive) { app?.let { runCatching { XcFaces.sync(it) } }; delay(60_000) } }
         launch { ConnectLocal.changed.collect { rebuild() } }
         launch { Social.chats.collect { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; rebuild() } }
         Unit
@@ -301,7 +306,7 @@ object SocialXcStore : XcStore {
                 favourite = ConnectLocal.has("fav", c.id), pinned = ConnectLocal.has("pin", c.id), archived = ConnectLocal.has("archive", c.id),
                 muted = ConnectLocal.has("muted", c.id), wallpaper = ConnectLocal.wallpaper(c.id), keepHours = if (c.group) 24 else c.ttlH,
                 unread = if (c.id == openChat) 0 else msgs.count { !it.mine && it.from != XcStore.SYSTEM && it.at > readAt },
-                last = last,
+                last = last, typing = synchronized(typers) { typers[c.id]?.takeIf { it.second > System.currentTimeMillis() }?.first }.orEmpty(),
             )
         }.sortedByDescending { it.last?.at ?: 0L }
         chatState.value = out
@@ -375,13 +380,49 @@ object SocialXcStore : XcStore {
         }
     }
 
+    // ── 0.9.43: typing ──
+    /** chat -> who is typing there, until when. */
+    private val typers = HashMap<String, Pair<String, Long>>()
+    private var typedChat = ""; private var typedAt = 0L
+
+    /** Told to the other phones while you write, at most every 4 s, and once when you stop. */
+    override fun typing(chatId: String, typing: Boolean) {
+        val c = info(chatId) ?: return
+        val now = System.currentTimeMillis()
+        synchronized(typers) {
+            if (typing) { if (!ConnectLocal.showTyping || (typedChat == chatId && now - typedAt < 4_000)) return; typedChat = chatId; typedAt = now }
+            else { if (typedChat != chatId || typedAt == 0L) return; typedAt = 0L }
+        }
+        val to = c.members.keys.filter { it != Social.me }.take(8)
+        io.launch { to.forEach { u -> if (!Social.sendTyping(u, chatId, typing)) ActLog.add("XC", "typing couldn't be sent") } }
+    }
+
+    /** A friend is typing (or stopped); it goes away by itself 7 s after the last sign. */
+    internal fun heardTyping(m: SocialMsg) {
+        val c = info(m.item) ?: return
+        if (m.from !in c.members || m.from == Social.me) return
+        val now = System.currentTimeMillis()
+        val on = m.plan == "on" && kotlin.math.abs(now - m.sent) < 60_000
+        synchronized(typers) { if (on) typers[m.item] = m.fromName.ifBlank { "Friend" } to now + 7_000 else typers.remove(m.item) }
+        rebuild()
+        if (on) io.launch { delay(7_200); val gone = synchronized(typers) { typers[m.item]?.let { it.second <= System.currentTimeMillis() } == true && typers.remove(m.item) != null }; if (gone) rebuild() }
+    }
+
+    /** A message just arrived in [chatId]: read now when it's on screen, instead of at the next 3 s look. */
+    internal fun poke(chatId: String) {
+        synchronized(typers) { typers.remove(chatId) }
+        if (openChat == chatId && ChatState.open(chatId)) io.launch { runCatching { loadChat(chatId) } }
+    }
+
     override fun opened(chatId: String) {
+        app?.let { XcChatNotes.cancel(it, chatId) }
         openChat = chatId; openState.value = chatId; ChatState.openId = chatId
         ConnectLocal.markRead(chatId); rebuild()
         io.launch { runCatching { loadChat(chatId) } }
     }
 
     override fun closed(chatId: String) {
+        typing(chatId, false)
         if (openChat == chatId) { openChat = null; openState.value = null }
         if (ChatState.openId == chatId) ChatState.openId = null
         ConnectLocal.markRead(chatId); rebuild()

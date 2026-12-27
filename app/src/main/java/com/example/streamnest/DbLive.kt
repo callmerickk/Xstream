@@ -32,9 +32,9 @@ object DbLive {
     class End(val why: String, val livedMs: Long)
 
     /** One connection. [onEvent] gets (first = the whole copy, tree). Returns why it ended: denied · reauth · closed · the error. */
-    suspend fun once(path: String, token: String, start: JsonElement = JsonNull, onEvent: suspend (Boolean, JsonElement) -> Unit): End = withContext(Dispatchers.IO) {
+    suspend fun once(path: String, token: String?, start: JsonElement = JsonNull, onEvent: suspend (Boolean, JsonElement) -> Unit): End = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
-        val call = sse.newCall(Request.Builder().url("${CloudConfig.DB_URL}/$path.json?auth=$token").header("Accept", "text/event-stream").build())
+        val call = sse.newCall(Request.Builder().url("${CloudConfig.DB_URL}/$path.json${if (token == null) "" else "?auth=$token"}").header("Accept", "text/event-stream").build())
         // A blocking read doesn't notice that it was cancelled: the call is cancelled by hand, or the old link lives on.
         val guard = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
         val why = try {

@@ -99,7 +99,7 @@ data class Progress(val key: String, val title: String, val image: String?, val 
     val source: String? = null, val addon: String? = null)
 
 /** 0.9.69 (from Xstream 0.8.9): the link playing now and where it came from (saved with Continue watching). */
-object PlayingSrc { /** players on screen */ @Volatile var open = 0; @Volatile var url: String? = null; @Volatile var source: String? = null; @Volatile var addon: String? = null }
+object PlayingSrc { /** players on screen */ @Volatile var open = 0; /** players opened so far (0.9.44) */ @Volatile var count = 0; @Volatile var url: String? = null; @Volatile var source: String? = null; @Volatile var addon: String? = null }
 
 data class Channel(val name: String, val logo: String?, val group: String?, val url: String)
 

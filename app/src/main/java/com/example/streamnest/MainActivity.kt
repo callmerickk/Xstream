@@ -87,15 +87,13 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         // video and every page.
         if (BuildConfig.IS_TV) window.decorView.postDelayed({ runCatching { window.setBackgroundDrawableResource(android.R.color.black) } }, 4_000)
         setContent {
-            StreamNestTheme {
+            StreamNestTheme { AccessLocked {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                     // 0.9.76: Glass theme (phones) — one blurred picture behind every page.
                     // 0.9.2: not drawn at all while the video player is open (it only cost frames under the video).
                     if (!BuildConfig.IS_TV && !BigScreen.on && Palette.glass && !GlassBg.paused) { if (Feature.glassPlus) GlassBackdropAll(GlassBg.url) else GlassBackdrop(GlassBg.url) }
                     // 0.9.5: the phone app in big-screen mode uses the TV interface too (BigScreen.tvUi = IS_TV when off).
                     if (BigScreen.tvUi) TvApp() else App()
-                    // 0.9.1 (accessGate): approval-only access + "Update required" (approval off until turned on in Access requests).
-                    if (Feature.accessGate && !BuildConfig.IS_TV) AccessGate(androidx.lifecycle.viewmodel.compose.viewModel<AppViewModel>())
                     UpdatePrompt()
                     ProfileLockDialog()
                     // 10 Dec 2026 (owner rule): after an update, an animated "New feature" showcase, once per version.
@@ -119,7 +117,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
                     CrashNotice()
                     PermissionIntro()
                 }
-            }
+            } }
         }
         // vivo (Android 16) takes the app's screen off the window for a moment when the player turns sideways; by default
         // that throws the whole screen away (0.9.63: the player closed; 0.9.64: it restarted and lost its ready stream).

@@ -132,6 +132,15 @@ object XcCalls {
         ActLog.add("XCALL", "camera ${if (on) "on" else "off"} during the call")
     }
     fun decline() = dispatch(XcCallEvent.Decline)
+    /** 0.9.43: declines and sends [text] to your chat with the caller. */
+    fun declineWith(text: String) {
+        val c = state.value ?: return
+        decline()
+        io.launch {
+            val ok = runCatching { Social.dm(Person(c.peer, c.peerName))?.let { Social.post(it, text) } }.getOrNull() == true
+            if (!ok) XcToast.show("The message couldn't be sent")
+        }
+    }
     fun hangup() = dispatch(XcCallEvent.Hangup)
     internal fun refused(why: String) = dispatch(XcCallEvent.MediaRefused(why))
 
@@ -164,7 +173,7 @@ object XcCalls {
             }
             XcCallEffect.CloseRoom -> if (Together.callMode) Together.leave()
             is XcCallEffect.Media -> if (e.on) mediaOn(ctx, e.video) else mediaOff(ctx)
-            is XcCallEffect.Ring -> if (e.on) XcRinger.start(ctx) else { XcRinger.stop(); XcCallNotify.cancelIncoming(ctx) }
+            is XcCallEffect.Ring -> if (e.on) XcRinger.start(ctx, state.value?.peer.orEmpty()) else { XcRinger.stop(); XcCallNotify.cancelIncoming(ctx) }
             is XcCallEffect.ShowIncoming -> {
                 XcCallNotify.incoming(ctx, e.call)
                 // In front (the app is open): the full-screen page straight away. In the background Android only allows
@@ -312,7 +321,16 @@ object XcCalls {
     }
 
     private suspend fun take(entries: Map<String, kotlinx.serialization.json.JsonElement>) {
-        if (entries.values.any { (it as? JsonObject)?.get("t")?.jsonPrimitive?.contentOrNull == "msg" }) app?.let { c -> io.launch { runCatching { Social.checkNow(c) } } }
+        if (entries.values.any { (it as? JsonObject)?.get("t")?.jsonPrimitive?.contentOrNull == "msg" }) app?.let { c -> io.launch { runCatching { Social.checkNow(c) } }; entries.values.forEach { v -> (v as? JsonObject)?.let { o -> if (o["t"]?.jsonPrimitive?.contentOrNull == "msg") o["item"]?.jsonPrimitive?.contentOrNull?.let { SocialXcStore.poke(it) } } } }
+        // 0.9.43: "typing…" and a friend's new picture.
+        entries.forEach { (k, v) ->
+            val o = v as? JsonObject ?: return@forEach
+            val t = o["t"]?.jsonPrimitive?.contentOrNull
+            if (t != "typing" && t != "pic") return@forEach
+            val m = runCatching { Api.json.decodeFromJsonElement(SocialMsg.serializer(), o) }.getOrNull() ?: return@forEach
+            io.launch { runCatching { Social.send("DELETE", "inbox/${Together.me}/$k", quiet = true) } }
+            if (t == "typing") SocialXcStore.heardTyping(m) else app?.let { c -> io.launch { runCatching { XcFaces.heard(c, m) } } }
+        }
         entries.mapNotNull { (k, v) ->
             val o = v as? JsonObject ?: return@mapNotNull null
             if (o["t"]?.jsonPrimitive?.contentOrNull != "call") return@mapNotNull null
@@ -469,12 +487,15 @@ object XcRinger {
     private var tone: android.media.Ringtone? = null
     private var vib: android.os.Vibrator? = null
     private var loop: Job? = null
+    private var own: XcTonePlayer? = null
 
-    @Synchronized fun start(ctx: Context) {
+    /** 0.9.43: [peer]'s own ringtone, else Xconnect's own, else the phone's (also when the picked sound can't be played). */
+    @Synchronized fun start(ctx: Context, peer: String = "") {
         stop()
         val a = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val mode = a.ringerMode
-        if (mode == AudioManager.RINGER_MODE_NORMAL) runCatching {
+        if (mode == AudioManager.RINGER_MODE_NORMAL) own = XcTones.ring(ctx, peer)
+        if (mode == AudioManager.RINGER_MODE_NORMAL && own == null) runCatching {
             val uri = android.media.RingtoneManager.getActualDefaultRingtoneUri(ctx, android.media.RingtoneManager.TYPE_RINGTONE)
                 ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
             val r = android.media.RingtoneManager.getRingtone(ctx, uri) ?: return@runCatching
@@ -495,6 +516,7 @@ object XcRinger {
 
     @Synchronized fun stop() {
         loop?.cancel(); loop = null
+        own?.stop(); own = null
         runCatching { tone?.stop() }; tone = null
         runCatching { vib?.cancel() }; vib = null
     }

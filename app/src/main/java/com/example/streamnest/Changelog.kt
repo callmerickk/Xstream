@@ -13,6 +13,23 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.44", "27 Dec 2026", "Live sync, and developer access", listOf(
+        "Your place in a video reaches your other devices live, every few seconds, and at once when you pause",
+        "A dropped connection no longer loads your whole account again: far less data, and quicker to come back",
+        "What you watched on two devices while offline is put together, so nothing is lost",
+        "Chats are live: new messages, reactions and ticks come in by themselves",
+        "Xstream is a testing app: the developer can now choose who has access to it",
+    )),
+    Release("0.9.43", "27 Dec 2026", "Xconnect: swipe to answer, ringtones, better notifications", listOf(
+        "Swipe up to answer a call, with the arrows, the lifting button and icon-only controls",
+        "Calls and messages show your friend's profile picture. Message notifications have Reply, a heart and Mark as read; missed calls have Call back and Message",
+        "See when a friend is typing",
+        "Pick a ringtone for each friend and a message sound for each chat: from your phone, a file, a link or a free sound site",
+        "Decline a call with a short message",
+        "Xconnect opens like Xstream: the red X zooms towards you",
+        "Switches in You for typing and your profile picture",
+        "Updates download faster and no longer wait on frozen connections (from the next update on)",
+    )),
     Release("0.9.42", "27 Dec 2026", "Videos ready sooner, and Xconnect fixes", listOf(
         "When a source doesn't answer, the next working one gets ready after a few seconds instead of half a minute",
         "Sources that keep failing rest for a while, and tiny placeholder clips are skipped",
@@ -759,6 +776,19 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.44", "27 Dec 2026", "Small live sync, access per app (versionCode 106)", listOf(
+        "Feature.smallSync: SmallSync.kt (pure), SmallCloud.kt (users/<uid>/x: s = field times, pos = one line per title, live), DbLive.kt (one place followed, DbMeter = downloaded bytes by part, 'data · firebase' in the log). print=silent on writes. The whole account is read once per device. Older versions: their fields' at is read when the app comes to the front and when a title opens or closes; the full lists are written when a title closes",
+        "Chats: Social.follow (open chat as a stream), Social.newer (chat list: only messages after the last one), Social.arrived",
+        "Access.kt: AccessLocked wraps MainActivity, MusicActivity and XconnectActivity; switch per app in xshared/devconfig/access {s, x}, followed live and readable signed out; TVs too; the current video may finish; owner = the account that may read access/requests. Xstream's devices are access/devices/<uid>/x_<hash>",
+        "Typing: inbox/<friend>/typ_<me>_<0-4> (the rules refuse writing over an entry)",
+    )),
+    Release("0.9.43", "27 Dec 2026", "Xconnect: swipe to answer, tones, faces, notifications (versionCode 105)", listOf(
+        "Updates.kt: pieces over HTTP/1.1 (HTTP/2 put all six on one connection), 6 s read timeout, silent or crawling connections replaced from the same byte, only fruitless tries count, address asked again on 403",
+        "XcTones.kt: r_<uid> / r_all / m_<chat> / m_all, copied to files/xc-tones, 30 s / 8 s part; XcRinger falls back to the phone's ringtone; SEND audio/* on XconnectActivity",
+        "XcNotes.kt: MessagingStyle + conversation shortcut, Reply (RemoteInput), heart, Mark as read (XcNoteReceiver); channels xc_chat and xc_chat_own",
+        "XcFaces.kt: 192 px copy of the profile picture in imgs/<dm chat>/av_<uid>, inbox type pic; Social.sendTyping: inbox/<friend>/typ_<me>, inbox type typing",
+        "XcCallUi.kt: SwipeAnswer, icon-only SmallButton, CallStyle incoming notification, decline with a message; XconnectOpening follows StartupSplash",
+    )),
     Release("0.9.37", "26 Dec 2026", "Xconnect calls v1 + X3 (versionCode 99)", listOf(
         "Calls v1 (claude/duet-xconnect-calls.md): XcCalls.kt + XcCallUi.kt + xconnect/XcCallCore.kt (Feature.xcCalls, Xstream only). Caller: Together.createCall() (rooms/<code>, state type \"call\", no video) + Social inbox message t=call (item = call id, plan = ring/accept/decline/busy/cancel/missed/end, code, title = video|voice, at). Callee: live read of social/inbox/<me> (Firebase streaming, 6 s polling fallback) + Social.check routes t=call; Together.joinCall(); WebRTC through Call.kt (own coturn relay). No new Firebase paths",
         "XcCallMachine: Calling / Ringing / Connecting / Connected / Reconnecting / Busy / Declined / Missed / Ended; 40 s ring, 30 s connect and reconnect limits, busy for a second call or a watch party, rings older than 60 s are only a missed call; JVM check of 37 cases",

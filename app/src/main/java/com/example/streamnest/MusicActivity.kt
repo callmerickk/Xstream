@@ -78,7 +78,7 @@ class MusicActivity : ComponentActivity() {
         val skipIntro = intent.getBooleanExtra("skipIntro", false)
         val requestedProfile = intent.getStringExtra("profileId")
         setContent {
-            StreamNestTheme {
+            StreamNestTheme { AccessLocked {
                 val vm: AppViewModel = viewModel()
                 // Kept across turning the phone (the activity is no longer rebuilt, but saved state is the safe side).
                 var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(skipIntro) }
@@ -123,7 +123,7 @@ class MusicActivity : ComponentActivity() {
                     }
                 }
                 SnackHost()   // 0.9.39: "Couldn't play …" is shown in Music too
-            }
+            } }
         }
     }
 }

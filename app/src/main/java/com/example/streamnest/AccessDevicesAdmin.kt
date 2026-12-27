@@ -57,16 +57,17 @@ fun AccessDevicesAdmin() {
     var required by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var xs by remember { mutableStateOf(Brand.IS_BETA) }
     val opened = remember { mutableStateListOf<String>() }
     var confirm by remember { mutableStateOf<Pair<String, List<AccessDevices.Rec>>?>(null) }
 
     // Loads now, then every 30 s while the page is open. A new tick (after a Grant / Revoke) loads at once.
-    LaunchedEffect(tick) {
+    LaunchedEffect(tick, xs) {
         while (true) {
-            val list = AccessDevices.all()
+            val list = AccessDevices.all(xs)
             if (list == null) failed = true else {
                 devices = list; failed = false
-                required = Access.required()   // only read when the network worked, so a failure never flips the switch
+                Access.required(xs)?.let { required = it }   // a failed read never flips the switch
             }
             delay(30_000)
         }
@@ -88,12 +89,18 @@ fun AccessDevicesAdmin() {
     }
 
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        // 0.9.44: two separate lists. Being let into StreamX doesn't open Xstream.
+        Row(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+            Pill("StreamX access", if (!xs) Color(0xFFE50914) else Color(0xFF2A2B32)) { if (xs) { xs = false; devices = null } }
+            Spacer(Modifier.width(8.dp))
+            Pill("Developer access (Xstream)", if (xs) Color(0xFFE50914) else Color(0xFF2A2B32)) { if (!xs) { xs = true; devices = null } }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Approval required", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("When on, every phone must be approved here before it can use ${Brand.NAME}.", color = Color(0xFF9A9A9A), fontSize = 12.sp)
+                Text(if (xs) "When on, only the phones and TVs you approve here can open Xstream, the testing app." else "When on, every phone and TV must be approved here before it can use StreamX.", color = Color(0xFF9A9A9A), fontSize = 12.sp)
             }
-            Switch(required, { on -> scope.launch { if (Access.setRequired(on)) required = on else Snack.show("Couldn't change it (check the Firebase rules)") } })
+            Switch(required, { on -> scope.launch { if (Access.setRequired(xs, on)) required = on else Snack.show("Couldn't change it (check the Firebase rules)") } })
         }
         Text("Your account id (for the Firebase rules): ${Cloud.user.value?.uid ?: "sign in first"}", color = Color(0xFF8A8A8A), fontSize = 11.sp,
             modifier = Modifier.padding(top = 8.dp))

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -44,7 +45,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 object Access {
     /** ok · update · signin · request · waiting · denied */
     val state = MutableStateFlow("ok")
-    data class Req(val uid: String, val name: String, val email: String, val device: String, val app: String, val version: String, val at: Long, val status: String)
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("access", Context.MODE_PRIVATE)
     private fun url(path: String, t: String) = "${CloudConfig.DB_URL}/access/$path.json?auth=$t"
@@ -60,49 +60,65 @@ object Access {
         }.getOrNull()
     }
 
-    suspend fun refresh(vm: AppViewModel) {
-        if (!Feature.accessGate || BuildConfig.IS_TV) { state.value = "ok"; return }
-        val ctx = vm.appContext
-        val min = Updater.minPhone(ctx)
-        if (min > 0 && Updater.installedCode(ctx) < min) { state.value = "update"; return }
-        val user = Cloud.user.value
-        val p = prefs(ctx)
-        val required = if (user == null) p.getBoolean("required", false)
-            else call("GET", "config/required")?.trim()?.let { it == "true" }?.also { p.edit().putBoolean("required", it).apply() } ?: p.getBoolean("required", false)
-        if (!required || Public.dev) { state.value = "ok"; return }
-        if (user == null) { state.value = "signin"; return }
-        // Prompt 7 (accessDevices): approval per device. Off = the account check below, exactly as before.
-        if (Feature.accessDevices) { refreshDevice(vm, user.uid, user.email); return }
-        if (p.getString("allowedUid", null) == user.uid) {
-            state.value = "ok"
-            // Still allowed? Removed by the developer → asked again (only on a clear "no", never on a network error).
-            if (call("GET", "allowed/${user.uid}")?.trim() == "null") { p.edit().remove("allowedUid").apply(); refresh(vm) }
-            return
+    // ── 0.9.44: one switch per app, followed live ──
+    /** {"s": StreamX, "x": Xstream}: true = approval needed. Readable without signing in, so nobody slips past by not signing in. */
+    private const val FLAGS = "xshared/devconfig/access"
+    private fun flag(xstream: Boolean) = if (xstream) "x" else "s"
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var app: Context? = null
+    private var following: kotlinx.coroutines.Job? = null
+
+    /** Called before the first screen of every entry (app, Music, Xconnect): the last known answer counts at once. */
+    @Synchronized fun start(ctx: Context) {
+        if (!Feature.accessGate) return
+        if (app == null) {
+            app = ctx.applicationContext
+            Cloud.init(ctx.applicationContext)
+            val p = prefs(ctx); val uid = Cloud.user.value?.uid
+            if (p.getBoolean("required", false) && !(uid != null && (p.getString("ownerUid", null) == uid || AccessDevices.rememberedApproved(ctx, uid))))
+                state.value = if (uid == null) "signin" else p.getString("last", null)?.takeIf { it in setOf("waiting", "paused", "request") } ?: "request"
         }
-        when (call("GET", "allowed/${user.uid}")?.trim()) {
-            "true" -> { p.edit().putString("allowedUid", user.uid).apply(); state.value = "ok"; ActLog.add("APP", "access: approved"); return }
-        }
-        val r = call("GET", "requests/${user.uid}")?.trim()
-        state.value = when {
-            r == null || r == "null" -> "request"
-            r.contains("\"denied\"") -> "denied"
-            else -> "waiting"
+        if (following?.isActive != true) following = scope.launch { follow() }
+    }
+
+    private suspend fun follow() {
+        val ctx = app ?: return
+        var wait = 1_000L
+        while (true) {
+            val end = DbLive.whileShown {
+                DbLive.once(FLAGS, null) { _, t ->
+                    val on = ((t as? JsonObject)?.get(flag(Brand.IS_BETA)) as? JsonPrimitive)?.contentOrNull == "true"
+                    if (prefs(ctx).getBoolean("required", false) != on) { prefs(ctx).edit().putBoolean("required", on).apply(); ActLog.add("APP", "access: approval is now ${if (on) "needed" else "not needed"}") }
+                    refresh(ctx)
+                }
+            }
+            if (end == null) { AppFront.on.first { it }; wait = 1_000L; continue }
+            wait = if (end.why == "denied") 60_000L else DbLive.nextWait(wait, end.livedMs)
+            kotlinx.coroutines.delay(wait)
         }
     }
 
-    suspend fun request(vm: AppViewModel): Boolean {
-        val u = Cloud.user.value ?: return false
-        val name = vm.profiles.value.firstOrNull { it.id == vm.texts.value["lastProfile"] }?.name ?: u.email.substringBefore("@")
-        val body = buildJsonObject {
-            put("name", name); put("email", u.email)
-            put("device", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim())
-            put("app", Brand.NAME); put("version", BuildConfig.VERSION_NAME)
-            put("at", System.currentTimeMillis()); put("status", "pending")
-        }.toString()
-        val ok = call("PUT", "requests/${u.uid}", body) != null
-        ActLog.add("APP", if (ok) "access: request sent" else "access: request failed")
-        if (ok) state.value = "waiting"
-        return ok
+    /** The developer: the only account that may read everyone's requests. Asked once per account, then remembered. null = couldn't ask. */
+    private suspend fun owner(ctx: Context, uid: String): Boolean? {
+        if (prefs(ctx).getString("ownerUid", null) == uid) return true
+        val t = Cloud.token() ?: return null
+        val code = withContext(Dispatchers.IO) { runCatching { Api.http.newCall(Request.Builder().url(url("requests", t) + "&shallow=true").build()).execute().use { it.code } }.getOrNull() }
+        return when (code) { 200 -> true.also { prefs(ctx).edit().putString("ownerUid", uid).apply() }; 401, 403 -> false; else -> null }
+    }
+
+    private val one = kotlinx.coroutines.sync.Mutex()
+    suspend fun refresh(ctx: Context) { one.lock(); try { check(ctx) } finally { one.unlock() } }
+    private suspend fun check(ctx: Context) {
+        if (!Feature.accessGate) { state.value = "ok"; return }
+        val min = if (BuildConfig.IS_TV) 0 else Updater.minPhone(ctx)
+        if (min > 0 && Updater.installedCode(ctx) < min) { state.value = "update"; return }
+        val p = prefs(ctx)
+        if (!p.getBoolean("required", false)) { state.value = "ok"; return }
+        val user = Cloud.user.value
+        if (user == null) { state.value = "signin"; return }
+        when (owner(ctx, user.uid)) { true -> { state.value = "ok"; return }; null -> if (Public.dev && state.value == "ok") return; false -> {} }
+        refreshDevice(ctx, user.uid, user.email)
+        if (state.value != "ok") p.edit().putString("last", state.value).apply()
     }
 
     // ── Prompt 7 (accessDevices): approval per device ──
@@ -110,8 +126,7 @@ object Access {
      * Asks the database about THIS phone and sets the state: ok · waiting · paused (revoked) · request (new device).
      * "Could not ask" never locks anyone out who was approved before, and never lets anyone in who was not.
      */
-    private suspend fun refreshDevice(vm: AppViewModel, uid: String, email: String) {
-        val ctx = vm.appContext
+    private suspend fun refreshDevice(ctx: Context, uid: String, email: String) {
         val p = prefs(ctx)
         val before = state.value
         when (val m = AccessDevices.mine(uid)) {
@@ -133,10 +148,9 @@ object Access {
                 }
             }
             AccessDevices.Mine.None -> {
-                val fallback = vm.profiles.value.firstOrNull { it.id == vm.texts.value["lastProfile"] }?.name.orEmpty()
                 when {
                     // First open after the update, and this phone already had the old account approval: move it to the device.
-                    AccessDevices.migrate(ctx, uid, email, fallback) -> {
+                    AccessDevices.migrate(ctx, uid, email, "") -> {
                         AccessDevices.remember(ctx, uid, true); p.edit().remove("allowedUid").apply()
                         state.value = "ok"
                     }
@@ -175,60 +189,88 @@ object Access {
         return ok
     }
     /** Keeps listening for a Grant / Revoke of this device; re-checks at once. Only while approval is required. */
-    suspend fun watch(vm: AppViewModel) {
-        val ctx = vm.appContext
+    suspend fun watch(ctx: Context) {
         while (true) {
             val u = Cloud.user.value
-            if (Feature.accessDevices && u != null && requiredKnown(ctx)) AccessWatch.run(u.uid) { refresh(vm) }
-            else kotlinx.coroutines.delay(60_000)
+            if (u != null && requiredKnown(ctx) && prefs(ctx).getString("ownerUid", null) != u.uid && AppFront.on.value) {
+                val t = Cloud.token()
+                if (t != null) DbLive.whileShown { DbLive.once("access/devices/${u.uid}/${AccessDevices.hash(u.uid)}", t) { _, _ -> refresh(ctx) } }?.let { if (it.livedMs < 20_000) kotlinx.coroutines.delay(15_000) }
+            }
+            kotlinx.coroutines.delay(3_000)
         }
     }
     // ── Developer side ──
-    suspend fun requests(): List<Req> {
-        val o = call("GET", "requests")?.let { runCatching { Api.json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return emptyList()
-        return o.mapNotNull { (uid, v) ->
-            val j = (v as? JsonObject) ?: return@mapNotNull null
-            fun s(k: String) = (j[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
-            Req(uid, s("name"), s("email"), s("device"), s("app"), s("version"), (j["at"] as? JsonPrimitive)?.longOrNull ?: 0L, s("status").ifBlank { "pending" })
-        }.sortedByDescending { it.at }
+    /** null = couldn't read it. */
+    suspend fun required(xstream: Boolean): Boolean? {
+        val t = Cloud.token() ?: return null
+        return DbLive.readOnce(FLAGS, t)?.let { ((it as? JsonObject)?.get(flag(xstream)) as? JsonPrimitive)?.contentOrNull == "true" }
     }
-    suspend fun allowed(): Set<String> = call("GET", "allowed")?.let { runCatching { (Api.json.parseToJsonElement(it) as? JsonObject)?.keys }.getOrNull() }.orEmpty()
-    suspend fun approve(uid: String) { call("PUT", "allowed/$uid", "true"); call("PUT", "requests/$uid/status", "\"approved\"") }
-    suspend fun deny(uid: String) { call("DELETE", "allowed/$uid"); call("PUT", "requests/$uid/status", "\"denied\"") }
-    suspend fun remove(uid: String) { call("DELETE", "allowed/$uid"); call("PUT", "requests/$uid/status", "\"removed\"") }
-    suspend fun required(): Boolean = call("GET", "config/required")?.trim() == "true"
     /** 0.9.4: the last known "approval required" (kept from the start check; no network). */
     fun requiredKnown(ctx: Context): Boolean = prefs(ctx).getBoolean("required", false)
-    suspend fun setRequired(on: Boolean): Boolean = call("PUT", "config/required", if (on) "true" else "false") != null
+    suspend fun setRequired(xstream: Boolean, on: Boolean): Boolean {
+        val t = Cloud.token() ?: return false
+        val ok = withContext(Dispatchers.IO) { runCatching {
+            Api.http.newCall(Request.Builder().url("${CloudConfig.DB_URL}/$FLAGS/${flag(xstream)}.json?auth=$t").put("$on".toRequestBody("application/json".toMediaType())).build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false) }
+        // StreamX 0.9.80 (and older Xstream) look here, when they start.
+        if (ok && !xstream) call("PUT", "config/required", "$on")
+        ActLog.add("APP", "access: approval for ${if (xstream) "Xstream" else "StreamX"} ${if (on) "on" else "off"}${if (ok) "" else " FAILED"}")
+        return ok
+    }
 }
 
-/** Covers the app while access isn't granted (nothing shows while it's "ok"). */
+/**
+ * Every screen of the app goes in here: while access isn't granted, [content] isn't there at all (not just covered).
+ * Someone watching when access stops can finish that video; the next one doesn't start.
+ */
 @Composable
-fun AccessGate(vm: AppViewModel) {
-    if (!Feature.accessGate || BuildConfig.IS_TV) return
+fun AccessLocked(content: @Composable () -> Unit) {
+    if (!Feature.accessGate) { content(); return }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    remember { Access.start(ctx); true }
     val st by Access.state.collectAsState()
     val user by Cloud.user.collectAsState()
+    var shut by remember { mutableStateOf(Access.state.value != "ok") }
+    LaunchedEffect(user?.uid) { runCatching { Access.refresh(ctx) }; if (user != null) Access.watch(ctx) }
+    // Waiting: looked at again every 30 s, in case the live link is down.
+    LaunchedEffect(st) { if (st == "waiting") while (true) { kotlinx.coroutines.delay(30_000); runCatching { Access.refresh(ctx) } } }
+    LaunchedEffect(st) {
+        if (st == "ok") { shut = false; return@LaunchedEffect }
+        val video = PlayingSrc.count; val t0 = android.os.SystemClock.elapsedRealtime()
+        while (PlayingSrc.open > 0 && PlayingSrc.count == video && android.os.SystemClock.elapsedRealtime() - t0 < 4 * 3_600_000L) kotlinx.coroutines.delay(300)
+        if (!shut) ActLog.add("APP", "access: locked ($st)")
+        shut = true
+        if (!BuildConfig.IS_TV) runCatching { MusicPlayer.stop() }
+    }
+    if (shut) AccessScreen(st) else content()
+}
+
+@Composable
+private fun AccessScreen(st: String) {
+    val user by Cloud.user.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(user?.uid) { runCatching { Access.refresh(vm) } }
-    // Waiting: looked at again every 30 s, so an approval lets you in by itself.
-    LaunchedEffect(st) { if (st == "waiting") while (true) { kotlinx.coroutines.delay(30_000); runCatching { Access.refresh(vm) } } }
-    // Prompt 7 (accessDevices): a Grant or Revoke shows at once. The 30 s check above stays as a fallback.
-    if (Feature.accessDevices) LaunchedEffect(user?.uid) { if (user != null) Access.watch(vm) }
-    if (st == "ok") return
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0F)).clickable(enabled = true, onClick = {}), contentAlignment = Alignment.Center) {
-        Column(Modifier.padding(28.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+    if (st == "signin" && BuildConfig.IS_TV) {
+        var email by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0F))) {
+            if (email) CloudGate(onDone = { email = false }, allowSkip = false, onPhone = { email = false }) else TvLinkGate(onDone = {}, onEmail = { email = true }, allowSkip = false)
+        }
+        return
+    }
+    val beta = Brand.IS_BETA
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0F)), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 520.dp).padding(28.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(Brand.NAME, color = Color(0xFFE50914), fontSize = 30.sp, fontWeight = FontWeight.Black)
+            if (beta) Text("Developer access", color = Color(0xFF9A9A9A), fontSize = 13.sp)
             Spacer(Modifier.height(18.dp))
+            val thing = if (BuildConfig.IS_TV) "TV" else "phone"
             val (title, body) = when (st) {
                 "update" -> "Update required" to "This version no longer works. Update to keep watching."
-                "signin" -> "Sign in to continue" to "${Brand.NAME} is for invited people. Sign in, then ask for access."
-                "request" -> "Request access" to (if (Feature.accessDevices) "This phone isn't approved yet. Type your name so the developer knows it's you, then send the request."
-                    else "Your account (${user?.email.orEmpty()}) isn't activated yet. Send a request — you'll get in as soon as it's approved.")
-                // Prompt 7 (accessDevices): a revoked phone.
-                "paused" -> "Access paused — ask again" to "Access on this phone was paused. Type your name and ask again."
+                "signin" -> "Sign in to continue" to (if (beta) "Xstream is a testing app for a few invited people. Sign in, then ask for access." else "${Brand.NAME} is for invited people. Sign in, then ask for access.")
+                "paused" -> "Access paused" to "Access on this $thing was paused. Type your name to ask again."
                 "waiting" -> "Waiting for approval" to "Your request was sent. This screen opens by itself once it's approved."
-                else -> "Access not approved" to "Your request wasn't approved. You can ask again."
+                else -> (if (beta) "Request developer access" else "Request access") to
+                    ((if (beta) "Xstream is only for testing, so few people get in. " else "") + "This $thing isn't approved yet. Type your name so the developer knows it's you, then send the request.")
             }
             Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Spacer(Modifier.height(8.dp))
@@ -240,49 +282,12 @@ fun AccessGate(vm: AppViewModel) {
             when (st) {
                 "update" -> Btn("Update now") { scope.launch { Updater.check(ctx, force = true)?.let { Updater.downloadAndInstall(ctx, it) } } }
                 "signin" -> CloudAccountSection()
-                // Prompt 7 (accessDevices): the form with the required name box. Off = the old button, as before.
-                "request", "paused", "denied" -> if (Feature.accessDevices) AccessRequestForm(user?.email.orEmpty(), paused = st == "paused") { Access.requestDevice(it) }
-                    else Btn(if (st == "denied") "Ask again" else "Send request") { scope.launch { if (!Access.request(vm)) Snack.show("Couldn't send — check your connection") } }
-                "waiting" -> Btn("Check now") { scope.launch { Access.refresh(vm) } }
+                "waiting" -> Btn("Check now") { scope.launch { Access.refresh(ctx) } }
+                else -> AccessRequestForm(user?.email.orEmpty(), paused = st == "paused") { Access.requestDevice(it) }
             }
-        }
-    }
-}
-
-/** Settings › Access requests (developer only): approve / deny requests, remove people, turn approval on or off. */
-@Composable
-fun AccessAdmin() {
-    val scope = rememberCoroutineScope()
-    var reqs by remember { mutableStateOf<List<Access.Req>>(emptyList()) }
-    var allowed by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var required by remember { mutableStateOf(false) }
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tick) { reqs = Access.requests(); allowed = Access.allowed(); required = Access.required() }
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Approval required", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("When on, new accounts must be approved here before they can use ${Brand.NAME}.", color = Color(0xFF9A9A9A), fontSize = 12.sp)
-            }
-            Switch(required, { on -> scope.launch { if (Access.setRequired(on)) required = on else Snack.show("Couldn't change it (check the Firebase rules)") } })
-        }
-        Text("Your account id (for the Firebase rules): ${Cloud.user.value?.uid ?: "sign in first"}", color = Color(0xFF8A8A8A), fontSize = 11.sp,
-            modifier = Modifier.padding(top = 8.dp))
-        Spacer(Modifier.height(14.dp))
-        if (reqs.isEmpty()) Text("No requests yet.", color = Color(0xFF9A9A9A))
-        reqs.forEach { r ->
-            val isIn = r.uid in allowed
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1B20)).padding(12.dp)) {
-                Text(r.name.ifBlank { "Someone" }, color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text(r.email, color = Color(0xFFB3B3B3), fontSize = 12.sp)
-                Text("${r.device} · ${r.app} ${r.version} · ${if (isIn) "approved" else r.status}", color = Color(0xFF8A8A8A), fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    @Composable fun Chip(label: String, c: Color, onClick: () -> Unit) = Box(Modifier.clip(RoundedCornerShape(50)).background(c).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp)) { Text(label, color = Color.White, fontSize = 13.sp) }
-                    if (!isIn) Chip("Approve", Color(0xFF1F8F4E)) { scope.launch { Access.approve(r.uid); tick++ } }
-                    if (!isIn && r.status != "denied") Chip("Deny", Color(0xFF5A2A2A)) { scope.launch { Access.deny(r.uid); tick++ } }
-                    if (isIn) Chip("Remove", Color(0xFF5A2A2A)) { scope.launch { Access.remove(r.uid); tick++ } }
-                }
+            if (st != "signin" && st != "update") {
+                Spacer(Modifier.height(18.dp))
+                Text("Use another account", color = Color(0xFF9A9A9A), fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { Cloud.signOut() }.padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
     }
