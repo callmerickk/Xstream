@@ -1,8 +1,13 @@
-Xstream 0.9.39
+Xstream 0.9.40
 
-• Songs: when YouTube refuses a song, Xstream now really gets a new address, then tries JioSaavn. If nothing works you see why it was skipped.
-• Calls: the phone that joins listens first, so the first call no longer stays on "Connecting…". A lost connection is asked for again.
-• Videos: a refused link is left at once, and a copy that was already rejected isn't picked again.
-• Plugins: a site that doesn't answer or wants its own check rests for a while. "Not found" never rests a plugin.
-• Downloads: the bin asks before it deletes.
-• Privacy: your add-ons' private ids no longer reach the logs.
+Calls:
+• Video calls now send real HD (720p). Quality drops only when the network can't carry it, and climbs again by itself.
+• "Ringing…" when your friend's phone really rings, with a ring tone for you.
+• Tap your small window to swap places with your friend. Tap the picture to hide the buttons.
+• Connecting has fewer steps, and a lost start is asked for again sooner.
+
+Language:
+• The quality may change by itself, the audio language never does.
+• Watch together: everyone stays in the room's language, also when a phone has to use another copy.
+
+Also in 0.9.39: songs get a really new address and then try JioSaavn, refused links are left at once, plugins that don't answer rest, downloads ask before deleting, and your add-ons' private ids stay out of the logs.

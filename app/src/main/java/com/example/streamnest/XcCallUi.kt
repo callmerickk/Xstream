@@ -212,19 +212,30 @@ private fun CallBody(c: XcCallInfo, camNote: String?, onAccept: () -> Unit, onCa
     val route by XcAudio.route.collectAsState()
     val remote = videos[c.peer]
     val showRemote = c.video && remote != null && (c.phase == XcCallPhase.Connected || c.phase == XcCallPhase.Reconnecting)
+    val self = mine.takeIf { c.video && cam && !c.phase.over }
+    // 0.9.40: tap the small window: you and your friend change places. Tap the big picture: the buttons hide.
+    var selfBig by remember(c.id) { mutableStateOf(false) }
+    var controls by remember(c.id) { mutableStateOf(true) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val selfAlone = !showRemote && self != null   // while it rings: your own camera fills the screen
+    val videoOn = showRemote || selfAlone
+    LaunchedEffect(showRemote) { if (!showRemote) controls = true }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(c.phase) { while (true) { nowMs = System.currentTimeMillis(); delay(500) } }
 
     Box(Modifier.fillMaxSize()) {
-        if (showRemote && remote != null) CallVideo(remote, mirror = false, Modifier.fillMaxSize())
+        val swapped = selfBig && self != null
+        val big = if (showRemote) (if (swapped) self else remote) else self
+        if (big != null) CallVideo(big, mirror = big === self && front, Modifier.fillMaxSize()
+            .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, enabled = showRemote) { controls = !controls })
         // A big picture of the friend when there's no video (and while it rings).
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = if (showRemote) 18.dp else 70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (controls) Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = if (videoOn) 18.dp else 70.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.clip(CircleShape).background(Color(0x33000000)).border(1.dp, Color(0x22FFFFFF), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Lock, null, Modifier.size(12.dp), tint = XcColors.Seen)
                 Spacer(Modifier.width(5.dp))
                 Text("Encrypted", fontSize = 12.sp, color = Color(0xD9FFFFFF))
             }
-            if (!showRemote) {
+            if (!videoOn) {
                 Spacer(Modifier.height(34.dp))
                 val ringing = c.phase == XcCallPhase.Ringing || c.phase == XcCallPhase.Calling
                 val pulse = rememberInfiniteTransition(label = "ring").animateFloat(1f, 1.12f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
@@ -240,9 +251,11 @@ private fun CallBody(c: XcCallInfo, camNote: String?, onAccept: () -> Unit, onCa
             camNote?.takeIf { c.video }?.let { Text(it, Modifier.padding(top = 6.dp, start = 30.dp, end = 30.dp), fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center) }
         }
         // Your own camera: a small window you can drag anywhere.
-        if (c.video && cam && mine != null && !c.phase.over) SelfView(mine!!, front)
+        if (showRemote && remote != null && self != null) (if (swapped) remote else self).let { small ->
+            SelfView(small, small === self && front) { selfBig = !selfBig; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+        }
         // Buttons
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (controls) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             when {
                 c.phase == XcCallPhase.Ringing -> Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     BigButton(Icons.Filled.CallEnd, "Decline", Color(0x33FFFFFF), XcColors.Red) { XcCalls.decline() }
@@ -273,7 +286,7 @@ private fun routeIcon(r: XcAudio.Route): ImageVector = when (r) {
 private fun statusLine(c: XcCallInfo, now: Long): String = when {
     c.held && !c.phase.over -> "On hold while your phone call is on"
     else -> when (c.phase) {
-        XcCallPhase.Calling -> if (c.code.isEmpty()) "Starting the call…" else "Calling…"
+        XcCallPhase.Calling -> if (c.remoteRinging) "Ringing…" else "Calling…"
         XcCallPhase.Ringing -> if (c.video) "Xconnect video call" else "Xconnect voice call"
         XcCallPhase.Connecting -> "Connecting…"
         XcCallPhase.Connected -> XcCalls.duration(now - c.connectedAt)
@@ -306,7 +319,7 @@ private fun SmallButton(icon: ImageVector, label: String, on: Boolean, onClick: 
 }
 
 @Composable
-private fun SelfView(track: VideoTrack, front: Boolean) {
+private fun SelfView(track: VideoTrack, mirror: Boolean, onTap: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val d = LocalDensity.current
         val w = 108.dp; val h = 160.dp
@@ -317,7 +330,8 @@ private fun SelfView(track: VideoTrack, front: Boolean) {
             Modifier.offset { IntOffset(pos.x.toInt(), pos.y.toInt()) }.size(w, h).clip(RoundedCornerShape(18.dp))
                 .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp)).background(Color.Black)
                 .pointerInput(Unit) { detectDragGestures { ch, dd -> ch.consume(); pos = Offset((pos.x + dd.x).coerceIn(0f, maxX), (pos.y + dd.y).coerceIn(0f, maxY.coerceAtLeast(0f))) } }
-        ) { CallVideo(track, mirror = front, Modifier.fillMaxSize()) }
+                .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Swap the two pictures", onClick = onTap)
+        ) { CallVideo(track, mirror = mirror, Modifier.fillMaxSize()) }
     }
 }
 

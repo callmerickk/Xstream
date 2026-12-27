@@ -41,6 +41,8 @@ data class XcCallInfo(
     val reason: String = "",
     /** A normal phone call is on: this call is held. */
     val held: Boolean = false,
+    /** 0.9.40: the friend's phone said it rings: "Ringing…" instead of "Calling…". */
+    val remoteRinging: Boolean = false,
 )
 
 data class XcCallRecord(
@@ -51,6 +53,8 @@ data class XcCallRecord(
 /** The `call` message actions (field `plan` of the Social message). */
 object XcCallAction {
     const val RING = "ring"; const val ACCEPT = "accept"; const val DECLINE = "decline"; const val BUSY = "busy"
+    /** 0.9.40: the friend's phone is really ringing (older apps ignore it). */
+    const val RINGING = "ringing"
     const val CANCEL = "cancel"; const val MISSED = "missed"; const val END = "end"
 }
 
@@ -147,7 +151,7 @@ class XcCallMachine(private val now: () -> Long) {
                     else -> {
                         val n = XcCallInfo(e.id, e.from, e.name, e.video, incoming = true, phase = XcCallPhase.Ringing, startedAt = t, code = e.code)
                         call = n
-                        listOf(XcCallEffect.Ring(true), XcCallEffect.ShowIncoming(n))
+                        listOf(XcCallEffect.Ring(true), XcCallEffect.ShowIncoming(n), XcCallEffect.Send(e.from, XcCallAction.RINGING, e.id, e.code, e.video))
                     }
                 }
             }
@@ -157,6 +161,7 @@ class XcCallMachine(private val now: () -> Long) {
                     return emptyList()
                 }
                 when (e.action) {
+                    XcCallAction.RINGING -> { if (c.phase == XcCallPhase.Calling) call = c.copy(remoteRinging = true); emptyList() }
                     XcCallAction.ACCEPT -> if (c.phase == XcCallPhase.Calling) { call = c.copy(phase = XcCallPhase.Connecting, phaseAt = t); emptyList() } else emptyList()
                     XcCallAction.DECLINE -> if (c.phase == XcCallPhase.Calling) end(c, XcCallPhase.Declined, "${c.peerName} declined", XcCallOutcome.Declined, send = null) else emptyList()
                     XcCallAction.BUSY -> if (c.phase == XcCallPhase.Calling) end(c, XcCallPhase.Busy, "${c.peerName} is on another call", XcCallOutcome.Busy, send = null) else emptyList()

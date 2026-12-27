@@ -1052,8 +1052,18 @@ fun PlayerScreen(
         player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { g -> for (i in 0 until g.length) { if (hit < 0 && g.isTrackSelected(i)) hit = n; n++ } }
         hit
     }.getOrDefault(-1)
+    /** 0.9.40: the language heard for 3 s (short code), the link you chose by hand, and a room link this phone can't open. */
+    var heardLang by remember(p.key) { mutableStateOf<String?>(null) }
+    var handUrl by remember(p.key) { mutableStateOf<String?>(null) }
+    var roomBad by remember(p.key) { mutableStateOf<String?>(null) }
+    /** 0.9.40: a guest whose phone had to use another copy still names the room's own link: only a choice by hand moves everyone. */
+    fun sharedLink(): String {
+        val mine = now?.url.orEmpty()
+        if (!Together.active() || Together.isHost || mine == handUrl) return mine
+        return Together.remote.value?.takeIf { it.key == p.key && it.url.startsWith("http") }?.url ?: mine
+    }
     fun roomState(play: Boolean, pos: Long = curPos()) =
-        RoomState(url = now?.url.orEmpty(), key = p.key, title = p.title, image = p.image, type = type, pos = pos, playing = play,
+        RoomState(url = sharedLink(), key = p.key, title = p.title, image = p.image, type = type, pos = pos, playing = play,
             lang = (if (Together.isHost) audioLangNow() else Together.remote.value?.lang?.ifBlank { null } ?: audioLangNow()).orEmpty(),
             aidx = if (Together.isHost) audioIdxNow() else Together.remote.value?.aidx ?: -1,
             sat = Together.serverNow())
@@ -1113,6 +1123,12 @@ fun PlayerScreen(
         known.firstOrNull { it.stream.url == url } ?: candidates.firstOrNull { it.stream.url == url } ?: quickList.firstOrNull { it.stream.url == url }
             // 0.9.69 (from Xstream 0.8.9): a resumed link (from Continue watching) matched to its fresh copy by source and name.
             ?: now?.takeIf { !BuildConfig.IS_TV && it.url == url && it.addon != null && it.source != null }?.let { n -> (known + quickList).firstOrNull { it.addonName == n.addon && (it.stream.name ?: it.addonName) == n.source } }
+    /** 0.9.40: the language that must stay: the room's in a watch party (for guests), else the one you hear. */
+    fun lockLang(): String? = (if (Together.active() && !Together.isHost) Together.remote.value?.lang?.ifBlank { null } else null) ?: heardLang
+    fun langFit(c: StreamItem): LangLock.Fit = LangLock.fit(c.languages(), lockLang(), ::langCodeOf)
+    /** For a switch nobody asked for: the language must be named (or several), or the copy named just like this one. */
+    fun langKeeps(c: StreamItem): Boolean = lockLang() == null || langFit(c) == LangLock.Fit.YES || "multi" in c.languages() ||
+        (langFit(c) == LangLock.Fit.UNKNOWN && now?.url?.let { itemFor(it) }?.languagesOrOriginal() == c.languagesOrOriginal())
 
     LaunchedEffect(now) { now?.let { n -> PlayingSrc.url = n.url; PlayingSrc.source = n.source; PlayingSrc.addon = n.addon } }
     DisposableEffect(Unit) { PlayingSrc.open++; onDispose { PlayingSrc.open-- } }
@@ -1214,6 +1230,9 @@ fun PlayerScreen(
         }
         StreamHeaders.active = StreamHeaders.forUrl(n.url)
         resumeAt = startMs
+        // 0.9.40: the old file's audio tracks are forgotten now. Until the new ones came, the room's language was set on
+        // the OLD tracks and counted as done, and the new file started in this phone's own language.
+        if (firstFrame) tracks = Tracks.EMPTY
         ways = waysFor(n.url, engine, big = cachingFor(itemFor(n.url)) > 1000, manifest = StreamType.mimeFor(n.url, itemFor(n.url)?.fileName()) != null,
             plugin = itemFor(n.url)?.let { it.addonName.startsWith("CloudStream · ") || it.addonName.startsWith("Nuvio · ") } ?: vm.pluginMode())
         wayIdx = 0
@@ -1256,7 +1275,7 @@ fun PlayerScreen(
         val pick = (candidates + known + quickList).distinctBy { it.stream.url }.filter { c ->
             val u = c.stream.url ?: return@filter false
             u != n.url && u !in tried && !Ranker.knownUnseekable(c) && !Ranker.isDead(c) && !c.unplayableHere() &&
-                !(HdrRule.banned(vm) && (HdrRule.named(c) || u in hdrBlocked)) && (cur == null || vm.langRank(c) <= curLang)
+                !(HdrRule.banned(vm) && (HdrRule.named(c) || u in hdrBlocked)) && (cur == null || vm.langRank(c) <= curLang) && langKeeps(c)
         }.sortedWith(compareBy<StreamItem>({ if (it.isPlaylist()) 0 else 1 }, { kotlin.math.abs(Ranker.tier(it.effectiveRes()) - Ranker.tier(curRes)) },
             { HostStats.penalty(it.stream.url.orEmpty()) }).thenByDescending { Ranker.score(it) }).firstOrNull() ?: return@jump false
         PlayTiming.late("jump to ${fmtTime(ms)}: this file has no index our player can read — moving quietly to ${Public.streamName(pick)} at that second")
@@ -1310,7 +1329,9 @@ fun PlayerScreen(
                 // The room moved to another title: open it here too.
                 st.key.isNotBlank() && st.key != p.key -> onReplace(Screen.Player(st.title, st.url, emptyList(), key = st.key, image = st.image, resumeMs = expected, type = st.type))
                 // Same title, another link (source / quality changed): switch to it at the same second.
-                st.url != now?.url -> load(Now(st.url, now?.subs.orEmpty(), "Watch together", null), expected, "Watch together")
+                // 0.9.40: …unless this phone just failed to open it (it was reloaded every 2 s): the same film goes on here
+                // from another copy in the room's language.
+                st.url != now?.url && st.url != roomBad -> load(Now(st.url, now?.subs.orEmpty(), "Watch together", null), expected, "Watch together")
                 else -> {
                     Together.applying = true
                     try {
@@ -1326,7 +1347,7 @@ fun PlayerScreen(
     // 0.9.9: the room carries the host's audio language. A guest selects that track in whatever copy plays (once per
     // copy, so a language you pick by hand afterwards stays); the host's language change goes out at once.
     var langDoneFor by remember { mutableStateOf("") }
-    LaunchedEffect(tracks, roomRev) {
+    LaunchedEffect(tracks, roomRev, firstFrame) {
         if (usingVlc || !firstFrame || !Together.active()) return@LaunchedEffect
         val st = Together.remote.value ?: return@LaunchedEffect
         val mine = audioLangNow()
@@ -1346,7 +1367,7 @@ fun PlayerScreen(
         val all = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
         if (all.isEmpty()) return@LaunchedEffect   // audio tracks not known yet: try again when they are
         // Same file as the host: its track number is exact. Another copy: by language.
-        val byIdx = if (st.url == u && st.aidx in all.indices) all[st.aidx].takeIf { (g, i) -> g.isTrackSupported(i) } else null
+        val byIdx = if (st.url == u && st.aidx in all.indices) all[st.aidx].takeIf { (g, i) -> g.isTrackSupported(i) && (want == null || roomLangCode(g.getTrackFormat(i)).let { c -> c == null || c == want }) } else null
         val hit = byIdx ?: want?.let { w -> all.firstOrNull { (g, i) -> g.isTrackSupported(i) && roomLangCode(g.getTrackFormat(i)) == w } }
         langDoneFor = key
         if (hit == null) { ActLog.add("TOGETHER", "room language $want: not in this copy (playing ${mine ?: "?"}, ${all.size} audio tracks: ${all.joinToString { (g, i) -> roomLangCode(g.getTrackFormat(i)) ?: "?" }})"); return@LaunchedEffect }
@@ -1456,6 +1477,8 @@ fun PlayerScreen(
     var sharedUrl by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(firstFrame, now?.url) {
         val u = now?.url ?: return@LaunchedEffect
+        // 0.9.40: a copy a guest's phone fell back to stays on that phone.
+        if (Together.active() && !Together.isHost && u != handUrl) { sharedUrl = u; return@LaunchedEffect }
         if (firstFrame && u != sharedUrl) { val first = sharedUrl == null; sharedUrl = u; if (!first) Together.local(roomState(isPlayingNow())) }
     }
 
@@ -1543,13 +1566,15 @@ fun PlayerScreen(
         // links that already sent video in the race first, then servers that haven't failed in this play, then the rest.
         // …never the same file again through another link (e.g. a re-signed storage link) after it failed to open.
         val ranked0 = vm.rankedCandidates(candidates, quality, quickOnly = false)
-        // 0.9.9: in a Watch together room, copies in the room's audio language first (same order otherwise).
-        val roomLang = Together.remote.value?.lang?.ifBlank { null }?.takeIf { Together.active() }
-        val ranked = if (roomLang == null) ranked0 else ranked0.sortedBy { c -> if (c.languages().any { (langCodeOf(it) ?: it.take(2).lowercase()) == roomLang }) 0 else 1 }
+        if (n != null && Together.active() && !Together.isHost && n.url == Together.remote.value?.url) {
+            roomBad = n.url; ActLog.add("TOGETHER", "the room's link doesn't open on this phone ($code) · looking for the same language (${lockLang() ?: "?"})")
+        }
+        // 0.9.40: strictly the same language: copies that name it first, then copies that don't say; never another one.
+        val ranked = ranked0.filter { langFit(it) != LangLock.Fit.NO }.sortedBy { if (langFit(it) == LangLock.Fit.YES) 0 else 1 }
         val next = ranked.firstOrNull { okNext(it) && hostOk(it) && it.stream.url in StreamCache.warm }
             ?: ranked.firstOrNull { okNext(it) && hostOk(it) }
             ?: ranked.firstOrNull { okNext(it) }
-            ?: candidates.firstOrNull { okNext(it) }
+            ?: candidates.firstOrNull { okNext(it) && langFit(it) != LangLock.Fit.NO }
         when {
             next != null -> {
                 candidates = candidates.filter { it !== next && it.stream.url.orEmpty() !in tried }
@@ -1585,7 +1610,7 @@ fun PlayerScreen(
                 status = "Finding stream source"
                 findRequest = if (findRequest < 1) 2 else findRequest + 1
             }
-            else -> { forgetStreams(p.key); switching = false; frozen = null; failure = "Couldn't play this right now. Try again, or pick a source." ; PlayTiming.mark("nothing played ($code)")
+            else -> { forgetStreams(p.key); switching = false; frozen = null; failure = lockLang()?.let { l -> langName(l) }?.let { "No copy in ${langLabel(it)} plays right now. Try again, or pick another language in Sources." } ?: "Couldn't play this right now. Try again, or pick a source." ; PlayTiming.mark("nothing played ($code)")
                 // 0.9.6 (noVlc): the very last resort — the VLC app, if installed, gets the best header-free link (never our
                 // 127.0.0.1 relay). The "couldn't play" screen stays behind it.
                 if (Feature.noVlc) {
@@ -1612,6 +1637,7 @@ fun PlayerScreen(
             if (waited > 0) { PlayTiming.mark("internet back after ${waited / 1000} s — continuing"); delay(800) }
             else delay((1_500L * round).coerceAtMost(12_000))
             if (!isActive || round != retryRound || (firstFrame && !switching)) return@launch
+            if (round == 3) lockLang()?.let { l -> langName(l) }?.let { Snack.show("No other copy in ${langLabel(it)} yet. Trying again. You can pick another language in Sources") }
             tried.clear(); badFiles.clear(); skipHosts.clear(); silentCount.clear()
             refreshedOnce = false; midRetries = 0; extendedAll = false
             // Every third round (or nothing left): ask the sources again — links expire.
@@ -1663,7 +1689,7 @@ fun PlayerScreen(
         val match = old?.let { o -> fresh.firstOrNull { it.addonName == o.addonName && txt(it) == txt(o) } }
             ?: old?.let { o -> fresh.firstOrNull { it.addonName == o.addonName && it.resolution() == o.resolution() && vm.langRank(it) == vm.langRank(o) } }
             ?: old?.let { o -> fresh.firstOrNull { it.resolution() == o.resolution() && vm.langRank(it) == vm.langRank(o) } }
-            ?: fresh.firstOrNull { it.addonName == n.addon && it.stream.name == n.source }
+            ?: fresh.firstOrNull { it.addonName == n.addon && it.stream.name == n.source && langFit(it) != LangLock.Fit.NO }
             ?: return null
         known = (fresh + known).distinctBy { it.stream.url }
         if (quickScope) quickList = fresh
@@ -2212,7 +2238,7 @@ fun PlayerScreen(
         val triedNow = tried.toSet(); val badNow = badFiles.toSet()
         val rankIt: () -> List<StreamItem> = {
             vm.rankedCandidates(list, quality, quickOnly = false)
-                .filter { it.stream.url != null && it.stream.url.orEmpty() !in triedNow && fileId(it.stream.url!!) !in badNow && it.addonName !in wrongAddons }
+                .filter { it.stream.url != null && it.stream.url.orEmpty() !in triedNow && fileId(it.stream.url!!) !in badNow && it.addonName !in wrongAddons && langFit(it) != LangLock.Fit.NO }
                 .let { if (p.quick && quality == "auto" && !vm.pluginMode()) vm.movieBoxFirst(it) else it }
                 .let { if (BuildConfig.IS_TV) tvQuickOrder(it) else it }
         }
@@ -2538,7 +2564,7 @@ fun PlayerScreen(
             noteAnswer(f.list, done)
             // Never links the title page already found broken; the most reliable providers (Source Test) first.
             // 0.9.39: nor a copy or source already rejected for this title (the same fake file came back 4 times).
-            pool = f.list.filter { it.stream.url !in tried && it.addonName !in wrongAddons && it.stream.url?.let { u -> fileId(u) !in badFiles } != false }.sortedByDescending { Ranker.score(it) }
+            pool = f.list.filter { it.stream.url !in tried && it.addonName !in wrongAddons && it.stream.url?.let { u -> fileId(u) !in badFiles } != false && langFit(it) != LangLock.Fit.NO }.sortedByDescending { Ranker.score(it) }
             hiddenAll = f.forcedEmpty
             picked = when {
                 pool.isEmpty() -> null
@@ -3476,15 +3502,34 @@ fun PlayerScreen(
         if (usingVlc || u in audioFixedFor) return@LaunchedEffect
         val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         val all = groups.flatMap { g -> (0 until g.length).map { i -> Triple(g, i, trackLang(g.getTrackFormat(i))) } }
+        // 0.9.40: a copy whose name didn't say its language turned out to have none of the locked one: the next copy.
+        val lock = lockLang()
+        val it0 = itemFor(u)
+        if (lock != null && u != handUrl && u != Together.remote.value?.url && it0 != null && langFit(it0) == LangLock.Fit.UNKNOWN &&
+            LangLock.missing(all.map { roomLangCode(it.first.getTrackFormat(it.second)) }, lock)) {
+            audioFixedFor += u; tried += u
+            PlayTiming.mark("this copy has no $lock audio — next one"); tryNextSource(now, keepPos(), "NO_LANGUAGE", quiet = true); return@LaunchedEffect
+        }
         if (all.size < 2) return@LaunchedEffect
         audioFixedFor += u
-        val want = (listOfNotNull(LangPick.current?.lowercase()) + vm.qsLangs().map { it.lowercase() }).distinct()
+        // The locked language first (a new copy of the film you're in the middle of), then this title's, then your order.
+        val want = (listOfNotNull(lock?.takeIf { u != handUrl }?.let { langName(it) }, LangPick.current?.lowercase()) + vm.qsLangs().map { it.lowercase() }).distinct()
         val pick = want.firstNotNullOfOrNull { w -> all.firstOrNull { it.third == w && it.first.isTrackSupported(it.second) } } ?: return@LaunchedEffect
         val cur = all.firstOrNull { it.first.isTrackSelected(it.second) }
         if (cur?.third == pick.third) return@LaunchedEffect
         PlayTiming.late("audio: ${pick.third} (by the track's label; it was ${cur?.third ?: "?"})")
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .setOverrideForType(TrackSelectionOverride(pick.first.mediaTrackGroup, pick.second)).build()
+    }
+    // 0.9.40: what you hear, after 3 s of it: a copy that names exactly one language and has one track is believed by its
+    // name (tags inside files are often wrong), else the selected track.
+    LaunchedEffect(tracks, firstFrame, now?.url) {
+        val u = now?.url ?: return@LaunchedEffect
+        if (!firstFrame || usingVlc || tracks.isEmpty) return@LaunchedEffect
+        delay(3_000)
+        val named = itemFor(u)?.languages().orEmpty().filter { it != "multi" && it != "original" }
+        val count = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
+        ((if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow())?.let { heardLang = it }
     }
     // ───── Watch next, loaded in the corner ─────
     var wnLoad by remember { mutableStateOf<WnLoad?>(null) }
@@ -3629,6 +3674,9 @@ fun PlayerScreen(
         if (auto && Together.active() && why?.startsWith("the upgraded file failed") != true) {
             swLog(true, (why ?: label ?: "switch") + " — not done", st.stream.url, "Watch together: no automatic switch in a room"); return
         }
+        // 0.9.40: the quality may change by itself, the language never.
+        if (auto && !langKeeps(st)) { swLog(true, (why ?: label ?: "switch") + " — not done", st.stream.url, "another audio language (${lockLang()} stays)"); return }
+        if (!auto) handUrl = st.stream.url
         if ((auto || upgrade) && HdrRule.banned(vm) && (HdrRule.named(st) || st.stream.url in hdrBlocked)) {
             swLog(auto, (why ?: label ?: "switch") + " — blocked", st.stream.url, "not switched: HDR isn't allowed"); return
         }
@@ -3717,6 +3765,8 @@ fun PlayerScreen(
         val auto = !asked
         // 0.9.9: no automatic fade to another copy in a Watch together room (see switchTo).
         if (auto && Together.active()) { swLog(true, "$why — not done", url, "Watch together: no automatic switch in a room"); return false }
+        if (auto && langFit(c) == LangLock.Fit.NO) { swLog(true, "$why — not done", url, "another audio language (${lockLang()} stays)"); return false }   // 0.9.40
+        if (asked) handUrl = url
         if (HdrRule.banned(vm) && (HdrRule.named(c) || url in hdrBlocked)) { swLog(auto, "$why — blocked", url, "not switched: HDR isn't allowed"); hdrBlocked += url; return false }
         // A file you can't jump inside is never switched to (the picture went back to 0:01 after every jump).
         if (!isPlaylistLink(c, url) && StreamType.mimeFor(url, c.fileName()) == null) {

@@ -114,6 +114,7 @@ object XcCalls {
     fun dispatch(e: XcCallEvent) {
         val fx = synchronized(machine) { machine.handle(e).also { state.value = machine.call } }
         if (fx.isNotEmpty()) effects.trySend(fx)
+        XcRingback.set(state.value?.let { it.phase == com.example.streamnest.xconnect.XcCallPhase.Calling && it.remoteRinging } == true)
         if (state.value != null) loops() else stopLoops()
     }
 
@@ -127,12 +128,13 @@ object XcCalls {
                 ActLog.add("XCALL", "sent ${e.action}")
             }
             XcCallEffect.OpenRoom -> {
-                runCatching { Social.refresh() }
+                // 0.9.40: the friends list is read again only when this friend isn't known yet (it cost about a second per call).
+                if (state.value?.peer?.let { Social.approved(it) } != true) runCatching { Social.refresh() }
                 val code = Together.createCall()
                 dispatch(if (code != null) XcCallEvent.RoomOpened(code) else XcCallEvent.RoomFailed("Couldn't start the call. Check your internet."))
             }
             is XcCallEffect.JoinRoom -> {
-                runCatching { Social.refresh() }
+                if (!Social.approved(e.caller)) runCatching { Social.refresh() }
                 val ok = e.code.length == 4 && Together.joinCall(e.code, e.caller, e.callerName)
                 if (!ok) dispatch(XcCallEvent.RoomFailed("The call has ended"))
             }
@@ -428,6 +430,16 @@ object XcAudio {
 }
 
 /** The ringtone and vibration of an incoming call (the phone's own ringtone; silent mode = nothing, vibrate = only vibrate). */
+/** 0.9.40: the "tuut… tuut…" the caller hears while the friend's phone rings. */
+object XcRingback {
+    private var tone: android.media.ToneGenerator? = null
+    @Synchronized fun set(on: Boolean) {
+        if (on == (tone != null)) return
+        if (on) tone = runCatching { android.media.ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).also { it.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE) } }.getOrNull()
+        else { runCatching { tone?.stopTone(); tone?.release() }; tone = null }
+    }
+}
+
 object XcRinger {
     private var tone: android.media.Ringtone? = null
     private var vib: android.os.Vibrator? = null

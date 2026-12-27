@@ -227,6 +227,7 @@ object Call {
         val pendingIce = mutableListOf<IceCandidate>()
         val made = System.currentTimeMillis()
         var askedLow = false            // 0.9.8: this friend asked me for lighter video
+        var statAt = 0L; var statSent = 0L; var statGot = 0L   // 0.9.40
         var qRecv = 0L; var qLost = 0L; var qLoss = 0.0   // 0.9.8: loss window for the signal dots
     }
 
@@ -289,6 +290,7 @@ object Call {
 
     private var relayJob: Job? = null
     private var watchJob: Job? = null
+    private val earlyIce = HashMap<String, MutableList<Pair<Long, IceCandidate>>>()   // 0.9.40: addresses that beat their offer here
     private val offers = HashMap<String, Int>()   // 0.9.39: offers per friend in this room (a lost one is sent again)
 
     /** 0.9.39: gets both call servers' passwords ahead of time (kept for hours), so a call never waits for them. */
@@ -296,7 +298,8 @@ object Call {
 
     /** 0.9.39: a connection that never got going (its offer or answer was lost), or that failed. */
     private fun isStuck(p: Peer): Boolean = System.currentTimeMillis().let { now -> when (p.pc.iceConnectionState()) {
-        PeerConnection.IceConnectionState.FAILED, PeerConnection.IceConnectionState.CLOSED, PeerConnection.IceConnectionState.NEW -> now - p.made > 8_000
+        PeerConnection.IceConnectionState.FAILED, PeerConnection.IceConnectionState.CLOSED -> now - p.made > 8_000
+        PeerConnection.IceConnectionState.NEW -> now - p.made > (if (Together.callMode) 4_000 else 8_000)
         PeerConnection.IceConnectionState.CHECKING -> now - p.made > 15_000
         else -> false
     } }
@@ -311,10 +314,10 @@ object Call {
             // deleted) while nobody heard it, and the call stayed on "Connecting…".
             sigJob?.cancel()
             sigJob = scope.launch { Together.sig.collect { (from, msg) -> runCatching { onSignal(from, msg) } } }
-            offers.clear()
+            offers.clear(); earlyIce.clear()
             relayJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { fetchRelay() } }
             watchJob?.cancel()
-            watchJob = scope.launch { while (isActive && room == code) { delay(3_000); if (peers.values.any { isStuck(it) }) onMembers(Together.members.value.filterKeys { Social.approved(it) }) } }
+            watchJob = scope.launch { while (isActive && room == code) { delay(if (Together.callMode) 1_000 else 3_000); if (peers.values.any { isStuck(it) }) onMembers(Together.members.value.filterKeys { Social.approved(it) }) } }
             if (statsJob == null) statsJob = scope.launch { statsLoop() }
             if (Feature.wt2) startSaver()
         }
@@ -350,6 +353,8 @@ object Call {
         val cfg = PeerConnection.RTCConfiguration(iceServers()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            // 0.9.40: one path for sound and picture, with addresses gathered ahead: quicker to connect.
+            if (Together.callMode) { bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE; iceCandidatePoolSize = 1 }
         }
         var peer: Peer? = null
         val pc = f.createPeerConnection(cfg, object : PeerConnection.Observer {
@@ -419,8 +424,17 @@ object Call {
     private fun applySend(p: Peer) {
         val s = p.videoT?.sender ?: return
         runCatching {
-            val low = dataSaver.value || p.askedLow
             val prm = s.parameters
+            // 0.9.40: a call sends real 720p at 30 pictures a second (it was held to 450 kbps, and 120 kbps on mobile data).
+            // WebRTC lowers it by itself when the network can't carry it and climbs again when it can.
+            if (Together.callMode) {
+                prm.degradationPreference = RtpParameters.DegradationPreference.BALANCED
+                prm.encodings.forEach { it.maxBitrateBps = 2_500_000; it.minBitrateBps = 150_000; it.maxFramerate = 30; it.scaleResolutionDownBy = 1.0 }
+                s.parameters = prm
+                p.pc.setBitrate(150_000, 1_200_000, 3_000_000)   // starts at 1.2 Mbps instead of creeping up from 300 kbps
+                return@runCatching
+            }
+            val low = dataSaver.value || p.askedLow
             prm.encodings.forEach {
                 it.maxBitrateBps = if (low) 120_000 else 450_000
                 it.maxFramerate = if (low) 10 else 24
@@ -448,7 +462,7 @@ object Call {
                 if (movieBuffering.value) lastBuf = now
                 val metered = isMetered()
                 val choppy = lastBuf != 0L && now - lastBuf < 8_000
-                val want = metered || choppy
+                val want = !Together.callMode && (metered || choppy)   // 0.9.40: only in watch parties
                 if (want != dataSaver.value) {
                     dataSaver.value = want
                     val why = if (metered) "mobile data" else if (want) "movie buffering" else "Wi-Fi, playback smooth"
@@ -479,6 +493,22 @@ object Call {
         val b = if (p.qLoss < 3.0) 3 else if (p.qLoss < 10.0) 2 else 1
         val c = if (fps <= 0.0 || fps >= 8.0) 3 else if (fps >= 4.0) 2 else 1
         return minOf(a, b, c)
+    }
+
+    /** 0.9.40: every 6 s of a call: the real size, speed and what holds it back (proves HD, or says why not). */
+    private fun callStats(p: Peer, rep: RTCStatsReport) {
+        val now = System.currentTimeMillis()
+        if (now - p.statAt < 6_000) return
+        fun n(m: Map<String, Any>, k: String) = (m[k] as? Number)?.toLong() ?: 0L
+        val v = rep.statsMap.values
+        val out = v.firstOrNull { it.type == "outbound-rtp" && it.members["kind"] == "video" }?.members
+        val inn = v.firstOrNull { it.type == "inbound-rtp" && it.members["kind"] == "video" }?.members
+        val sent = out?.let { n(it, "bytesSent") } ?: 0L; val got = inn?.let { n(it, "bytesReceived") } ?: 0L
+        val dt = now - p.statAt
+        val outTxt = if (out == null) "off" else "${n(out, "frameWidth")}x${n(out, "frameHeight")} ${n(out, "framesPerSecond")} fps ${(sent - p.statSent).coerceAtLeast(0) * 8 / dt} kbps, held back by ${out["qualityLimitationReason"] ?: "?"}"
+        val inTxt = if (inn == null) "off" else "${n(inn, "frameWidth")}x${n(inn, "frameHeight")} ${n(inn, "framesPerSecond")} fps ${(got - p.statGot).coerceAtLeast(0) * 8 / dt} kbps"
+        if (p.statAt > 0 && (out != null || inn != null)) ActLog.add("ROOM", "call · video out $outTxt · in $inTxt")
+        p.statAt = now; p.statSent = sent; p.statGot = got
     }
 
     private open class Sdp : SdpObserver {
@@ -524,7 +554,7 @@ object Call {
                 val old = peers[from]
                 // Same call, updated (mic / camera switched on the other side) → answer on it. Else a new call.
                 val p = if (old != null && !old.offerer && old.cid == cid && cid.isNotEmpty()) old
-                    else { close(from); newPeer(from, false)?.also { it.cid = cid } ?: return }
+                    else { close(from); newPeer(from, false)?.also { it.cid = cid; earlyIce.remove(from)?.forEach { (at, c) -> if (System.currentTimeMillis() - at < 5_000) it.pendingIce += c } } ?: return }
                 val sdp = SessionDescription(SessionDescription.Type.OFFER, msg["sdp"]?.jsonPrimitive?.contentOrNull ?: return)
                 p.pc.setRemoteDescription(object : Sdp() {
                     override fun onSetSuccess() {
@@ -555,8 +585,8 @@ object Call {
                 }, sdp)
             }
             "ice" -> {
-                val p = peers[from] ?: return
                 val c = IceCandidate(msg["m"]?.jsonPrimitive?.contentOrNull ?: "", msg["i"]?.jsonPrimitive?.intOrNull ?: 0, msg["c"]?.jsonPrimitive?.contentOrNull ?: return)
+                val p = peers[from] ?: run { earlyIce.getOrPut(from) { mutableListOf() }.add(System.currentTimeMillis() to c); return }
                 if (p.remoteSet) p.pc.addIceCandidate(c) else p.pendingIce += c
             }
             // 0.9.8: a friend on a weak link asks for lighter video (older apps ignore this message).
@@ -601,6 +631,7 @@ object Call {
                             .maxOfOrNull { (it.members["audioLevel"] as? Number)?.toDouble() ?: 0.0 } ?: 0.0
                         // 0.9.8: a muted friend doesn't light the ring or lower the movie.
                         if (lvl > 0.04 && !(Feature.wt2 && p.uid in _peerMuted.value)) synchronized(now) { now += p.uid }
+                        if (Together.callMode) runCatching { callStats(p, rep) }
                         if (Feature.wt2) runCatching { val q = rate(p, rep); synchronized(qs) { qs[p.uid] = q } }
                         latch.countDown()
                     }
