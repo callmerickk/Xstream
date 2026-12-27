@@ -108,3 +108,20 @@ open class VidStack : ExtractorApi() {
         }
     }
 }
+
+// 0.9.46: base classes the newest HDHub4U, 4KHDHub, UHDMovies and MovieBox plugins build on (their link readers for these
+// sites could not load without them). Our own code: the same packed-player reading as above.
+open class Filesim : PackedPlayerExtractor() {
+    override val name: String = "Filesim"
+    override val mainUrl: String = "https://files.im"
+}
+open class Vidmoly : PackedPlayerExtractor() {
+    override val name: String = "Vidmoly"
+    override val mainUrl: String = "https://vidmoly.net"
+    override val requiresReferer: Boolean = true
+}
+open class ByseSX : PackedPlayerExtractor() {
+    override var name: String = "Byse"
+    override var mainUrl: String = "https://byse.sx"
+    override val requiresReferer: Boolean = true
+}
