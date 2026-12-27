@@ -30,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -314,7 +315,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         Column(
             Modifier.fillMaxWidth().graphicsLayer { alpha = show.value; translationY = -(1f - show.value) * 60.dp.toPx() }
                 .background(Brush.verticalGradient(listOf(Color(if (remote != null || self != null) 0x8C000000 else 0x00000000L), Color.Transparent)))
-                .pointerInput(Unit) { var d = 0f; androidx.compose.foundation.gestures.detectVerticalDragGestures(onDragStart = { d = 0f }, onDragEnd = { if (d > 60.dp.toPx() && !c.phase.over && c.phase != XcCallPhase.Ringing) onSmall() }) { ch, dy -> ch.consume(); d += dy } }
+                .pointerInput(Unit) { var d = 0f; detectVerticalDragGestures(onDragStart = { d = 0f }, onDragEnd = { if (d > 60.dp.toPx() && !c.phase.over && c.phase != XcCallPhase.Ringing) onSmall() }) { ch, dy -> ch.consume(); d += dy } }
                 .statusBarsPadding().padding(top = 10.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

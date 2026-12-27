@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.streamnest.xconnect.XcCall
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -66,7 +67,10 @@ fun ConnectTab(onExit: () -> Unit, onTogether: () -> Unit) {
 fun ConnectScreens(onExit: (() -> Unit)?, onTogether: () -> Unit, onJoin: () -> Unit) {
     val ctx = LocalContext.current
     remember { SocialXcStore.init(ctx); true }
-    LaunchedEffect(Unit) { SocialXcStore.live() }
+    // Only while these screens are really on the phone's screen: no reading in the background, and a message that comes then
+    // still gives a notification (an open chat used to keep it quiet).
+    val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    LaunchedEffect(life) { life.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { SocialXcStore.live() } }
     XconnectHome(
         SocialXcStore,
         onExit = onExit,

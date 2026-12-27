@@ -145,13 +145,13 @@ object SocialXcStore : XcStore {
     }
 
     /** Keeps everything fresh while the Connect tab shows: the list every 8 s, the open chat every 3 s. */
-    suspend fun live() = coroutineScope {
+    suspend fun live() = try { ChatState.openId = openChat; coroutineScope {
         launch { runCatching { Social.refresh() }; while (isActive) { runCatching { loadAll() }; delay(8_000) } }
         launch { while (isActive) { openChat?.let { id -> runCatching { loadChat(id) } }; delay(3_000) } }
         launch { ConnectLocal.changed.collect { rebuild() } }
         launch { Social.chats.collect { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; rebuild() } }
         Unit
-    }
+    } } finally { ChatState.openId = null }
 
     private fun info(id: String) = synchronized(infos) { infos[id] }
 
