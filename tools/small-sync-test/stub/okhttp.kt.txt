@@ -1,0 +1,22 @@
+package okhttp3
+import java.net.HttpURLConnection
+import java.util.concurrent.TimeUnit
+class MediaType { companion object { fun String.toMediaType()=MediaType() } }
+open class RequestBody(val b:ByteArray,val type:String){ companion object{ fun String.toRequestBody(m:MediaType)=RequestBody(toByteArray(),"application/json") } }
+class FormBody(b:ByteArray):RequestBody(b,"application/x-www-form-urlencoded"){ class Builder{ val l=ArrayList<String>(); fun add(k:String,v:String)=apply{l+="$k=$v"}; fun build()=FormBody(l.joinToString("&").toByteArray()) } }
+class HttpUrl(val s:String){ val host get()=java.net.URI(s.substringBefore("?")).host; val encodedPath get()=java.net.URI(s.substringBefore("?")).rawPath }
+class Request(val url:HttpUrl,val method:String,val body:RequestBody?,val h:Map<String,String>){ class Builder{ var u="";var m="GET";var b:RequestBody?=null;val h=HashMap<String,String>()
+  fun url(x:String)=apply{u=x}; fun header(k:String,v:String)=apply{h[k]=v}; fun post(x:RequestBody)=apply{m="POST";b=x}; fun put(x:RequestBody)=apply{m="PUT";b=x}; fun patch(x:RequestBody)=apply{m="PATCH";b=x}; fun delete()=apply{m="DELETE"}; fun build()=Request(HttpUrl(u),m,b,h) } }
+abstract class ResponseBody:java.io.Closeable{ abstract fun contentType():MediaType?; abstract fun contentLength():Long; abstract fun source():okio.BufferedSource; fun string()=source().r.readText(); override fun close(){} }
+class Response(val request:Request,val code:Int,val body:ResponseBody?,val c:HttpURLConnection?):java.io.Closeable{ val protocol="http"; val isSuccessful get()=code in 200..299; fun newBuilder()=Builder(this); override fun close(){ if(request.h["Accept"]!=null) c?.disconnect() }
+  class Builder(val r:Response){ var b=r.body; fun body(x:ResponseBody)=apply{b=x}; fun build()=Response(r.request,r.code,b,r.c) } }
+interface Interceptor{ fun intercept(chain:Chain):Response; interface Chain{ fun request():Request; fun proceed(r:Request):Response } }
+class Call(val r:Request,val t:Int){ @Volatile var c:HttpURLConnection?=null; @Volatile var dead=false
+  fun cancel(){ dead=true; val x=c; if(x!=null) Thread{ runCatching{ x.inputStream.close() }; x.disconnect() }.start() }
+  fun execute():Response{ if(dead) throw java.io.IOException("Canceled")
+    val x=java.net.URI(r.url.s.replace(Regex("^https://[^/]*"),"http://127.0.0.1:"+System.getProperty("port")).replace("\"","%22").replace("|","%7C")).toURL().openConnection() as HttpURLConnection; c=x
+    x.readTimeout=t; x.connectTimeout=3000; x.setRequestProperty("X-Dev",System.getProperty("dev")); r.h.forEach{(k,v)->x.setRequestProperty(k,v)}
+    if(r.body!=null){ x.requestMethod="POST"; x.setRequestProperty("X-Method",r.method); x.doOutput=true; x.outputStream.use{it.write(r.body.b)} } else x.requestMethod=r.method
+    val code=x.responseCode; val s=if(code<400&&code!=204) x.inputStream else java.io.ByteArrayInputStream(ByteArray(0)); val src=okio.BufferedSource(s)
+    return Response(r,code,object:ResponseBody(){override fun contentType()=null;override fun contentLength()=-1L;override fun source()=src},x) } }
+class OkHttpClient(val t:Int=8000){ fun newCall(r:Request)=Call(r,t); fun newBuilder()=Builder(); class Builder{ var t=8000; fun readTimeout(n:Long,u:TimeUnit)=apply{t=u.toMillis(n).toInt()}; fun build()=OkHttpClient(t) } }

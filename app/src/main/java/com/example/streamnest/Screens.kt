@@ -324,7 +324,8 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.Player -> key(top) {
                 // A saved link to the app's own relay (127.0.0.1:port) is dead after a restart (its port changes): the
                 // title is looked up fresh instead (Continue Watching used to fail first, then recover after 15–20 s).
-                val local = top.url.startsWith("http://127.0.0.1") || top.url.startsWith("http://localhost")
+                val local = top.url.startsWith("http://127.0.0.1") || top.url.startsWith("http://localhost") ||
+                    (top.url.isBlank() && !top.find)   // a place that came from another device without a link: looked up
                 val start = if (local && top.key.isNotEmpty()) top.copy(url = "", find = true, instant = false) else top
                 PlayerScreen(vm, start, onBack = pop, onReplace = { next -> if (stack.isNotEmpty()) stack[stack.lastIndex] = next }, onProgress = { pos, dur, url, subs ->
                     if (top.key.isNotEmpty() && url.isNotEmpty()) vm.saveProgress(Progress(top.key, top.title, top.image, url, subs, pos, dur, System.currentTimeMillis(),

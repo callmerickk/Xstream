@@ -137,6 +137,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
         lib = prefsFor(p)
         progress.value = lib.getString("progress", null)?.let { runCatching { warm("p:${p.id}", it) { r -> Api.json.decodeFromString<List<Progress>>(r) } }.getOrNull() } ?: emptyList()
         epProgress.value = lib.getString("eprog", null)?.let { runCatching { Api.json.decodeFromString<Map<String, Progress>>(it) }.getOrNull() } ?: emptyMap()
+        Cloud.profileOpened(p.id)
         WatchLog.load(ctx, p.id)
         myList.value = (lib.getString("mylist", null)?.let { runCatching { warm("l:${p.id}", it) { r -> Api.json.decodeFromString<List<Meta>>(r) } }.getOrNull() } ?: emptyList()).distinctBy { it.id }
         doneKeys.value = lib.getStringSet("done", emptySet())?.toSet() ?: emptySet()
@@ -507,7 +508,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
     }
 
     // ───────────── Watch data (per profile) ─────────────
-    fun saveProgress(p: Progress) {
+    /** Every 5 s while a video plays: only a small line to your other devices, nothing is written here. */
+    fun tellPlace(p: Progress) {
+        if (p.positionMs < 10_000 || p.key.isBlank()) return
+        Cloud.place(current.value?.id, p.copy(updated = Cloud.placeAt(current.value?.id, placeOf(p.key))))
+    }
+    private fun placeOf(key: String): Long = maxOf(epProgress.value[key]?.updated ?: 0L, progress.value.firstOrNull { it.key == key }?.updated ?: 0L)
+
+    fun saveProgress(p0: Progress) {
+        val p = if (Feature.smallSync) p0.copy(updated = Cloud.placeAt(current.value?.id, placeOf(p0.key))) else p0
         if (p.positionMs < 10_000) return
         ContinueWidget.update(ctx, p)
         WatchLog.record(ctx, current.value?.id, p)
@@ -516,7 +525,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
             val m = epProgress.value + (p.key to p)
             epProgress.value = if (m.size > 300) m.entries.sortedByDescending { it.value.updated }.take(300).associate { it.key to it.value } else m
             lib.edit().putString("eprog", Api.json.encodeToString(epProgress.value)).apply()
-            markCur("eprog")
+            if (!Feature.smallSync) markCur("eprog")
         }
         // One entry per series (the latest episode). A finished EPISODE stays (at 100%) so Continue Watching can offer
         // the next one / say when it airs; a finished movie leaves the row.
@@ -538,7 +547,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
             markCur("done")
         }
         ed.apply()
-        markCur("prog")
+        // smallSync: this title's line goes at once; the full lists only when it leaves the row (or the player closes).
+        if (!Feature.smallSync || (done && !series)) markCur("prog")
+        if (Feature.smallSync && !(done && !series)) Cloud.place(current.value?.id, if (done) p.copy(positionMs = p.durationMs) else p)
         if (done && series && !BuildConfig.IS_TV) viewModelScope.launch { runCatching { sweepFinished() } }
     }
 
@@ -1982,8 +1993,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
             "addons" -> pp.getString("paddons", null)
             "cols" -> runCatching { colFileFor(id).takeIf { it.exists() }?.readText() }.getOrNull()
             "list" -> pp.getString("mylist", null)
-            "prog" -> pp.getString("progress", null)
-            "eprog" -> pp.getString("eprog", null)
+            "prog" -> if (Feature.smallSync) Api.json.encodeToString(SmallSync.slim(progOf(id))) else pp.getString("progress", null)
+            "eprog" -> if (Feature.smallSync) Api.json.encodeToString(SmallSync.slim(epsOf(id))) else pp.getString("eprog", null)
             "done" -> Api.json.encodeToString(mapOf(
                 "k" to (pp.getStringSet("done", emptySet()) ?: emptySet()).joinToString("\n"),
                 "ms" to pp.getLong("doneMs", 0L).toString(),
@@ -1991,6 +2002,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
             "votes" -> pp.getString("votes", null)
             else -> null
         }
+    }
+
+    // ── smallSync: places from other devices ──
+    override fun cloudCurrent(): String? = current.value?.id
+    private fun progOf(pid: String): List<Progress> = if (pid == current.value?.id) progress.value
+        else prefsForId(pid).getString("progress", null)?.let { runCatching { Api.json.decodeFromString<List<Progress>>(it) }.getOrNull() } ?: emptyList()
+    private fun epsOf(pid: String): Map<String, Progress> = if (pid == current.value?.id) epProgress.value
+        else prefsForId(pid).getString("eprog", null)?.let { runCatching { Api.json.decodeFromString<Map<String, Progress>>(it) }.getOrNull() } ?: emptyMap()
+    private var keepJob: kotlinx.coroutines.Job? = null
+    /** Shown at once; written to storage a little later (the full lists every 5 s would keep a Fire TV stick busy). */
+    private fun setPlaces(pid: String, list: List<Progress>, eps: Map<String, Progress>, soon: Boolean) {
+        if (pid == current.value?.id) {
+            progress.value = list; epProgress.value = eps
+            if (soon && keepJob?.isActive == true) return
+            keepJob?.cancel()
+            keepJob = viewModelScope.launch {
+                if (soon) delay(10_000)
+                if (current.value?.id != pid) return@launch      // opened again later: Cloud.profileOpened brings the lines back
+                val l = progress.value; val e = epProgress.value; val pp = prefsForId(pid)
+                withContext(Dispatchers.Default) { pp.edit().putString("progress", Api.json.encodeToString(l)).putString("eprog", Api.json.encodeToString(e)).apply() }
+            }
+        } else prefsForId(pid).edit().putString("progress", Api.json.encodeToString(list)).putString("eprog", Api.json.encodeToString(eps)).apply()
+    }
+    private val otherAt = HashMap<String, Long>()
+    override fun cloudPlaces(pid: String, lines: List<Progress>) {
+        if (profiles.value.none { it.id == pid }) return
+        if (pid != current.value?.id) {   // someone else's profile: once a minute is enough here, its lines come again when it is opened
+            val now = System.currentTimeMillis()
+            if (lines.size == 1 && now - (otherAt[pid] ?: 0L) < 60_000L) return
+            otherAt[pid] = now
+        }
+        val l0 = progOf(pid); val e0 = epsOf(pid)
+        val l = lines.fold(l0) { a, x -> SmallSync.into(a, x) }; val e = lines.fold(e0) { a, x -> SmallSync.into(a, x) }
+        if (l !== l0 || e !== e0) setPlaces(pid, l, e, soon = true)
+    }
+    override fun cloudGone(pid: String, keys: Map<String, Long>) {
+        if (profiles.value.none { it.id == pid }) return
+        val l = progOf(pid); val e = epsOf(pid)
+        val l2 = l.filterNot { it.updated <= (keys[it.key] ?: -1L) }; val e2 = e.filterValues { it.updated > (keys[it.key] ?: -1L) }
+        if (l2.size != l.size || e2.size != e.size) setPlaces(pid, l2, e2, soon = false)
+    }
+    override fun cloudPlacesSince(pid: String, since: Long): List<Progress> = cloudPlacesAll(pid).filter { it.updated > since }
+    override fun cloudPlacesAll(pid: String): List<Progress> = (progOf(pid) + epsOf(pid).values).groupBy { it.key }.map { (_, v) -> v.maxByOrNull { it.updated }!! }
+    override fun cloudMerge(pid: String, field: String, value: String) {
+        if (profiles.value.none { it.id == pid }) return
+        if (field == "prog") setPlaces(pid, SmallSync.merge(progOf(pid), runCatching { Api.json.decodeFromString<List<Progress>>(value) }.getOrDefault(emptyList())), epsOf(pid), soon = false)
+        else setPlaces(pid, progOf(pid), SmallSync.merge(epsOf(pid), runCatching { Api.json.decodeFromString<Map<String, Progress>>(value) }.getOrDefault(emptyMap())), soon = false)
     }
 
     override fun cloudApply(scope: String, pid: String?, field: String, value: String?) {
@@ -2034,11 +2092,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
                 pp.edit().putString("mylist", value).apply()
                 if (isCur) myList.value = (value?.let { runCatching { Api.json.decodeFromString<List<Meta>>(it) }.getOrNull() } ?: emptyList()).distinctBy { it.id }
             }
-            "eprog" -> {
+            "eprog" -> if (Feature.smallSync) {
+                val r = value?.let { runCatching { Api.json.decodeFromString<Map<String, Progress>>(it) }.getOrNull() } ?: emptyMap()
+                setPlaces(id, progOf(id), SmallSync.replace(r, epsOf(id)), soon = false)
+            } else {
                 pp.edit().putString("eprog", value).apply()
                 if (isCur) epProgress.value = value?.let { runCatching { Api.json.decodeFromString<Map<String, Progress>>(it) }.getOrNull() } ?: emptyMap()
             }
-            "prog" -> {
+            "prog" -> if (Feature.smallSync) {
+                val r = value?.let { runCatching { Api.json.decodeFromString<List<Progress>>(it) }.getOrNull() } ?: emptyList()
+                setPlaces(id, SmallSync.replace(r, progOf(id)), epsOf(id), soon = false)
+            } else {
                 pp.edit().putString("progress", value).apply()
                 if (isCur) progress.value = value?.let { runCatching { Api.json.decodeFromString<List<Progress>>(it) }.getOrNull() } ?: emptyList()
             }

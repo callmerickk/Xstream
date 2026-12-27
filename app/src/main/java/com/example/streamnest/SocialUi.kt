@@ -103,7 +103,7 @@ fun WatchTogetherPage(vm: AppViewModel, onBack: () -> Unit, onOpen: (Meta) -> Un
     var shareTitle by remember { mutableStateOf(false) }
     var joining by remember { mutableStateOf(false) }
     var removeFriend by remember { mutableStateOf<Person?>(null) }
-    LaunchedEffect(Unit) { runCatching { Social.check(ctx) }; while (true) { delay(15_000); runCatching { Social.refresh() } } }
+    LaunchedEffect(Unit) { runCatching { Social.check(ctx) }; while (true) { delay(if (Feature.smallSync) 120_000L else 15_000L); runCatching { Social.refresh() } } }
     LaunchedEffect(startChat, chats) { if (startChat != null && chatOpen == null) chats.firstOrNull { it.id == startChat }?.let { chatOpen = it } }
     LaunchedEffect(startItem, items) { if (startItem != null && itemOpen == null) items.firstOrNull { it.id == startItem }?.let { itemOpen = it } }
 
@@ -438,7 +438,7 @@ fun ChatScreen(c0: ChatInfo, onBack: () -> Unit) {
     // 0.9.42: reading here counts as read too (the friend's ticks only moved when you used Xconnect).
     val newestTheirs = lines.filter { it.from != Social.me && !it.system }.maxOfOrNull { it.at } ?: 0L
     LaunchedEffect(c.id, newestTheirs) { if (newestTheirs > 0) Social.readChat(rcCtx, c.id) }
-    LaunchedEffect(c.id) { while (true) { lines = Social.lines(c); delay(4_000) } }
+    LaunchedEffect(c.id, c.ttlH) { if (Feature.smallSync) Social.follow(c).collect { lines = it } else while (true) { lines = Social.lines(c); delay(4_000) } }
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) list.animateScrollToItem(lines.lastIndex) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -447,7 +447,7 @@ fun ChatScreen(c0: ChatInfo, onBack: () -> Unit) {
             val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { photoUpTo3Mb(ctx, uri) }
             val ok = bytes != null && Social.postPhoto(c, bytes)
             sending = false
-            if (!ok) Snack.show("Couldn't send the photo") else lines = Social.lines(c)
+            if (!ok) Snack.show("Couldn't send the photo") else lines = Social.after(c, lines)
         }
     }
     val others = c.members.filterKeys { it != Social.me }
@@ -496,11 +496,11 @@ fun ChatScreen(c0: ChatInfo, onBack: () -> Unit) {
                 shape = RoundedCornerShape(22.dp), maxLines = 4, keyboardOptions = tvKeyboard())
             Box(Modifier.size(44.dp).clip(CircleShape).background(WtRed).clickable {
                 val t = text; text = ""
-                scope.launch { if (Social.post(c, t)) lines = Social.lines(c) }
+                scope.launch { if (Social.post(c, t)) lines = Social.after(c, lines) }
             }, Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Send, "Send", Modifier.size(20.dp)) }
         }
     }
-    viewing?.let { (l, bytes) -> OnceViewer(bytes) { viewing = null; scope.launch { Social.photoSeen(c, l); lines = Social.lines(c) } } }
+    viewing?.let { (l, bytes) -> OnceViewer(bytes) { viewing = null; scope.launch { Social.photoSeen(c, l); lines = Social.after(c, lines) } } }
 }
 
 /** Full-screen view-once photo: screenshots and screen recording are blocked while it's open; deleted when closed. */

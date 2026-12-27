@@ -86,10 +86,10 @@ object Social {
 
     private fun url(path: String, t: String) = "${CloudConfig.DB_URL}/social/$path.json?auth=$t"
 
-    suspend fun get(path: String): JsonElement? = withContext(Dispatchers.IO) {
+    suspend fun get(path: String, q: String = ""): JsonElement? = withContext(Dispatchers.IO) {
         val t = Cloud.token() ?: return@withContext null
         runCatching {
-            Api.http.newCall(Request.Builder().url(url(path, t)).build()).execute().use { r ->
+            Api.http.newCall(Request.Builder().url(url(path, t) + q).build()).execute().use { r ->
                 if (r.code == 401 || r.code == 403) { error.value = "Watch together needs the new Firebase rules (social)."; null }
                 else if (!r.isSuccessful) null else r.body?.string()?.let { Api.json.parseToJsonElement(it) }
             }
@@ -244,7 +244,7 @@ object Social {
                     ConnectCalls.add(ctx, ConnectCalls.Entry(m.fromName, m.from, m.title, m.code, System.currentTimeMillis(), incoming = true))
                     SocialNotes.post(ctx, "${m.fromName} is waiting for you in the room", "${m.title} · join fast", id, code = m.code, by = m.from)
                 }
-                "msg" -> { gotMessage(m.item); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
+                "msg" -> { arrived.tryEmit(m.item); gotMessage(m.item); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
                 "chat" -> send("PUT", "mychats/$me/${m.item}", JsonPrimitive(true))
                 // 0.9.37 (Xconnect calls v1): ring / accept / decline / busy / cancel / missed / end. XcCalls deletes it.
                 "call" -> if (Feature.xcCalls) { XcCalls.init(ctx); XcCalls.onInbox(id, m) }
@@ -393,20 +393,38 @@ object Social {
     }
 
     /** Messages of a chat (oldest first); ones older than the chat's keep time are deleted for everyone. */
-    suspend fun lines(c: ChatInfo): List<SocialLine> {
-        val o = get("msgs/${c.id}").obj() ?: return emptyList()
+    suspend fun lines(c: ChatInfo): List<SocialLine> = read(c, get("msgs/${c.id}"))
+
+    private suspend fun read(c: ChatInfo, all: JsonElement?): List<SocialLine> {
+        val o = all.obj() ?: return emptyList()
         val cut = System.currentTimeMillis() - c.ttlH * 3_600_000L
         val out = ArrayList<SocialLine>()
         for ((id, el) in o) {
             val m = el.obj() ?: continue
             val at = m.l("at") ?: 0L
-            if (at < cut) { send("DELETE", "msgs/${c.id}/$id"); send("DELETE", "imgs/${c.id}/$id"); continue }
+            if (at < cut) { if (dropped.add(id)) { send("DELETE", "msgs/${c.id}/$id"); send("DELETE", "imgs/${c.id}/$id") }; continue }
             out += SocialLine(id, m.s("from") ?: "", m.s("n") ?: "", m.s("text") ?: "", (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
                 (m["seen"] as? JsonPrimitive)?.booleanOrNull == true, (m["sys"] as? JsonPrimitive)?.booleanOrNull == true,
                 m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap().orEmpty())
         }
         return out.sortedBy { it.at }
     }
+    private val dropped = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    // ── smallSync: chats that send only what is new ──
+    /** An open chat, live: its messages once, then each new message, reaction or "seen" by itself. */
+    fun follow(c: ChatInfo): kotlinx.coroutines.flow.Flow<List<SocialLine>> = kotlinx.coroutines.flow.flow { DbLive.flow("social/msgs/${c.id}").collect { emit(read(c, it)) } }
+    /** For the chat list: only the messages after the ones this phone has. null = couldn't ask. */
+    suspend fun newer(c: ChatInfo, have: List<SocialLine>): List<SocialLine>? {
+        val last = have.maxByOrNull { it.id }?.id
+        val o = get("msgs/${c.id}", if (last == null) "" else "&orderBy=%22%24key%22&startAt=%22" + java.net.URLEncoder.encode(last, "UTF-8") + "%22") ?: return null
+        val got = read(c, o); val cut = System.currentTimeMillis() - c.ttlH * 3_600_000L
+        return (have.filter { h -> h.at >= cut && got.none { it.id == h.id } } + got).sortedBy { it.at }
+    }
+    /** After sending: a live chat shows it by itself. */
+    suspend fun after(c: ChatInfo, now: List<SocialLine>): List<SocialLine> = if (Feature.smallSync) now else lines(c)
+    /** A chat that just got a message (from your live inbox). */
+    val arrived = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
 
     suspend fun post(c: ChatInfo, text: String, system: Boolean = false): Boolean {
         val t = text.trim().take(1000); if (t.isEmpty()) return false

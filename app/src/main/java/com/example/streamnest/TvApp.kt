@@ -176,7 +176,7 @@ fun TvApp(vm: AppViewModel = viewModel()) {
     // TV 0.8.4: a saved link to the app's own relay (127.0.0.1) is dead after an update or restart — the player finds a
     // fresh one at once (the source it last played comes first), instead of trying the dead one and showing an error.
     val play: (Screen.Player) -> Unit = { s0 ->
-        val local = s0.url.startsWith("http://127.0.0.1") || s0.url.startsWith("http://localhost")
+        val local = s0.url.startsWith("http://127.0.0.1") || s0.url.startsWith("http://localhost") || (s0.url.isBlank() && !s0.find)
         stack.add(TvRoute.Player(if (local && s0.key.isNotEmpty()) s0.copy(url = "", find = true, instant = false) else s0))
     }
 

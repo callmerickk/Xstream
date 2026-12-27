@@ -1,0 +1,37 @@
+package com.example.streamnest
+import kotlinx.coroutines.*
+import kotlinx.serialization.*
+import java.util.concurrent.Executors
+// commands on stdin, answers on stdout: one JVM = one device
+fun main() { val main=Executors.newSingleThreadExecutor{Thread(it,"main-ui").apply{isDaemon=true}}.asCoroutineDispatcher()
+  kotlinx.coroutines.test.setMain0(main)
+  val ctx=android.content.Context(); val cp=ctx.getSharedPreferences("cloud",0)
+  val body=java.util.Base64.getEncoder().encodeToString("rt".toByteArray())
+  cp.edit().putString("rt","p:$body").putString("uid","U").putString("email","e").putBoolean("verified",true).apply()
+  val f=Cloud::class.java.getDeclaredField("idToken").apply{isAccessible=true}; val g=Cloud::class.java.getDeclaredField("idExp").apply{isAccessible=true}
+  f.set(Cloud,"T"); g.setLong(Cloud,Long.MAX_VALUE)
+  val vm=Vm(ctx); Cloud.init(ctx)
+  while(true){ val a=(readLine()?:break).split(" ")
+    val r:Any?=runBlocking(main){ runCatching{ when(a[0]){
+      "seed"->{ val n=a[1].toInt(); val subs=(1..30).map{Subtitle(null,"https://subs.example.org/download/file/$it/abcdefghijklmnop.srt","en")}
+        val m=(1..n).associate{ i-> val k="tt${1000+i/10}:1:$i"; k to Progress(k,"Show ${i/10} S1E$i","https://image.example.org/t/p/w500/abcdef$i.jpg","https://cdn.example.org/x/"+"q".repeat(300)+"/$i.mkv",subs,60_000L*i,3_000_000L,1000L+i) }
+        val pr=(1..40).map{ i-> Progress("tt9$i","Movie $i","https://image.example.org/$i.jpg","https://cdn.example.org/m/$i.mkv",subs,60_000L*i,6_000_000L,2000L+i) }
+        vm.prefsForId("p1").edit().putString("progress",Api.json.encodeToString(pr)).putString("eprog",Api.json.encodeToString(m)).apply(); vm.progress.value=pr; vm.epProgress.value=m; Cloud.markProfile("p1","prog"); Cloud.markProfile("p1","eprog"); "ok" }
+      "attach"->{ Cloud.attach(vm); "ok" }
+      "save"->{ vm.saveProgress(Progress(a[1],"T ${a[1]}",null,"https://l/${a[1]}",listOf(Subtitle(null,"s","en")),a[2].toLong(),a.getOrElse(3){"3000000"}.toLong(),System.currentTimeMillis())); "ok" }
+      "tick"->{ vm.tellPlace(Progress(a[1],"T ${a[1]}",null,"https://l/${a[1]}",emptyList(),a[2].toLong(),3_000_000L,0L)); "ok" }
+      "open"->{ Cloud.titleOpened("p1"); "ok" }
+      "close"->{ Cloud.titleClosed("p1"); "ok" }
+      "rm"->{ vm.removeProgress(a[1]); "ok" }
+      "list"->{ vm.prefsForId("p1").edit().putString("mylist",a[1]).apply(); Cloud.markProfile("p1","list"); "ok" }
+      "getlist"->vm.prefsForId("p1").getString("mylist",null)
+      "pos"->"${vm.progress.value.firstOrNull{it.key==a[1]}?.positionMs} ${vm.epProgress.value[a[1]]?.positionMs} subs=${vm.progress.value.firstOrNull{it.key==a[1]}?.subs?.size} url=${vm.progress.value.firstOrNull{it.key==a[1]}?.url?.take(24)}"
+      "size"->"${vm.progress.value.size} ${vm.epProgress.value.size}"
+      "away"->{ AppFront.on.value=a[1]!="1"; "ok" }
+      "front"->{ Cloud.onAppForeground(); "ok" }
+      "status"->Cloud.status.value
+      "log"->ActLog.l.takeLast(a[1].toInt()).joinToString(" | ")
+      "meter"->DbMeter.text()
+      "skew"->"n/a"
+      else->"?" } }.getOrElse{ it.printStackTrace(); "ERR $it" } }
+    println("> $r"); System.out.flush() } }

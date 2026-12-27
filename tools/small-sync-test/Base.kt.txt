@@ -1,0 +1,16 @@
+package com.example.streamnest
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.*
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+@Serializable data class Subtitle(val id: String? = null, val url: String = "", val lang: String = "und")
+@Serializable
+data class Progress(val key: String, val title: String, val image: String?, val url: String, val subs: List<Subtitle>, val positionMs: Long, val durationMs: Long, val updated: Long,
+    /** 0.9.69 (from Xstream 0.8.9): which source / addon gave [url] (the resumed video shows its source and the right quality tick). */
+    val source: String? = null, val addon: String? = null)
+object BuildConfig{ val IS_TV=System.getProperty("tv")=="1" }
+object Brand{ const val SHARED_ROOT="xshared"; const val NAME="X" }
+object Feature{ val smallSync=System.getProperty("small")!="0" }
+object AppFront{ val on=MutableStateFlow(true) }
+object ActLog{ val l=java.util.Collections.synchronizedList(ArrayList<String>()); fun add(c:String,t:String){ l+="$c $t"; if(System.getProperty("log")!=null) println("   ["+System.getProperty("dev")+"] $c $t") }; fun netHandle()=1L; fun sendBeforeSignOut(u:CloudUser,t:String?){} }
+object Api{ val json=Json{ ignoreUnknownKeys=true;isLenient=true;coerceInputValues=true }; val http=OkHttpClient(); suspend fun get(u:String)="null" }

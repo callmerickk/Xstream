@@ -4872,6 +4872,17 @@ fun PlayerScreen(
     // leave — so Continue Watching and your other devices always have where you really are.
     fun saveNow() { val d = curDur(); now?.let { n -> if (firstFrame && d > 0) onProgress(reportPos(), d, n.url, n.subs) } }
     LaunchedEffect(firstFrame) { if (!firstFrame) return@LaunchedEffect; while (true) { delay(if (BuildConfig.IS_TV) 15_000 else 30_000); if (playing) saveNow() } }
+    // smallSync: in between, a small line every 5 s, so the other devices follow along live.
+    LaunchedEffect(firstFrame) {
+        if (!Feature.smallSync || !firstFrame || p.key.isEmpty()) return@LaunchedEffect
+        Cloud.titleOpened(vm.current.value?.id)
+        while (true) {
+            delay(5_000)
+            val d = curDur(); val n = now
+            if (playing && n != null && d > 0 && n.url.isNotEmpty()) vm.tellPlace(Progress(p.key, p.title, p.image, n.url, emptyList(), reportPos(), d, 0L,
+                source = PlayingSrc.source.takeIf { PlayingSrc.url == n.url }, addon = PlayingSrc.addon.takeIf { PlayingSrc.url == n.url }))
+        }
+    }
     // TV 0.8.5: the account's other devices see "Now playing" on this title while it plays here (refreshed each minute).
     if (BuildConfig.IS_TV) {
         LaunchedEffect(playing, firstFrame) {
@@ -4893,6 +4904,7 @@ fun PlayerScreen(
         onDispose {
             val d = curDur()
             now?.let { n -> if (firstFrame) onProgress(reportPos(), if (d > 0) d else 0L, n.url, n.subs) }
+            if (firstFrame) Cloud.titleClosed(vm.current.value?.id)
             // TV 0.9.11: only this player's own record (the next episode's player has already started its own).
             if (PlayTiming.active() && PlayTiming.session == timingId) PlayTiming.finish("left the player before the first picture")
             player.release()

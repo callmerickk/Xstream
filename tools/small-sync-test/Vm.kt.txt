@@ -1,0 +1,136 @@
+package com.example.streamnest
+import android.content.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.*
+data class Pf(val id:String)
+class Vm(val ctx:Context): CloudHost {
+  val viewModelScope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
+  val profiles=MutableStateFlow(listOf(Pf("p1"),Pf("p2"))); val current=MutableStateFlow<Pf?>(Pf("p1"))
+  val progress=MutableStateFlow<List<Progress>>(emptyList()); val epProgress=MutableStateFlow<Map<String,Progress>>(emptyMap())
+  val doneKeys=MutableStateFlow<Set<String>>(emptySet()); val doneMs=MutableStateFlow(0L)
+  fun prefsForId(p:String)=ctx.getSharedPreferences("library_$p",0); val lib get()=prefsForId(current.value!!.id)
+  private fun markCur(f:String){ current.value?.id?.let{ Cloud.markProfile(it,f) } }
+  override fun cloudProfileIds()=profiles.value.map{it.id}
+  override fun cloudRead(scope:String,pid:String?,field:String):String?{ if(scope=="app") return if(field=="profiles") "[]" else null; val id=pid!!; val pp=prefsForId(id)
+    return when(field){ "prog"-> if (Feature.smallSync) Api.json.encodeToString(SmallSync.slim(progOf(id))) else pp.getString("progress",null)
+      "eprog"-> if (Feature.smallSync) Api.json.encodeToString(SmallSync.slim(epsOf(id))) else pp.getString("eprog",null); "list"->pp.getString("mylist",null); "done"->doneKeys.value.joinToString("\n").ifEmpty{null}; else->null } }
+  override fun cloudApply(scope:String,pid:String?,field:String,value:String?){ try { cloudApply0(scope,pid,field,value) } catch(e:Throwable){ ActLog.add("EXC",e.toString().take(300)+" @ "+e.stackTrace.take(6).joinToString()); throw e } }
+  fun cloudApply0(scope:String,pid:String?,field:String,value:String?){ val id=pid?:return; val pp=prefsForId(id); when(field){
+    "list"->pp.edit().putString("mylist",value).apply(); "done"->doneKeys.value=value.orEmpty().split("\n").filter{it.isNotBlank()}.toSet()
+    "eprog"->{ val r=value?.let{Api.json.decodeFromString<Map<String,Progress>>(it)}?:emptyMap(); if(Feature.smallSync) setPlaces(id,progOf(id),SmallSync.replace(r,epsOf(id)),soon=false) else { pp.edit().putString("eprog",value).apply(); if(id==current.value?.id) epProgress.value=r } }
+    "prog"->{ val r=value?.let{Api.json.decodeFromString<List<Progress>>(it)}?:emptyList(); if(Feature.smallSync) setPlaces(id,SmallSync.replace(r,progOf(id)),epsOf(id),soon=false) else { pp.edit().putString("progress",value).apply(); if(id==current.value?.id) progress.value=r } } } }
+    // ── smallSync: places from other devices ──
+    override fun cloudCurrent(): String? = current.value?.id
+    private fun progOf(pid: String): List<Progress> = if (pid == current.value?.id) progress.value
+        else prefsForId(pid).getString("progress", null)?.let { runCatching { Api.json.decodeFromString<List<Progress>>(it) }.getOrNull() } ?: emptyList()
+    private fun epsOf(pid: String): Map<String, Progress> = if (pid == current.value?.id) epProgress.value
+        else prefsForId(pid).getString("eprog", null)?.let { runCatching { Api.json.decodeFromString<Map<String, Progress>>(it) }.getOrNull() } ?: emptyMap()
+    private var keepJob: kotlinx.coroutines.Job? = null
+    /** Shown at once; written to storage a little later (the full lists every 5 s would keep a Fire TV stick busy). */
+    private fun setPlaces(pid: String, list: List<Progress>, eps: Map<String, Progress>, soon: Boolean) {
+        if (pid == current.value?.id) {
+            progress.value = list; epProgress.value = eps
+            if (soon && keepJob?.isActive == true) return
+            keepJob?.cancel()
+            keepJob = viewModelScope.launch {
+                if (soon) delay(10_000)
+                if (current.value?.id != pid) return@launch      // opened again later: Cloud.profileOpened brings the lines back
+                val l = progress.value; val e = epProgress.value; val pp = prefsForId(pid)
+                withContext(Dispatchers.Default) { pp.edit().putString("progress", Api.json.encodeToString(l)).putString("eprog", Api.json.encodeToString(e)).apply() }
+            }
+        } else prefsForId(pid).edit().putString("progress", Api.json.encodeToString(list)).putString("eprog", Api.json.encodeToString(eps)).apply()
+    }
+    private val otherAt = HashMap<String, Long>()
+    override fun cloudPlaces(pid: String, lines: List<Progress>) {
+        if (profiles.value.none { it.id == pid }) return
+        if (pid != current.value?.id) {   // someone else's profile: once a minute is enough here, its lines come again when it is opened
+            val now = System.currentTimeMillis()
+            if (lines.size == 1 && now - (otherAt[pid] ?: 0L) < 60_000L) return
+            otherAt[pid] = now
+        }
+        val l0 = progOf(pid); val e0 = epsOf(pid)
+        val l = lines.fold(l0) { a, x -> SmallSync.into(a, x) }; val e = lines.fold(e0) { a, x -> SmallSync.into(a, x) }
+        if (l !== l0 || e !== e0) setPlaces(pid, l, e, soon = true)
+    }
+    override fun cloudGone(pid: String, keys: Map<String, Long>) {
+        if (profiles.value.none { it.id == pid }) return
+        val l = progOf(pid); val e = epsOf(pid)
+        val l2 = l.filterNot { it.updated <= (keys[it.key] ?: -1L) }; val e2 = e.filterValues { it.updated > (keys[it.key] ?: -1L) }
+        if (l2.size != l.size || e2.size != e.size) setPlaces(pid, l2, e2, soon = false)
+    }
+    override fun cloudPlacesSince(pid: String, since: Long): List<Progress> = cloudPlacesAll(pid).filter { it.updated > since }
+    override fun cloudPlacesAll(pid: String): List<Progress> = (progOf(pid) + epsOf(pid).values).groupBy { it.key }.map { (_, v) -> v.maxByOrNull { it.updated }!! }
+    override fun cloudMerge(pid: String, field: String, value: String) {
+        if (profiles.value.none { it.id == pid }) return
+        if (field == "prog") setPlaces(pid, SmallSync.merge(progOf(pid), runCatching { Api.json.decodeFromString<List<Progress>>(value) }.getOrDefault(emptyList())), epsOf(pid), soon = false)
+        else setPlaces(pid, progOf(pid), SmallSync.merge(epsOf(pid), runCatching { Api.json.decodeFromString<Map<String, Progress>>(value) }.getOrDefault(emptyMap())), soon = false)
+    }
+
+    /** Every 5 s while a video plays: only a small line to your other devices, nothing is written here. */
+    fun tellPlace(p: Progress) {
+        if (p.positionMs < 10_000 || p.key.isBlank()) return
+        Cloud.place(current.value?.id, p.copy(updated = Cloud.placeAt(current.value?.id, placeOf(p.key))))
+    }
+    private fun placeOf(key: String): Long = maxOf(epProgress.value[key]?.updated ?: 0L, progress.value.firstOrNull { it.key == key }?.updated ?: 0L)
+
+    fun saveProgress(p0: Progress) {
+        val p = if (Feature.smallSync) p0.copy(updated = Cloud.placeAt(current.value?.id, placeOf(p0.key))) else p0
+        if (p.positionMs < 10_000) return
+        
+        
+        if (p.key.contains(":")) {
+            // Every episode keeps its own place (newest 300).
+            val m = epProgress.value + (p.key to p)
+            epProgress.value = if (m.size > 300) m.entries.sortedByDescending { it.value.updated }.take(300).associate { it.key to it.value } else m
+            lib.edit().putString("eprog", Api.json.encodeToString(epProgress.value)).apply()
+            if (!Feature.smallSync) markCur("eprog")
+        }
+        // One entry per series (the latest episode). A finished EPISODE stays (at 100%) so Continue Watching can offer
+        // the next one / say when it airs; a finished movie leaves the row.
+        val base = p.key.substringBefore(":")
+        val series = p.key.contains(":")
+        val others = progress.value.filter { it.key != p.key && !(series && it.key.contains(":") && it.key.substringBefore(":") == base) }
+        // Watched: a movie past 92 % (credits) leaves the row; an episode past 95 % (or at its credits) is replaced by
+        // the next episode, shown as Up next.
+        // 0.9.7 (smartFinish): credits start, else 92 % / 95 %, else minutes left. Off = the 0.9.6 rule.
+        val done = p.durationMs > 0 && p.positionMs > p.durationMs * (if (series) 0.95 else 0.92)
+        // No limit: every title you started stays (and syncs with your cloud) until it is finished or removed.
+        progress.value = (if (done && !series) others else listOf(if (done) p.copy(positionMs = p.durationMs) else p) + others)
+        if (done && !series && !BuildConfig.IS_TV) Unit
+        val ed = lib.edit().putString("progress", Api.json.encodeToString(progress.value))
+        if (done && p.key !in doneKeys.value) {
+            doneKeys.value = doneKeys.value + p.key
+            doneMs.value = doneMs.value + p.durationMs
+            ed.putStringSet("done", doneKeys.value).putLong("doneMs", doneMs.value)
+            markCur("done")
+        }
+        ed.apply()
+        // smallSync: this title's line goes at once; the full lists only when it leaves the row (or the player closes).
+        if (!Feature.smallSync || (done && !series)) markCur("prog")
+        if (Feature.smallSync && !(done && !series)) Cloud.place(current.value?.id, if (done) p.copy(positionMs = p.durationMs) else p)
+        if (done && series && !BuildConfig.IS_TV) Unit
+    }
+
+    fun removeProgress(key: String) {
+        // StreamX: removing a title from Continue Watching also takes it out of My Space's charts (and its episodes).
+        
+        progress.value = progress.value.filter { it.key != key }
+        val ed = lib.edit().putString("progress", Api.json.encodeToString(progress.value))
+        // A series: every episode's place and watched mark goes too, so opening it again starts from the beginning.
+        val base = key.substringBefore(":")
+        val epKeys = epProgress.value.keys.filter { it.substringBefore(":") == base }
+        if (epKeys.isNotEmpty()) {
+            epProgress.value = epProgress.value - epKeys.toSet()
+            ed.putString("eprog", Api.json.encodeToString(epProgress.value))
+        }
+        val doneEps = doneKeys.value.filter { it == key || (it.contains(":") && it.substringBefore(":") == base) }
+        if (doneEps.isNotEmpty()) { doneKeys.value = doneKeys.value - doneEps.toSet(); ed.putStringSet("done", doneKeys.value) }
+        (epKeys + key).forEach { ed.remove("link_$it") }
+        ed.apply()
+        markCur("prog")
+        if (epKeys.isNotEmpty()) markCur("eprog")
+        if (doneEps.isNotEmpty()) markCur("done")
+    }
+
+}

@@ -26,6 +26,8 @@ object Feature {
     val smartParts: Boolean = on("smartParts")
     /** 0.9.1: title-page timing lines in the activity log (DetailTiming): link ready, light green, green breakdown. */
     val detailTiming: Boolean = on("detailTiming")
+    /** 27 Dec 2026: live sync and chats that send only what changed (SmallCloud.kt, DbLive.kt). Off = the old sync. */
+    val smallSync: Boolean = on("smallSync")
     /** 0.9.1: invite-only access (Access.kt) and "Update required" from versions.json minPhone. */
     val accessGate: Boolean = on("accessGate")
     /** Prompt 7: access per device (not per account), Grant / Revoke in Developer's Corner. Needs accessGate too. */

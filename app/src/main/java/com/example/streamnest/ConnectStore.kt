@@ -19,12 +19,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonPrimitive
@@ -146,12 +148,34 @@ object SocialXcStore : XcStore {
 
     /** Keeps everything fresh while the Connect tab shows: the list every 8 s, the open chat every 3 s. */
     suspend fun live() = try { ChatState.openId = openChat; coroutineScope {
-        launch { runCatching { Social.refresh() }; while (isActive) { runCatching { loadAll() }; delay(8_000) } }
-        launch { while (isActive) { openChat?.let { id -> runCatching { loadChat(id) } }; delay(3_000) } }
+        if (Feature.smallSync) {
+            // The list: once, then a chat when a message for it arrives. The open chat and its ticks: live.
+            launch { runCatching { Social.refresh() } }
+            launch { Social.chats.collectLatest { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; runCatching { loadAll() } } }
+            launch { Social.arrived.collect { id -> if (id != openChat) info(id)?.let { c -> runCatching { loadLines(c); rebuild() } } } }
+            launch { while (isActive) { delay(8_000); runCatching { waitingTicks() } } }
+            launch { openState.collectLatest { id -> if (id != null) coroutineScope {
+                val c = withTimeoutOrNull(15_000) { while (info(id) == null) delay(200); info(id) } ?: return@coroutineScope
+                launch { Social.follow(c).collect { l -> runCatching { took(info(id) ?: c, l); readNow(id); rebuild() } } }
+                launch { DbLive.flow("social/chats/$id/rc").collect { rc(id, it); rebuild() } }
+            } } }
+        } else {
+            launch { runCatching { Social.refresh() }; while (isActive) { runCatching { loadAll() }; delay(8_000) } }
+            launch { while (isActive) { openChat?.let { id -> runCatching { loadChat(id) } }; delay(3_000) } }
+        }
         launch { ConnectLocal.changed.collect { rebuild() } }
         launch { Social.chats.collect { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; rebuild() } }
         Unit
     } } finally { ChatState.openId = null }
+
+    private val openState = MutableStateFlow<String?>(null)
+    /** Chats where your last message isn't read yet: only their ticks (a few numbers). */
+    private suspend fun waitingTicks() {
+        val wait = synchronized(infos) { infos.values.toList() }.filter { it.id != openChat && synchronized(lines) { lines[it.id] }?.lastOrNull { l -> !l.system }?.let { l -> l.from == Social.me && !readByAll(it, l.at) } == true }
+        if (wait.isEmpty()) return
+        wait.forEach { readRc(it.id) }; rebuild()
+    }
+    private fun readByAll(c: ChatInfo, at: Long): Boolean { val r = synchronized(receipts) { receipts[c.id] }.orEmpty(); return c.members.keys.filter { it != Social.me }.all { (r[it]?.second ?: 0L) >= at } }
 
     private fun info(id: String) = synchronized(infos) { infos[id] }
 
@@ -167,7 +191,10 @@ object SocialXcStore : XcStore {
 
     /** When each member last got and read this chat. */
     private suspend fun readRc(id: String) {
-        val m = (Social.get("chats/$id/rc") as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (uid, v) ->
+        rc(id, Social.get("chats/$id/rc"))
+    }
+    private fun rc(id: String, e: kotlinx.serialization.json.JsonElement?) {
+        val m = (e as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (uid, v) ->
             val o = v as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
             uid to (((o["d"] as? JsonPrimitive)?.longOrNull ?: 0L) to ((o["r"] as? JsonPrimitive)?.longOrNull ?: 0L))
         }?.toMap().orEmpty()
@@ -176,8 +203,14 @@ object SocialXcStore : XcStore {
 
     private suspend fun loadChat(id: String) {
         val c = info(id) ?: return
+        if (Feature.smallSync && openState.value == id && synchronized(lines) { lines[id] } != null) { rebuild(); return }   // it is live already
         loadLines(c)
         readRc(id)
+        readNow(id)
+        rebuild()
+    }
+
+    private suspend fun readNow(id: String) {
         // Read receipt (when you allow them): you read up to now.
         val newest = lines[id]?.filter { it.from != Social.me && !it.system }?.maxOfOrNull { it.at } ?: 0L
         if (ConnectLocal.readReceipts && newest > (wroteRead[id] ?: 0L)) {
@@ -185,11 +218,14 @@ object SocialXcStore : XcStore {
             Social.send("PATCH", "chats/$id/rc/${Social.me}", buildJsonObject { val t = System.currentTimeMillis(); put("d", t); put("r", t) })
         }
         ConnectLocal.markRead(id)
-        rebuild()
     }
 
     private suspend fun loadLines(c: ChatInfo) {
-        val l = Social.lines(c)
+        val l = if (Feature.smallSync) Social.newer(c, synchronized(lines) { lines[c.id] }.orEmpty()) ?: return else Social.lines(c)
+        took(c, l)
+    }
+
+    private suspend fun took(c: ChatInfo, l: List<SocialLine>) {
         synchronized(lines) { lines[c.id] = l }
         // Delivered receipt: this phone has their newest message.
         val newest = l.filter { it.from != Social.me && !it.system }.maxOfOrNull { it.at } ?: 0L
@@ -316,7 +352,9 @@ object SocialXcStore : XcStore {
         if (f.exists() || !voiceBusy.add(line.id)) return@forEach
         io.launch {
             try {
-                val b = runCatching { Social.photo(c, line) }.getOrNull()
+                var b = runCatching { Social.photo(c, line) }.getOrNull()
+                // The message comes a moment before its sound; a live chat isn't read again by itself.
+                if (Feature.smallSync) for (i in 1..6) { if (b != null) break; delay(2_000L * i); b = runCatching { Social.photo(c, line) }.getOrNull() }
                 if (b != null) { val part = File(f.path + ".part"); part.writeBytes(b); part.renameTo(f); rebuild() } else delay(5_000)
             } finally { voiceBusy.remove(line.id) }
         }
@@ -338,13 +376,13 @@ object SocialXcStore : XcStore {
     }
 
     override fun opened(chatId: String) {
-        openChat = chatId; ChatState.openId = chatId
+        openChat = chatId; openState.value = chatId; ChatState.openId = chatId
         ConnectLocal.markRead(chatId); rebuild()
         io.launch { runCatching { loadChat(chatId) } }
     }
 
     override fun closed(chatId: String) {
-        if (openChat == chatId) openChat = null
+        if (openChat == chatId) { openChat = null; openState.value = null }
         if (ChatState.openId == chatId) ChatState.openId = null
         ConnectLocal.markRead(chatId); rebuild()
     }

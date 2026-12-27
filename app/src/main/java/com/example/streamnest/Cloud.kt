@@ -68,6 +68,18 @@ interface CloudHost {
     fun cloudRead(scope: String, pid: String?, field: String): String?
     /** Apply a value from the cloud (null = deleted there). Must not mark anything dirty. */
     fun cloudApply(scope: String, pid: String?, field: String, value: String?)
+    /** The profile in use. */
+    fun cloudCurrent(): String?
+    /** Feature.smallSync: places in titles that came from another device. */
+    fun cloudPlaces(pid: String, lines: List<Progress>)
+    /** Titles removed on another device (key -> the time of the place that was removed). */
+    fun cloudGone(pid: String, keys: Map<String, Long>)
+    /** Places saved here after [since]. */
+    fun cloudPlacesSince(pid: String, since: Long): List<Progress>
+    /** Everything saved here for the lists as they are now (what a full upload holds). */
+    fun cloudPlacesAll(pid: String): List<Progress>
+    /** Puts the cloud's "prog" / "eprog" together with this device's (the newest place of every title stays). */
+    fun cloudMerge(pid: String, field: String, value: String)
 }
 
 data class CloudUser(val uid: String, val email: String, val verified: Boolean, val google: Boolean)
@@ -97,7 +109,8 @@ object Cloud {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var atPrefs: SharedPreferences
-    private var host: CloudHost? = null
+    internal var host: CloudHost? = null
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var idToken: String? = null
     private var idExp = 0L
@@ -113,7 +126,8 @@ object Cloud {
      * (Before 0.9.40 the fresh app's own defaults — Cinemeta only, empty Quick Start — could be uploaded first and
      * replace the account's addons and settings.)
      */
-    @Volatile private var waitingForCloud = false
+    @Volatile internal var waitingForCloud = false
+        private set
 
     private val JSON = "application/json; charset=utf-8".toMediaType()
     private val http: OkHttpClient get() = Api.http
@@ -124,6 +138,7 @@ object Cloud {
         started = true
         prefs = ctx.getSharedPreferences("cloud", Context.MODE_PRIVATE)
         atPrefs = ctx.getSharedPreferences("cloud_at", Context.MODE_PRIVATE)
+        SmallCloud.init(scope, ctx.getSharedPreferences("cloud_small", Context.MODE_PRIVATE))
         autoSync.value = prefs.getBoolean("auto", true)
         decided.value = prefs.getBoolean("decided", false)
         refreshToken = prefs.getString("rt", null)?.let { Vault.dec(it) }
@@ -205,6 +220,7 @@ object Cloud {
         // A fresh sign-in: whatever the cloud already has wins over this device's data. Changes this device made before
         // (fresh-install defaults) are dropped, and nothing is uploaded until the cloud copy has arrived.
         atPrefs.edit().clear().apply()
+        SmallCloud.forgetAccount()
         synchronized(dirtyLock) { dirty.clear() }
         waitingForCloud = true
         prefs.edit().putBoolean("waitCloud", true).apply()
@@ -330,6 +346,7 @@ object Cloud {
         waitingForCloud = false
         prefs.edit().remove("waitCloud").remove("rt").remove("uid").remove("email").remove("verified").remove("google").apply()
         atPrefs.edit().clear().apply()
+        SmallCloud.forgetAccount()
         synchronized(dirtyLock) { dirty.clear() }
         user.value = null
         status.value = ""
@@ -368,7 +385,7 @@ object Cloud {
 
     // ───────────── Sync ─────────────
 
-    private val canSync: Boolean get() = user.value?.verified == true && autoSync.value && host != null
+    internal val canSync: Boolean get() = user.value?.verified == true && autoSync.value && host != null
 
     private fun stopSync() {
         streamJob?.cancel(); streamJob = null
@@ -388,7 +405,7 @@ object Cloud {
             else -> "Connecting…"
         }
         if (!canSync) { if (u != null) ActLog.add("SYNC", "not syncing · ${status.value.ifBlank { "app not ready" }}"); return }
-        streamJob = scope.launch { streamLoop() }
+        streamJob = scope.launch { if (Feature.smallSync) SmallCloud.loop() else streamLoop() }
         schedulePush(300)
     }
 
@@ -404,12 +421,14 @@ object Cloud {
         val now = System.currentTimeMillis()
         if (now - lastResumeSync < 20_000) return
         lastResumeSync = now
+        // smallSync: a link that is still up stays; one that went quiet ends by itself and only reads what changed.
+        if (Feature.smallSync && streamJob?.isActive == true) { SmallCloud.titleMoved(null); return }
         restart()
     }
 
     private fun atKey(path: String) = path
-    private fun localAt(path: String) = atPrefs.getLong(atKey(path), 0L)
-    private fun setLocalAt(path: String, at: Long) = atPrefs.edit().putLong(atKey(path), at).apply()
+    internal fun localAt(path: String) = atPrefs.getLong(atKey(path), 0L)
+    internal fun setLocalAt(path: String, at: Long) = atPrefs.edit().putLong(atKey(path), at).apply()
 
     /** Something changed on this device: it will be uploaded in a moment (newest wins). */
     fun markApp(field: String) = mark("app/$field")
@@ -424,8 +443,30 @@ object Cloud {
         if (!waitingForCloud) setLocalAt(path, if (BuildConfig.IS_TV) maxOf(System.currentTimeMillis(), localAt(path) + 1) else System.currentTimeMillis())
         synchronized(dirtyLock) { dirty.add(path) }
         // TV 0.8.5: your place goes to the cloud at once (other devices see it within a second or two).
-        schedulePush(if (path.endsWith("/prog")) (if (BuildConfig.IS_TV) 600 else 5000) else 1500)
+        schedulePush(if (path.endsWith("/prog")) (if (BuildConfig.IS_TV || Feature.smallSync) 600 else 5000) else 1500)
     }
+
+    // ── what SmallCloud needs ──
+    internal fun dirty(path: String) { synchronized(dirtyLock) { dirty.add(path) }; schedulePush(300) }
+    internal fun isDirty(path: String) = synchronized(dirtyLock) { path in dirty }
+    internal suspend fun dropToken() = tokenLock.withLock { idExp = 0L }
+    internal fun synced() { status.value = "Synced ${clock()}" }
+    internal fun liveAll(o: JsonObject?) { live.value = emptyMap(); o?.forEach { (k, v) -> liveNode(k, v) } }
+    /** Every field this device keeps in step. */
+    internal suspend fun fields(): List<String> {
+        val ids = withContext(Dispatchers.Main) { host?.cloudProfileIds().orEmpty() }
+        return listOf("app/profiles", "app/appTexts", "app/logo") + ids.map { "app/avatar_$it" } +
+            ids.flatMap { pid -> PROFILE_FIELDS.filter { !it.startsWith("dev_") || it == DEVICE_FIELD }.map { "p/$pid/$it" } }
+    }
+    internal suspend fun hasLocal(path: String): Boolean { val p = path.split("/"); return if (p[0] == "app") hasLocal("app", null, p[1]) else hasLocal("p", p[1], p[2]) }
+
+    /** Your place in a title right now (about every 5 s while it plays): one small line, seen on the other devices at once. */
+    fun place(pid: String?, p: Progress) { if (started && Feature.smallSync && pid != null) SmallCloud.place(pid, p) }
+    fun placeAt(pid: String?, floor: Long): Long = SmallCloud.at(pid, floor)
+    fun titleOpened(pid: String?) { if (started && Feature.smallSync) SmallCloud.titleMoved(pid) }
+    fun titleClosed(pid: String?) { if (started && Feature.smallSync) SmallCloud.titleClosed(pid) }
+    /** A profile was opened: lines that came in for it since its lists were saved. */
+    fun profileOpened(pid: String) { if (started && Feature.smallSync) scope.launch { SmallCloud.overlay(pid); SmallCloud.titleMoved(pid) } }
 
     /** A profile was deleted here: remove it from the cloud too. */
     fun deleteProfile(pid: String) {
@@ -434,7 +475,8 @@ object Cloud {
             val u = user.value ?: return@launch
             if (!canSync) return@launch
             val t = token() ?: return@launch
-            val body = buildJsonObject { put("p/$pid", JsonNull); put("app/avatar_$pid", JsonNull) }
+            val body = buildJsonObject { put("p/$pid", JsonNull); put("app/avatar_$pid", JsonNull)
+                if (Feature.smallSync) { put("x/pos/$pid", JsonNull); put("x/live/$pid", JsonNull); PROFILE_FIELDS.forEach { put("x/s/p|$pid|$it", JsonNull) } } }
             runCatching { patch(u.uid, t, body) }
         }
     }
@@ -452,6 +494,7 @@ object Cloud {
             val body = buildJsonObject {
                 if (key == null) put("live/$pid", JsonNull)
                 else put("live/$pid", buildJsonObject { put("k", key); put("at", System.currentTimeMillis()); put("dev", DEVICE_FIELD) })
+                if (Feature.smallSync) put("x/live/$pid", if (key == null) JsonNull else buildJsonObject { put("k", key); put("at", System.currentTimeMillis()); put("dev", DEVICE_FIELD) })
             }
             runCatching { patch(u.uid, t, body) }
         }
@@ -488,6 +531,11 @@ object Cloud {
         val u = user.value ?: return false
         val h = host ?: return false
         val t = token() ?: return false
+        if (Feature.smallSync) SmallCloud.mergeBeforePush(paths)
+        val ats = LinkedHashMap<String, Long>()
+        val cur = if (Feature.smallSync) withContext(Dispatchers.Main) { h.cloudCurrent() } else null
+        val inLists = if (!Feature.smallSync) emptyMap() else withContext(Dispatchers.Main) {
+            paths.map { it.split("/") }.filter { it.size == 3 && it[2] == "eprog" }.associate { it[1] to h.cloudPlacesAll(it[1]) } }
         val values = withContext(Dispatchers.Main) {
             paths.map { path ->
                 val parts = path.split("/")
@@ -499,15 +547,19 @@ object Cloud {
             for ((path, v) in values) {
                 val at = localAt(path).takeIf { it > 0 } ?: System.currentTimeMillis().also { setLocalAt(path, it) }
                 put(path, buildJsonObject { put("v", v ?: ""); put("at", at); put("by", by) })
+                ats[path] = at
             }
+            if (Feature.smallSync) with(SmallCloud) { extras(ats, inLists, cur) }
         }
         val ok = patch(u.uid, t, body)
+        if (ok && Feature.smallSync) SmallCloud.pushed(ats, inLists)
         ActLog.add("SYNC", (if (ok) "sent " else "send failed · ") + paths.joinToString(", ") { it.substringAfterLast('/') })
         return ok
     }
 
-    private fun patch(uid: String, token: String, body: JsonObject): Boolean {
-        val req = Request.Builder().url("${CloudConfig.DB_URL}/users/$uid.json?auth=$token")
+    /** print=silent: the server answers "done" instead of sending everything back. */
+    internal fun patch(uid: String, token: String, body: JsonObject): Boolean {
+        val req = Request.Builder().url("${CloudConfig.DB_URL}/users/$uid.json?auth=$token${if (Feature.smallSync) "&print=silent" else ""}")
             .patch(body.toString().toRequestBody(JSON)).build()
         return http.newCall(req).execute().use { it.isSuccessful }
     }
@@ -576,7 +628,7 @@ object Cloud {
         status.value = "Synced ${clock()}"
     }
 
-    private suspend fun fullMerge(root: JsonObject?) {
+    internal suspend fun fullMerge(root: JsonObject?) {
         val h = host ?: return
         val app = root?.get("app") as? JsonObject
         val prof = root?.get("p") as? JsonObject
@@ -644,7 +696,7 @@ object Cloud {
         if (rAt > localAt(path)) apply(scope, pid, field, (o["v"] as? JsonPrimitive)?.contentOrNull, rAt, path)
     }
 
-    private suspend fun apply(scope: String, pid: String?, field: String, v: String?, at: Long, path: String) {
+    internal suspend fun apply(scope: String, pid: String?, field: String, v: String?, at: Long, path: String) {
         val h = host ?: return
         setLocalAt(path, at)
         withContext(Dispatchers.Main) { runCatching { h.cloudApply(scope, pid, field, v?.takeIf { it.isNotEmpty() }) } }

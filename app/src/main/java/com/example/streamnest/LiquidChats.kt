@@ -87,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -159,16 +160,18 @@ private fun LiquidChatList(onOpenChat: (ChatInfo) -> Unit, onTogether: () -> Uni
     var unread by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     LaunchedEffect(Unit) { runCatching { Social.refresh() } }
     LaunchedEffect(chats) {
+        val kept = HashMap<String, List<SocialLine>>()
         while (true) {
             val l = HashMap<String, SocialLine>(); val u = HashMap<String, Int>()
             chats.forEach { c ->
-                val lines = runCatching { Social.lines(c) }.getOrNull().orEmpty().filter { !it.system }
+                val all = if (Feature.smallSync) runCatching { Social.newer(c, kept[c.id].orEmpty()) }.getOrNull()?.also { kept[c.id] = it } ?: kept[c.id] else runCatching { Social.lines(c) }.getOrNull()
+                val lines = all.orEmpty().filter { !it.system }
                 lines.maxByOrNull { it.at }?.let { l[c.id] = it }
                 val readAt = ChatReads.at(ctx, c.id)
                 u[c.id] = lines.count { it.from != Social.me && it.at > readAt }
             }
             last = l; unread = u
-            delay(8_000)
+            if (Feature.smallSync) kotlinx.coroutines.withTimeoutOrNull(60_000) { Social.arrived.first() } else delay(8_000)
         }
     }
     val shown = chats.filter { c ->
@@ -284,7 +287,7 @@ private fun LiquidThread(c0: ChatInfo, onBack: () -> Unit) {
         onDispose { if (w != null && before != null) w.setSoftInputMode(before) }
     }
     DisposableEffect(c.id) { ChatState.openId = c.id; onDispose { if (ChatState.openId == c.id) ChatState.openId = null; ChatReads.mark(ctx, c.id) } }
-    LaunchedEffect(c.id) { while (true) { runCatching { Social.lines(c) }.getOrNull()?.let { lines = it; ChatReads.mark(ctx, c.id) }; delay(3_000) } }
+    LaunchedEffect(c.id, c.ttlH) { if (Feature.smallSync) Social.follow(c).collect { lines = it; ChatReads.mark(ctx, c.id) } else while (true) { runCatching { Social.lines(c) }.getOrNull()?.let { lines = it; ChatReads.mark(ctx, c.id) }; delay(3_000) } }
     // Newest at the bottom (the list is drawn bottom-up, so it stays on the newest message when the keyboard opens).
     val rows = remember(lines) {
         val out = ArrayList<Any>()
@@ -305,7 +308,7 @@ private fun LiquidThread(c0: ChatInfo, onBack: () -> Unit) {
             val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { photoUpTo3Mb(ctx, uri) }
             val ok = bytes != null && Social.postPhoto(c, bytes)
             sending = false
-            if (!ok) Snack.show("Couldn't send the photo") else lines = Social.lines(c)
+            if (!ok) Snack.show("Couldn't send the photo") else lines = Social.after(c, lines)
         }
     }
     fun send() {
@@ -315,7 +318,7 @@ private fun LiquidThread(c0: ChatInfo, onBack: () -> Unit) {
         text = ""; reply = null
         // shows at once, then the real list replaces it
         lines = lines + SocialLine("local-${System.nanoTime()}", Social.me, "", full, false, System.currentTimeMillis(), false)
-        scope.launch { if (Social.post(c, full)) lines = Social.lines(c) else Snack.show("Not sent — check the connection") }
+        scope.launch { if (Social.post(c, full)) lines = Social.after(c, lines) else Snack.show("Not sent — check the connection") }
     }
     val tint by Liquid.tint.collectAsState()
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = drag.value }
@@ -412,7 +415,7 @@ private fun LiquidThread(c0: ChatInfo, onBack: () -> Unit) {
             }
         }
     }
-    viewing?.let { (l, bytes) -> OnceViewer(bytes) { viewing = null; scope.launch { Social.photoSeen(c, l); lines = Social.lines(c) } } }
+    viewing?.let { (l, bytes) -> OnceViewer(bytes) { viewing = null; scope.launch { Social.photoSeen(c, l); lines = Social.after(c, lines) } } }
 }
 
 /** One message: tail on the first of a run, time and ticks inside, swipe right to reply. */
