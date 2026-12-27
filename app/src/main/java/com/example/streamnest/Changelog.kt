@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.49", "28 Dec 2026", "Quicker green light", listOf(
+        "The light turns green sooner: the first link is used the moment it is found",
+        "MovieBox: the source that answers fastest on your phone is asked first, the others are its backup",
+        "Films and shows that aren't English start in Hindi",
+        "Changing the language fades in much sooner",
+        "VegaMovies and RogMovies fade in before 4KHDHub; MovieBox's own file when neither is there",
+    )),
     Release("0.9.48", "28 Dec 2026", "MovieBox, VegaMovies and 4KHDHub first", listOf(
         "Every title asks MovieBox, VegaMovies and 4KHDHub first, all at once. The others are the backup",
         "VegaMovies now comes from the Phisher repository",
@@ -799,6 +806,14 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.49", "28 Dec 2026", "Links as they come, MbSpeed, ladder before lane (versionCode 111)", listOf(
+        "modeStreams: light plugins hand over each link at once (partial); alternative names no longer hold up Latin titles (was up to 2 s); a playlist opens in the waiting player while it is checked",
+        "MbSpeed: MovieBox sources timed to the first link for 5 titles, then the fastest first (again every 15th title)",
+        "OrigLang.order: English → English; anything else → Hindi, then the original (Indian) or English (foreign)",
+        "ottSwapTo: tapped changes open 1.5 s or more ahead (was at least 8 s); automatic length limit 4 s on phones; one untagged track counts when the file names one language",
+        "Phones: the ladder (Vega / Rog, 4KHDHub after 25 s, MovieBox MP4 last) runs before the quality lane; starts after 10 s with 15 s loaded",
+        "Activity log upload: TITLE timings, links per plugin, source speed",
+    )),
     Release("0.9.48", "28 Dec 2026", "SrcOrder, OrigLang, strict fade, next episode at 70 % (versionCode 110)", listOf(
         "SrcOrder: MovieBox · Vega / Rog · 4KHDHub (light, asked together) → OTT → HDHub4U → rest → Nuvio; backups after 4 s, unnamed / <720p after 9 s; used by Prepare, the player's search and rankedCandidates",
         "OrigLang: TMDB original_language → qsLangs() order on phones (userLangs() = the picked order); LangPick.carry for the next episode",

@@ -264,6 +264,21 @@ object Prepare {
                 // 0.9.4 (cloudPrep): a link the cloud checked under 10 minutes ago counts as checked (no second request).
                 val cloudPr = if (known == null && Feature.cloudPrep) CloudPrep.probeOf(url) else null
                 if (cloudPr != null) ActLog.add("PLAY", "prepare · ${s.addonName}: checked in the cloud (${cloudPr.size / 1_048_576} MB, ${if (cloudPr.seekable) "seekable" else "not seekable"}) — no second check")
+                // 0.9.49 (phone): a playlist is opened in the waiting player at once, checked at the same time (the check came first).
+                val quickMime = if (BuildConfig.IS_TV || replace || known != null || cloudPr != null) null else StreamType.mimeFor(url, s.fileName())
+                if (quickMime != null) {
+                    put(Prepared(id, "Ready · streaming playlist · $label", 1f, ready = true, item = s, list = list, subs = subs))
+                    readyPlayer(vm, ctx, id, s, url, quickMime, subs, list, resumeMs)
+                    if (Feature.detailTiming) tProbe = android.os.SystemClock.elapsedRealtime()
+                    val p0 = StreamCache.probe(url)
+                    if (p0.ok || state.value?.let { it.key == id && it.playerReady } == true) { Ranker.noteHostOk(url); return true }
+                    lastWhy = p0.error ?: "HTTP ${p0.status}"
+                    if (Preloader.has(id)) Preloader.release(id)
+                    if (state.value?.key == id) state.value = Prepared(id, "Checking another link…", list = list, subs = subs)
+                    bad += url
+                    if (Ranker.isDeadReason(p0.status, p0.type, url)) { Ranker.markDeadUrl(url); Ranker.recordFail(s, "prepare: $lastWhy") }
+                    return false
+                }
                 val pr = known ?: cloudPr ?: StreamCache.probe(url)
                 if (!pr.ok) {
                     // 0.9.1 (cloudFind): a link that came from the cloud was refused (401 / 403 / 410: often a link made for
@@ -364,7 +379,7 @@ object Prepare {
             //    works turns the light green. A backup may do so after 4 s, and is replaced when one of the three comes before Play.
             if (ottFirst && !BuildConfig.IS_TV) {
                 val t0 = System.currentTimeMillis()
-                OrigLang.load(vm, id, 1_000)
+                val langJob = launch { OrigLang.load(vm, id) }
                 var got: StreamItem? = null
                 val limit = if (hd) 90_000L else 45_000L
                 while (isActive) {
@@ -376,6 +391,8 @@ object Prepare {
                     val cur = got
                     val pick = (if (cur == null) SrcOrder.now(vm, ranked, waited, done, hd)
                         else SrcOrder.now(vm, ranked.filter { SrcOrder.better(vm, it, cur, hd) }, waited, done, hd)).distinctBy { hostOf(it.stream.url) }.take(3)
+                    // The title's language decides between dubs: a moment for it when the links were quicker.
+                    if (pick.isNotEmpty() && OrigLang.code() == null && langJob.isActive && waited < 2_500) { withTimeoutOrNull(700) { langJob.join() }; if (OrigLang.code() != null) continue }
                     var won = false
                     for ((i, s) in pick.withIndex()) {
                         s.stream.url?.let { tried += it }

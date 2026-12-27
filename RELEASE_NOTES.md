@@ -1,3 +1,14 @@
+Xstream 0.9.49
+
+Quicker green light:
+• The light turns green sooner: the first link is used the moment it is found.
+• MovieBox: the source that answers fastest on your phone is asked first, the others are its backup.
+• Films and shows that aren't English start in Hindi.
+• Changing the language fades in much sooner.
+• VegaMovies and RogMovies fade in before 4KHDHub; MovieBox's own file when neither is there.
+
+---
+
 Xstream 0.9.48
 
 MovieBox, VegaMovies and 4KHDHub first:

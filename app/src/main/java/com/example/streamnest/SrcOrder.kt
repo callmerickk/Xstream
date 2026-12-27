@@ -7,8 +7,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * 0.9.48 (phone, owner's rule of 28 Dec 2026): a title's original language. Every play starts in the original audio when
- * the title is Indian or English; any other title starts in English, else its original.
+ * 0.9.48 (phone, owner's rule of 28 Dec 2026): a title's original language. An English title starts in
+ * English; every other title in Hindi, else (Indian) its original, (foreign) English.
  */
 object OrigLang {
     /** The title on screen (IMDb id); set together with LangPick.current. */
@@ -16,6 +16,11 @@ object OrigLang {
     private val of = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val indian = setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "or", "as", "ur", "bh", "sa")
+    private var prefs: android.content.SharedPreferences? = null
+    fun learn(id: String, code: String?) {
+        val t = id.substringBefore(':'); val c = code?.takeIf { it.length == 2 }?.let { if (it == "cn") "zh" else it } ?: return
+        if (of.put(t, c) != c) prefs?.edit()?.putString(t, c)?.apply()
+    }
     fun open(id: String) { title = id.substringBefore(':') }
     /** "en", "hi", "ko"… of the title on screen; null = not known (yet). */
     fun code(): String? = title?.let { of[it] }
@@ -23,7 +28,9 @@ object OrigLang {
 
     suspend fun load(vm: AppViewModel, id: String, waitMs: Long = 2_500) {
         val t = id.substringBefore(':')
+        if (prefs == null) prefs = vm.appContext.getSharedPreferences("orig_lang", android.content.Context.MODE_PRIVATE)
         if (!t.startsWith("tt") || of.containsKey(t)) return
+        prefs?.getString(t, null)?.let { of[t] = it; return }
         val now = System.currentTimeMillis()
         if (now - (asked[t] ?: 0L) < 60_000) return
         val key = vm.tmdbKey().ifEmpty { return }
@@ -32,7 +39,7 @@ object OrigLang {
                 val f = Api.json.parseToJsonElement(Api.get("https://api.themoviedb.org/3/find/$t?api_key=$key&external_source=imdb_id")) as JsonObject
                 val o = listOf("movie_results", "tv_results").firstNotNullOfOrNull { k -> (f[k] as? JsonArray)?.firstOrNull() as? JsonObject }
                 asked[t] = now
-                o?.get("original_language")?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 2 }?.let { of[t] = if (it == "cn") "zh" else it }
+                o?.get("original_language")?.jsonPrimitive?.contentOrNull.let { learn(t, it) }
             }
         }
     }
@@ -43,8 +50,9 @@ object OrigLang {
         val first = when {
             c == null || n == null -> listOf("original", "english")
             c == "en" -> listOf("english", "original")
-            c in indian -> listOf(n, "original", "english")
-            else -> listOf("english", n, "original")
+            // 28 Dec 2026, owner: anything that isn't English starts in Hindi.
+            c in indian -> listOf("hindi", n, "original", "english")
+            else -> listOf("hindi", "english", n, "original")
         }
         return (first + others).distinct()
     }
@@ -86,7 +94,8 @@ object SrcOrder {
         val l = OrigLang.same(s.languages())
         val want = LangPick.current?.let { listOf(it) } ?: OrigLang.order(emptyList())
         return when {
-            l.any { it in want } || "multi" in l -> 0
+            want.first() in l || "multi" in l || (want.first() == "original" || want.first() == "english") && l.any { it in want } -> 0
+            l.any { it in want } -> 2   // e.g. Telugu when Hindi is wanted: after the wait, or when nothing else is there
             l.isEmpty() -> if (tier(s) == 7) 3 else 1
             l.any { it in vm.userLangs() } -> 2
             else -> 3
@@ -102,6 +111,7 @@ object SrcOrder {
             when {
                 done -> true
                 weak(s) || l == 3 -> waited >= WEAK_MS
+                l == 2 && t == 0 && OrigLang.name() in s.languages() -> waited >= 2_200   // no Hindi so far: the original
                 t > 2 || l == 2 -> waited >= BACKUP_MS
                 hd && t == 2 -> waited >= HD_ALONE_MS
                 t == 0 -> true
