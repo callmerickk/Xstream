@@ -310,6 +310,7 @@ object CsPlugins {
         val className = mo["pluginClassName"]?.jsonPrimitive?.contentOrNull ?: error("no pluginClassName")
         val needsRes = mo["requiresResources"]?.jsonPrimitive?.contentOrNull == "true"
         val loader = DexClassLoader(f.absolutePath, appCtx.codeCacheDir.absolutePath, null, CsPlugins::class.java.classLoader)
+        PluginShield.loaders += loader
         val inst = loader.loadClass(className).getDeclaredConstructor().newInstance() as BasePlugin
         inst.__filename = f.absolutePath
         if (needsRes && inst is Plugin) inst.resources = runCatching {

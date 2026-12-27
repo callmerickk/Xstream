@@ -61,6 +61,7 @@ class CsSettingsActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         CommonActivity.allowScreens--
+        XstreamApplication.takeBack(this)
         if (CommonActivity.host === this) CommonActivity.host = null
         super.onDestroy()
     }

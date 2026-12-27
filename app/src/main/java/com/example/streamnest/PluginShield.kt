@@ -14,6 +14,9 @@ import java.util.concurrent.ConcurrentHashMap
  *     and the app goes on. Errors on the main thread and out-of-memory still end the app as before.
  */
 object PluginShield : Interceptor {
+    /** Every plugin's class loader (weak: a removed plugin's goes away). */
+    val loaders: MutableSet<ClassLoader> = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap<ClassLoader, Boolean>()))
+
     private val told = ConcurrentHashMap<String, Int>()
 
     override fun intercept(chain: Interceptor.Chain): Response = try {

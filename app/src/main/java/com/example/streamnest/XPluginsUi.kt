@@ -32,7 +32,10 @@ fun SourceTestHub(vm: AppViewModel, onBack: () -> Unit) {
     // 0.9.36: here plugins may open their own pages (a site's verification you complete yourself).
     DisposableEffect(Unit) {
         com.lagradost.cloudstream3.CommonActivity.allowScreens++
-        onDispose { com.lagradost.cloudstream3.CommonActivity.allowScreens-- }
+        onDispose {
+            com.lagradost.cloudstream3.CommonActivity.allowScreens--
+            XstreamApplication.takeBack(com.lagradost.cloudstream3.CommonActivity.host)
+        }
     }
     var tab by remember { mutableIntStateOf(0) }
     // 0.9.3 (comboTest): a fourth tab, Combined (every addon, CloudStream and Nuvio plugin at once).
