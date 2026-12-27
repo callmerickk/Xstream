@@ -7,8 +7,9 @@ package com.example.streamnest
 object ReleaseFeatures {
     fun current(): List<NewFeature> = if (!Brand.IS_BETA) streamX else xstream
 
-    // StreamX 0.9.80: everything from the test app arrives at once.
+    // StreamX 0.9.81: the newest Music for everyone (0.9.80 was a test version, so its news is new to most people).
     private val streamX = listOf(
+        NewFeature("lyrics81", "Lyrics word by word", "Music shows each word as it's sung, with two lines under the cover. Tap them for the full page.", Demo.MUSIC),
         NewFeature("music", "StreamX Music", "YouTube Music inside StreamX: your library, every section, lyrics, Up next and the Spatial look.", Demo.MUSIC),
         NewFeature("fast", "Faster starts", "Links are checked ahead, the best copy plays first and backups are ready.", Demo.FASTER_START),
         NewFeature("wt2", "Watch together, all new", "Movable video bubbles, chat, emoji, raised hands and rooms that reconnect.", Demo.WATCH_TOGETHER),
