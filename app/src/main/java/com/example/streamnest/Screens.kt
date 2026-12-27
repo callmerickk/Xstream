@@ -479,10 +479,11 @@ fun App(vm: AppViewModel = viewModel()) {
         if (profile == null && joinAsk != null) InviteBanner()
         // Watch together: your name card and lists, and what a notification asked to open (a chat, a plan).
         val joinCtxForName = androidx.compose.ui.platform.LocalContext.current
-        LaunchedEffect(profile?.id) {
+        LaunchedEffect(profile?.id, profile?.ver) {
             if (profile == null || BuildConfig.IS_TV) return@LaunchedEffect
             Together.myName = profile?.name ?: ""
             ConnectLocal.init(joinCtxForName); ConnectLocal.myName = Together.myName   // 0.9.41: Xconnect's own shortcut uses this name too
+            profile?.let { p -> runCatching { XcFaces.mine(joinCtxForName, vm.avatarFile(p), p.avatar, p.ver) } }   // 0.9.43: the picture friends see
             Social.publishCard(); runCatching { Social.refresh() }
         }
         val socialChat by SocialIntent.chat.collectAsState()

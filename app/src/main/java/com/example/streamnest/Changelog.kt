@@ -13,6 +13,16 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.43", "27 Dec 2026", "Xconnect: swipe to answer, ringtones, better notifications", listOf(
+        "Swipe up to answer a call, with the arrows, the lifting button and icon-only controls",
+        "Calls and messages show your friend's profile picture. Message notifications have Reply, a heart and Mark as read; missed calls have Call back and Message",
+        "See when a friend is typing",
+        "Pick a ringtone for each friend and a message sound for each chat: from your phone, a file, a link or a free sound site",
+        "Decline a call with a short message",
+        "Xconnect opens like Xstream: the red X zooms towards you",
+        "Switches in You for typing and your profile picture",
+        "Updates download faster and no longer wait on frozen connections (from the next update on)",
+    )),
     Release("0.9.42", "27 Dec 2026", "Videos ready sooner, and Xconnect fixes", listOf(
         "When a source doesn't answer, the next working one gets ready after a few seconds instead of half a minute",
         "Sources that keep failing rest for a while, and tiny placeholder clips are skipped",
@@ -759,6 +769,13 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.43", "27 Dec 2026", "Xconnect: swipe to answer, tones, faces, notifications (versionCode 105)", listOf(
+        "Updates.kt: pieces over HTTP/1.1 (HTTP/2 put all six on one connection), 6 s read timeout, silent or crawling connections replaced from the same byte, only fruitless tries count, address asked again on 403",
+        "XcTones.kt: r_<uid> / r_all / m_<chat> / m_all, copied to files/xc-tones, 30 s / 8 s part; XcRinger falls back to the phone's ringtone; SEND audio/* on XconnectActivity",
+        "XcNotes.kt: MessagingStyle + conversation shortcut, Reply (RemoteInput), heart, Mark as read (XcNoteReceiver); channels xc_chat and xc_chat_own",
+        "XcFaces.kt: 192 px copy of the profile picture in imgs/<dm chat>/av_<uid>, inbox type pic; Social.sendTyping: inbox/<friend>/typ_<me>, inbox type typing",
+        "XcCallUi.kt: SwipeAnswer, icon-only SmallButton, CallStyle incoming notification, decline with a message; XconnectOpening follows StartupSplash",
+    )),
     Release("0.9.37", "26 Dec 2026", "Xconnect calls v1 + X3 (versionCode 99)", listOf(
         "Calls v1 (claude/duet-xconnect-calls.md): XcCalls.kt + XcCallUi.kt + xconnect/XcCallCore.kt (Feature.xcCalls, Xstream only). Caller: Together.createCall() (rooms/<code>, state type \"call\", no video) + Social inbox message t=call (item = call id, plan = ring/accept/decline/busy/cancel/missed/end, code, title = video|voice, at). Callee: live read of social/inbox/<me> (Firebase streaming, 6 s polling fallback) + Social.check routes t=call; Together.joinCall(); WebRTC through Call.kt (own coturn relay). No new Firebase paths",
         "XcCallMachine: Calling / Ringing / Connecting / Connected / Reconnecting / Busy / Declined / Missed / Ended; 40 s ring, 30 s connect and reconnect limits, busy for a second call or a watch party, rings older than 60 s are only a missed call; JVM check of 37 cases",

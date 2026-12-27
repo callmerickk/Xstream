@@ -316,19 +316,30 @@ object Updater {
 
     // 0.9.1 (updatePill): the update file uses the phone's own DNS first (it picks the nearest file server — the private
     // DNS could pick a far one, which crawled at KB/s), the private DNS only if that fails. Off = as before.
-    private fun client() = Api.http.newBuilder().readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+    // 0.9.43 [quick]: for the pieces. GitHub's file server speaks HTTP/2, so OkHttp put all six pieces on ONE connection: when it
+    // went silent, all six froze together and waited 25 s. HTTP/1.1 gives six real connections, and 6 s without data is enough.
+    private fun client(quick: Boolean = false) = Api.http.newBuilder().readTimeout(if (quick) 6L else 25L, java.util.concurrent.TimeUnit.SECONDS)
+        .apply {
+            if (quick) protocols(listOf(okhttp3.Protocol.HTTP_1_1)).connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .connectionPool(okhttp3.ConnectionPool(6, 1, java.util.concurrent.TimeUnit.MINUTES)).callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+        }
         .apply { if (pill) dns(object : okhttp3.Dns { override fun lookup(hostname: String) = runCatching { okhttp3.Dns.SYSTEM.lookup(hostname) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Api.http.dns.lookup(hostname) }) }
         .build()
 
     /** Parallel ranged download into [apkFile]; resumes each part a few times if a connection drops. */
     private suspend fun fastDownload(ctx: Context, info: UpdateInfo): Boolean = withContext(Dispatchers.IO) {
-        val c = client()
-        // Follow GitHub's redirect once, then ask the file server for the size.
-        val (url, total) = c.newCall(Request.Builder().url(info.apkUrl).header("Range", "bytes=0-0").build()).execute().use { r ->
-            if (r.code != 206) return@withContext false
-            val len = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: return@withContext false
+        val c = client(quick = true)
+        // Follows GitHub's redirect, then asks the file server for the size. Also asked again if the address runs out.
+        fun find(): Pair<String, Long>? = c.newCall(Request.Builder().url(info.apkUrl).header("Range", "bytes=0-0").build()).execute().use { r ->
+            if (r.code != 206) return@use null
+            val len = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: return@use null
             r.request.url.toString() to len
         }
+        var found: Pair<String, Long>? = null
+        for (k in 0 until 4) { found = runCatching { find() }.getOrNull(); if (found != null) break; delay(300L * (k + 1)) }
+        val total = found?.second ?: return@withContext false
+        val url = java.util.concurrent.atomic.AtomicReference(found!!.first)
+        val stalls = java.util.concurrent.atomic.AtomicInteger(0)
         if (total < 1_000_000) return@withContext false
         val f = apkFile(ctx); runCatching { f.delete() }
         java.io.RandomAccessFile(f, "rw").use { it.setLength(total) }
@@ -356,19 +367,31 @@ object Updater {
                         val k = next.getAndIncrement(); if (k >= pieces) break
                         val from = k * piece; val to = minOf(total, from + piece) - 1
                         var got = 0L; var tries = 0
-                        while (from + got <= to) {
-                            if (++tries > 6) { failed.set(true); break }
+                        // A connection that goes silent or crawls is dropped and the piece carries on from the same byte on a
+                        // new one. Only tries that brought nothing count, so a shaky network doesn't start the file again.
+                        while (from + got <= to && !failed.get()) {
+                            val before = got
+                            if (tries >= 10) { failed.set(true); break }
                             runCatching {
-                                c.newCall(Request.Builder().url(url).header("Range", "bytes=${from + got}-$to").build()).execute().use { r ->
+                                c.newCall(Request.Builder().url(url.get()).header("Range", "bytes=${from + got}-$to").build()).execute().use { r ->
+                                    if (r.code == 403 || r.code == 401 || r.code == 410) { find()?.takeIf { it.second == total }?.let { url.set(it.first) }; error("address ran out") }
                                     if (r.code != 206) error("no range")
                                     val inp = r.body!!.byteStream()
                                     raf.seek(from + got)
+                                    var winT = System.currentTimeMillis(); var winB = got
                                     while (from + got <= to) {
                                         val n = inp.read(buf, 0, minOf(buf.size.toLong(), to - from - got + 1).toInt()); if (n < 0) break
                                         raf.write(buf, 0, n); got += n; doneBytes.addAndGet(n.toLong()); report()
+                                        val now = System.currentTimeMillis()
+                                        if (now - winT >= 5_000) {
+                                            val mine = (got - winB) * 1000 / (now - winT)
+                                            if (UpdateRules.crawls(mine, speed.value, to - from - got)) error("crawling")
+                                            winT = now; winB = got
+                                        }
                                     }
                                 }
-                            }.onFailure { delay(400L * tries) }
+                            }.onFailure { stalls.incrementAndGet(); if (got == before) delay(minOf(3_000L, 400L * (tries + 1))) }
+                            tries = if (got > before) 0 else tries + 1
                         }
                     }
                 }
@@ -376,6 +399,8 @@ object Updater {
         }
         workers.awaitAll()
         speed.value = 0
+        val took = (System.currentTimeMillis() - t0).coerceAtLeast(1)
+        ActLog.add("UPDATE", "download ${if (failed.get()) "stopped" else "done"}: ${doneBytes.get() / 1024 / 1024} MB in ${took / 1000} s (${doneBytes.get() * 1000 / took / 1024} KB/s), ${stalls.get()} connections replaced")
         !failed.get() && doneBytes.get() >= total && f.length() == total
     }
 
@@ -615,4 +640,10 @@ private fun DialogBtn(text: String, primary: Boolean, modifier: Modifier, onClic
             .padding(horizontal = 22.dp, vertical = 11.dp),
         fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White,
     )
+}
+
+/** 0.9.43: when one connection of the update download isn't worth keeping. */
+object UpdateRules {
+    /** [mine] and [all]: bytes per second of this connection and of the whole download; [left]: what this piece still needs. */
+    fun crawls(mine: Long, all: Long, left: Long) = left > 256 * 1024 && mine < 40 * 1024 && all > mine * 10
 }

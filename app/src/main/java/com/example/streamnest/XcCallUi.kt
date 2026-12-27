@@ -55,6 +55,8 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -119,7 +121,7 @@ import java.util.concurrent.CountDownLatch
 class XcCallActivity : ComponentActivity() {
     companion object {
         const val DIAL_PEER = "xcDialPeer"; const val DIAL_NAME = "xcDialName"; const val DIAL_VIDEO = "xcDialVideo"
-        const val ACCEPT = "xcAccept"
+        const val ACCEPT = "xcAccept"; const val CLEAR = "xcClear"
     }
     private val asked = MutableStateFlow<Intent?>(null)
 
@@ -211,6 +213,7 @@ private fun XcCallScreen(asked: MutableStateFlow<Intent?>, inSmall: MutableState
     LaunchedEffect(ask) {
         val i = ask ?: return@LaunchedEffect
         asked.value = null
+        i.getIntExtra(XcCallActivity.CLEAR, 0).takeIf { it != 0 }?.let { NotificationManagerCompat.from(ctx).cancel(it) }
         val peer = i.getStringExtra(XcCallActivity.DIAL_PEER)
         if (peer != null) {
             val name = i.getStringExtra(XcCallActivity.DIAL_NAME).orEmpty()
@@ -284,6 +287,10 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     fun float(e: String) { repeat(4) { floats += Floating(System.nanoTime() + it, e, 0.2f + 0.6f * Math.random().toFloat()) } }
     LaunchedEffect(c.id) { Call.callReacts.collect { float(it) } }
 
+    // 0.9.43: 0 while your phone rings (name large, picture in the middle), 1 once it's answered (both have moved up).
+    val moved = androidx.compose.animation.core.animateFloatAsState(if (c.phase == XcCallPhase.Ringing) 0f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 180f), label = "answered")
+    var texting by remember(c.id) { mutableStateOf(false) }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val W = maxWidth; val H = maxHeight
         // While it rings (or your friend has no picture and the call isn't connected yet) your own camera fills the screen.
@@ -294,8 +301,11 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
             val t = rememberInfiniteTransition(label = "ring").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = androidx.compose.animation.core.LinearEasing)), label = "p")
             val live = ringing || c.peer in talking
             val ring = androidx.compose.animation.core.animateFloatAsState(if (live) 1f else 0f, tween(300), label = "ringOn")
-            for (i in 0..1) Box(Modifier.size(size).graphicsLayer { val p = (t.value + i * 0.5f) % 1f; scaleX = 1f + p; scaleY = scaleX; alpha = (1f - p) * 0.6f * ring.value }.border(2.dp, Color(0xFFFF6F79), CircleShape))
-            XcAvatar(c.peerName, Color(connectColor(c.peer)), false, size)
+            // The picture glides up once the call is answered.
+            Box(Modifier.graphicsLayer { val k = if (tiny) 1f else moved.value; translationY = if (tiny) 0f else (-14.dp.toPx() - 56.dp.toPx() * k); val z = 1.14f - 0.14f * k; scaleX = z; scaleY = z }, Alignment.Center) {
+                for (i in 0..1) Box(Modifier.size(size).graphicsLayer { val p = (t.value + i * 0.5f) % 1f; scaleX = 1f + p; scaleY = scaleX; alpha = (1f - p) * 0.6f * ring.value }.border(2.dp, Color(0xFFFF6F79), CircleShape))
+                XcAvatar(c.peerName, Color(connectColor(c.peer)), false, size, c.peer)
+            }
         }
         // The two pictures. Each is one layer that moves and scales, so swapping never blinks or restarts the video.
         if (remote != null) Picture(remote, false, big = !selfBig, tiny = tiny, W, H, onBig = { controls = !controls; pickReact = false }) {
@@ -321,7 +331,10 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         ) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 if (!c.phase.over && c.phase != XcCallPhase.Ringing) Round(Icons.Filled.KeyboardArrowDown, "Make the call small", Modifier.align(Alignment.TopStart), onSmall)
-                Column(Modifier.align(Alignment.TopCenter).padding(horizontal = 54.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.align(Alignment.TopCenter).padding(horizontal = 54.dp).graphicsLayer {
+                    val k = moved.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                    scaleX = 1.22f - 0.22f * k; scaleY = scaleX; translationY = 46.dp.toPx() * (1f - k)
+                }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(c.peerName, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(statusLine(c, nowMs), fontSize = 15.sp, color = if (c.phase.over) XcColors.Seen else Color(0xE0FFFFFF), textAlign = TextAlign.Center)
                     Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x55000000)).padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -373,19 +386,24 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                 c.phase == XcCallPhase.Ringing -> {
                     if (c.video) Text(if (withCam) "Turn off my video" else "Answering without video", Modifier.padding(bottom = 26.dp).xcPress { onWithCam(!withCam) }.clip(CircleShape)
                         .background(if (withCam) Color(0x24FFFFFF) else Color.White).padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (withCam) Color.White else Color(0xFF14060A))
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 36.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        BigButton(Icons.Filled.CallEnd, "Decline", XcColors.Red, Color.White) { XcCalls.decline() }
-                        BigButton(if (c.video && withCam) Icons.Filled.Videocam else Icons.Filled.Call, "Accept", Color(0xFF1F9D63), Color.White, onClick = onAccept)
-                    }
+                    SwipeAnswer(video = c.video && withCam, onAccept = onAccept, onDecline = { XcCalls.decline() }, onMessage = { texting = true })
                 }
                 c.phase.over -> {}
-                else -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(34.dp)).background(Color(0xE614161F)).padding(horizontal = 6.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                else -> Row(Modifier.graphicsLayer { translationY = (1f - moved.value) * 180.dp.toPx(); alpha = moved.value.coerceIn(0f, 1f) }.fillMaxWidth().clip(RoundedCornerShape(34.dp)).background(Color(0xE614161F)).padding(horizontal = 10.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     SmallButton(if (cam) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (cam) "Stop video" else "Video", cam) { onCam(!cam) }
                     SmallButton(routeIcon(route), route.label, route != XcAudio.Route.Earpiece) { XcAudio.next(ctx) }
                     SmallButton(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Muted", !mic) { Call.setMic(!mic) }
                     SmallButton(Icons.Filled.EmojiEmotions, "React", pickReact) { if (linked) pickReact = !pickReact }
                     SmallButton(Icons.Filled.CallEnd, "End", false, XcColors.Red) { XcCalls.hangup() }
                 }
+            }
+        }
+
+        // Decline with a message: it goes to your chat with them.
+        XcSheet(texting && c.phase == XcCallPhase.Ringing, { texting = false }) {
+            Text("Decline and send", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(bottom = 6.dp))
+            listOf("Can't talk now. What's up?", "I'll call you back soon.", "Call me later?", "Please text me.").forEach { t ->
+                Text(t, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { texting = false; XcCalls.declineWith(t) }.padding(vertical = 14.dp, horizontal = 8.dp), fontSize = 17.sp, color = Color.White)
             }
         }
     }
@@ -418,24 +436,79 @@ private fun statusLine(c: XcCallInfo, now: Long): String = when {
     }
 }
 
-@Composable
-private fun BigButton(icon: ImageVector, label: String, bg: Color, tint: Color, size: Int = 72, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(size.dp).clip(CircleShape).background(bg).clickable(onClick = onClick), Alignment.Center) {
-            Icon(icon, label.ifBlank { "Hang up" }, Modifier.size((size * 0.42f).dp), tint = tint)
-        }
-        if (label.isNotBlank()) Text(label, Modifier.padding(top = 8.dp), fontSize = 13.sp, color = Color(0xD9FFFFFF))
-    }
-}
-
+/** 0.9.43 (the owner's choice): an icon alone; [label] is what TalkBack reads. */
 @Composable
 private fun SmallButton(icon: ImageVector, label: String, on: Boolean, colour: Color? = null, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(colour ?: if (on) Color.White else Color(0x2EFFFFFF), tween(200), label = "callBtn")
-    Column(Modifier.width(66.dp).xcPress(onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(bg), Alignment.Center) {
-            Icon(icon, null, Modifier.size(24.dp), tint = if (on && colour == null) Color(0xFF14060A) else Color.White)
+    Box(Modifier.size(56.dp).xcPress(onClick).clip(CircleShape).background(bg), Alignment.Center) {
+        Icon(icon, label, Modifier.size(26.dp), tint = if (on && colour == null) Color(0xFF14060A) else Color.White)
+    }
+}
+
+/**
+ * An incoming call's answer (0.9.43, as in the owner's recording): arrows climb towards the top, the green button lifts a
+ * little every 2 s; swipe it up to answer (let go too early and it slides back). Red: tap, or swipe up. Message: a short
+ * text instead of the call. Everything moves in the drawing step only.
+ */
+@Composable
+private fun SwipeAnswer(video: Boolean, onAccept: () -> Unit, onDecline: () -> Unit, onMessage: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val need = with(LocalDensity.current) { 120.dp.toPx() }
+    val y = remember { androidx.compose.animation.core.Animatable(0f) }
+    var held by remember { mutableStateOf(false) }
+    var gone by remember { mutableStateOf(false) }
+    val accept by androidx.compose.runtime.rememberUpdatedState(onAccept)
+    val time = rememberInfiniteTransition(label = "answer").animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = androidx.compose.animation.core.LinearEasing)), label = "t")
+    val ctx = LocalContext.current
+    val touchReader = remember { (ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.let { it.isEnabled && it.isTouchExplorationEnabled } == true }
+    val back = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.62f, stiffness = 380f)
+    fun answer() {
+        if (gone) return
+        gone = true
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        accept()
+        // Still here a moment later: Android asked for the microphone, or it didn't go through. The button comes back.
+        scope.launch { y.animateTo(-need * 1.5f, tween(180)); delay(1_200); gone = false; y.animateTo(0f, back) }
+    }
+    fun part() = (-y.value / need).coerceIn(0f, 1f)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.graphicsLayer { alpha = 1f - part() }, horizontalAlignment = Alignment.CenterHorizontally) {
+            for (i in 3 downTo 0) Icon(Icons.Filled.KeyboardArrowUp, null, Modifier.size(28.dp, 17.dp).graphicsLayer {
+                val d = (time.value * 5f - i).let { if (it < 0f) it + 5f else it }
+                alpha = 0.18f + 0.82f * (1f - kotlin.math.abs(d - 0.6f) / 1.1f).coerceIn(0f, 1f)
+            }, tint = Color.White)
         }
-        Text(label, Modifier.padding(top = 5.dp), fontSize = 12.sp, color = Color(0xD9FFFFFF), maxLines = 1)
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp, start = 26.dp, end = 26.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.graphicsLayer { alpha = 1f - part() }.size(62.dp).xcPress(onDecline).clip(CircleShape).background(XcColors.Red)
+                .pointerInput(Unit) { var d = 0f; detectVerticalDragGestures(onDragStart = { d = 0f }, onDragEnd = { if (d < -60.dp.toPx()) onDecline() }) { ch, dy -> ch.consume(); d += dy } }, Alignment.Center) {
+                Icon(Icons.Filled.CallEnd, "Decline", Modifier.size(28.dp), tint = Color.White)
+            }
+            Box(
+                Modifier.graphicsLayer {
+                    // A small hop in the first quarter of every 2 s, not while it's held.
+                    val t = time.value; val hop = if (held || gone || y.value != 0f || t > 0.4f) 0f else kotlin.math.sin(t / 0.4f * Math.PI.toFloat()) * 12.dp.toPx()
+                    translationY = y.value - hop
+                    alpha = 1f - 0.75f * part(); val z = 1f + 0.08f * part(); scaleX = z; scaleY = z
+                }.size(80.dp).clip(CircleShape).background(Color(0xFF1F9D63))
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = { held = true },
+                            onDragEnd = { held = false; if (y.value <= -need) answer() else scope.launch { y.animateTo(0f, back) } },
+                            onDragCancel = { held = false; scope.launch { y.animateTo(0f, back) } },
+                        ) { ch, dy -> ch.consume(); if (!gone) scope.launch { y.snapTo((y.value + dy).coerceIn(-need * 1.6f, 0f)) } }
+                    }
+                    // A plain tap only shows what to do; TalkBack and switch access can answer with it.
+                    .clickable(onClickLabel = "Answer", role = androidx.compose.ui.semantics.Role.Button) {
+                        if (touchReader) answer() else if (!gone) scope.launch { y.animateTo(-need * 0.4f, tween(160)); y.animateTo(0f, back) }
+                    },
+                Alignment.Center,
+            ) { Icon(if (video) Icons.Filled.Videocam else Icons.Filled.Call, "Answer", Modifier.size(36.dp), tint = Color.White) }
+            Box(Modifier.graphicsLayer { alpha = 1f - part() }.size(62.dp).xcPress(onMessage).clip(CircleShape).background(Color(0x2EFFFFFF)), Alignment.Center) {
+                Icon(Icons.Filled.Message, "Decline with a message", Modifier.size(26.dp), tint = Color.White)
+            }
+        }
+        Text("Swipe up to answer", Modifier.padding(top = 16.dp, bottom = 6.dp).graphicsLayer { alpha = 1f - part() }, fontSize = 15.sp, color = Color(0xD9FFFFFF))
     }
 }
 
@@ -558,14 +631,18 @@ object XcCallNotify {
 
     fun incoming(ctx: Context, c: XcCallInfo) = runCatching {
         channels(ctx)
-        val n = NotificationCompat.Builder(ctx, RING).setSmallIcon(R.drawable.ic_stat_signal)
+        val face = XcChatNotes.face(ctx, c.peer, c.peerName)
+        fun base() = NotificationCompat.Builder(ctx, RING).setSmallIcon(R.drawable.ic_stat_signal).setColor(0xFFE8323F.toInt()).setLargeIcon(face)
             .setContentTitle(c.peerName).setContentText(if (c.video) "Incoming Xconnect video call" else "Incoming Xconnect voice call")
             .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true).setAutoCancel(false).setTimeoutAfter(com.example.streamnest.xconnect.XcCallMachine.RING_MS + 5_000)
             .setContentIntent(screen(ctx, req = 1)).setFullScreenIntent(screen(ctx, req = 2), true)
-            .addAction(0, "Decline", action(ctx, XcCallReceiver.DECLINE, 3))
-            .addAction(0, "Accept", screen(ctx, accept = true, req = 4))
-            .build()
+        val no = action(ctx, XcCallReceiver.DECLINE, 3); val yes = screen(ctx, accept = true, req = 4)
+        // 0.9.43: Android's own call notification with the friend's picture; a plain one if this phone refuses it.
+        val person = androidx.core.app.Person.Builder().setName(c.peerName).setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(face)).setImportant(true).build()
+        val styled = runCatching { NotificationManagerCompat.from(ctx).notify(ID_RING, base().setStyle(NotificationCompat.CallStyle.forIncomingCall(person, no, yes).setIsVideo(c.video)).build()) }
+        if (styled.isSuccess) return@runCatching
+        val n = base().addAction(0, "Decline", no).addAction(0, "Accept", yes).build()
         NotificationManagerCompat.from(ctx).notify(ID_RING, n)
     }
 
@@ -574,7 +651,7 @@ object XcCallNotify {
     fun ongoing(ctx: Context, c: XcCallInfo?): android.app.Notification {
         channels(ctx)
         val b = NotificationCompat.Builder(ctx, ONGOING).setSmallIcon(R.drawable.ic_stat_signal)
-            .setContentTitle(c?.peerName ?: "Xconnect call")
+            .setLargeIcon(c?.let { XcChatNotes.face(ctx, it.peer, it.peerName) }).setContentTitle(c?.peerName ?: "Xconnect call")
             .setContentText(when (c?.phase) { XcCallPhase.Connected -> "Encrypted call · tap to return"; XcCallPhase.Calling -> "Calling…"; else -> "Connecting…" })
             .setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setOnlyAlertOnce(true)
             .setContentIntent(screen(ctx, req = 5))
@@ -585,11 +662,17 @@ object XcCallNotify {
 
     fun missed(ctx: Context, r: XcCallRecord) = runCatching {
         channels(ctx)
-        val open = PendingIntent.getActivity(ctx, 8, Intent(ctx, XconnectActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val nid = ("missed" + r.id).hashCode(); val fl = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(ctx, 8, Intent(ctx, XconnectActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), fl)
+        val again = PendingIntent.getActivity(ctx, nid, Intent(ctx, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(XcCallActivity.CLEAR, nid)
+            .putExtra(XcCallActivity.DIAL_PEER, r.peer).putExtra(XcCallActivity.DIAL_NAME, r.name).putExtra(XcCallActivity.DIAL_VIDEO, r.video), fl)
+        val write = PendingIntent.getActivity(ctx, nid + 1, Intent(ctx, XconnectActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("chatId", XcFaces.dmOf(r.peer)).putExtra("clear", nid), fl)
         val n = NotificationCompat.Builder(ctx, MISSED).setSmallIcon(R.drawable.ic_stat_signal)
             .setContentTitle("Missed call from ${r.name}").setContentText(if (r.video) "Xconnect video call" else "Xconnect voice call")
+            .setLargeIcon(XcChatNotes.face(ctx, r.peer, r.name)).setColor(0xFFE8323F.toInt())
+            .addAction(0, "Call back", again).addAction(0, "Message", write)
             .setAutoCancel(true).setWhen(r.at).setShowWhen(true).setContentIntent(open).build()
-        NotificationManagerCompat.from(ctx).notify(("missed" + r.id).hashCode(), n)
+        NotificationManagerCompat.from(ctx).notify(nid, n)
     }
 }
 

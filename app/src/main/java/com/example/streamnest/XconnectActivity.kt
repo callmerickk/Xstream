@@ -154,6 +154,9 @@ class XconnectActivity : ComponentActivity() {
                     if (under || openingDone) {
                         if (user == null) XconnectSignIn() else ConnectScreens(onExit = null, onTogether = { toXstream(room = true) }, onJoin = { toXstream(room = false) })
                     }
+                    // 0.9.43: a sound shared to Xconnect: whose ringtone or message sound should it be?
+                    val sound by XcTones.incoming.collectAsStateWithLifecycle()
+                    if (openingDone && user != null) sound?.let { XcToneFor(it) { XcTones.incoming.value = null } }
                     if (!openingDone) XconnectOpening(onLanded = { under = true }) { openingDone = true }
                 }
             }
@@ -161,7 +164,9 @@ class XconnectActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); askedChat(intent) }
-    private fun askedChat(i: Intent?) { i?.getStringExtra("chatId")?.let { ConnectOpen.chat.value = it; i.removeExtra("chatId") } }
+    private fun askedChat(i: Intent?) { i?.getStringExtra("chatId")?.let { ConnectOpen.chat.value = it; i.removeExtra("chatId") }
+        i?.getIntExtra("clear", 0)?.takeIf { it != 0 }?.let { androidx.core.app.NotificationManagerCompat.from(this).cancel(it); i.removeExtra("clear") }
+        XcTones.shared(this, i) }
 
     /** Watch together lives in Xstream: opens it, on its Watch together page ([room]) or with the invite just set. */
     private fun toXstream(room: Boolean) {
@@ -182,51 +187,59 @@ private fun XconnectSignIn() {
 // ───────────────────────────── Opening ─────────────────────────────
 
 /**
- * Xconnect's opening (0.9.41, logo A): the bubble draws itself, the two ribbons of the X land, the CONNECT pill pops, the
- * name comes up, then the bubble opens into your chats. Under two seconds; everything runs in the drawing step only.
+ * Xconnect's opening. 0.9.43 (the owner's choice): the same steps and timing as Xstream's own [StartupSplash]: the glow, the
+ * logo pops, "connect" slides in, the red X pops, then the X zooms towards you while the rest fades. Your chats are drawn
+ * underneath while everything stands still, so their first frame never disturbs the movement.
  */
 @Composable
 private fun XconnectOpening(onLanded: () -> Unit, onDone: () -> Unit) {
-    val bubble = remember { Animatable(0f) }
-    val left = remember { Animatable(0f) }
-    val right = remember { Animatable(0f) }
-    val pill = remember { Animatable(0f) }
+    val bg = remember { Animatable(0f) }
+    val mark = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }
-    val zoom = remember { Animatable(0f) }
+    val x = remember { Animatable(0f) }
+    val zoom = remember { Animatable(1f) }
+    val out = remember { Animatable(1f) }
+    val xAlpha = remember { Animatable(1f) }
+    val black = remember { Animatable(1f) }
     val landed by rememberUpdatedState(onLanded)
     val done by rememberUpdatedState(onDone)
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     LaunchedEffect(Unit) {
-        launch { bubble.animateTo(1f, tween(560, easing = FastOutSlowInEasing)) }
-        launch { delay(320); left.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 330f)) }
-        launch { delay(420); right.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 330f)) }
-        launch { delay(640); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
-        launch { delay(700); pill.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 480f)) }
-        launch { delay(760); word.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 300f)) }
-        delay(1280)
+        launch { bg.animateTo(1f, tween(600)) }
+        launch { delay(260); mark.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 260f)) }
+        launch { delay(780); word.animateTo(1f, tween(480, easing = FastOutSlowInEasing)) }
+        delay(980)
+        x.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 300f))
         landed()
-        delay(260)
-        zoom.animateTo(1f, tween(430, easing = CubicBezierEasing(0.6f, 0f, 0.85f, 0.6f)))
+        delay(650)
+        launch { out.animateTo(0f, tween(320)) }
+        launch { delay(250); bg.animateTo(0f, tween(800)) }
+        launch { delay(260); xAlpha.animateTo(0f, tween(700)) }
+        launch { delay(560); black.animateTo(0f, tween(390)) }
+        zoom.animateTo(26f, tween(950, easing = CubicBezierEasing(0.6f, 0f, 0.8f, 0.4f)))
         done()
     }
 
-    Box(
-        Modifier.fillMaxSize().graphicsLayer { alpha = 1f - ((zoom.value - 0.4f) / 0.6f).coerceIn(0f, 1f) }
-            .drawBehind {
-                drawRect(XcColors.Bg)
-                drawRect(Brush.radialGradient(listOf(Color(0xFF3B0C16), XcColors.Bg), Offset(size.width / 2f, size.height * 0.46f), size.maxDimension * 0.5f), alpha = bubble.value)
-            },
-        Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Canvas(Modifier.size(240.dp).graphicsLayer { val z = 1f + 9f * zoom.value * zoom.value; scaleX = z; scaleY = z; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.46f) }) {
-                xconnectLogo(tile = false, bubble = bubble.value, left = left.value, right = right.value, pill = pill.value)
-            }
-            Row(Modifier.graphicsLayer { alpha = (word.value * (1f - zoom.value * 3f)).coerceIn(0f, 1f); translationY = (1f - word.value) * 34.dp.toPx() }) {
-                Text("X", fontSize = 40.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = (-1).sp)
-                Text("connect", fontSize = 40.sp, fontWeight = FontWeight.Black, color = XcColors.Accent, letterSpacing = (-1).sp)
-            }
+    Box(Modifier.fillMaxSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
+        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = black.value }) { drawRect(Color.Black) }
+        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = bg.value * black.value }) {
+            drawRect(Brush.linearGradient(listOf(Color(0xFF14060C), Color(0xFF1A0718), Color(0xFF07040A)), Offset.Zero, Offset(size.width, size.height)))
+            drawRect(Brush.radialGradient(listOf(Color(0x8CE50914), Color.Transparent), Offset(size.width * 0.2f, size.height * 0.85f), size.maxDimension * 0.75f))
+            drawRect(Brush.radialGradient(listOf(Color(0x737828BE), Color.Transparent), Offset(size.width * 0.85f, size.height * 0.15f), size.maxDimension * 0.55f))
+        }
+        Row(Modifier.align(Alignment.Center).offset(y = (-20).dp), verticalAlignment = Alignment.CenterVertically) {
+            XconnectLogo(70.dp, Modifier.graphicsLayer {
+                val v = mark.value
+                alpha = v.coerceIn(0f, 1f) * out.value
+                scaleX = 0.5f + 0.5f * v; scaleY = scaleX
+            })
+            Spacer(Modifier.width(12.dp))
+            ZoomX(40f, { x.value }, { zoom.value }, { xAlpha.value })
+            Text(
+                "connect",
+                Modifier.graphicsLayer { alpha = word.value * out.value; translationX = (1f - word.value) * -18.dp.toPx() },
+                fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 40.sp, letterSpacing = (-1).sp, color = Color.White, maxLines = 1, softWrap = false,
+            )
         }
     }
 }
@@ -365,8 +378,8 @@ internal fun TopBar(title: String, brand: Boolean, onBack: (() -> Unit)? = null,
         if (onBack != null) { RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back to ${Brand.NAME}", onBack); Spacer(Modifier.width(10.dp)) }
         Row(Modifier.weight(1f)) {
             if (brand) {
-                Text("X", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = (-0.5).sp)
-                Text("connect", fontSize = 26.sp, fontWeight = FontWeight.Black, color = XcColors.Accent, letterSpacing = (-0.5).sp)
+                Text("X", fontSize = 26.sp, fontWeight = FontWeight.Black, color = BrandRed, letterSpacing = (-0.5).sp)
+                Text("connect", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = (-0.5).sp)
             } else Text(title, fontSize = 26.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), content = actions)
@@ -381,10 +394,11 @@ internal fun RoundIcon(icon: ImageVector, desc: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun Avatar(name: String, color: Color, online: Boolean, size: Dp = 50.dp) {
+internal fun Avatar(name: String, color: Color, online: Boolean, size: Dp = 50.dp, uid: String = "") {
     Box(Modifier.size(size)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(color), Alignment.Center) {
             Text(name.take(1), fontWeight = FontWeight.ExtraBold, color = Color(0xFF0B0D11), fontSize = (size.value * 0.36f).sp)
+            XcFace(uid)
         }
         if (online) Box(Modifier.align(Alignment.BottomEnd).padding(1.dp).size(12.dp).clip(CircleShape).background(XcColors.Bg).padding(2.dp).clip(CircleShape).background(XcColors.Accent))
     }
@@ -421,7 +435,7 @@ private fun CallsTab(store: com.example.streamnest.xconnect.XcStore, bottomPad: 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
             items(shown, key = { it.id }) { c ->
                 Row(Modifier.fillMaxWidth().clickable { again(c) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(c.name, Color(c.color), false)
+                    Avatar(c.name, Color(c.color), false, uid = c.peer)
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (c.missed) XcColors.Red else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -456,7 +470,7 @@ private fun NewCallSheet(open: Boolean, onClose: () -> Unit) {
         LazyColumn {
             items(people, key = { it.uid }) { p ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(p.name.ifBlank { "Friend" }, Color(connectColor(p.uid)), false, 44.dp)
+                    Avatar(p.name.ifBlank { "Friend" }, Color(connectColor(p.uid)), false, 44.dp, p.uid)
                     Spacer(Modifier.width(12.dp))
                     Text(p.name.ifBlank { "Friend" }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     RoundIcon(Icons.Outlined.Call, "Voice call ${p.name}") { onClose(); XcCalls.call(ctx, p.uid, p.name, false) }

@@ -14,7 +14,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
@@ -167,10 +171,14 @@ private fun ConnectYou() {
     val changed by ConnectLocal.changed.collectAsState()
     val receipts = remember(changed) { ConnectLocal.readReceipts }
     val name = Social.myName
+    val ctx = LocalContext.current
+    val tones by XcTones.changed.collectAsState()
+    var tone by remember { mutableStateOf<String?>(null) }
+    tone?.let { XcToneSheet(it, "", null) { tone = null } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 130.dp)) {
         TopBar("You", brand = false) {}
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name, Color(connectColor(Social.me)), false, 64.dp)
+            Avatar(name, Color(connectColor(Social.me)), false, 64.dp, Social.me)
             Spacer(Modifier.width(14.dp))
             Column {
                 Text(name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -181,9 +189,21 @@ private fun ConnectYou() {
         YouRow(Icons.Outlined.DoneAll, "Read receipts", if (receipts) "Friends see when you've read their messages" else "Off: you won't send read times either") {
             Switch(receipts, { ConnectLocal.readReceipts = it }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
         }
+        val typing = remember(changed) { ConnectLocal.showTyping }
+        YouRow(Icons.Outlined.Keyboard, "Typing", if (typing) "Friends see when you're typing" else "Off: friends don't see when you're typing") {
+            Switch(typing, { ConnectLocal.showTyping = it }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
+        }
+        val faces by XcFaces.changed.collectAsState()
+        val face = remember(faces) { XcFaces.sharing(ctx) }
+        YouRow(Icons.Outlined.AccountCircle, "Profile picture", if (face) "Your friends see your Xstream picture" else "Off: friends see your first letter") {
+            Switch(face, { XcFaces.setSharing(ctx, it) }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
+        }
         YouRow(Icons.Outlined.Visibility, "Who can see you", "${seeMe.size} can see what you watch · you see ${iCanSee.size}") {}
         YouRow(Icons.Outlined.Person, "Friends", "${friends.size} friends") {}
         YouRow(Icons.Outlined.Lock, "Encryption", "These chats are private to their members but not end-to-end encrypted") {}
+        YouHeader("Sounds")
+        YouRow(Icons.Outlined.Call, "Ringtone", remember(tones) { XcTones.label(ctx, "r_all") } + " · a friend's own is in their chat info", { tone = "r_all" }) {}
+        YouRow(Icons.Outlined.MusicNote, "Message sound", remember(tones) { XcTones.label(ctx, "m_all") } + " · a chat's own is in its info", { tone = "m_all" }) {}
         YouHeader("Linked devices")
         YouRow(Icons.Outlined.PhoneAndroid, "This phone", "Signed in now") {}
         YouRow(Icons.Outlined.Devices, "Other devices", "Sign in with the same account on a TV or tablet to see your chats there") {}
@@ -195,8 +215,8 @@ private fun YouHeader(text: String) =
     Text(text, Modifier.padding(start = 18.dp, top = 18.dp, bottom = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = XcColors.Accent)
 
 @Composable
-private fun YouRow(icon: ImageVector, title: String, line: String, end: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun YouRow(icon: ImageVector, title: String, line: String, onClick: (() -> Unit)? = null, end: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(22.dp), tint = XcColors.Sub)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
@@ -231,7 +251,7 @@ private fun NewChatSheet(done: (String?) -> Unit) {
                     }.padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(p.name, Color(connectColor(p.uid)), false, 42.dp)
+                    Avatar(p.name, Color(connectColor(p.uid)), false, 42.dp, p.uid)
                     Spacer(Modifier.width(12.dp))
                     Text(p.name, fontSize = 16.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
                 }

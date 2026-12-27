@@ -80,6 +80,7 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.Videocam
@@ -230,10 +231,11 @@ private fun lastSeen(t: Long): String = when (dayLabel(t)) {
 // ───────────────────────────── Small pieces ─────────────────────────────
 
 @Composable
-internal fun XcAvatar(name: String, color: Color, online: Boolean, size: androidx.compose.ui.unit.Dp = 50.dp) {
+internal fun XcAvatar(name: String, color: Color, online: Boolean, size: androidx.compose.ui.unit.Dp = 50.dp, uid: String = "") {
     Box(Modifier.size(size)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(color), Alignment.Center) {
             Text(name.take(1), fontWeight = FontWeight.ExtraBold, color = Color(0xFF0B0D11), fontSize = (size.value * 0.36f).sp)
+            XcFace(uid)
         }
         val dot = if (size < 44.dp) 10.dp else 12.dp
         if (online) Box(Modifier.align(Alignment.BottomEnd).padding(1.dp).size(dot).clip(CircleShape).background(XcColors.Bg).padding(2.dp).clip(CircleShape).background(XcColors.Accent))
@@ -334,7 +336,7 @@ fun XcChatList(store: XcStore, query: String, onQuery: (String) -> Unit, filter:
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    XcAvatar(c.name, chatColor(c), c.online)
+                    XcAvatar(c.name, chatColor(c), c.online, uid = if (c.group) "" else c.peer)
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -581,7 +583,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     fun send() {
         val t = text.trim(); if (t.isEmpty()) return
         val r = reply
-        text = ""; reply = null
+        text = ""; reply = null; store.typing(chatId, false)
         XcSound.sent(ctx); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         scope.launch { store.sendText(chatId, t, r) }
     }
@@ -637,7 +639,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onBack), Alignment.Center) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
-                XcAvatar(chat.name, chatColor(chat), chat.online && !chat.group, 38.dp)
+                XcAvatar(chat.name, chatColor(chat), chat.online && !chat.group, 38.dp, if (chat.group) "" else chat.peer)
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { chatInfo = true }.padding(horizontal = 10.dp, vertical = 2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(chat.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1253,7 +1255,7 @@ private fun ForwardPicker(store: XcStore, from: String, m: XcMessage, onDone: ()
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
                 scope.launch { if (store.forward(c.id, m)) XcToast.show("Forwarded to ${c.name}"); onDone() }
             }.padding(vertical = 8.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                XcAvatar(c.name, chatColor(c), c.online, 40.dp)
+                XcAvatar(c.name, chatColor(c), c.online, 40.dp, if (c.group) "" else c.peer)
                 Text(c.name, Modifier.padding(start = 12.dp).weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.AutoMirrored.Filled.Send, "Send", Modifier.size(20.dp), tint = XcColors.Accent)
             }
@@ -1294,6 +1296,10 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
     var tab by remember { mutableIntStateOf(0) }
     var pickWall by remember { mutableStateOf(false) }
     var pickKeep by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    var tone by remember { mutableStateOf<String?>(null) }
+    val tones by XcTones.changed.collectAsState()
+    tone?.let { XcToneSheet(it, chat.name, null) { tone = null } }
     val linkRe = remember { Regex("""https?://[^\s]+""") }
     val media = messages.filter { it.photo != null }
     val links = messages.flatMap { m -> linkRe.findAll(m.text).map { it.value.trimEnd('.', ',', ')') to m }.toList() }
@@ -1307,7 +1313,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     Text(if (chat.group) "Group info" else "Contact info", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    XcAvatar(chat.name, chatColor(chat), false, 96.dp)
+                    XcAvatar(chat.name, chatColor(chat), false, 96.dp, if (chat.group) "" else chat.peer)
                     Text(chat.name, Modifier.padding(top = 12.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     val people = messages.filter { !it.mine && it.from != XcStore.SYSTEM }.map { it.fromName }.distinct()
                     Text(if (chat.group) (people + "You").joinToString(", ") else if (store.encrypted) "Test contact · sealed with your own keys" else "Xconnect chat",
@@ -1317,6 +1323,8 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
             item {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(XcColors.Card)) {
                     InfoRow(Icons.AutoMirrored.Outlined.VolumeOff, "Mute notifications", if (chat.muted) "On" else "Off") { store.toggleMute(chat.id) }
+                    if (!chat.group) InfoRow(Icons.Outlined.Call, "Ringtone", remember(tone, tones) { XcTones.label(ctx, "r_${chat.peer}") }) { tone = "r_${chat.peer}" }
+                    InfoRow(Icons.Outlined.MusicNote, "Message sound", remember(tone, tones) { XcTones.label(ctx, "m_${chat.id}") }) { tone = "m_${chat.id}" }
                     InfoRow(Icons.Outlined.Wallpaper, "Wallpaper", xcWallpapers.getOrNull(chat.wallpaper)?.first ?: "Default") { pickWall = true }
                     InfoRow(Icons.Outlined.Timer, "Disappearing messages", if (keep.isEmpty()) "${xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }}, fixed" else xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }) {
                         if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${xcKeepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true

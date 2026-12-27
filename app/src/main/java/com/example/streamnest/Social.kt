@@ -86,24 +86,25 @@ object Social {
 
     private fun url(path: String, t: String) = "${CloudConfig.DB_URL}/social/$path.json?auth=$t"
 
-    suspend fun get(path: String): JsonElement? = withContext(Dispatchers.IO) {
+    /** [quiet]: a refusal isn't shown to the user (extras like typing and pictures). */
+    suspend fun get(path: String, quiet: Boolean = false): JsonElement? = withContext(Dispatchers.IO) {
         val t = Cloud.token() ?: return@withContext null
         runCatching {
             Api.http.newCall(Request.Builder().url(url(path, t)).build()).execute().use { r ->
-                if (r.code == 401 || r.code == 403) { error.value = "Watch together needs the new Firebase rules (social)."; null }
+                if (r.code == 401 || r.code == 403) { if (!quiet) error.value = "Watch together needs the new Firebase rules (social)."; null }
                 else if (!r.isSuccessful) null else r.body?.string()?.let { Api.json.parseToJsonElement(it) }
             }
         }.getOrNull()
     }
 
-    suspend fun send(method: String, path: String, body: JsonElement? = null): String? = withContext(Dispatchers.IO) {
+    suspend fun send(method: String, path: String, body: JsonElement? = null, quiet: Boolean = false): String? = withContext(Dispatchers.IO) {
         val t = Cloud.token() ?: return@withContext null
         runCatching {
             val b = Request.Builder().url(url(path, t))
             val rb = (body ?: JsonNull).toString().toRequestBody(JSONT)
             when (method) { "PUT" -> b.put(rb); "PATCH" -> b.patch(rb); "POST" -> b.post(rb); "DELETE" -> b.delete(); else -> b.get() }
             Api.http.newCall(b.build()).execute().use { r ->
-                if (r.code == 401 || r.code == 403) error.value = "Watch together needs the new Firebase rules (social)."
+                if (!quiet && (r.code == 401 || r.code == 403)) error.value = "Watch together needs the new Firebase rules (social)."
                 if (r.isSuccessful) r.body?.string() ?: "" else null
             }
         }.getOrNull()
@@ -126,6 +127,14 @@ object Social {
     private suspend fun inbox(to: String, m: SocialMsg) {
         if (to.isBlank() || to == me) return
         send("POST", "inbox/$to", Api.json.encodeToJsonElement(SocialMsg.serializer(), m.copy(from = me, fromName = myName, sent = System.currentTimeMillis())))
+    }
+
+    /** 0.9.43: "typing…" for a friend's phone. One place per person (inbox/<friend>/typ_<you>), so it never piles up; the
+     *  friend's phone hears it live and deletes it. Older apps ignore it. */
+    suspend fun sendTyping(to: String, chat: String, on: Boolean): Boolean {
+        if (to.isBlank() || to == me || me.isBlank()) return false
+        val m = SocialMsg(t = "typing", from = me, fromName = myName, item = chat, plan = if (on) "on" else "off", sent = System.currentTimeMillis())
+        return send("PUT", "inbox/$to/typ_$me", Api.json.encodeToJsonElement(SocialMsg.serializer(), m), quiet = true) != null
     }
 
     /** Reloads your lists (friends, who sees you, who you see, shared titles, chats). */
@@ -244,7 +253,10 @@ object Social {
                     ConnectCalls.add(ctx, ConnectCalls.Entry(m.fromName, m.from, m.title, m.code, System.currentTimeMillis(), incoming = true))
                     SocialNotes.post(ctx, "${m.fromName} is waiting for you in the room", "${m.title} · join fast", id, code = m.code, by = m.from)
                 }
-                "msg" -> { gotMessage(m.item); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
+                "msg" -> { gotMessage(m.item); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) if (Feature.xconnect) XcChatNotes.message(ctx, m) else SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
+                // 0.9.43: heard live by XcCalls.take; what is left here is old. Nothing to reload for these.
+                "typing" -> { send("DELETE", "inbox/$me/$id", quiet = true); continue }
+                "pic" -> { XcFaces.heard(ctx, m); send("DELETE", "inbox/$me/$id", quiet = true); continue }
                 "chat" -> send("PUT", "mychats/$me/${m.item}", JsonPrimitive(true))
                 // 0.9.37 (Xconnect calls v1): ring / accept / decline / busy / cancel / missed / end. XcCalls deletes it.
                 "call" -> if (Feature.xcCalls) { XcCalls.init(ctx); XcCalls.onInbox(id, m) }
@@ -354,6 +366,7 @@ object Social {
 
     // ───────────── chats ─────────────
 
+    suspend fun chat(id: String): ChatInfo? = loadChat(id)
     private suspend fun loadChat(id: String): ChatInfo? {
         val o = get("chats/$id").obj() ?: return null
         return ChatInfo(id, names(o["members"].obj()), (o["group"] as? JsonPrimitive)?.booleanOrNull == true, o.s("name") ?: "", (o.l("ttl") ?: 72L).toInt(), o.s("by") ?: "")
