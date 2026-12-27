@@ -13,7 +13,7 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-    Release("0.9.47", "28 Dec 2026", "Shorter invite link", listOf("Xconnect's private space shares a short link that opens in any browser")),
+    Release("0.9.47", "28 Dec 2026", "Private space on every network", listOf("Messages and requests reach your private space on networks that block the server's own address", "A clear note when the server can't be reached", "A short invite link that opens in any browser")),
     Release("0.9.46", "28 Dec 2026", "Playing starts sooner", listOf(
         "All your sources are asked almost at once: when the first ones don't answer, the others no longer wait 20 seconds",
         "The first link that works turns the light green",
@@ -789,7 +789,7 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
-    Release("0.9.47", "28 Dec 2026", "Invite link on Cloudflare Pages (versionCode 109)", listOf("XcHub.INVITE = xconnects.pages.dev, used by Share invite link")),
+    Release("0.9.47", "28 Dec 2026", "Invite link on Cloudflare Pages (versionCode 109)", listOf("XcHub.INVITE = xconnects.pages.dev, used by Share invite link", "XcHub.roads: private space API, live link and web page go over the short address first, the server's own second; usernames the other way about")),
     Release("0.9.46", "28 Dec 2026", "Plugin start: head start 1.5 s, FoundPages on phones, PluginRest proof (versionCode 108)", listOf(
         "HeavyGate.await: 1.5 s without a usable light link opens it (was the whole quickWaitPluginsSec, 20 s); Prepare goWide timer 1.5 s in plugin mode; backup pick after 1 s (was 6 s), VegaMovies 1.5 s (was 8 s)",
         "FoundPages on phones (6 s limit, forgotten only when the page is broken); linksFrom asks a non-Latin title in English first",

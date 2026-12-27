@@ -255,6 +255,9 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
                 Text("Private", Modifier.weight(1f).padding(start = 12.dp), fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color.White)
                 RoundIcon(Icons.Outlined.Tune, "Private settings") { settings = true }
             }
+            val reached by XcPriv.reached.collectAsState()
+            if (real && !reached && remember(ch) { XcPriv.name(this@XcPrivateActivity) }.isNotBlank()) Text("Can't reach the server on this internet. New messages may be missing. Trying again…",
+                Modifier.padding(horizontal = 14.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x33E8323F)).padding(13.dp), fontSize = 14.sp, color = Color.White)
             val none = !real || (guests.isEmpty() && friends.isEmpty())
             if (none) Column(Modifier.fillMaxSize().padding(bottom = 110.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.Lock, null, Modifier.size(50.dp), tint = Color(0x99FFFFFF))
@@ -397,6 +400,10 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
     private fun Web(id: String) {
         val key = remember { XcPriv.token(this) }
         var bad by remember { mutableStateOf(false) }
+        // The short address first; the server's own when that one doesn't open.
+        val ways = remember { XcHub.roads("/x/") }
+        var way by remember { mutableIntStateOf(0) }
+        fun lost(v: WebView) { if (way + 1 < ways.size) { way++; v.post { v.loadUrl(ways[way]) } } else bad = true }
         BackHandler { val w = web; if (w == null) chat = null else w.evaluateJavascript("window.xgBack?xgBack():false") { r -> if (r != "true") chat = null } }
         Box(Modifier.fillMaxSize().background(Color(0xFF0C0E13)).statusBarsPadding().navigationBarsPadding().imePadding()) {
             if (key != null) AndroidView(factory = { c ->
@@ -406,16 +413,16 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
                     addJavascriptInterface(Bridge(id, key), "XG")
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
-                            if (r.url.host == XcHub.HOST && r.url.path.orEmpty().startsWith("/x")) return false
+                            if (r.url.scheme == "https" && r.url.host in XcHub.HOSTS) return false
                             if (r.isForMainFrame && (r.url.scheme == "https" || r.url.scheme == "http")) runCatching { startActivity(Intent(Intent.ACTION_VIEW, r.url)) }
                             return true
                         }
-                        override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) bad = true }
-                        override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: android.webkit.WebResourceResponse) { if (r.isForMainFrame) bad = true }
+                        override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) lost(v) }
+                        override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: android.webkit.WebResourceResponse) { if (r.isForMainFrame) lost(v) }
                     }
                     webChromeClient = object : WebChromeClient() {
                         override fun onPermissionRequest(q: PermissionRequest) = runOnUiThread {
-                            if (q.origin.host != XcHub.HOST) { q.deny(); return@runOnUiThread }
+                            if (q.origin.host !in XcHub.HOSTS) { q.deny(); return@runOnUiThread }
                             val need = q.resources.mapNotNull { when (it) { PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO; PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA; else -> null } }.toTypedArray()
                             asked = q to need; if (need.all(::has)) grant() else perms.launch(need)
                         }
@@ -429,13 +436,13 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
                             return runCatching { pick.launch(i); true }.getOrElse { files = null; shot = null; false }
                         }
                     }
-                    loadUrl("${XcHub.URL}/x/")
+                    loadUrl(ways[way])
                 }
             }, modifier = Modifier.fillMaxSize(), onRelease = { if (web === it) web = null; it.destroy() })
             if (bad || key == null) Column(Modifier.fillMaxSize().background(XcColors.Bg), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text("Can't reach the chat right now", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Text("Check your internet and try again.", Modifier.padding(vertical = 8.dp), fontSize = 15.sp, color = XcColors.Sub)
-                Pill("Try again", true, Modifier.width(180.dp)) { bad = false; web?.reload() }
+                Pill("Try again", true, Modifier.width(180.dp)) { bad = false; way = 0; web?.loadUrl(ways[0]) }
             }
         }
     }

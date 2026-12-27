@@ -1,7 +1,9 @@
 Xstream 0.9.47
 
 Xconnect:
-• The private space shares a short link that opens in any browser.
+• Messages and requests reach your private space on networks that block the server's own address.
+• A clear note when the server can't be reached.
+• A short invite link that opens in any browser.
 
 ---
 

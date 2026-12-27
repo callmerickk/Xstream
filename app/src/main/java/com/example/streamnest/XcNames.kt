@@ -70,13 +70,45 @@ object XcHub {
     /** 0.9.46: the short address people open in a browser (Cloudflare Pages, passes everything on to this server). */
     const val INVITE = "https://xconnects.pages.dev"
     private val JSONT = "application/json; charset=utf-8".toMediaType()
-    /** The answer's code (0 = no internet) and body. */
+    /** Pages of the server the app may show and trust. */
+    val HOSTS = setOf(HOST, "xconnects.pages.dev")
+
+    // 0.9.47: some networks can't reach the server's own address at all (seen on the owner's phone, 28 Dec 03:14: every
+    // connection to it timed out while the short address worked). So the short address goes first and the server's own is the
+    // way round; usernames are the other way about until the server offers them there too.
+    @Volatile private var direct = false
+    fun roads(path: String): List<String> {
+        val short = if (path.startsWith("/x/")) INVITE + path.drop(2) else INVITE + path.replace("/api/xconnect/", "/api/xc/")
+        val own = URL + path
+        return if (path.startsWith("/x/") && !direct) listOf(short, own) else listOf(own, short)
+    }
+    /** Cloudflare answers these itself when it can't reach the server. */
+    private fun lost(code: Int) = code in 502..530
+    private val http by lazy { Api.http.newBuilder().connectTimeout(7, java.util.concurrent.TimeUnit.SECONDS).callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    /** The answer's code (0 = no way through) and body. */
     suspend fun ask(method: String, path: String, token: String, body: JsonObject? = null): Pair<Int, JsonObject?> = withContext(Dispatchers.IO) {
-        runCatching {
-            val b = Request.Builder().url("$URL$path").header("Authorization", "Bearer $token")
-            when (method) { "POST" -> b.post((body ?: buildJsonObject { }).toString().toRequestBody(JSONT)); "DELETE" -> b.delete(); else -> b.get() }
-            Api.http.newBuilder().callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build().newCall(b.build()).execute().use { r -> r.code to runCatching { Api.json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject }.getOrNull() }
-        }.getOrDefault(0 to null)
+        var last: Pair<Int, JsonObject?> = 0 to null
+        for (u in roads(path)) {
+            val r = runCatching {
+                val b = Request.Builder().url(u).header("Authorization", "Bearer $token")
+                when (method) { "POST" -> b.post((body ?: buildJsonObject { }).toString().toRequestBody(JSONT)); "DELETE" -> b.delete(); else -> b.get() }
+                http.newCall(b.build()).execute().use { r -> r.code to runCatching { Api.json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject }.getOrNull() }
+            }.getOrNull() ?: continue
+            if (lost(r.first)) { last = r; continue }
+            if (path.startsWith("/x/")) direct = u.startsWith(URL)
+            return@withContext r
+        }
+        last
+    }
+    /** The live link, over whichever way works. */
+    fun open(client: okhttp3.OkHttpClient, path: String, token: String): okhttp3.Response? {
+        for (u in roads(path)) {
+            val r = runCatching { client.newCall(Request.Builder().url(u).header("Authorization", "Bearer $token").build()).execute() }.getOrNull() ?: continue
+            if (lost(r.code)) { r.close(); continue }
+            return r
+        }
+        return null
     }
 }
 

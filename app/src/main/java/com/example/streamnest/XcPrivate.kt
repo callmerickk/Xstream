@@ -30,7 +30,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import okhttp3.Request
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -52,6 +51,8 @@ object XcPriv {
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val chats = MutableStateFlow<List<PrivChat>>(emptyList())
     val changed = MutableStateFlow(0)
+    /** False = the last look didn't get through, so the list may be old. */
+    val reached = MutableStateFlow(true)
     /** The real space is open on screen: its messages don't also come as notifications. */
     @Volatile var open = false
     @Volatile private var app: Context? = null
@@ -127,6 +128,8 @@ object XcPriv {
     }
     suspend fun refresh(ctx: Context) {
         val (code, o) = XcHub.ask("GET", "/x/api/chats", token(ctx) ?: return)
+        if (reached.value != (code == 200)) ActLog.add("XC", "private chats: ${if (code == 200) "the server answers again" else "no answer ($code)"}")
+        reached.value = code == 200
         if (code == 401) { sp(ctx).edit().remove("token").remove("name").apply(); chats.value = emptyList(); return }
         val l = o?.get("chats")?.jsonArray ?: return
         chats.value = l.mapNotNull { e -> runCatching {
@@ -145,7 +148,7 @@ object XcPriv {
         if (!sp(ctx).contains("token")) return
         link = io.launch { listen() }
     }
-    private val sse by lazy { Api.http.newBuilder().readTimeout(70, java.util.concurrent.TimeUnit.SECONDS).build() }
+    private val sse by lazy { Api.http.newBuilder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS).readTimeout(70, java.util.concurrent.TimeUnit.SECONDS).build() }
     private suspend fun listen() {
         val ctx = app ?: return
         var wait = 2_000L
@@ -153,7 +156,7 @@ object XcPriv {
             val t = token(ctx) ?: return
             runCatching { refresh(ctx) }
             runCatching {
-                sse.newCall(Request.Builder().url("${XcHub.URL}/x/api/events").header("Authorization", "Bearer $t").build()).execute().use { r ->
+                XcHub.open(sse, "/x/api/events", t)?.use { r ->
                     if (r.code == 401) { sp(ctx).edit().remove("token").remove("name").apply(); return }
                     val src = r.body?.source()?.takeIf { r.isSuccessful } ?: return@use
                     wait = 2_000L
