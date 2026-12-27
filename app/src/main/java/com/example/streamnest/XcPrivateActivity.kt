@@ -140,7 +140,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         Cloud.init(applicationContext); SocialXcStore.init(applicationContext); XcPriv.start(applicationContext)
         if (Feature.xcCalls) XcCalls.init(applicationContext)
         wanted = intent.getStringExtra("open"); intent.removeExtra("open")
-        setContent { StreamNestTheme { AccessLocked { Body() } } }
+        setContent { StreamNestTheme { Body() } }
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); wanted = i.getStringExtra("open") ?: wanted; if (at == At.Real) openWanted() }
 

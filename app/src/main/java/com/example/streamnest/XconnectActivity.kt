@@ -143,6 +143,13 @@ class XconnectActivity : ComponentActivity() {
         enableEdgeToEdge()
         AppFront.init(application)
         XcImages.init(this)
+        if (intent.getBooleanExtra("demo", false)) {
+            val id = DemoStore.chats.value.first().id
+            XcWalls.file(this, id).outputStream().use { o -> resources.openRawResource(resources.getIdentifier("demo_wall", "raw", packageName)).use { it.copyTo(o) } }
+            getSharedPreferences("xcWalls", MODE_PRIVATE).edit().putString("k_$id", "gif").putFloat("d_$id", 0.15f).apply()
+            setContent { StreamNestTheme { Box(Modifier.fillMaxSize()) { XcChatScreen(DemoStore, id) {}; XcToastHost() } } }
+            return
+        }
         askedChat(intent)
         Cloud.init(applicationContext)
         SocialXcStore.init(applicationContext)
@@ -552,4 +559,11 @@ private fun XcFriendAsks() {
             Text("No", Modifier.clip(CircleShape).clickable { Social.answer(id, m, false) }.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = XcColors.Sub)
         }
     }
+}
+
+object DemoStore : com.example.streamnest.xconnect.XcStore by com.example.streamnest.xconnect.FakeXcStore {
+    override val editable: Boolean get() = true
+    private val gone = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    override fun edit(chatId: String, messageId: String, text: String) { android.util.Log.i("DEMO", "edit $text") }
+    override fun deleteForAll(chatId: String, messageIds: List<String>) { android.util.Log.i("DEMO", "delete ${messageIds.size}") }
 }
