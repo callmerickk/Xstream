@@ -270,7 +270,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     var hadFriendCam by remember(c.id) { mutableStateOf(c.video) }
     LaunchedEffect(friendCam, linked) {
         if (!linked) return@LaunchedEffect
-        if (friendCam && !hadFriendCam) { XcSound.camOn(ctx); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); if (!Call.camOn.value) ask = true }
+        if (friendCam && !hadFriendCam) { XcSound.camOn(ctx); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); if (!Call.camOn.value) { ask = true; controls = true } }
         if (!friendCam && hadFriendCam && c.phase == XcCallPhase.Connected && nowMs - c.connectedAt > 4_000) XcSound.camOff(ctx)
         if (!friendCam) ask = false
         hadFriendCam = friendCam
@@ -313,7 +313,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         // ── Top: small window, name, time, encrypted, flip ──
         val show = androidx.compose.animation.core.animateFloatAsState(if (controls) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 420f), label = "callBars")
         Column(
-            Modifier.fillMaxWidth().graphicsLayer { alpha = show.value; translationY = -(1f - show.value) * 60.dp.toPx() }
+            Modifier.fillMaxWidth().graphicsLayer { alpha = show.value; translationY = -(1f - show.value) * size.height }
                 .background(Brush.verticalGradient(listOf(Color(if (remote != null || self != null) 0x8C000000 else 0x00000000L), Color.Transparent)))
                 .pointerInput(Unit) { var d = 0f; detectVerticalDragGestures(onDragStart = { d = 0f }, onDragEnd = { if (d > 60.dp.toPx() && !c.phase.over && c.phase != XcCallPhase.Ringing) onSmall() }) { ch, dy -> ch.consume(); d += dy } }
                 .statusBarsPadding().padding(top = 10.dp, bottom = 24.dp),
