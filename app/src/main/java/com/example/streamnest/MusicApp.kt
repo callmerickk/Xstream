@@ -1008,7 +1008,7 @@ private fun MiniPlayer(onOpen: () -> Unit) {
             Art(t.artworkURL, 42.dp, corner = 4.dp)
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(t.artist, fontSize = 12.sp, color = MSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(now.error ?: t.artist, fontSize = 12.sp, color = if (now.error != null) Color(0xFFFF8A80) else MSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (now.buffering) CircularProgressIndicator(Modifier.size(22.dp).padding(2.dp), color = Color.White, strokeWidth = 2.dp)
             else IconButton({ MusicPlayer.toggle() }) { Icon(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", tint = Color.White) }
@@ -1185,7 +1185,7 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                     Icon(Icons.Default.Lyrics, "Lyrics", Modifier.size(18.dp), tint = Color.White)
                 }
             }
-            Text(t?.artist.orEmpty(), Modifier.clickable { t?.artist?.let(onArtist) }, fontSize = 15.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(now.error ?: t?.artist.orEmpty(), Modifier.clickable { t?.artist?.let(onArtist) }, fontSize = 15.sp, color = if (now.error != null) Color(0xFFFF8A80) else Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Sound quality: 160 kbps on Wi-Fi (kept the whole song), auto on mobile data.
             if (t != null) Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).background(Color(0x33000000)).padding(horizontal = 9.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically) {

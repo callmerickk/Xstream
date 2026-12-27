@@ -77,6 +77,7 @@ object XcCalls {
         loadHistory()
         io.launch { for (list in effects) list.forEach { e -> runCatching { run(e) }.onFailure { ActLog.add("XCALL", "step failed: ${it.javaClass.simpleName} ${it.message}") } } }
         inbox = io.launch { listen() }
+        io.launch { repeat(20) { if (Cloud.user.value != null) { Call.warmRelay(); return@launch }; delay(3000) } }   // 0.9.39: call servers ready before the first call
     }
 
     // ───────────── start / answer ─────────────
@@ -221,9 +222,14 @@ object XcCalls {
     internal suspend fun onInbox(id: String, m: SocialMsg) {
         if (!Feature.xcCalls || m.t != "call" || !seenMsgs.add(id)) return
         if (seenMsgs.size > 300) synchronized(seenMsgs) { seenMsgs.remove(seenMsgs.first()) }
-        runCatching { Social.send("DELETE", "inbox/${Together.me}/$id") }
         if (app == null) return
+        // 0.9.39: who is calling is checked first and the message is deleted after. When the friends list couldn't be read
+        // (weak internet) the call is kept and looked at again by the next inbox check, instead of being lost.
         if (!Social.approved(m.from)) runCatching { Social.refresh() }
+        if (!Social.approved(m.from) && Social.friends.value.isEmpty() && System.currentTimeMillis() - m.sent < 60_000) {
+            seenMsgs.remove(id); ActLog.add("XCALL", "friends list not loaded yet: the call is checked again"); return
+        }
+        io.launch { runCatching { Social.send("DELETE", "inbox/${Together.me}/$id") } }
         if (!Social.approved(m.from)) { ActLog.add("XCALL", "a call from someone who isn't your friend was ignored"); return }
         val video = m.title == "video"
         if (m.plan == XcCallAction.RING) {

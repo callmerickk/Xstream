@@ -122,6 +122,7 @@ class MusicActivity : ComponentActivity() {
                         }
                     }
                 }
+                SnackHost()   // 0.9.39: "Couldn't play …" is shown in Music too
             }
         }
     }

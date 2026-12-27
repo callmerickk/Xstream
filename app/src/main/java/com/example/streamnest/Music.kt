@@ -75,7 +75,7 @@ class MusicService : MediaSessionService() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val player = ExoPlayer.Builder(ctx, renderers)
             // "ytmpd://track/<id>": a song with a video, as one DASH manifest made on the spot (see YtDirect.dashManifest).
-            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast()))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -252,6 +252,14 @@ object MusicPlayer {
             val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
             controller = mc
             var retried: String? = null
+            var tries = 0            // 0.9.39: how often this song was asked again
+            var waited: String? = null   // 0.9.39: the song that already got its 30 s wait
+            var ownSkip = false      // 0.9.39: the app skipped, not you: the failure count goes on
+            fun skipOn(why: String) {
+                val t = queue.value.getOrNull(mc.currentMediaItemIndex)?.title?.ifBlank { null } ?: "this song"
+                if (mc.hasNextMediaItem()) { Snack.show("Couldn't play $t · $why. Skipped"); ownSkip = true; mc.seekToNextMediaItem(); mc.prepare(); mc.play() }
+                else Snack.show("Couldn't play $t · $why")
+            }
             // Resume by itself the moment the internet is back.
             runCatching {
                 val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
@@ -271,7 +279,9 @@ object MusicPlayer {
                 override fun onEvents(player: Player, events: Player.Events) = publish()
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     val id = mc.currentMediaItem?.mediaId.orEmpty()
-                    val vid = id.substringAfterLast('/')
+                    // 0.9.39: the saved addresses are kept without "yt:". With it, a refused address was never dropped
+                    // and the "fresh" one was the same address again.
+                    val vid = id.substringAfterLast('/').removePrefix("yt:")
                     MusicLog.add("play error · $vid · ${error.errorCodeName} · ${error.cause?.message?.take(120) ?: error.message}")
                     // 0.9.34: a 403 while playing means YouTube now refuses that client's links: switch client, same song.
                     val refused = generateSequence(error.cause) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().any { it.responseCode == 403 }
@@ -291,11 +301,13 @@ object MusicPlayer {
                     if (unplayable != null) {
                         now.value = now.value.copy(error = unplayable.message)
                         MusicLog.add("skipped · $vid · ${unplayable.reason}")
-                        if (mc.hasNextMediaItem()) { mc.seekToNextMediaItem(); mc.prepare(); mc.play() }
+                        skipOn(unplayable.reason)
                         return
                     }
-                    if (retried != id) {
-                        retried = id
+                    // 0.9.39: a refused address gets two more tries (another client, then the other sources).
+                    if (retried != id) tries = 0
+                    if (tries < (if (refused) 2 else 1)) {
+                        tries++; retried = id
                         YtDirect.forget(vid)
                         val at = mc.currentPosition
                         MusicLog.add("retrying the same song with a fresh address")
@@ -305,7 +317,9 @@ object MusicPlayer {
                     // 0.9.21: YouTube's bot-check comes in bursts. After 2 failures in a row (or when it's
                     // limiting) don't burn through the queue: wait 30 s and try the same song again.
                     failStreak++
-                    if (YtDirect.blocked() || failStreak >= 2) {
+                    // 0.9.39: once per song, so one bad song can't hold the queue.
+                    if ((YtDirect.blocked() || failStreak >= 2) && waited != id) {
+                        waited = id
                         val idx = mc.currentMediaItemIndex
                         now.value = now.value.copy(error = "YouTube is limiting for a moment · retrying in 30 s")
                         MusicLog.add("limited: $failStreak failures in a row, retrying $vid in 30 s instead of skipping")
@@ -318,13 +332,14 @@ object MusicPlayer {
                     }
                     now.value = now.value.copy(error = "Couldn't play this song")
                     MusicLog.add(if (mc.hasNextMediaItem()) "skipping to the next song after the error" else "stopped: error on the last song in the queue")
-                    if (mc.hasNextMediaItem()) { mc.seekToNextMediaItem(); mc.prepare(); mc.play() }
+                    skipOn(if (refused) "the address was refused" else "no answer")
                 }
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                     if (mediaItem?.mediaId != retried) retried = null
-                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) { failStreak = 0; retryHandler.removeCallbacksAndMessages(null) }
+                    val own = ownSkip; ownSkip = false
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && !own) { failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) }
                 }
-                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { failStreak = 0; retryHandler.removeCallbacksAndMessages(null) } }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) } }
             })
             pending?.invoke(); pending = null
             publish()
@@ -344,7 +359,7 @@ object MusicPlayer {
         val playing = mc.isPlaying || (inRoom() && buffering && mc.playWhenReady)
         now.value = Now(t, playing, buffering, mc.currentPosition.coerceAtLeast(0),
             mc.duration.takeIf { it > 0 } ?: (t?.durationMs ?: 0), i, mc.shuffleModeEnabled, mc.repeatMode,
-            if (t?.id == prev) now.value.error else null)
+            if (t?.id == prev && !mc.isPlaying) now.value.error else null)   // 0.9.39: playing = no old error left
         saveSession(t?.id != prev || playing != lastSavedPlaying)
         if (t != null && t.id != prev) {
             // 0.9.23.1: one "cover ready · source · ms" line for every song that starts.

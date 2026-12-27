@@ -109,6 +109,10 @@ object ActLog {
         Regex("(?i)(token|auth|key|apikey|api_key|sig|signature|password|pass|secret|session)=([^&\\s]+)") to "$1=•••",
         Regex("(?i)(auth_token|refresh_token|access_token)[\"'%:A-Za-z0-9]*?([A-Za-z0-9._-]{12,})") to "$1:•••",
         Regex("(?i)pengu\\.uk/[^/\\s]{20,}/") to "pengu.uk/•••/",
+        // 0.9.39: an add-on's private id (its address is personal) never reaches the log.
+        Regex("(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b") to "•id•",
+        Regex("(?i)/(stremio|u|user|c|config)/[^/\\s?]{6,}") to "/$1/•••",
+        Regex("/eyJ[A-Za-z0-9_\\-%=+]*") to "/•••",
         Regex("/[A-Za-z0-9_\\-%]{48,}") to "/•••",
     )
     fun mask(s: String): String = maskRx.fold(s) { acc, (rx, r) -> rx.replace(acc, r) }
@@ -143,7 +147,7 @@ object ActLog {
     fun clear() { dir?.listFiles()?.forEach { it.delete() } }
 
     /** The app is crashing: written straight away (the queue wouldn't be flushed). */
-    fun crash(text: String) { runCatching { flush(); fileFor(today()).appendText("${timeFmt.format(Date())} ERROR  crash · ${text.take(4000).replace("\n", " | ")}\n") } }
+    fun crash(text: String) { runCatching { flush(); fileFor(today()).appendText("${timeFmt.format(Date())} ERROR  crash · ${mask(text.take(4000)).replace("\n", " | ")}\n") } }
 
     /** All 3 days of this device in one text (for Share). */
     /**
@@ -240,6 +244,11 @@ object ActLog {
 
     // ── Network: every request (images left out), its answer and time ──
 
+    /** 0.9.39: the path with anything that looks like a private id hidden (long pieces mixing letters and digits). */
+    internal fun plainPath(p: String): String = mask(p).split('/').joinToString("/") { s ->
+        if (s.length >= 14 && !s.startsWith("tt") && '.' !in s && '%' !in s && s.any { it.isDigit() } && s.any { it.isLetter() }) "•••" else s
+    }.take(90)
+
     object Net : Interceptor {
         private val mediaRx = Regex("(?i)\\.(m4s|ts|mp4|mkv|m3u8|mpd|aac|vtt|srt)$|/dash/|/hls/|/videoplayback")
         private val imgRx = Regex("(?i)\\.(jpe?g|png|webp|gif|svg|avif)(\\?|$)|image\\.tmdb\\.org|images\\.metahub|/t/p/w\\d+/|/poster/|/background/|/logo/")
@@ -248,7 +257,7 @@ object ActLog {
             val u = req.url
             val skip = imgRx.containsMatchIn(u.toString()) || u.host.endsWith("firebaseio.com") || u.host.endsWith("firebasedatabase.app")
             val t0 = SystemClock.elapsedRealtime()
-            val what = "${req.method} ${u.host}${u.encodedPath.take(90)}"
+            val what = "${req.method} ${u.host}${plainPath(u.encodedPath)}"
             // 0.9.1 (hostDown): a server that can't be reached twice in a row (while others answer) is skipped for
             // 10 minutes, so dead mirrors stop costing 15–45 s on every search. Off = every request as before.
             val hd = Feature.hostDown && !mediaRx.containsMatchIn(u.encodedPath)
@@ -311,7 +320,7 @@ object ActLog {
      * arrived; "xshared/logs" takes every signed-in account's (as in Xstream). Each device says its app and version.
      */
     private val LOG_ROOT = "${CloudConfig.DB_URL}/xshared/logs"
-    private val importantRx = Regex("(?i)(\\bTOUR\\b|\\bTOGETHER\\b|\\bROOM\\b|\\bCALL\\b|length check|\\bERROR\\b|crash|app ended|froze|not responding|exception|failed|refused|can't play|cannot play|no streams|no links|nothing found|first picture|= ✓|stopped|gave up|timeout|timed out|HTTP [45]\\d\\d|wake word|live (closed|failed)|APP +opened|SWITCH|ladder|swap:|wrong title|MBDIRECT|SITE |plugins changed|NOSTREAM|PLAYFAIL|buffering at|playing again after|Watch next|93 %|episode ended|4K:|start · |opening the player|nothing played|screen rebuilt|display change|re-attached|glass · |data · |quality lane|launch · |cache · |manual start)")
+    private val importantRx = Regex("(?i)(\\bTOUR\\b|\\bTOGETHER\\b|\\bROOM\\b|\\bCALL\\b|length check|\\bERROR\\b|crash|app ended|froze|not responding|exception|failed|refused|can't play|cannot play|no streams|no links|nothing found|first picture|= ✓|stopped|gave up|timeout|timed out|HTTP [45]\\d\\d|wake word|live (closed|failed)|APP +opened|SWITCH|ladder|swap:|wrong title|MBDIRECT|SITE |plugins changed|NOSTREAM|PLAYFAIL|buffering at|playing again after|Watch next|93 %|episode ended|4K:|start · |opening the player|nothing played|screen rebuilt|display change|re-attached|glass · |data · |quality lane|launch · |cache · |frames · |manual start)")
 
     /** Sends the important lines written since the last upload (errors, crashes, play results) to shared/logs. */
     /** "Fire TV Stick 4K (TV)" instead of Amazon's codes (AFTMM…), so the TV is easy to find in the developer list. */

@@ -321,7 +321,7 @@ object YtDirect {
     private val musicFailed = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** Drop a song's saved address (it can stop working when the network changes); the next play asks again. */
     /** 0.9.22: keep an address found elsewhere (the SimpMusic plugin) so the player uses it. */
-    fun keep(videoId: String, m: MusicSrc) { musicCache[videoId] = System.currentTimeMillis() to m; musicFailed.remove(videoId) }
+    fun keep(videoId: String, m: MusicSrc) { clientOf.remove(videoId); musicCache[videoId] = System.currentTimeMillis() to m; musicFailed.remove(videoId) }
     fun cached(videoId: String) = musicCache[videoId]?.let { (at, _) -> System.currentTimeMillis() - at < 3 * 3600_000L } == true
     fun forget(videoId: String) { musicCache.remove(videoId); musicFailed.remove(videoId) }
     /** 0.9.34: which client gave each song's address, and clients whose links YouTube refuses (403 while playing). */
@@ -329,8 +329,13 @@ object YtDirect {
     private val clientBadUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun clientBad(name: String?) = name != null && (clientBadUntil[name] ?: 0L) > System.currentTimeMillis()
     /** A song's link answered the 1-byte check but YouTube refused it while playing: stop using that client for 6 h. */
+    /** 0.9.39: how many times YouTube refused this song while playing. Twice = its other sources are asked instead. */
+    private val refusals = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Int>>()
+    fun refusedTwice(videoId: String) = refusals[videoId]?.let { (at, n) -> n >= 2 && System.currentTimeMillis() - at < 30 * 60_000L } == true
     fun streamRefused(videoId: String) {
-        val c = clientOf[videoId]
+        val now = System.currentTimeMillis()
+        refusals[videoId] = now to ((refusals[videoId]?.takeIf { now - it.first < 30 * 60_000L }?.second ?: 0) + 1)
+        val c = clientOf.remove(videoId)
         musicCache.remove(videoId); musicFailed.remove(videoId)
         if (c == null || clientBad(c)) return
         clientBadUntil[c] = System.currentTimeMillis() + 6 * 3600_000L
@@ -361,8 +366,9 @@ object YtDirect {
         val deadline = t0 + LOOKUP_MS
         val (key, visitor) = watchConfig(videoId)
         val tried = mutableListOf<String>()
-        // Refused clients go last (still tried if nothing else answers).
-        for (c in clients.sortedBy { if (clientBad(it.name)) 1 else 0 }) {
+        // 0.9.39: refused clients are left out (their links pass the 1-byte check and are refused again while playing),
+        // so the song reaches its other sources (JioSaavn).
+        for (c in clients.filterNot { clientBad(it.name) }) {
             if (blocked()) break
             val left = deadline - System.currentTimeMillis()
             if (left < 1_000L) { tried += "15 s used up"; break }

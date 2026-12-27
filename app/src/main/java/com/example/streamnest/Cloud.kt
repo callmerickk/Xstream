@@ -518,10 +518,13 @@ object Cloud {
             val u = user.value ?: return
             val t = token()
             if (t == null) { status.value = "Offline — will retry"; delay(backoff); backoff = (backoff * 2).coerceAtMost(60_000L); continue }
+            // 0.9.39: why the link ended goes to the log (it only ever said "error").
+            val t0 = System.currentTimeMillis(); var stage = "connect"; var events = 0
             val result = runCatching {
                 val req = Request.Builder().url("${CloudConfig.DB_URL}/users/${u.uid}.json?auth=$t").header("Accept", "text/event-stream").build()
                 sse.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) return@use if (r.code == 401) "denied" else "error"
+                    if (!r.isSuccessful) { stage = "HTTP ${r.code}"; return@use if (r.code == 401) "denied" else "error" }
+                    stage = "open ${r.protocol}"
                     val src = r.body?.source() ?: return@use "error"
                     var event = ""
                     while (true) {
@@ -531,7 +534,7 @@ object Cloud {
                             line.startsWith("data:") -> {
                                 val data = line.substringAfter(':').trim()
                                 when (event) {
-                                    "put", "patch" -> { handleEvent(event, data); backoff = 2000L }
+                                    "put", "patch" -> { stage = "event $event"; handleEvent(event, data); events++; stage = "open"; backoff = 2000L }
                                     "cancel" -> return@use "denied"
                                     "auth_revoked" -> return@use "reauth"
                                 }
@@ -540,7 +543,10 @@ object Cloud {
                     }
                     "closed"
                 }
-            }.getOrElse { "error" }
+            }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e   // stopped on purpose: not an error
+                stage += " · ${e.javaClass.simpleName}: ${e.message?.take(80)}"; "error"
+            }
             when (result) {
                 "reauth" -> tokenLock.withLock { idExp = 0L }
                 "denied" -> {
@@ -549,7 +555,7 @@ object Cloud {
                     tokenLock.withLock { idExp = 0L }
                     delay(30_000)
                 }
-                else -> { status.value = "Offline — will retry"; ActLog.add("SYNC", "link $result · retry in ${backoff / 1000}s"); delay(backoff); backoff = (backoff * 2).coerceAtMost(60_000L) }
+                else -> { status.value = "Offline — will retry"; ActLog.add("SYNC", "link $result · $stage · lived ${System.currentTimeMillis() - t0} ms · $events events · net ${ActLog.netHandle()} · retry in ${backoff / 1000}s"); delay(backoff); backoff = (backoff * 2).coerceAtMost(60_000L) }
             }
         }
     }

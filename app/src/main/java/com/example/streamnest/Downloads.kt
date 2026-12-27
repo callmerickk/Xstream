@@ -176,7 +176,17 @@ fun DownloadsSection(onPlay: (Screen.Player) -> Unit) {
     }
     var tick by remember { mutableIntStateOf(0) }
     var joining by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<Dl?>(null) }   // 0.9.39: a tap on the bin asks first
     LaunchedEffect(Unit) { while (true) { delay(1000); tick++ } }
+    asking?.let { d ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text("Delete ${d.title}${d.epLabel?.let { " $it" } ?: ""}?") },
+            text = { Text("You'll need to download it again to watch offline.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { asking = null; Downloads.remove(ctx, d); Snack.show("Download deleted") }) { Text("Delete", color = Color(0xFFFF6B73)) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { asking = null }) { Text("Keep it") } },
+        )
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Downloads", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -231,7 +241,7 @@ fun DownloadsSection(onPlay: (Screen.Player) -> Unit) {
                 if (st.done) Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0x22FFFFFF)), Alignment.Center) {
                     Icon(Icons.Default.PlayArrow, "Play", Modifier.size(22.dp))
                 }
-                Box(Modifier.padding(start = 8.dp).size(40.dp).clip(CircleShape).clickable { Downloads.remove(ctx, d) }, Alignment.Center) {
+                Box(Modifier.padding(start = 8.dp).size(40.dp).clip(CircleShape).clickable { asking = d }, Alignment.Center) {
                     Icon(Icons.Default.Delete, "Delete download", Modifier.size(20.dp), tint = Color(0xFFB6BDCC))
                 }
             }

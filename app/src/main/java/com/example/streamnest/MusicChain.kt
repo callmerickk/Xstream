@@ -18,11 +18,13 @@ object MusicChain {
     /** The song's audio, or [Unplayable]. [force]: a tap / the song about to play (ignores the 40 s failed-memory). */
     suspend fun audio(videoId: String, force: Boolean = true): YtDirect.MusicSrc {
         val t0 = android.os.SystemClock.elapsedRealtime()
-        YtDirect.music(videoId, force)?.let { return it }
-        val why = mutableListOf("YouTube: " + (YtDirect.lastReason[videoId] ?: "no audio"))
+        // 0.9.39: refused twice while playing: straight to the other sources.
+        val skipYt = YtDirect.refusedTwice(videoId)
+        if (YtDirect.cached(videoId) || !skipYt) YtDirect.music(videoId, force)?.let { return it }
+        val why = mutableListOf("YouTube: " + (if (skipYt) "refused while playing" else YtDirect.lastReason[videoId] ?: "no audio"))
         note(videoId, "Trying another source…")
         try {
-            YtDirect.musicSignedIn(videoId)?.let { return done(videoId, "signed-in YouTube Music", t0, it) }
+            if (!skipYt) YtDirect.musicSignedIn(videoId)?.let { return done(videoId, "signed-in YouTube Music", t0, it) }
             why += "signed-in: no audio"
             SimpMusic.audio(videoId)?.let { return done(videoId, "SimpMusic", t0, it) }
             why += "SimpMusic: no audio"

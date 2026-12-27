@@ -79,7 +79,7 @@ object CrashLog {
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             val prefs = ctx.getSharedPreferences("crashlog", Context.MODE_PRIVATE)
             val seen = prefs.getLong("exitSeen", 0L)
-            val list = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 8).filter { it.timestamp > seen }
+            val list = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 30).filter { it.timestamp > seen }
             list.sortedBy { it.timestamp }.forEach { e ->
                 val why = when (e.reason) {
                     android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "low memory (Android closed it)"
@@ -93,6 +93,8 @@ object CrashLog {
                     android.app.ApplicationExitInfo.REASON_EXIT_SELF -> null
                     else -> "other (${e.reason})"
                 } ?: return@forEach
+                // 0.9.39: 13 = the phone tidying up the background, 16 = the app was updated: not errors.
+                if (e.reason == 13 || e.reason == 16) { ActLog.add("APP", if (e.reason == 16) "restarted by an app update" else "closed in the background by the phone"); return@forEach }
                 val mem = "pss ${e.pss / 1024} MB · rss ${e.rss / 1024} MB"
                 // Closed while in the background (the phone tidying up, e.g. vivo every few minutes): not an error.
                 if (e.reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY &&

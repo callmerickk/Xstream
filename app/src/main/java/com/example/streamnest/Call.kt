@@ -287,15 +287,34 @@ object Call {
     @Volatile private var room: String? = null
     private var sigJob: Job? = null
 
+    private var relayJob: Job? = null
+    private var watchJob: Job? = null
+    private val offers = HashMap<String, Int>()   // 0.9.39: offers per friend in this room (a lost one is sent again)
+
+    /** 0.9.39: gets both call servers' passwords ahead of time (kept for hours), so a call never waits for them. */
+    fun warmRelay() { scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { fetchRelay() } } }
+
+    /** 0.9.39: a connection that never got going (its offer or answer was lost), or that failed. */
+    private fun isStuck(p: Peer): Boolean = System.currentTimeMillis().let { now -> when (p.pc.iceConnectionState()) {
+        PeerConnection.IceConnectionState.FAILED, PeerConnection.IceConnectionState.CLOSED, PeerConnection.IceConnectionState.NEW -> now - p.made > 8_000
+        PeerConnection.IceConnectionState.CHECKING -> now - p.made > 15_000
+        else -> false
+    } }
+
     fun onRoom(code: String) {
         scope.launch {
             room = code
             status.value = ""
             // 0.9.8: this room's muted friends are remembered.
             if (Feature.wt2) _peerMuted.value = app?.getSharedPreferences("call", Context.MODE_PRIVATE)?.getStringSet("muted_$code", emptySet())?.toSet() ?: emptySet()
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fetchRelay() }
+            // 0.9.39: listen first. The passwords were fetched before listening, so the friend's offer could arrive (and be
+            // deleted) while nobody heard it, and the call stayed on "Connecting…".
             sigJob?.cancel()
             sigJob = scope.launch { Together.sig.collect { (from, msg) -> runCatching { onSignal(from, msg) } } }
+            offers.clear()
+            relayJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { fetchRelay() } }
+            watchJob?.cancel()
+            watchJob = scope.launch { while (isActive && room == code) { delay(3_000); if (peers.values.any { isStuck(it) }) onMembers(Together.members.value.filterKeys { Social.approved(it) }) } }
             if (statsJob == null) statsJob = scope.launch { statsLoop() }
             if (Feature.wt2) startSaver()
         }
@@ -309,12 +328,18 @@ object Call {
             val now = Together.serverNow()
             val here = m.filter { (uid, v) -> uid != me && v.rtc && now - v.seen < 40_000 }.keys
             peers.keys.filter { it !in here }.forEach { close(it) }
+            // 0.9.39: a first offer waits at most 1.5 s for the call servers (usually they are ready).
+            if (here.any { me < it && it !in peers }) relayJob?.takeIf { it.isActive }?.let { j -> kotlinx.coroutines.withTimeoutOrNull(1_500) { j.join() } }
+            if (room == null) return@launch
             here.forEach { uid ->
                 val p = peers[uid]
                 // Only the one with the smaller id calls, so two calls never cross. A call that didn't connect is retried.
-                val stuck = p != null && p.pc.iceConnectionState().let { it == PeerConnection.IceConnectionState.FAILED || it == PeerConnection.IceConnectionState.CLOSED } &&
-                    System.currentTimeMillis() - p.made > 8_000
-                if (me < uid && (p == null || stuck)) { if (stuck) close(uid); offer(uid) }
+                val stuck = p != null && isStuck(p)
+                val n = offers[uid] ?: 0
+                if (me < uid && (p == null || (stuck && n < 6))) {
+                    if (stuck) { ActLog.add("ROOM", "call · no connection yet, asking again (${n + 1})"); close(uid) }
+                    offers[uid] = n + 1; offer(uid)
+                }
             }
             refreshVideos()
         }
@@ -347,7 +372,7 @@ object Call {
                     when (s) {
                         PeerConnection.IceConnectionState.CHECKING -> if (status.value != "Connected") status.value = "Connecting call…"
                         PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
-                            status.value = "Connected"; logRoute(peer); linked.value = linked.value + uid
+                            offers.remove(uid); status.value = "Connected"; logRoute(peer); linked.value = linked.value + uid
                             if (Feature.wt2 && dataSaver.value) peer?.let { tellSaver(it) }   // 0.9.8: a new call learns we're saving
                         }
                         PeerConnection.IceConnectionState.FAILED -> {

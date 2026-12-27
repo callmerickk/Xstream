@@ -24,6 +24,7 @@ class CsSettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         CommonActivity.host = this
         CommonActivity.allowScreens++
+        PluginRest.wakeAll()   // 0.9.39: a check may be completed here, so every plugin is asked again
         val key = intent.getStringExtra("key")
         val plug = key?.let { CsPlugins.loaded[it]?.plugin } as? Plugin
         val open = plug?.openSettings

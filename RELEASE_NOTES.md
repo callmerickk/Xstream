@@ -1,9 +1,8 @@
-Xstream 0.9.20
+Xstream 0.9.39
 
-Music:
-• Sharp covers from the very first song: the song you tap now gets its full-size album art (playing screen, pill, notification, lock screen and widget), not the small video picture.
-• Playing screen like the preview: more space around the covers, the room takes the cover's colour under a glass layer.
-• Up next, Lyrics and Related open as a floating glass panel with one smooth animation; switch between them with the glass pill.
-• Home: the top grid without a title, shuffled every time you open Home, turning its page by itself every 20 seconds.
-• Videos play in Auto quality from the start, so turning to landscape doesn't reload or buffer.
-• Widget: dark glass with a glow in the cover's colour.
+• Songs: when YouTube refuses a song, Xstream now really gets a new address, then tries JioSaavn. If nothing works you see why it was skipped.
+• Calls: the phone that joins listens first, so the first call no longer stays on "Connecting…". A lost connection is asked for again.
+• Videos: a refused link is left at once, and a copy that was already rejected isn't picked again.
+• Plugins: a site that doesn't answer or wants its own check rests for a while. "Not found" never rests a plugin.
+• Downloads: the bin asks before it deletes.
+• Privacy: your add-ons' private ids no longer reach the logs.

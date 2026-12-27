@@ -247,6 +247,8 @@ object PluginSources {
         fun log(s: String) = ActLog.add("CSPLAY", "${api.name}: $s")
         val tSearch = System.currentTimeMillis()
         var searchErr = false
+        if (!BuildConfig.IS_TV && PluginRest.resting(apiKey(api), tSearch)) return emptyList()   // 0.9.39
+        var siteDown = false        // 0.9.39: timed out or sent its own check page (other spellings can't help)
         val nsKey = NoStream.key(name, season, episode)
         if (apiKey(api) in noSearch || dead(apiKey(api))) return emptyList()          // a browse-only provider (Disney / Marvel shelves…)
         // TV 0.8.4: a plugin whose every search fails for two titles in a row (NetflixM / HotstarM: "Failed to verify
@@ -286,6 +288,7 @@ object PluginSources {
             lastTimeout = e is java.net.SocketTimeoutException || e.cause is java.net.SocketTimeoutException || e.javaClass.simpleName.contains("Timeout")
             // 0.9.36: a web page instead of an answer = the site wants something first (its own verification page).
             val page = e.javaClass.simpleName.startsWith("JsonParse") && e.message.orEmpty().contains("character ('<'")
+            siteDown = page || lastTimeout
             log(if (page) "search \"$q\" failed: the site sent a web page instead of results (it asks for its own verification: Source Test \u203a CloudStream)"
                 else "search \"$q\" failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)); null
         }
@@ -299,7 +302,7 @@ object PluginSources {
                 lastTimeout = false
                 val f = searchOnce(q, if (i == 0) 20_000 else 12_000)
                     ?: (if (BuildConfig.IS_TV && i == 0 && lastTimeout) { log("slow — asking \"$q\" again"); searchOnce(q, 20_000) } else null)
-                    ?: continue
+                    ?: if (!BuildConfig.IS_TV && siteDown) break else continue
                 found = (found.orEmpty() + f).distinctBy { it.url }
                 cands = ranked(found, name, year, series, season)
                 if (cands.isNotEmpty()) { if (i > 0) log("found with \"$q\""); break }
@@ -317,11 +320,18 @@ object PluginSources {
         }
         // 0.9.9: a name in another script (TMDB's Hindi title) failed or matched nothing (CNCVerse Netflix: "वाइब" →
         // MissingKotlinParameterException): once more with the English / original name.
-        if (!altTried && !latin(name) && (found == null || cands.isEmpty())) {
+        if (!altTried && !latin(name) && (found == null || cands.isEmpty()) && (BuildConfig.IS_TV || !siteDown)) {
             val en = englishFor(name)
             if (en != null) {
                 log("search \"$name\" ${if (found == null) "failed" else "matched nothing"} — asking again with \"$en\"")
                 return linksFrom(api, en, year, series, season, episode, retried = retried, onLink = onLink, altTried = true)
+            }
+        }
+        if (!BuildConfig.IS_TV) {
+            if (found != null) PluginRest.ok(apiKey(api))
+            else if (siteDown && ActLog.netHandle() != 0L) {
+                val ms = PluginRest.failed(apiKey(api), altKey(name), System.currentTimeMillis())
+                if (ms > 0) log("no answer or a check page for two titles: left alone for ${ms / 60_000} min")
             }
         }
         if (BuildConfig.IS_TV) {

@@ -331,7 +331,7 @@ fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, c
         // TV 0.8.4: a streaming playlist climbs to its best quality as soon as 1.5 s are loaded (adding better pieces after
         // what is loaded — nothing thrown away, no pause); the phone keeps its 3 s.
         androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(if (tv) 1_500 else 3_000, 25_000, 6_000, if (tv) 0.75f else 0.7f))
-    return ExoPlayer.Builder(ctx, renderers).setLoadControl(load).setTrackSelector(selector).setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+    return ExoPlayer.Builder(ctx, renderers).setLoadControl(load).setTrackSelector(selector).setMediaSourceFactory(DefaultMediaSourceFactory(dataSource).setLoadErrorHandlingPolicy(RefusedFast()))
         // Seeking may land up to 0.3 s off the exact spot: much faster jumps on big files (as CloudStream does).
         .setSeekParameters(androidx.media3.exoplayer.SeekParameters(300_000L, 0L))
         .build().also { PlayerCount.add(it); if (hold0 != null) HiddenCap.track(it, hold0); if (Feature.noVlc) logDecoders(it) }.apply {
@@ -2537,7 +2537,8 @@ fun PlayerScreen(
             val f = vm.filtered(l)
             noteAnswer(f.list, done)
             // Never links the title page already found broken; the most reliable providers (Source Test) first.
-            pool = f.list.filter { it.stream.url !in tried }.sortedByDescending { Ranker.score(it) }
+            // 0.9.39: nor a copy or source already rejected for this title (the same fake file came back 4 times).
+            pool = f.list.filter { it.stream.url !in tried && it.addonName !in wrongAddons && it.stream.url?.let { u -> fileId(u) !in badFiles } != false }.sortedByDescending { Ranker.score(it) }
             hiddenAll = f.forcedEmpty
             picked = when {
                 pool.isEmpty() -> null
