@@ -271,9 +271,13 @@ suspend fun runCncSchedule(
     val stopped = CompletableDeferred<Unit>()
     val t0 = SystemClock.elapsedRealtime()
     val giveUp = minOf(rule.giveUpSec * 1000L, maxMs)
+    // 0.9.46 (phone): at most two questions waiting at one server (a silent one had four of ours at a time).
+    val waiting = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
     fun ask(timeout: Long): Job = launch(Dispatchers.IO) {
         for (a in slow) launch {
-            val l = askSlowOnce(vm, a, type, id, timeout)
+            val n = waiting.getOrPut(a.baseUrl) { java.util.concurrent.atomic.AtomicInteger() }
+            if (n.incrementAndGet() > 2 && !BuildConfig.IS_TV) { n.decrementAndGet(); return@launch }
+            val l = try { askSlowOnce(vm, a, type, id, timeout) } finally { n.decrementAndGet() }
             val (fresh, all) = synchronized(got) { l.filter { got.putIfAbsent(it.stream.url!!, it) == null } to got.values.toList() }
             if (fresh.isNotEmpty()) {
                 onNew(fresh)

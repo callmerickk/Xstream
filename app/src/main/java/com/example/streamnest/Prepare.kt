@@ -193,7 +193,9 @@ object Prepare {
                 val plug = vm.pluginMode()
                 // Plugin mode: the picked plugins get 20 s (they search the sites by name), then every plugin is asked.
                 // 0.9.3: the waits come from the rules (defaults 20 s / 6 s, as before).
-                val timer = launch { delay(Rules.ms(if (plug) Rules.QUICK_WAIT_PLUGINS else Rules.QUICK_WAIT_ADDONS)); if (if (plug) quickL.isEmpty() else quickL.none { it.startsFast() }) goWide("Quick play is slow — preparing a backup server…") }
+                // 0.9.46 (phone): the picked plugins get 1.5 s alone, not 20 (Suits S1E2: only Netflix-type sources were asked, none
+                // answered, and HDHub4U wasn't even asked for 18 s). Their links still win when they come.
+                val timer = launch { delay(if (plug && !BuildConfig.IS_TV) minOf(1_500L, Rules.ms(Rules.QUICK_WAIT_PLUGINS)) else Rules.ms(if (plug) Rules.QUICK_WAIT_PLUGINS else Rules.QUICK_WAIT_ADDONS)); if (if (plug) quickL.isEmpty() else quickL.none { it.startsFast() }) goWide("Quick play is slow — preparing a backup server…") }
                 runCatching { vm.progressiveStreams(type, id, true).collect { (l, d) -> quickL = l; quickDone = d; if (l.isNotEmpty() || wideOn) publish() } }
                 quickDone = true
                 // Quick play's addons had nothing (MovieBox empty / busy): straight on with every addon.
@@ -359,13 +361,14 @@ object Prepare {
                         // MovieBox's instant playlist first; no MovieBox (all answered, or 8 s gone): VegaMovies 1080p;
                         // MovieBox's MP4 only when neither exists.
                         val waited = System.currentTimeMillis() - t0
-                        val late = doneNow || waited > 8_000
+                        val late = doneNow || waited > (if (BuildConfig.IS_TV) 8_000 else 1_500)
                         val pick = ranked.filter { it.ottTier() == 1 }.take(3)
                             .ifEmpty { if (late) ranked.filter { it.isVega() && it.effectiveRes() in 720..1080 }.take(3) else emptyList() }
                             .ifEmpty { if (late && ranked.none { it.ottTier() in 1..3 }) ranked.filter { it.ottTier() == 4 }.take(2) else emptyList() }
                             // 0.9.42: whatever does work gets ready after 6 s (HDHub4U, Rogmovies, 4KHDHub…). It used to wait up to
                             // 30 s for the picked sources to give up, so on a day they don't answer the light stayed grey.
-                            .ifEmpty { if (!BuildConfig.IS_TV && (doneNow || waited > 6_000)) ranked.filter { !it.slowMp4() }.ifEmpty { ranked }.distinctBy { hostOf(it.stream.url) }.take(3) else emptyList() }
+                            // 0.9.46: 1 s; a Netflix-type link that comes later still replaces it.
+                            .ifEmpty { if (!BuildConfig.IS_TV && (doneNow || waited > 1_000)) ranked.filter { !it.slowMp4() }.ifEmpty { ranked }.distinctBy { hostOf(it.stream.url) }.take(3) else emptyList() }
                         for (s in pick) {
                             s.stream.url?.let { tried += it }
                             if (attempt(s, 0, 1)) { backup = s; PlayTiming.mark("plugin: backup (${Public.streamName(s)}) ready in ${System.currentTimeMillis() - t0} ms"); break }

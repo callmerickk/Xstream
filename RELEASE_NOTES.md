@@ -1,3 +1,13 @@
+Xstream 0.9.46
+
+Playing starts sooner:
+• All your sources are asked almost at once: when the first ones don't answer, the others no longer wait 20 seconds.
+• The first link that works turns the light green.
+• A show or film found once opens without searching again.
+• A slow connection no longer puts good sources on a break.
+
+---
+
 Xstream 0.9.45
 
 Xconnect:

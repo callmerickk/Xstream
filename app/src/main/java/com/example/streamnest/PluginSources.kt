@@ -245,6 +245,11 @@ object PluginSources {
     suspend fun linksFrom(api: MainAPI, name: String, year: Int?, series: Boolean, season: Int?, episode: Int?,
                           retried: Boolean = false, altTried: Boolean = false, onLink: ((StreamItem) -> Unit)? = null): List<StreamItem> {
         fun log(s: String) = ActLog.add("CSPLAY", "${api.name}: $s")
+        // 0.9.46 (phone): a name in another script is asked in English from the start (it used to wait for the first
+        // spelling to fail, up to 15 s; some sites answer it with an error).
+        if (!BuildConfig.IS_TV && !altTried && !latin(name)) englishFor(name)?.let { en ->
+            return linksFrom(api, en, year, series, season, episode, retried = retried, onLink = onLink, altTried = true)
+        }
         val tSearch = System.currentTimeMillis()
         var searchErr = false
         if (!BuildConfig.IS_TV && PluginRest.resting(apiKey(api), tSearch)) return emptyList()   // 0.9.39
@@ -267,14 +272,16 @@ object PluginSources {
             return linksFromPage(api, cached, name, series, season, episode, onLink, ::log)
         }
         // TV 0.9.4: the page this site gave for this title before (kept on the TV) is opened straight away — no search.
-        if (BuildConfig.IS_TV) FoundPages.get(api, name, year, series)?.let { url ->
-            val l = try { withDeadline(15_000) { api.load(url) } } catch (e: Throwable) { null }
+        // 0.9.46: phones too. A page that doesn't answer in 6 s is only skipped; one that fails to open is forgotten.
+        FoundPages.get(api, name, year, series)?.let { url ->
+            var broken = false
+            val l = try { withDeadline(if (BuildConfig.IS_TV) 15_000 else 6_000) { api.load(url) } } catch (e: Throwable) { broken = !PluginRest.noAnswer(e); null }
             if (l != null) {
                 log("remembered page — no search")
                 pages[pageKey] = System.currentTimeMillis() to (name to l)
                 return linksFromPage(api, name to l, name, series, season, episode, onLink, ::log)
             }
-            FoundPages.forget(api, name, year, series)
+            if (BuildConfig.IS_TV || broken) FoundPages.forget(api, name, year, series)
         }
         var lastTimeout = false
         suspend fun searchOnce(q: String, ms: Long, page: Int = 1): List<SearchResponse>? = try {
@@ -404,7 +411,7 @@ object PluginSources {
         if (lr == null && BuildConfig.IS_TV) log("results were: " + found.orEmpty().take(8).joinToString("; ") { r -> "${r.name.take(40)} (${yearOf(r) ?: "?"}, ${r.type?.name ?: "?"})" })
         if (lr == null) { NoStream.note(nsKey, api.name, "matched but the page didn't load"); log(if (yearSkips > 0) "only \"${hit.name.take(60)}\" from another year — not this title" else "matched \"${hit.name.take(60)}\" but its page didn't load"); return emptyList() }
         pages[pageKey] = System.currentTimeMillis() to (hit.name to lr)
-        if (BuildConfig.IS_TV) FoundPages.put(api, name, year, series, hit.url)
+        FoundPages.put(api, name, year, series, hit.url)
         return linksFromPage(api, hit.name to lr, name, series, season, episode, onLink, ::log)
     }
 
@@ -774,17 +781,23 @@ object HeavyGate {
         val l = lightLinks[id]?.let { synchronized(it) { it.toList() } }.orEmpty()
         return l.any { s -> s.stream.url !in bad && !Ranker.isDead(s) }
     }
-    /** Waits until the plugin wait has passed since the title was first asked; true = run the heavy plugins now. */
+    /**
+     * True = run the heavy plugins now. They used to sit out the whole plugin wait (20 s) even when the light ones had
+     * nothing, so no light could turn green before that. 0.9.46: they start [HEAD_START_MS] after the title was first
+     * asked unless a light link is usable by then, and at once when that link turns out bad.
+     */
     suspend fun await(id: String): Boolean {
-        if (id in opened) return true
         val t0 = started[id] ?: System.currentTimeMillis().also { started[id] = it }
-        val left = t0 + Rules.ms(Rules.QUICK_WAIT_PLUGINS) - System.currentTimeMillis()
-        if (left > 0) kotlinx.coroutines.delay(left)
-        if (id in opened) return true
-        if (playable(id)) return false
-        opened += id
-        return true
+        val end = t0 + Rules.ms(Rules.QUICK_WAIT_PLUGINS)
+        while (true) {
+            if (id in opened) return true
+            val now = System.currentTimeMillis()
+            if (now - t0 >= HEAD_START_MS && !playable(id)) { opened += id; return true }
+            if (now >= end) return false
+            kotlinx.coroutines.delay(200)
+        }
     }
+    private const val HEAD_START_MS = 1_500L
 }
 
 /**

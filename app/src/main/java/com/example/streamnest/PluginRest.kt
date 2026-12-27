@@ -6,10 +6,13 @@ package com.example.streamnest
  * never rests a source; neither does your own internet being down. One good answer clears it.
  * 0.9.42: our own time limit counts as "no answer" (it didn't, so nothing ever rested), links that time out count too,
  * and add-ons rest the same way, one entry per server (key "host:<name>").
+ * 0.9.46: a failure only counts when another source answered in the last [PROOF_MS]: on a slow phone connection every
+ * source timed out together, and the good ones were sent to rest. Rests are shorter: 2 minutes, then 4, 8, at most 15.
  */
 object PluginRest {
-    const val FIRST_MS = 10 * 60_000L
-    const val MAX_MS = 60 * 60_000L
+    const val FIRST_MS = 2 * 60_000L
+    const val MAX_MS = 15 * 60_000L
+    const val PROOF_MS = 30_000L
     private class S { var title = ""; var fails = 0; var rests = 0; var until = 0L }
     private val m = HashMap<String, S>()
 
@@ -19,6 +22,7 @@ object PluginRest {
 
     /** The site failed for [title]. Returns how long it now rests, or 0. */
     @Synchronized fun failed(key: String, title: String, now: Long): Long {
+        if (lastOk.none { it.key != key && now - it.value in 0..PROOF_MS }) return 0L   // nobody answers: it's the connection
         val s = m.getOrPut(key) { S() }
         if (s.until > now || s.title == title) return 0L   // the same title asked again is one failure
         s.title = title; s.fails++
@@ -28,7 +32,8 @@ object PluginRest {
         return ms
     }
 
-    @Synchronized fun ok(key: String) { m.remove(key) }
+    @Synchronized fun ok(key: String, now: Long = System.currentTimeMillis()) { m.remove(key); lastOk[key] = now }
+    private val lastOk = HashMap<String, Long>()
     /** You were in the plugins' own pages (its check page, settings): everything is asked again. */
     @Synchronized fun wakeAll() = m.clear()
 
