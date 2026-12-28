@@ -322,6 +322,13 @@ object Prepare {
                     ActLog.add("PLAY", "prepare · ${ClipWatch.owner(url) ?: s.addonName}: $lastWhy, not the title"); return false
                 }
                 if (!pr.seekable) { lastWhy = "file can't be jumped inside (not seekable)"; bad += url; return false }
+                // 0.9.56 (phone): the waiting player opens the file itself and reads only what it needs (2-4 MB). Saving 8 MB of its start and
+                // up to 24 MB of its end first took 17-20 s on mobile data, with the light grey.
+                if (!BuildConfig.IS_TV) {
+                    put(Prepared(id, "Ready · $label", 1f, ready = true, item = s, list = list, subs = subs))
+                    readyPlayer(vm, ctx, id, s, url, null, subs, list, resumeMs, replace)
+                    return true
+                }
                 // One minute from the start (or from your resume point); very big files: ~15 seconds.
                 val perMin = minuteBytes(s, pr.size, durMs)
                 val big = perMin > 150L * 1024 * 1024
@@ -387,8 +394,11 @@ object Prepare {
                 val langJob = launch { OrigLang.load(vm, id) }
                 var got: StreamItem? = null
                 val limit = if (hd) 90_000L else 45_000L
+                var said = false
+                var slowSince = 0L
                 while (isActive) {
                     if (got != null && !Preloader.has(id)) return@launch   // Play was pressed (or no player is kept ready)
+                    if (got != null && state.value?.playerReady == true) slowSince = 0L
                     list = live.value.first.ifEmpty { list }
                     val waited = System.currentTimeMillis() - t0
                     val done = live.value.second
@@ -405,16 +415,22 @@ object Prepare {
                         if (why != null) { bad += u; dropped = true; if (len < 180_000) ClipWatch.clip(u, id, why); ActLog.add("SWITCH", "prepare · not the title ($why) · ${ClipWatch.owner(u) ?: s.addonName}") }
                     }
                     if (dropped) continue
+                    // 0.9.56: what MovieBox has, and in which language (why it is or isn't the one that starts).
+                    if (!said && list.any { it.isMovieBox() }) { said = true
+                        ActLog.add("TITLE", "MovieBox has · " + list.filter { it.isMovieBox() }.groupingBy { (it.languages().joinToString("+").ifEmpty { "no language named" }) + (if (it.isPlaylist()) " playlist" else " file") + " " + it.effectiveRes() + "p" }
+                            .eachCount().entries.joinToString { "${it.value}× ${it.key}" } + " · title is ${OrigLang.code() ?: "?"} · after ${waited} ms") }
                     val cur = got
-                    val pick = (if (cur == null) SrcOrder.now(vm, ranked, waited, done, hd)
+                    val stuck = cur != null && slowSince > 0L
+                    val pick = (if (cur == null || stuck) SrcOrder.now(vm, ranked, waited, done, hd)
                         else SrcOrder.now(vm, ranked.filter { SrcOrder.better(vm, it, cur, hd) }, waited, done, hd)).distinctBy { hostOf(it.stream.url) }.take(3)
                     // The title's language decides between dubs: a moment for it when the links were quicker.
                     if (pick.isNotEmpty() && OrigLang.code() == null && langJob.isActive && waited < 2_500) { withTimeoutOrNull(700) { langJob.join() }; if (OrigLang.code() != null) continue }
                     var won = false
                     for ((i, s) in pick.withIndex()) {
                         s.stream.url?.let { tried += it }
-                        quiet = cur != null
+                        quiet = cur != null && !stuck
                         if (attempt(s, i, pick.size, replace = cur != null)) {
+                            slowSince = 0L
                             got = s; won = true
                             PlayTiming.mark("${if (cur == null) "ready" else "better source"}: ${s.addonName} in ${System.currentTimeMillis() - t0} ms")
                             break
@@ -422,7 +438,14 @@ object Prepare {
                     }
                     quiet = false
                     val g = got
-                    if (g != null && SrcOrder.tier(g, hd) <= (if (hd) 1 else 2) && !SrcOrder.weak(g) && SrcOrder.lang(vm, g) <= 1) return@launch
+                    if (g != null && !stuck && SrcOrder.tier(g, hd) <= (if (hd) 1 else 2) && !SrcOrder.weak(g) && SrcOrder.lang(vm, g) <= 1) {
+                        // 0.9.56 (phone): only finished once its player is really open. 6 s without: the next copy may take its place.
+                        withTimeoutOrNull(6_000) { state.first { it?.key != id || it.playerReady } }
+                        if (state.value?.let { it.key != id || it.playerReady } != false || !Preloader.has(id)) return@launch
+                        slowSince = System.currentTimeMillis()
+                        ActLog.add("PLAY", "prepare · ${g.addonName}: not open after 6 s — trying another copy too")
+                        continue
+                    }
                     if (won || pick.isNotEmpty()) continue
                     if (waited > limit || (done && live.value.second)) break
                     val size0 = live.value.first.size
@@ -620,7 +643,18 @@ object Prepare {
                 }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     // Broken while waiting: drop it (Play then opens the link the normal way).
-                    android.os.Handler(android.os.Looper.getMainLooper()).post { if (Preloader.has(id)) Preloader.release(id) }
+                    // 0.9.56 (phone): and the next copy is prepared; the light used to stay grey.
+                    ActLog.add("PLAY", "title page: ${s.addonName} didn't open (${error.errorCodeName})")
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (!Preloader.has(id)) return@post
+                        Preloader.release(id)
+                        val x = lastArgs
+                        if (BuildConfig.IS_TV || state.value?.key != id || x?.id != id) return@post
+                        failed.getOrPut(id) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.add(url)
+                        job?.cancel(); job = null
+                        state.value = Prepared(id, "Checking another link…", list = list, subs = subs)
+                        start(x.vm, x.ctx, x.type, x.id, x.resumeMs, x.durMs, x.quick, x.level, x.meta, x.hd)
+                    }
                     state.value?.takeIf { it.key == id }?.let { state.value = it.copy(playerReady = false) }
                 }
             })

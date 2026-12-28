@@ -13,12 +13,20 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-    Release("0.9.56", "28 Dec 2026", "Xconnect follows your finger", listOf(
+    Release("0.9.57", "28 Dec 2026", "Xconnect follows your finger", listOf(
         "Everything in Xconnect now closes the way it opened: chats, chat info, sheets, photos, searches and the private space",
         "Chats and pages follow your finger: pull from the left side, or use your phone's back gesture, and let go halfway to stay",
         "Pull a sheet down, or a photo up or down, to close it. A photo goes back to where you tapped it",
         "Pull a call down from the top and it follows your finger into the small window",
         "Signing out of your music account no longer touches the private space",
+    )),
+    Release("0.9.56", "28 Dec 2026", "MovieBox first, alone", listOf(
+        "MovieBox is asked alone first. VegaMovies and 4KHDHub follow after 3 seconds, or once the light is green; the other sources only when those have nothing",
+        "MovieBox is loaded and woken 2 seconds after Home opens, and kept warm while the app is open",
+        "A film or episode MovieBox has given before opens without searching again",
+        "Files open at once for the green light. Before, up to 30 MB was saved first",
+        "A copy that doesn't open no longer leaves the light grey: the next one is tried",
+        "Less work in the background, so the title page moves smoothly while the light blinks",
     )),
     Release("0.9.55", "28 Dec 2026", "Friends' chats are end-to-end encrypted", listOf(
         "Your chats with friends are now end-to-end encrypted: the messages, photos, voice notes and backgrounds can only be opened on the phones in the chat",
@@ -856,9 +864,15 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
-    Release("0.9.56", "28 Dec 2026", "XcSlide: finger-driven pages, sheets, photo, full windows (versionCode 118)", listOf(
+    Release("0.9.57", "28 Dec 2026", "XcSlide: finger-driven pages, sheets, photo, full windows (versionCode 119)", listOf(
         "XcSlide.kt: one Animatable 0..1 per surface, PredictiveBackHandler, edge drag 48 dp, XcPages/XcSlide/XcSheet/XcZoom/XcFull; Bridge.deep for the private page",
         "MusicSignIn: only Google origins cleared from WebStorage",
+    )),
+    Release("0.9.56", "28 Dec 2026", "Staged sources, PageData, warm MovieBox (versionCode 118)", listOf(
+        "modeStreams stages on one clock per title (HeavyGate.since / settled): MovieBoxIN 0 s, the other MovieBox plugins 2.5 / 4 s and not at all when it had something, Vega / 4KHDHub 3 s, HEAD_START 5 s; MbSpeed never asks all at once",
+        "PageData (mb_pages prefs, 20 days); MbAlone answers the MovieBox page's TMDB questions with {} while no other plugin runs, given back on the first failure",
+        "warmMovieBox / loadRest in place of warmAll and warmSome on phones; continue watching ahead asks MovieBox only; look ahead only for the front card, a held poster and the top result",
+        "Prepare: files go straight to the hidden player; 6 s without STATE_READY lets another copy replace it; onPlayerError prepares the next; 'MovieBox has' line with languages",
     )),
     Release("0.9.55", "28 Dec 2026", "XcE2e: X25519+AES-GCM per-chat keys, no server access (versionCode 116)", listOf(
         "XcE2e.kt + xc/XcChatKeys.java (X25519 wrap per device, HKDF-SHA256, AES-256-GCM body bound to chat/epoch/sender/kind, 60-digit safety). Keys in XcVault (Keystore). No server key, no owner backdoor",
