@@ -25,8 +25,8 @@ object MbSpeed {
     /** The place of each MovieBox plugin (0 = asked first); null while testing: all at once. */
     fun places(l: List<CsPluginEntry>, id: String): Map<String, Int>? {
         if (counted.add(id)) { titles++; prefs?.edit()?.putInt("titles", titles)?.apply() }
-        if (l.size < 2 || titles % 15 == 0) return null
-        return l.sortedWith(compareBy({ avg(it.key) ?: if (it.internalName.endsWith("IN")) 2_500L else if (it.repo.contains("phisher98")) 3_000L else 3_500L }, { if (it.internalName.endsWith("IN")) 0 else 1 })).mapIndexed { i, e -> e.key to i }.toMap()
+        if (l.isEmpty()) return null   // 0.9.56: never all at once any more
+        return l.sortedWith(compareBy({ if (it.internalName.endsWith("IN")) 0 else 1 }, { avg(it.key) ?: if (it.internalName.endsWith("IN")) 2_500L else if (it.repo.contains("phisher98")) 3_000L else 3_500L }, { if (it.internalName.endsWith("IN")) 0 else 1 })).mapIndexed { i, e -> e.key to i }.toMap()
     }
     /** [ms] to the first link; null = it had none. */
     fun note(e: CsPluginEntry, ms: Long?, id: String) {

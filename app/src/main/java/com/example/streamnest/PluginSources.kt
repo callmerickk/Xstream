@@ -13,6 +13,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -271,19 +272,29 @@ object PluginSources {
         noTitle[noKey]?.let { if (System.currentTimeMillis() - it < 30 * 60_000L) return emptyList() else noTitle.remove(noKey) }
         // The show's page (search + load) is kept 15 minutes: any other episode then needs only its links (~0.5 s),
         // so episode 4 or 10 starts as fast as episode 1.
+        // 0.9.56 (phone): MovieBox: what its page said about this film / episode is kept, so its links are asked straight away (its page
+        // costs 6-10 requests one after another).
+        val mb = !BuildConfig.IS_TV && api.name.contains("moviebox", true)
+        val dataKey = "${apiKey(api)}|${core(name)}|$year|$series|${season ?: 0}|${episode ?: 0}"
+        if (mb) PageData.get(dataKey)?.let { (hit, data) ->
+            val l = linksFromData(api, data, hit, name, season, episode, onLink, ::log)
+            if (l.isNotEmpty()) return l
+            kotlin.coroutines.coroutineContext.ensureActive()
+            PageData.forget(dataKey)
+        }
         val pageKey = "${apiKey(api)}|$name|$series|$year|${if (series) season else ""}"
         pages[pageKey]?.takeIf { System.currentTimeMillis() - it.first < 15 * 60_000L }?.second?.let { cached ->
-            return linksFromPage(api, cached, name, series, season, episode, onLink, ::log)
+            return linksFromPage(api, cached, name, year, series, season, episode, onLink, ::log)
         }
         // TV 0.9.4: the page this site gave for this title before (kept on the TV) is opened straight away — no search.
         // 0.9.46: phones too. A page that doesn't answer in 6 s is only skipped; one that fails to open is forgotten.
         FoundPages.get(api, name, year, series)?.let { url ->
             var broken = false
-            val l = try { withDeadline(if (BuildConfig.IS_TV) 15_000 else 6_000) { api.load(url) } } catch (e: Throwable) { broken = !PluginRest.noAnswer(e); null }
+            val l = try { withDeadline(if (BuildConfig.IS_TV) 15_000 else 6_000) { loadQ(api, url) } } catch (e: Throwable) { broken = !PluginRest.noAnswer(e); null }
             if (l != null) {
                 log("remembered page — no search")
                 pages[pageKey] = System.currentTimeMillis() to (name to l)
-                return linksFromPage(api, name to l, name, series, season, episode, onLink, ::log)
+                return linksFromPage(api, name to l, name, year, series, season, episode, onLink, ::log)
             }
             if (BuildConfig.IS_TV || broken) FoundPages.forget(api, name, year, series)
         }
@@ -380,7 +391,7 @@ object PluginSources {
             // VegaMovies / RogMovies pages on a dead address are opened on the working one (then the original, as before).
             val moved = SiteAddress.rehost(api, c.url)
             val l = (if (moved != null) try { withDeadline(20_000) { api.load(moved) } } catch (e: Throwable) { log("load on ${api.mainUrl} failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)); null } else null)
-                ?: try { withDeadline(20_000) { api.load(c.url) } } catch (e: Throwable) { log("load failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)); null } ?: continue
+                ?: try { withDeadline(20_000) { loadQ(api, c.url) } } catch (e: Throwable) { log("load failed: ${e.javaClass.simpleName} ${e.message ?: ""}".take(200)); null } ?: continue
             val ly = runCatching { l.year }.getOrNull()
             // Cast: when both the page and the title list actors, at least one must be the same.
             val want = castOf["${core(name)}|$year"].orEmpty()
@@ -416,12 +427,12 @@ object PluginSources {
         if (lr == null) { NoStream.note(nsKey, api.name, "matched but the page didn't load"); log(if (yearSkips > 0) "only \"${hit.name.take(60)}\" from another year — not this title" else "matched \"${hit.name.take(60)}\" but its page didn't load"); return emptyList() }
         pages[pageKey] = System.currentTimeMillis() to (hit.name to lr)
         FoundPages.put(api, name, year, series, hit.url)
-        return linksFromPage(api, hit.name to lr, name, series, season, episode, onLink, ::log)
+        return linksFromPage(api, hit.name to lr, name, year, series, season, episode, onLink, ::log)
     }
 
     private val pages = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Pair<String, LoadResponse>>>()
 
-    private suspend fun linksFromPage(api: MainAPI, page: Pair<String, LoadResponse>, name: String, series: Boolean, season: Int?, episode: Int?,
+    private suspend fun linksFromPage(api: MainAPI, page: Pair<String, LoadResponse>, name: String, year: Int?, series: Boolean, season: Int?, episode: Int?,
                                       onLink: ((StreamItem) -> Unit)?, log: (String) -> Unit): List<StreamItem> {
         val (hitName, lr) = page
         val nsKey = NoStream.key(name, season, episode)
@@ -435,6 +446,31 @@ object PluginSources {
             else -> null
         }
         if (data == null) { log("\"${hit.name.take(60)}\" (${lr.javaClass.simpleName}) has no S${season}E${episode}"); return emptyList() }
+        if (!BuildConfig.IS_TV && api.name.contains("moviebox", true)) {
+            fun k(e: Int?) = "${apiKey(api)}|${core(name)}|$year|$series|${season ?: 0}|${e ?: 0}"
+            val more = if (lr is TvSeriesLoadResponse && series) lr.episodes.filter { (it.season ?: 1) == (season ?: 1) && it.episode != null }.take(60).associate { k(it.episode) to it.data } else emptyMap()
+            PageData.put(more + (k(episode) to data), hit.name)
+        }
+        return linksFromData(api, data, hit.name, name, season, episode, onLink, log)
+    }
+
+    /** 0.9.56 (phone): a MovieBox page without its TMDB / Cinemeta pictures and texts (this app never shows them): up to 3 s sooner. */
+    private suspend fun loadQ(api: MainAPI, url: String): LoadResponse? {
+        if (BuildConfig.IS_TV || !api.name.contains("moviebox", true) || MbAlone.broken) return api.load(url)
+        MbAlone.mb.incrementAndGet()
+        val before = MbAlone.used.get()
+        val r = try { runCatching { api.load(url) } } finally { MbAlone.mb.decrementAndGet() }
+        r.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+        if (r.getOrNull() != null || MbAlone.used.get() == before) return r.getOrThrow()
+        MbAlone.broken = true
+        ActLog.add("PLUGIN", "${api.name}: needs its texts to open a page (${r.exceptionOrNull()?.javaClass?.simpleName}) - given back")
+        return api.load(url)
+    }
+
+    private suspend fun linksFromData(api: MainAPI, data: String, hitName: String, name: String, season: Int?, episode: Int?,
+                                      onLink: ((StreamItem) -> Unit)?, log: (String) -> Unit): List<StreamItem> {
+        val nsKey = NoStream.key(name, season, episode)
+        val hit = object { val name = hitName }
         val links = java.util.concurrent.CopyOnWriteArrayList<ExtractorLink>()
         val subs = java.util.concurrent.CopyOnWriteArrayList<Subtitle>()
         val out = java.util.concurrent.CopyOnWriteArrayList<StreamItem>()
@@ -684,6 +720,9 @@ object PluginSources {
             val mbAll = if (BuildConfig.IS_TV) emptyList() else entries.filter { MbSpeed.isMb(it) }
             val mbPlace = if (mbAll.isEmpty() || all) null else MbSpeed.places(mbAll, id)
             val mbFirst = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            // 0.9.56 (owner's rule): MovieBox alone first. All sources at once shared the phone's connection: MovieBox needed 7-9 s, alone ~1 s.
+            val staged = !BuildConfig.IS_TV && !all && mbAll.isNotEmpty() && mbPlace != null
+            val stagedAt = HeavyGate.since(id)   // one clock per title: a later ask doesn't wait again
             entries.forEach { e -> jobs += launch {
                 val reg = runCatching { CsPlugins.ensureLoaded(e) }.onFailure { x -> ActLog.add("PLUGIN", "${e.name}: not loaded — ${x.message ?: x.javaClass.simpleName}".take(200)) }.getOrNull()
                 val apis = reg?.apis?.filter { wanted(csDisplayName(it.name)) && !musicOnly(it) && tvAsk(it.name) }.orEmpty()
@@ -692,7 +731,7 @@ object PluginSources {
                 apis.forEach { api -> launch {
                     if (gate && !HeavyGate.light(csDisplayName(api.name))) {
                         heavyLater(api.name) {
-                            val l = shared(api, id) { linksFrom(api, meta.name, year, series, season, episode) }
+                            val l = shared(api, id) { MbAlone.other { linksFrom(api, meta.name, year, series, season, episode) } }
                             ActLog.add("PLUGIN", "${api.name}: ${l.size} links in ${System.currentTimeMillis() - t0} ms · $id")
                             SourceHealth.answered(api.name, l.size, System.currentTimeMillis() - t0)
                             l
@@ -706,7 +745,13 @@ object PluginSources {
                     val pk = if (isMb && !BuildConfig.IS_TV) "${e.key}|$id" else "${apiKey(api)}|$id"   // three plugins are called "MovieBox": each has its own answer (0.9.52)
                     val part = if (BuildConfig.IS_TV) null else partial.getOrPut(pk) { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }
                     val place = if (isMb) mbPlace?.get(e.key) ?: 0 else 0
-                    if (place > 0) { if (kotlinx.coroutines.withTimeoutOrNull(700L * place) { mbFirst.await() } == true) kotlinx.coroutines.delay(4_000) }
+                    if (place > 0 && staged) {
+                        kotlinx.coroutines.withTimeoutOrNull(if (place == 1) 2_500L else 4_000L) { mbFirst.await() }
+                        if (HeavyGate.playable(id)) { HeavyGate.settled(id, stagedAt); if (HeavyGate.playable(id)) { add(emptyList()); return@launch } }
+                    } else if (!isMb && staged) {
+                        while (System.currentTimeMillis() - stagedAt < 3_000 && !HeavyGate.playable(id) && !(mbFirst.isCompleted && !mbFirst.await())) kotlinx.coroutines.delay(100)
+                        if (HeavyGate.playable(id)) HeavyGate.settled(id, stagedAt)
+                    }
                     val tAsk = System.currentTimeMillis()
                     val firstAt = java.util.concurrent.atomic.AtomicLong(0)
                     val feed = part?.let { f -> launch { f.collect { x -> if (x.isNotEmpty()) {
@@ -722,7 +767,7 @@ object PluginSources {
                         part?.value = emptyList()
                         val run: suspend () -> List<StreamItem> = {
                             if (BuildConfig.IS_TV && TvWeak.on && !isOttName(api.name)) tvGate.withPermit { linksFrom(api, meta.name, year, series, season, episode) }
-                            else linksFrom(api, meta.name, year, series, season, episode, onLink = part?.let { f -> { s: StreamItem -> f.update { (it + s).takeLast(120) } } })
+                            else MbAlone.other(!isMb) { linksFrom(api, meta.name, year, series, season, episode, onLink = part?.let { f -> { s: StreamItem -> f.update { (it + s).takeLast(120) } } }) }
                         }
                         // 0.9.7 (dataDiet): MovieBox answers are reused for 30 min (one ask per title, not one per ladder / prep call).
                         if (Feature.dataDiet && isMb && !BuildConfig.IS_TV) MovieBoxCache.links("${e.key}|$id", run) else run()
@@ -820,7 +865,16 @@ object HeavyGate {
     /** Named in the light list (MovieBox and the Netflix-type groups by default; "MovieBox" = MovieBox direct). */
     fun light(name: String): Boolean = if (!BuildConfig.IS_TV) SrcOrder.isTop(name) else Rules.list(Rules.LIGHT_PLUGINS).any { Rules.matches(name, it) }
     fun noteLight(id: String, l: List<StreamItem>) { if (l.isNotEmpty()) lightLinks.getOrPut(id) { java.util.Collections.synchronizedList(mutableListOf()) }.addAll(l) }
-    private fun playable(id: String): Boolean {
+    /** Waits until the title page's light is green (or Play was pressed) and a moment more; at most 10 s after the start. */
+    suspend fun settled(id: String, t0: Long) {
+        while (System.currentTimeMillis() - t0 < 10_000 && playable(id)) {
+            val s = Prepare.state.value
+            if (s?.key == id && s.playerReady || PlayingSrc.open > 0 && System.currentTimeMillis() - t0 > 4_000) { kotlinx.coroutines.delay(1_500); return }
+            kotlinx.coroutines.delay(150)
+        }
+    }
+    fun since(id: String): Long = started[id] ?: System.currentTimeMillis()
+    fun playable(id: String): Boolean {
         val bad = Prepare.failedFor(id)
         val l = lightLinks[id]?.let { synchronized(it) { it.toList() } }.orEmpty()
         return l.any { s -> s.stream.url !in bad && !Ranker.isDead(s) && s.languages().let { x -> x.isEmpty() || OrigLang.same(x).any { it in OrigLang.order(emptyList()) || it == "multi" || it == LangPick.current } } }
@@ -841,7 +895,8 @@ object HeavyGate {
             kotlinx.coroutines.delay(200)
         }
     }
-    private const val HEAD_START_MS = 3_000L   // 0.9.52: ten more sites asked at 1.5 s slowed the first three down
+    private const val HEAD_START_MS = 5_000L   // 0.9.56: after MovieBox (0 s) and VegaMovies / 4KHDHub (3 s)
+    // before: 3 s  // 0.9.52: ten more sites asked at 1.5 s slowed the first three down
 }
 
 /**
@@ -862,4 +917,42 @@ object FoundPages {
         prefs?.edit()?.putString(key(api, name, year, series), "${System.currentTimeMillis()}|$url")?.apply()
     }
     fun forget(api: MainAPI, name: String, year: Int?, series: Boolean) { prefs?.edit()?.remove(key(api, name, year, series))?.apply() }
+}
+
+/** 0.9.56 (phone): what a MovieBox page gave for a film / an episode (its own id text), kept 20 days: no search, no page next time. */
+object PageData {
+    private const val TTL = 20L * 24 * 3600_000
+    private val prefs by lazy { Public.vm?.appContext?.getSharedPreferences("mb_pages", android.content.Context.MODE_PRIVATE) }
+    fun get(k: String): Pair<String, String>? {
+        val v = prefs?.getString(k, null)?.split('\u0001') ?: return null
+        if (v.size != 3 || System.currentTimeMillis() - (v[0].toLongOrNull() ?: 0L) > TTL) return null
+        return v[1] to v[2]
+    }
+    fun put(m: Map<String, String>, name: String) {
+        val p = prefs ?: return
+        val now = System.currentTimeMillis()
+        val e = p.edit()
+        if (p.all.size > 3_000) e.clear()
+        m.forEach { (k, d) -> if (d.length < 1_500) e.putString(k, "$now\u0001$name\u0001$d") }
+        e.apply()
+    }
+    fun forget(k: String) { prefs?.edit()?.remove(k)?.apply() }
+}
+
+/** 0.9.56 (phone): only MovieBox is opening a page now: its questions to TMDB (texts and pictures for a page of its own) get an empty answer at once. */
+object MbAlone {
+    val mb = java.util.concurrent.atomic.AtomicInteger(0)
+    private val others = java.util.concurrent.atomic.AtomicInteger(0)
+    val used = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile var broken = false
+    suspend fun <T> other(yes: Boolean = true, run: suspend () -> T): T {
+        if (!yes) return run()
+        others.incrementAndGet()
+        try { return run() } finally { others.decrementAndGet() }
+    }
+    fun skip(u: okhttp3.HttpUrl): Boolean {
+        if (broken || mb.get() <= 0 || others.get() > 0) return false
+        if (!u.host.endsWith("themoviedb.org") && !u.host.endsWith("tmdb.org")) return false
+        used.incrementAndGet(); return true
+    }
 }

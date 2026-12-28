@@ -1,3 +1,14 @@
+Xstream 0.9.56
+
+• MovieBox is asked alone first. VegaMovies and 4KHDHub follow after 3 seconds, or once the light is green; the other sources only when those have nothing.
+• MovieBox is loaded and woken 2 seconds after Home opens, and kept warm while the app is open.
+• A film or episode MovieBox has given before opens without searching again.
+• Files open at once for the green light. Before, up to 30 MB was saved first.
+• A copy that doesn't open no longer leaves the light grey: the next one is tried.
+• Less work in the background, so the title page moves smoothly while the light blinks.
+
+---
+
 Xstream 0.9.55
 
 Xconnect:

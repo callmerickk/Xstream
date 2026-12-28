@@ -404,6 +404,18 @@ object CsPlugins {
         }
     }
 
+    /** 0.9.56 (phone): MovieBox is loaded and asked one small thing, so its connection and sign-in are there for the title you open. */
+    suspend fun warmMovieBox(ctx: Context) = withContext(Dispatchers.IO) {
+        init(ctx)
+        val t0 = System.currentTimeMillis()
+        val e = enabledEntries().filter { MbSpeed.isMb(it) }.let { l -> l.firstOrNull { it.internalName.endsWith("IN") } ?: l.firstOrNull() } ?: return@withContext
+        val api = ensureLoaded(e).apis.firstOrNull() ?: return@withContext
+        val n = kotlinx.coroutines.withTimeoutOrNull(12_000) { runCatching { api.search("love", 1)?.items?.size ?: api.search("love")?.size }.getOrNull() }
+        ActLog.add("PLUGIN", "kept warm · ${api.name} · ${n ?: "no"} results in ${System.currentTimeMillis() - t0} ms")
+    }
+    /** The others are only loaded, one by one, nothing asked. */
+    suspend fun loadRest() = withContext(Dispatchers.IO) { enabledEntries().sortedBy { if (MbSpeed.isMb(it)) 0 else 1 }.forEach { e -> runCatching { ensureLoaded(e) }; kotlinx.coroutines.delay(400) } }
+
     fun providers(): List<Pair<CsPluginEntry, MainAPI>> = enabledEntries().flatMap { e -> loaded[e.key]?.apis?.map { e to it }.orEmpty() }
 }
 
@@ -421,11 +433,13 @@ object PluginGuard : okhttp3.Interceptor {
 
     override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
         val req = chain.request()
+        if (MbAlone.skip(req.url)) return okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+            .body(with(okhttp3.ResponseBody.Companion) { "{}".toResponseBody(null) }).build()
         val t0 = android.os.SystemClock.elapsedRealtime()
         val r = chain.proceed(req)
         // 0.9.54: every step of a MovieBox look-up with its time (which one keeps the light waiting).
         val h = req.url.host
-        if (h.contains("aoneroom") || h.contains("inmoviebox")) ActLog.add("PLUGIN", "step · ${req.url.encodedPath.takeLast(46)} · ${r.code} · ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+        if ((h.contains("aoneroom") || h.contains("inmoviebox")) && android.os.SystemClock.elapsedRealtime() - t0 > 900) ActLog.add("PLUGIN", "step · ${req.url.encodedPath.takeLast(46)} · ${r.code} · ${android.os.SystemClock.elapsedRealtime() - t0} ms")
         // A ranged read is a player-style read: fine. HEAD has no body to read.
         if (req.header("Range") != null || req.method == "HEAD") return r
         val body = r.body ?: return r
