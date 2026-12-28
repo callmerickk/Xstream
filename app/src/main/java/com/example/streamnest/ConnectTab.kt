@@ -60,9 +60,8 @@ fun ConnectTab(onExit: () -> Unit, onTogether: () -> Unit) {
     DisposableEffect(Unit) {
         LiquidChrome.threadOpen.value = true
         val w = generateSequence(ctx) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.window
-        val before = w?.attributes?.softInputMode
-        w?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        onDispose { LiquidChrome.threadOpen.value = false; if (w != null && before != null) w.setSoftInputMode(before) }
+        w?.let { KeyFit.hold(it) }
+        onDispose { LiquidChrome.threadOpen.value = false; w?.let { KeyFit.free(it) } }
     }
     ConnectScreens(onExit, onTogether, onJoin = {})
 }

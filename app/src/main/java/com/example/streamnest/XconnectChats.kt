@@ -1175,6 +1175,7 @@ private fun Composer(
     LaunchedEffect(editing) { if (editing) { delay(120); runCatching { focus.requestFocus() }; keyboard?.show() } }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var barH by remember { mutableIntStateOf(with(density) { 70.dp.roundToPx() }) }   // changes only when the box grows, never while the keyboard moves
+    KeepKeyboardFit()
     val ime = WindowInsets.ime
     val nav = WindowInsets.navigationBars
 
