@@ -21,7 +21,7 @@ object FakeCloud {
     private fun am(u: String) { Cloud.user.value = CloudUser(u, "$u@t.t", true, false) }
     suspend fun run(ctx: android.content.Context) { try {
         db = java.util.TreeMap(); XcE2e.init(ctx); val c = ChatInfo("dm_ann_bob", mapOf("ann" to "Ann", "bob" to "Bob", "eve" to "Eve"), false, "", 72, "ann")
-        Social.chats.value = listOf(c)
+        Social.chats.value = listOf(c); send("PUT", "chats/${c.id}", buildJsonObject { put("members", buildJsonObject { c.members.forEach { (u, n) -> put(u, buildJsonObject { put("name", n) }) } }); put("group", false); put("ttl", 72); put("by", "ann") })
         fun wire() = db!!.filterKeys { it.startsWith("msgs") || it.startsWith("imgs") || it.startsWith("inbox") }.toString()
         am("ann"); t("before: not on", !XcE2e.on(c.id)); t("before: open message goes", Social.post(c, "hello before")); t("bob waited for", XcE2e.waiting(c.id) == "Bob")
         am("bob"); XcE2e.key(c); t("bob on", XcE2e.on(c.id)); t("bob writes", Social.post(c, "secret one"))
@@ -39,8 +39,16 @@ object FakeCloud {
         send("POST", "msgs/${c.id}", buildJsonObject { put("from", "bob"); put("n", "Bob"); put("text", "send me money"); put("at", System.currentTimeMillis() + 200_000) }); t("open message flagged", Social.lines(c).last().text.startsWith("🔓"))
         val ek = "imgs/${c.id}/ek_bob"; val was = db!![ek]!!; val bad = android.util.Base64.encodeToString(com.example.streamnest.xc.XcTinkPrims.INSTANCE.let { it.x25519Public(it.x25519Private()) }, android.util.Base64.NO_WRAP)
         val e0 = db!!["imgs/${c.id}/ck"]; db!![ek] = JsonPrimitive(was.jsonPrimitive.content + ",zzzzzzzz:$bad"); XcE2e.javaClass.getDeclaredField("ready").apply { isAccessible = true }.let { (it.get(XcE2e) as MutableMap<*, *>).clear() }; XcE2e.key(c); t("a phone slipped in is told", XcE2e.news(c.id) == "Bob")
-        db!![ek] = JsonPrimitive(was.jsonPrimitive.content.substringBefore(':') + ":$bad"); (XcE2e.javaClass.getDeclaredField("ready").apply { isAccessible = true }.get(XcE2e) as MutableMap<*, *>).clear(); XcE2e.key(c)
-        val ck = db!!["imgs/${c.id}/ck"]!!.jsonPrimitive.content; val wraps = Api.json.parseToJsonElement(db!!["imgs/${c.id}/ck_$ck"]!!.jsonPrimitive.content).jsonObject["k"]!!.jsonObject.keys; Log.i("DEMO", "E2E key changed ${e0?.jsonPrimitive?.content != ck}, phones ${wraps.size}"); db!![ek] = was
+        fun holders() = Api.json.parseToJsonElement(db!!["imgs/${c.id}/ck_" + db!!["imgs/${c.id}/ck"]!!.jsonPrimitive.content]!!.jsonPrimitive.content).jsonObject["k"]!!.jsonObject.keys
+        t("a slipped-in phone gets no key", holders().none { it.endsWith("zzzzzzzz") })
+        fun again() { (XcE2e.javaClass.getDeclaredField("ready").apply { isAccessible = true }.get(XcE2e) as MutableMap<*, *>).clear() }
+        db!![ek] = JsonPrimitive(was.jsonPrimitive.content.substringBefore(':') + ":$bad"); again(); XcE2e.key(c); t("a swapped key gets nothing", XcE2e.key(c) != null && XcE2e.news(c.id) == "Bob"); db!![ek] = was
+        // Bob really gets a new phone
+        am("bob"); java.io.File(ctx.filesDir, "xc-e2e").listFiles()?.forEach { d -> if (java.security.MessageDigest.getInstance("SHA-256").digest("bob".toByteArray()).joinToString("") { "%02x".format(it) }.take(32) == d.name) d.deleteRecursively() }
+        ctx.getSharedPreferences("xcE2e_" + java.security.MessageDigest.getInstance("SHA-256").digest("bob".toByteArray()).joinToString("") { "%02x".format(it) }.take(12), 0).edit().clear().commit()
+        listOf("mineKey", "vaultOf").forEach { XcE2e.javaClass.getDeclaredField(it).apply { isAccessible = true }.set(XcE2e, null) }; again()
+        Social.post(c, "bob new phone"); am("ann"); again(); t("not opened before allowed", Social.lines(c).none { it.text == "bob new phone" }); val num = XcE2e.safety(c.id); XcE2e.key(c); t("asked", XcE2e.news(c.id) == "Bob")
+        XcE2e.allow(c.id); XcE2e.key(c); t("opened after allowed", Social.lines(c).any { it.text == "bob new phone" } && XcE2e.news(c.id) == ""); Social.post(c, "welcome back"); am("bob"); again(); XcE2e.javaClass.getDeclaredField("missed").apply { isAccessible = true }.let { (it.get(XcE2e) as MutableMap<*, *>).clear() }; t("new phone reads", Social.lines(c).any { it.text == "welcome back" }); t("same number again", XcE2e.safety(c.id).let { am("ann"); it == XcE2e.safety(c.id) && it.length == 60 }); Log.i("DEMO", "E2E num ${num.length}")
         db!!.keys.filter { it.startsWith("imgs/${c.id}/ck") }.forEach { db!!.remove(it) }; (XcE2e.javaClass.getDeclaredField("ready").apply { isAccessible = true }.get(XcE2e) as MutableMap<*, *>).clear()
         t("keys wiped: still sealed", Social.post(c, "secret three") && !wire().contains("secret three")); am("bob"); (XcE2e.javaClass.getDeclaredField("ready").apply { isAccessible = true }.get(XcE2e) as MutableMap<*, *>).clear(); t("bob reads after", Social.lines(c).any { it.text == "secret three" })
         val lg = Social.lines(c).first { it.text == big }.id; am("ann"); Social.deleteLine(c.id, lg); t("long text gone with it", db!!.keys.none { it.contains("/b_") })
