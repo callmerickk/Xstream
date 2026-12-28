@@ -285,9 +285,8 @@ private fun WtChat() {
     // The box must sit on the keyboard: while the chat shows, the window resizes for the keyboard (as in the Chats tab).
     DisposableEffect(Unit) {
         val w = generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.window
-        val before = w?.attributes?.softInputMode
-        w?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        onDispose { if (w != null && before != null) w.setSoftInputMode(before) }
+        w?.let { KeyFit.hold(it) }
+        onDispose { w?.let { KeyFit.free(it) } }
     }
     fun send() { val t = text.trim(); if (t.isNotEmpty()) { Together.say(t); text = "" } }
     Column(Modifier.fillMaxSize().imePadding()) {

@@ -283,9 +283,8 @@ private fun LiquidThread(c0: ChatInfo, onBack: () -> Unit) {
     // sliding the whole page up (the rest of the app keeps its own keyboard behaviour).
     DisposableEffect(Unit) {
         val w = generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.window
-        val before = w?.attributes?.softInputMode
-        w?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        onDispose { if (w != null && before != null) w.setSoftInputMode(before) }
+        w?.let { KeyFit.hold(it) }
+        onDispose { w?.let { KeyFit.free(it) } }
     }
     DisposableEffect(c.id) { ChatState.openId = c.id; onDispose { if (ChatState.openId == c.id) ChatState.openId = null; ChatReads.mark(ctx, c.id) } }
     LaunchedEffect(c.id, c.ttlH) { if (Feature.smallSync) Social.follow(c).collect { lines = it; ChatReads.mark(ctx, c.id) } else while (true) { runCatching { Social.lines(c) }.getOrNull()?.let { lines = it; ChatReads.mark(ctx, c.id) }; delay(3_000) } }
