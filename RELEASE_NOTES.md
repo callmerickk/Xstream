@@ -1,4 +1,4 @@
-Xstream 0.9.49
+Xstream 0.9.51
 
 Xconnect:
 • Video calls carry on when the internet gets weak: the picture gets smaller, then grows back. No blank or black screens.
@@ -9,6 +9,25 @@ Xconnect:
 • Edit your messages, or delete them for both. Undo for 5 seconds.
 • Hold an emoji to make it a favourite: it comes first in your quick reactions.
 • Private chats open at once.
+
+---
+
+Xstream 0.9.50
+
+Language changes don't hang:
+• Changing the language takes a few seconds at most: when the smooth way is stuck, it opens directly.
+• The app knows better which language you're hearing, so better copies fade in more often.
+
+---
+
+Xstream 0.9.49
+
+Quicker green light:
+• The light turns green sooner: the first link is used the moment it is found.
+• MovieBox: the source that answers fastest on your phone is asked first, the others are its backup.
+• Films and shows that aren't English start in Hindi.
+• Changing the language fades in much sooner.
+• VegaMovies and RogMovies fade in before 4KHDHub; MovieBox's own file when neither is there.
 
 ---
 
