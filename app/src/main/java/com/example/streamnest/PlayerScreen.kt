@@ -3547,7 +3547,11 @@ fun PlayerScreen(
         delay(3_000)
         val named = itemFor(u)?.languages().orEmpty().filter { it != "multi" && it != "original" }
         val count = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
-        ((if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow()
+        // 0.9.50 (phone): CNCVerse writes "original + english" / "hindi + english" on single-language copies: the original, or the dub, is what you hear.
+        val said = itemFor(u)?.languages().orEmpty()
+        val one = if (BuildConfig.IS_TV || count > 1) null else if ("original" in said && OrigLang.code() != null) OrigLang.code()
+            else named.filter { it != "english" }.singleOrNull()?.let { langCodeOf(it) }
+        (one ?: (if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow()
             ?: OrigLang.code()?.takeIf { !BuildConfig.IS_TV && count < 2 && itemFor(u)?.languages().orEmpty().let { x -> "original" in x && named.isEmpty() } })?.let { heardLang = it }
     }
     // ───── Watch next, loaded in the corner ─────
@@ -3849,7 +3853,13 @@ fun PlayerScreen(
             return false
         }
         PlayTiming.late("swap: opening $name quietly at ${fmtTime(target)}")
-        if (!ready(25_000)) { swapFail = "open"; PlayTiming.late("swap: $name didn't open in time"); swLog(auto, "$why — failed", url, "not switched: didn't open in 25 s"); drop(); return false }
+        // 0.9.50 (phone): a language you tapped never hangs for 25 s: 5 s, then it is opened the direct way.
+        val openMs = if (langChange && !BuildConfig.IS_TV) 5_000L else 25_000L
+        if (!ready(openMs)) {
+            swapFail = "open"; PlayTiming.late("swap: $name didn't open in time")
+            swLog(auto, "$why — failed", url, "not switched: didn't open in ${openMs / 1000} s (state ${sp.playbackState} · loading ${sp.isLoading} · ${sp.bufferedPosition - sp.currentPosition} ms loaded · ${sp.currentTracks.groups.size} tracks · ${sp.playerError?.errorCodeName ?: "no error"})")
+            drop(); return false
+        }
         swapOpenMs = maxOf(if (BuildConfig.IS_TV) 2_000L else 700L, (swapOpenMs + (SystemClock.elapsedRealtime() - tOpen)) / 2)
         // The copy must really be at the asked moment (a file that ignores the start time began at 0:00 — Mirzapur).
         if (target > 30_000 && kotlin.math.abs(sp.currentPosition - target) > 3_000) {

@@ -1,3 +1,11 @@
+Xstream 0.9.50
+
+Language changes don't hang:
+• Changing the language takes a few seconds at most: when the smooth way is stuck, it opens directly.
+• The app knows better which language you're hearing, so better copies fade in more often.
+
+---
+
 Xstream 0.9.49
 
 Quicker green light:

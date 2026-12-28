@@ -13,6 +13,10 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.50", "28 Dec 2026", "Language changes don't hang", listOf(
+        "Changing the language takes a few seconds at most: when the smooth way is stuck, it opens directly",
+        "The app knows better which language you're hearing, so better copies fade in more often",
+    )),
     Release("0.9.49", "28 Dec 2026", "Quicker green light", listOf(
         "The light turns green sooner: the first link is used the moment it is found",
         "MovieBox: the source that answers fastest on your phone is asked first, the others are its backup",
@@ -806,6 +810,10 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.50", "28 Dec 2026", "Language change 5 s limit, heardLang for CNCVerse labels", listOf(
+        "ottSwapTo (Audio →): 5 s to open (was 25), then switchTo; the failure line says the player's state",
+        "heardLang: \"original + english\" / \"hindi + english\" labels on one-track copies (owner's log: a Telugu film heard as English)",
+    )),
     Release("0.9.49", "28 Dec 2026", "Links as they come, MbSpeed, ladder before lane (versionCode 111)", listOf(
         "modeStreams: light plugins hand over each link at once (partial); alternative names no longer hold up Latin titles (was up to 2 s); a playlist opens in the waiting player while it is checked",
         "MbSpeed: MovieBox sources timed to the first link for 5 titles, then the fastest first (again every 15th title)",
