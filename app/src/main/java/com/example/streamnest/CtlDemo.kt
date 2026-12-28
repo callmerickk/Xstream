@@ -23,7 +23,7 @@ object CtlDemo {
             "pw" -> { XcControl.asked.value = null; a.setContent { StreamNestTheme { val f = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
                 Column(Modifier.padding(80.dp)) { androidx.compose.material3.TextField("", {}, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password), modifier = Modifier.focusRequester(f)) }
                 androidx.compose.runtime.LaunchedEffect(Unit) { f.requestFocus() } } }
-                Thread { Thread.sleep(2500); t("password covered", why() == "secret"); val c = XcControl.by.value; Log.i("DEMO", "CTL why ${why()} by $c"); a.runOnUiThread { XcControl.stop() }; Thread.sleep(600); t("sign gone", XcControlService::class.java.getDeclaredField("bar").apply { isAccessible = true }.get(XcControlService.live) == null); Log.i("DEMO", "CTL $good of $n ok") }.start() }
+                Thread { Thread.sleep(2500); XcControlService.live?.let { v -> Log.i("DEMO", "CTL windows ${v.windows.map { "${it.type}:${it.root?.packageName}" }} focus ${v.rootInActiveWindow?.findFocus(1)?.let { "${it.className} ${it.isPassword} ${it.inputType}" }}") }; t("password covered", why() == "secret"); val c = XcControl.by.value; Log.i("DEMO", "CTL why ${why()} by $c"); a.runOnUiThread { XcControl.stop() }; Thread.sleep(600); t("sign gone", XcControlService::class.java.getDeclaredField("bar").apply { isAccessible = true }.get(XcControlService.live) == null); Log.i("DEMO", "CTL $good of $n ok") }.start() }
             "own" -> Thread { own(a) }.start()
             // As in Xstream's own window (no resize in its settings), with two pages overlapping for a moment.
             "kb" -> { val w = a.window; w.setSoftInputMode(3); androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false); val id = DemoStore.chats.value.first().id
@@ -49,7 +49,7 @@ object CtlDemo {
         h("d 0.5 0.8 0"); for (i in 1..40) { Thread.sleep(16); h("m 0.5 ${0.8f - 0.4f * i / 40} ${i * 17}") }; Thread.sleep(16); h("u 0.5 0.4 700"); Thread.sleep(1500); Log.i("DEMO", "CTL SHOT c2"); Thread.sleep(3000)
         // a tap
         h("d 0.4 0.5 0"); Thread.sleep(60); h("u 0.4 0.5 60"); Thread.sleep(2500); Log.i("DEMO", "CTL SHOT c3"); Thread.sleep(3000)
-        h("back"); Thread.sleep(2000); Log.i("DEMO", "CTL SHOT c4"); Thread.sleep(3000)
+        h("back"); Thread.sleep(1500); h("home"); Thread.sleep(1500); h("d 0.5 0.45 0"); Thread.sleep(1200); h("u 0.5 0.45 1200"); Thread.sleep(1500); Log.i("DEMO", "CTL SHOT c4"); Thread.sleep(3000)
         h("recent"); Thread.sleep(2000); Log.i("DEMO", "CTL SHOT c5"); Thread.sleep(3000)
         h("home"); Thread.sleep(2000); Log.i("DEMO", "CTL SHOT c6 why ${why()}"); Thread.sleep(3000)
         Log.i("DEMO", "CTL $good of $n ok"); Log.i("DEMO", "CTL OWN DONE")
