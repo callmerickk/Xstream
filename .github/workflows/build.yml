@@ -43,6 +43,9 @@ jobs:
           gradle assemblePhoneDebug -PphoneAbi=arm32 --no-daemon 2>&1 | tee -a build.log
           cp app/build/outputs/apk/phone/debug/*.apk out/Xstream-phone-arm32.apk
           ls -la out/
+          # 0.9.58: the small add-on for phone control in Xconnect calls.
+          gradle :control:assembleRelease --no-daemon 2>&1 | tee -a build.log
+          mkdir -p ctl && cp control/build/outputs/apk/release/*.apk ctl/Xconnect-control.apk && ls -la ctl/
       - name: Check the APKs
         run: |
           for a in out/*.apk; do
@@ -60,6 +63,9 @@ jobs:
             b=$(stat -c%s "$a")
             if [ "$b" -gt $((45*1024*1024)) ]; then echo "::warning title=$n::bigger than 45 MB ($((b/1048576)) MB)"; fi
           done
+          # 0.9.58: Google blocks sideloaded apps with this permission (India): it may only be in the add-on.
+          A=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/aapt2
+          if $A dump xmltree --file AndroidManifest.xml out/Xstream-phone.apk | grep -E 'BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER|READ_SMS|RECEIVE_SMS'; then echo "::error::Xstream declares a permission that gets it blocked"; exit 1; fi
           # 0.9.6: one ABI per APK.
           if unzip -l out/Xstream-phone.apk | grep -q "lib/armeabi-v7a/"; then echo "::error::the arm64 APK holds 32-bit libraries"; exit 1; fi
           if unzip -l out/Xstream-phone-arm32.apk | grep -q "lib/arm64-v8a/"; then echo "::error::the arm32 APK holds 64-bit libraries"; exit 1; fi
@@ -101,13 +107,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Xstream-phone-apk
-          path: out/*.apk
+          path: |
+            out/*.apk
+            ctl/*.apk
       - name: Prepare release files
         if: ${{ inputs.publish || github.ref == 'refs/heads/release-phone' }}
         run: |
           mkdir -p release
           cp out/Xstream-phone.apk release/Xstream-phone.apk
           cp out/Xstream-phone-arm32.apk release/Xstream-phone-arm32.apk
+          cp ctl/Xconnect-control.apk release/Xconnect-control.apk
           G=app/build.gradle.kts
           CODE=$(grep 'versionCode = ' $G | sed -n 1p | grep -o '[0-9]\+')
           NAME=$(grep 'versionName = ' $G | sed -n 1p | sed 's/.*"\(.*\)".*/\1/')
@@ -127,5 +136,6 @@ jobs:
           files: |
             release/Xstream-phone.apk
             release/Xstream-phone-arm32.apk
+            release/Xconnect-control.apk
             release/versions.json
             release/notes.md

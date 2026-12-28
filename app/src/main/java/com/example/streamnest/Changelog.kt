@@ -15,7 +15,7 @@ val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("
 private val UserReleases get() = listOf(
     Release("0.9.58", "28 Dec 2026", "Phone control in calls", listOf(
         "Phone control: when a friend shares their screen in a call, tap the hand and use their phone from yours. A slim bar has back, home, recent, mute and end",
-        "They allow you once and turn on one switch in Android. A red sign with Stop stays on their screen the whole time",
+        "They allow you once, install a small add-on and turn on one switch in Android. A red sign with Stop stays on their screen the whole time",
         "Bank and payment apps, passwords and the lock screen stay covered, and it works only in end-to-end encrypted calls",
         "Take it back any time in the chat's info: Control of this phone",
         "Fixed: the message box jumped to the top of the screen when the keyboard opened",
@@ -872,7 +872,7 @@ private val UserReleases get() = listOf(
 
 private val AllReleases get() = listOf(
     Release("0.9.58", "28 Dec 2026", "XcControl: phone control over the call's data channel (versionCode 120)", listOf(
-        "XcControl.kt (state, XcControlService: dispatchGesture with continued strokes, TYPE_ACCESSIBILITY_OVERLAY sign), XcControlUi.kt (XcDrive, pill), XcMoney.kt (covered apps, XcAim), Call.controlLine (negotiated channel 7)",
+        "XcControl.kt (state, XcHand = line to the add-on), XcControlUi.kt (XcDrive, pill), module control/ (Hand: dispatchGesture, sign, covered apps; Link: Messenger, signature + package checked), Call.controlLine (negotiated channel 7)",
         "KeyFit: counted softInputMode for ConnectTab, WtSplit, LiquidChats and the composer",
     )),
     Release("0.9.57", "28 Dec 2026", "XcSlide: finger-driven pages, sheets, photo, full windows (versionCode 119)", listOf(

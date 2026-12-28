@@ -152,17 +152,27 @@ internal fun XcControlAsk() {
     val asked by XcControl.asked.collectAsState(); val setup by XcControl.setup.collectAsState()
     val who = xcLast(asked)?.second ?: ""
     XcSheet(asked != null, { XcControl.no() }) {
-        if (!setup) {
-            Text("Let $who control this phone?", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("$who can tap, scroll and type while you share your screen, and you see all of it. Bank and payment apps and passwords stay covered. You're asked only this once, and can take it back in the chat's info.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
-            Wide("Allow $who", XcColors.Accent) { XcControl.yes() }
-            Wide("Not now", Color.Transparent) { XcControl.no() }
-        } else {
-            Text("One switch in Android", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("Needed only the first time.\n\n1. Tap the button below and find \"Xconnect phone control\" (on some phones under Installed apps or Downloaded apps).\n2. Turn it on. $who's control then starts by itself.\n\nIf Android says the setting is restricted: open App info below, tap the three dots at the top, then \"Allow restricted settings\", and try again.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
-            Wide("Open the switch", XcColors.Accent) { XcControl.openSwitch(ctx) }
-            Wide("App info", Color(0x24FFFFFF)) { XcControl.openInfo(ctx) }
-            Wide("Not now", Color.Transparent) { XcControl.no() }
+        when (setup) {
+            0 -> {
+                Text("Let $who control this phone?", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("$who can tap, scroll and type while you share your screen, and you see all of it. Bank and payment apps and passwords stay covered. You're asked only this once, and can take it back in the chat's info.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
+                Wide("Allow $who", XcColors.Accent) { XcControl.yes() }
+                Wide("Not now", Color.Transparent) { XcControl.no() }
+            }
+            1 -> {
+                Text("A small add-on is needed", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Only once, on this phone. It makes $who's taps on your screen, and has no internet access. Tap Install, then Install again when Android asks.\n\nGoogle Play Protect may warn about it, because it can touch the screen.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
+                val p by XcControl.loading.collectAsState()
+                Wide(p?.let { "Getting it, ${(it * 100).toInt()}%" } ?: "Install", XcColors.Accent) { XcControl.getAddOn(ctx) }
+                Wide("Not now", Color.Transparent) { XcControl.no() }
+            }
+            else -> {
+                Text("One switch in Android", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Needed only the first time.\n\n1. Tap the button below and find \"Xconnect phone control\" (on some phones under Installed apps or Downloaded apps).\n2. Turn it on. $who's control then starts by itself.\n\nIf Android says the setting is restricted: open App info below, tap the three dots at the top, then \"Allow restricted settings\", and try again.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
+                Wide("Open the switch", XcColors.Accent) { XcControl.openSwitch(ctx) }
+                Wide("App info", Color(0x24FFFFFF)) { XcControl.openInfo(ctx) }
+                Wide("Not now", Color.Transparent) { XcControl.no() }
+            }
         }
     }
 }

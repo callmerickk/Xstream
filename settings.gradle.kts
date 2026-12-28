@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Xstream"
 include(":app")
+include(":control")
