@@ -267,10 +267,18 @@ private fun chatColor(c: XcChat) = Color(c.color)
 @Composable
 fun XcChatList(store: XcStore, query: String, onQuery: (String) -> Unit, filter: String, onFilter: (String) -> Unit, bottomPad: androidx.compose.ui.unit.Dp = 110.dp, onOpen: (String) -> Unit) {
     val chats by store.chats.collectAsState()
-    val haptic = LocalHapticFeedback.current
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    XcPages(if (showArchived) Unit else null, { showArchived = false }, Modifier.fillMaxSize(), base = { XcChatPart(store, chats, false, { showArchived = it }, query, onQuery, filter, onFilter, bottomPad, onOpen) }) {
+        Box(Modifier.fillMaxSize().background(XcColors.Bg)) { XcChatPart(store, chats, true, { showArchived = it }, query, onQuery, filter, onFilter, bottomPad, onOpen) }
+    }
+}
+
+/** The list itself, or the archived chats that slide over it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun XcChatPart(store: XcStore, chats: List<XcChat>, showArchived: Boolean, onArchived: (Boolean) -> Unit, query: String, onQuery: (String) -> Unit, filter: String, onFilter: (String) -> Unit, bottomPad: androidx.compose.ui.unit.Dp, onOpen: (String) -> Unit) {
+    val haptic = LocalHapticFeedback.current
     var menuFor by remember { mutableStateOf<String?>(null) }
-    BackHandler(showArchived) { showArchived = false }
     val archivedChats = chats.filter { it.archived }
     val unreadChats = chats.count { it.unread > 0 && !it.archived }
     val shown = chats.filter { c ->
@@ -299,7 +307,7 @@ fun XcChatList(store: XcStore, query: String, onQuery: (String) -> Unit, filter:
             }
             if (query.isNotEmpty()) Icon(Icons.Filled.Close, "Clear search", Modifier.size(18.dp).clip(CircleShape).clickable { onQuery("") }, tint = XcColors.Sub)
         }
-        if (showArchived) Row(Modifier.fillMaxWidth().clickable { showArchived = false }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (showArchived) Row(Modifier.fillMaxWidth().clickable { onArchived(false) }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to chats", tint = Color.White)
             Text("Archived", Modifier.padding(start = 12.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
         } else Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -325,7 +333,7 @@ fun XcChatList(store: XcStore, query: String, onQuery: (String) -> Unit, filter:
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPad)) {
             if (!showArchived && archivedChats.isNotEmpty() && filter == "All" && query.isBlank()) item(key = "archived") {
                 val n = archivedChats.count { it.unread > 0 }
-                Row(Modifier.animateItem().fillMaxWidth().clickable { showArchived = true }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.animateItem().fillMaxWidth().clickable { onArchived(true) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(50.dp), Alignment.Center) { Icon(Icons.Outlined.Archive, null, Modifier.size(24.dp), tint = XcColors.Accent) }
                     Text("Archived", Modifier.weight(1f).padding(start = 13.dp), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
                     Text(if (n > 0) "$n" else "${archivedChats.size}", fontSize = 13.sp, color = if (n > 0) XcColors.Accent else XcColors.Sub)
@@ -552,7 +560,7 @@ private fun SheetRow(text: String, colour: Color, onClick: () -> Unit) {
 
 /** The reactions beside a held message: your favourites first, then the usual ones, then any emoji. */
 @Composable
-private fun XcQuickReact(m: XcMessage, top: androidx.compose.ui.unit.Dp, onPick: (String) -> Unit, onMore: () -> Unit) {
+private fun XcQuickReact(m: XcMessage, open: Boolean, onGone: () -> Unit, top: androidx.compose.ui.unit.Dp, onPick: (String) -> Unit, onMore: () -> Unit) {
     val ctx = LocalContext.current
     val d = androidx.compose.ui.platform.LocalDensity.current
     val topPx = with(d) { top.roundToPx() }; val gap = with(d) { 6.dp.roundToPx() }
@@ -567,7 +575,7 @@ private fun XcQuickReact(m: XcMessage, top: androidx.compose.ui.unit.Dp, onPick:
     val all = remember(favs) { favs + reactionList.filter { it !in favs } }
     androidx.compose.ui.window.Popup(where, properties = androidx.compose.ui.window.PopupProperties(focusable = false, dismissOnClickOutside = false)) {
         val born = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { born.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 460f)) }
+        LaunchedEffect(open) { if (open) born.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 460f)) else { born.animateTo(0f, spring(dampingRatio = 1f, stiffness = 900f)); onGone() } }
         Row(Modifier.graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (m.mine) 1f else 0f, 1f); scaleX = 0.6f + 0.4f * born.value; scaleY = scaleX; alpha = born.value.coerceIn(0f, 1f) }
             .clip(CircleShape).background(Color(0xFA221D26)).border(1.dp, Color(0x26FFFFFF), CircleShape).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.widthIn(max = 262.dp).horizontalScroll(rememberScrollState())) {
@@ -621,9 +629,9 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     LaunchedEffect(messages) { if (picked.any { p -> messages.none { it.id == p } }) picked = picked.filter { p -> messages.any { it.id == p } } }
 
     DisposableEffect(chatId) { store.opened(chatId); onDispose { if (goingNow.isNotEmpty()) store.deleteForAll(chatId, goingNow); store.closed(chatId); XcVoicePlayer.stop() } }
-    BackHandler { when { viewing != null -> viewing = null; forwardOf != null -> forwardOf = null; infoOf != null -> infoOf = null; chatInfo -> chatInfo = false
-        askDelete.isNotEmpty() -> askDelete = emptyList(); reactTo != null -> reactTo = null; picked.isNotEmpty() -> picked = emptyList(); editing != null -> { editing = null; text = "" }
-        safety -> safety = false; searching -> { searching = false; searchQ = "" }; reply != null -> reply = null; else -> onBack() } }
+    // The page itself, its sheets and the photo answer the back gesture on their own (XcSlide.kt); this is what is left.
+    BackHandler(picked.isNotEmpty() || editing != null || searching || reply != null) { when { picked.isNotEmpty() -> picked = emptyList(); editing != null -> { editing = null; text = "" }
+        searching -> { searching = false; searchQ = "" }; else -> reply = null } }
 
     // Oldest first: the notice, then each day's chip and its messages; the list is drawn bottom-up (reverseLayout),
     // so it stays on the newest message when the keyboard opens.
@@ -700,7 +708,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera() else askCamera.launch(Manifest.permission.CAMERA)
     }
 
-    Box(Modifier.fillMaxSize().background(XcColors.Bg).background(xcWallpaper(chat.wallpaper))) {
+    Box(with(XcTap) { Modifier.fillMaxSize().xcTapHere() }.background(XcColors.Bg).background(xcWallpaper(chat.wallpaper))) {
         XcWallView(chatId)
             // ── The message box floats over the end of the messages, right on the keyboard ──
             Composer(
@@ -739,7 +747,8 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                                 // While choosing, a tap anywhere on the line adds it or takes it off.
                                 if (picked.isNotEmpty()) Box(Modifier.matchParentSize().clip(RoundedCornerShape(14.dp)).background(if (m.id in picked) Color(0x2EFF8D95) else Color.Transparent)
                                     .clickable(remember { MutableInteractionSource() }, null) { if (!m.id.startsWith("local-")) picked = if (m.id in picked) picked - m.id else picked + m.id })
-                                if (picked.size == 1 && picked[0] == m.id) XcQuickReact(m, topPad, onPick = { e -> store.react(chatId, m.id, e); picked = emptyList() }, onMore = { reactTo = m.id; picked = emptyList() })
+                                val quick = picked.size == 1 && picked[0] == m.id; var lingers by remember { mutableStateOf(false) }; if (quick) lingers = true
+                                if (lingers) XcQuickReact(m, quick, { lingers = false }, topPad, onPick = { e -> store.react(chatId, m.id, e); picked = emptyList() }, onMore = { reactTo = m.id; picked = emptyList() })
                             }
                         }
                     }
@@ -844,7 +853,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             }
 
         // ── Chat info: media, links, docs, mute, wallpaper, disappearing messages ──
-        AnimatedVisibility(chatInfo, enter = slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { it } + fadeIn(), exit = slideOutHorizontally(tween(220)) { it } + fadeOut()) {
+        XcSlide(if (chatInfo) Unit else null, { chatInfo = false }, anywhere = true) {
             XcChatInfo(store, chat, messages, onClose = { chatInfo = false }, onSafety = { safety = true }, onPhoto = { viewing = it })
         }
         // ── Safety-number sheet ──
@@ -852,7 +861,6 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             store.markVerified(chatId); safety = false; XcToast.show("Marked as verified ✓")
         }
         // ── Attach ──
-        BackHandler(attach) { attach = false }
         XcSheet(attach, { attach = false }) {
             Text("Share", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
             if (!store.encrypted) Text("Photos open once, then they're gone", fontSize = 13.sp, color = XcColors.Sub)
@@ -871,10 +879,12 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             }
         }
         // ── Any emoji as a reaction ──
-        XcSheet(reactTo != null, { reactTo = null }) { reactTo?.let { id -> Box(Modifier.height(320.dp)) { XcEmojiGrid { e -> store.react(chatId, id, e); reactTo = null } } } }
+        val reactAt = xcLast(reactTo)
+        XcSheet(reactTo != null, { reactTo = null }) { reactAt?.let { id -> Box(Modifier.height(320.dp)) { XcEmojiGrid { e -> store.react(chatId, id, e); reactTo = null } } } }
         // ── Delete: for me, or for both when they are all yours ──
+        val askLast = xcLast(askDelete.ifEmpty { null }).orEmpty()
         XcSheet(askDelete.isNotEmpty(), { askDelete = emptyList() }) {
-            val l = askDelete; val many = l.size > 1
+            val l = askLast; val many = l.size > 1
             Text(if (many) "Delete ${l.size} messages?" else "Delete this message?", Modifier.padding(bottom = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
             if (store.editable && l.isNotEmpty() && l.all { it.mine }) SheetRow(if (chat.group) "Delete for everyone" else "Delete for both", XcColors.Red) { if (going.isNotEmpty()) store.deleteForAll(chatId, going); going = l.map { it.id }; askDelete = emptyList() }
             SheetRow("Delete only for me", Color.White) { l.forEach { store.deleteForMe(chatId, it.id) }; askDelete = emptyList(); XcToast.show("Deleted for you") }
@@ -886,10 +896,11 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             }
         }
         // ── Forward and message info ──
-        XcSheet(forwardOf != null, { forwardOf = null }) { forwardOf?.let { m -> ForwardPicker(store, chatId, m) { forwardOf = null } } }
-        XcSheet(infoOf != null, { infoOf = null }) { infoOf?.let { m -> MessageInfo(messages.firstOrNull { it.id == m.id } ?: m, chat.group) } }
+        val fwd = xcLast(forwardOf); val inf = xcLast(infoOf)
+        XcSheet(forwardOf != null, { forwardOf = null }) { fwd?.let { m -> ForwardPicker(store, chatId, m) { forwardOf = null } } }
+        XcSheet(infoOf != null, { infoOf = null }) { inf?.let { m -> MessageInfo(messages.firstOrNull { it.id == m.id } ?: m, chat.group) } }
         // ── Photo viewer ──
-        viewing?.let { m -> PhotoViewer(store, chatId, m) { viewing = null } }
+        XcZoom(viewing, { viewing = null }) { m -> PhotoViewer(store, chatId, m) { viewing = null } }
     }
 }
 
@@ -1291,19 +1302,8 @@ private const val CANCEL_DP = 120
 
 @Composable
 private fun SafetySheet(open: Boolean, chat: XcChat, number: () -> String, onClose: () -> Unit, onVerify: () -> Unit) {
-    AnimatedVisibility(open, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
-        Box(Modifier.fillMaxSize().background(Color(0x8C000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
-    }
-    Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
-        AnimatedVisibility(open, enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 400f)) { it }, exit = slideOutVertically(tween(200)) { it }) {
+    XcSheet(open, onClose) {
             val digits = remember(chat.id) { number().filter { it.isDigit() } }
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(XcColors.Card)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                    .navigationBarsPadding().padding(18.dp),
-            ) {
-                Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 4.dp).clip(CircleShape).background(Color(0x33FFFFFF)))
-                Spacer(Modifier.height(12.dp))
                 Text("Safety number with ${chat.name}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 Text("If these numbers match on both phones, nobody is in the middle. Or scan each other's QR code.",
                     Modifier.padding(top = 4.dp), fontSize = 13.sp, color = XcColors.Sub)
@@ -1327,8 +1327,6 @@ private fun SafetySheet(open: Boolean, chat: XcChat, number: () -> String, onClo
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(XcColors.Accent)
                         .clickable { if (chat.verified) onClose() else { XcToast.show("QR scanning comes in a later test build"); onVerify() } }.padding(12.dp),
                     color = XcColors.OnAccent, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            }
-        }
     }
 }
 
@@ -1343,7 +1341,7 @@ private fun PhotoViewer(store: XcStore, chatId: String, m: XcMessage, onClose: (
         if (f != null) { file = f.absolutePath; opened = true } else if (!store.encrypted) onClose()
     }
     DisposableEffect(m.id) { onDispose { if (opened) store.photoClosed(chatId, m) } }
-    Box(Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)) {
+    Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)) {
         if (file != null || store.encrypted) PhotoBox(file, p.label, Modifier.align(Alignment.Center), big = true)
         else Text("Opening…", Modifier.align(Alignment.Center), color = XcColors.Sub)
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1377,27 +1375,6 @@ internal fun xcKeepLabel(h: Int): String = when {
     h < 48 -> "$h hours"
     h % 24 == 0 -> "${h / 24} days"
     else -> "$h hours"
-}
-
-/** A bottom sheet over the chat. */
-@Composable
-internal fun XcSheet(open: Boolean, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    AnimatedVisibility(open, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
-        Box(Modifier.fillMaxSize().background(Color(0x8C000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
-    }
-    Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
-        AnimatedVisibility(open, enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 400f)) { it }, exit = slideOutVertically(tween(200)) { it }) {
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(XcColors.Card)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                    .navigationBarsPadding().padding(18.dp),
-            ) {
-                Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 4.dp).clip(CircleShape).background(Color(0x33FFFFFF)))
-                Spacer(Modifier.height(12.dp))
-                content()
-            }
-        }
-    }
 }
 
 @Composable

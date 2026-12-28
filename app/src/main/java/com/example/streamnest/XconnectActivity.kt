@@ -319,18 +319,9 @@ fun XconnectHome(
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().then(if (inCall) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
-            AnimatedContent(
-                openChat,
-                transitionSpec = {
-                    // The chat slides over the list while the list moves back a little and dims; back is the same, reversed.
-                    val move = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.95f, stiffness = 380f)
-                    if (targetState != null) (slideInHorizontally(move) { it } togetherWith (slideOutHorizontally(move) { -it / 4 } + fadeOut(tween(260), 0.35f))).apply { targetContentZIndex = 1f }
-                    else ((slideInHorizontally(move) { -it / 4 } + fadeIn(tween(260), 0.35f)) togetherWith slideOutHorizontally(move) { it }).apply { targetContentZIndex = -1f }
-                },
-                label = "xcChat",
-            ) { id ->
-                if (id != null) XcChatScreen(store, id) { openChat = null }
-                else Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
+            // The chat slides over the list and goes back the same way, under the finger (XcSlide.kt).
+            XcPages(openChat, { openChat = null }, Modifier.fillMaxSize(), base = {
+                Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
                     AnimatedContent(tab, Modifier.fillMaxSize().statusBarsPadding(), transitionSpec = {
                         val d = if (targetState.ordinal > initialState.ordinal) 1 else -1
                         val move = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.95f, stiffness = 420f)
@@ -366,7 +357,7 @@ fun XconnectHome(
                     }
                     TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
                 }
-            }
+            }) { id -> XcChatScreen(store, id) { openChat = null } }
             if (picking) pickNew { id -> picking = false; if (id != null) openChat = id }
             XcToastHost()
         }

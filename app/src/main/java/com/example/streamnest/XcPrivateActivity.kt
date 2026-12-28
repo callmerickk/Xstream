@@ -181,9 +181,8 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
             if (at == At.Code) Code() else {
                 val here = chat?.let { "w$it" } ?: friend?.let { "f$it" }
                 if (at == At.Real && friend != null) LaunchedEffect(Unit) { SocialXcStore.live() }
-                AnimatedContent(here, transitionSpec = { val m = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.95f, stiffness = 380f)
-                    if (targetState != null) (slideInHorizontally(m) { it } togetherWith fadeOut(tween(260), 0.35f)).apply { targetContentZIndex = 1f } else (fadeIn(tween(200)) togetherWith androidx.compose.animation.slideOutHorizontally(m) { it }).apply { targetContentZIndex = -1f } }, label = "priv") { h ->
-                    when { h == null -> Space(); h[0] == 'w' -> Web(h.drop(1)); else -> XcChatScreen(PrivFriends, h.drop(1)) { friend = null } }
+                XcPages(here, { chat = null; friend = null }, Modifier.fillMaxSize(), base = { Space() }) { h ->
+                    if (h[0] == 'w') Web(h.drop(1)) else XcChatScreen(PrivFriends, h.drop(1)) { friend = null }
                 }
             }
             XcToastHost()
@@ -250,7 +249,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         var accept by remember { mutableStateOf<PrivChat?>(null) }
         var opts by remember { mutableStateOf<String?>(null) }
         if (real) LaunchedEffect(Unit) { launch { SocialXcStore.live() }; while (true) { XcPriv.refresh(applicationContext); delay(20_000) } }
-        BackHandler { if (settings) settings = false else if (accept != null) accept = null else if (opts != null) opts = null else lock() }
+        BackHandler { lock() }
         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF321425), 0.4f to Color.Transparent)).statusBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Lock and leave") { lock() }
@@ -280,7 +279,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         }
         accept?.let { c -> Names(c) { accept = null } }
         XcSheet(opts != null, { opts = null }) {
-            val id = opts
+            val id = xcLast(opts)
             Text("Move back to Xconnect?", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text("This chat shows in your main list again.", Modifier.padding(top = 2.dp, bottom = 14.dp), fontSize = 14.sp, color = XcColors.Sub)
             Pill("Move it back", true, Modifier.fillMaxWidth()) { if (id != null) XcPriv.hide(applicationContext, id, false); opts = null }
@@ -313,7 +312,8 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
     private fun Names(c: PrivChat, done: () -> Unit) {
         var me by remember { mutableStateOf(c.me.takeIf { it != "Friend" }.orEmpty()) }; var her by remember { mutableStateOf(c.guest) }; var busy by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
-        XcSheet(true, done) {
+        var out by remember { mutableStateOf(false) }
+        XcSheet(!out, { out = true }, done) {
             Text("Names in this chat", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text("Each chat can have different ones.", fontSize = 14.sp, color = XcColors.Sub)
             Field("${c.guest} sees you as", me) { me = it }; Field("You see them as", her) { her = it }
@@ -387,6 +387,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         @JavascriptInterface fun chat(): String { booted = at_; return booted }
         /** 0.9.49: the chat's messages are on the page. */
         @JavascriptInterface fun shown() = runOnUiThread { drawn = true }
+        @JavascriptInterface fun deep(on: Boolean) = runOnUiThread { deep = on }
         @JavascriptInterface fun back() = runOnUiThread { chat = null }
         @JavascriptInterface fun calling(on: Boolean, video: Boolean) = runOnUiThread { calling = on; if (on) { window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (has(Manifest.permission.RECORD_AUDIO)) XcPrivCallService.start(this@XcPrivateActivity) } else { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); XcPrivCallService.stop(this@XcPrivateActivity); if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) lock() } }
         @JavascriptInterface fun save(name: String, type: String, b64: String) { lifecycleScope.launch(Dispatchers.IO) { val ok = runCatching { keep(name, type, android.util.Base64.decode(b64, android.util.Base64.DEFAULT)) }.isSuccess; withContext(Dispatchers.Main) { XcToast.show(if (ok) "Saved in Downloads" else "Couldn't save it") } } }
@@ -405,6 +406,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
     private var drawn by mutableStateOf(false) // its messages are there
     private var whole by mutableStateOf(false) // a page that draws from edge to edge itself (an older page doesn't)
     private var bad by mutableStateOf(false)
+    private var deep by mutableStateOf(false)  // the page has a sheet, a photo, the emoji panel or chosen messages open
     private var way = 0
     private val ways by lazy { XcHub.roads("/x/") }
     private var pads = "0,0"
@@ -465,8 +467,9 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         val dens = LocalDensity.current
         val top = WindowInsets.statusBars.getTop(dens); val nav = WindowInsets.navigationBars.getBottom(dens); val kb = WindowInsets.ime.getBottom(dens) > nav
         LaunchedEffect(top, nav, kb) { pads = "${(top / dens.density).toInt()},${if (kb) 0 else (nav / dens.density).toInt()}"; web?.evaluateJavascript("window.xgPad&&xgPad($pads)", null) }
-        DisposableEffect(id) { at_ = id; drawn = false; warm(); tellPage(); onDispose { if (at_ == id) { at_ = ""; if (whole) tellPage() else { web?.destroy(); web = null } } } }
-        BackHandler { val w = web; if (w == null || bad) chat = null else w.evaluateJavascript("window.xgBack?xgBack():false") { r -> if (r != "true") chat = null } }
+        DisposableEffect(id) { at_ = id; drawn = false; deep = false; warm(); tellPage(); onDispose { if (at_ == id) { at_ = ""; if (whole) tellPage() else { web?.destroy(); web = null } } } }
+        // Only while the page has something of its own open; otherwise the whole chat follows the finger.
+        BackHandler(deep) { val w = web; if (w == null || bad) chat = null else w.evaluateJavascript("window.xgBack?xgBack():false") { r -> if (r != "true") chat = null } }
         val key = remember { XcPriv.token(this) }
         val name = remember { XcPriv.chats.value.firstOrNull { it.id == id }?.peer.orEmpty() }
         var slow by remember { mutableStateOf(false) }

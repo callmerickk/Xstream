@@ -215,11 +215,10 @@ class XcTonePlayer private constructor(private val mp: MediaPlayer, start: Long,
 @Composable
 private fun Over(onGone: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    fun close() { if (open) { open = false; scope.launch { delay(210); onGone() } } }
+    fun close() { open = false }
     Dialog({ close() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         LaunchedEffect(Unit) { open = true }
-        Box(Modifier.fillMaxSize().imePadding()) { XcSheet(open, { close() }) { content { close() } } }
+        Box(Modifier.fillMaxSize().imePadding()) { XcSheet(open, { close() }, onGone) { content { close() } } }
     }
 }
 

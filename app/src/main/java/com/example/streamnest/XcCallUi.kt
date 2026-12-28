@@ -76,6 +76,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -319,7 +320,9 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     val moved = androidx.compose.animation.core.animateFloatAsState(if (c.phase == XcCallPhase.Ringing) 0f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 180f), label = "answered")
     var texting by remember(c.id) { mutableStateOf(false) }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Pulled down from the top, the whole call follows the finger and gets smaller; let go = the small window.
+    val fall = remember { androidx.compose.animation.core.Animatable(0f) }; val fallScope = rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { val f = fall.value; if (f > 0f) { translationY = f; val z = 1f - 0.3f * (f / size.height).coerceIn(0f, 1f); scaleX = z; scaleY = z; shape = RoundedCornerShape(28.dp); clip = true } }) {
         val W = maxWidth; val H = maxHeight
         // While it rings (or your friend has no picture and the call isn't connected yet) your own camera fills the screen.
         val selfFull = self != null && remote == null && !linked
@@ -353,7 +356,8 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         Column(
             Modifier.fillMaxWidth().graphicsLayer { alpha = show.value; translationY = -(1f - show.value) * size.height }
                 .background(Brush.verticalGradient(listOf(Color(if (remote != null || self != null) 0x8C000000 else 0x00000000L), Color.Transparent)))
-                .pointerInput(Unit) { var d = 0f; detectVerticalDragGestures(onDragStart = { d = 0f }, onDragEnd = { if (d > 60.dp.toPx() && !c.phase.over && c.phase != XcCallPhase.Ringing) onSmall() }) { ch, dy -> ch.consume(); d += dy } }
+                .pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = { if (fall.value > 90.dp.toPx() && !c.phase.over && c.phase != XcCallPhase.Ringing) onSmall(); fallScope.launch { fall.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 420f)) } },
+                    onDragCancel = { fallScope.launch { fall.animateTo(0f) } }) { ch, dy -> ch.consume(); val to = (fall.value + dy * (1f - 0.3f * fall.value / size.height.coerceAtLeast(1))).coerceAtLeast(0f); fallScope.launch { fall.snapTo(to) } } }
                 .statusBarsPadding().padding(top = 10.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

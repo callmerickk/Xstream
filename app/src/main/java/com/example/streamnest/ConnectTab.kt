@@ -179,7 +179,7 @@ private fun ConnectYou() {
     var tone by remember { mutableStateOf<String?>(null) }
     tone?.let { XcToneSheet(it, "", null) { tone = null } }
     var rename by remember { mutableStateOf(false) }
-    if (rename) androidx.compose.ui.window.Dialog({ rename = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { XcNameGate(change = true) { rename = false } }
+    if (rename) XcFull({ rename = false }) { close -> XcNameGate(change = true) { close() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 130.dp)) {
         TopBar("You", brand = false) {}
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -253,7 +253,8 @@ private fun NewChatSheet(done: (String?) -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var who by remember { mutableStateOf("") }; var said by remember { mutableStateOf("") }
-    XcSheet(true, { done(null) }) {
+    var out by remember { mutableStateOf(false) }
+    XcSheet(!out, { out = true }, { done(null) }) {
         Text("New chat", Modifier.padding(start = 18.dp, top = 6.dp, bottom = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
         // 0.9.45: add a friend by their username.
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(18.dp)).background(Color(0x14FFFFFF)).padding(start = 15.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {

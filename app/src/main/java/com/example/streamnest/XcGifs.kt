@@ -90,10 +90,10 @@ internal fun XcGifGrid(q: String, sticker: Boolean, modifier: Modifier, onPick: 
 internal fun XcGifSearch(sticker: Boolean, onClose: () -> Unit, onPick: (XcGifs.Hit) -> Unit) {
     var q by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    XcFull(onClose) { close ->
         Column(Modifier.fillMaxSize().background(XcColors.Bg).statusBarsPadding().imePadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClose)
+                RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", close)
                 Row(Modifier.weight(1f).padding(start = 8.dp).clip(CircleShape).background(XcColors.Card).padding(horizontal = 15.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = XcColors.Sub)
                     Box(Modifier.padding(start = 10.dp)) {

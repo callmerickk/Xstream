@@ -190,7 +190,9 @@ private suspend fun clearWebCookies() = withContext(Dispatchers.Main) {
     val cm = CookieManager.getInstance()
     suspendCancellableCoroutine<Unit> { k -> cm.removeAllCookies { if (k.isActive) k.resume(Unit) } }
     cm.flush()
-    WebStorage.getInstance().deleteAllData()
+    // Only Google's own pages: the private space keeps its chat keys in this storage too.
+    val st = WebStorage.getInstance()
+    st.getOrigins { m -> m?.keys?.forEach { o -> val h = android.net.Uri.parse(o.toString()).host.orEmpty(); if (h.endsWith("google.com") || h.endsWith("youtube.com") || h.endsWith("gstatic.com")) st.deleteOrigin(o.toString()) } }
 }
 
 private val SapisidRegex = Regex("(^|;\\s*)SAPISID=")
