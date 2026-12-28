@@ -4,8 +4,13 @@ import kotlinx.serialization.json.*
 /** Test copy only: the cloud in memory, and the encryption tried with three people and a dishonest cloud. */
 object FakeCloud {
     @Volatile var db: java.util.TreeMap<String, JsonElement>? = null
-    fun get(p: String): JsonElement { val d = db!!; d[p]?.let { return it }; val kids = d.filterKeys { it.startsWith("$p/") }; if (kids.isEmpty()) return JsonNull
-        fun tree(pre: String): JsonElement = d[pre] ?: JsonObject(d.keys.filter { it.startsWith("$pre/") }.map { it.removePrefix("$pre/").substringBefore('/') }.distinct().associateWith { tree("$pre/$it") }); return tree(p) }
+    fun get(p: String): JsonElement = tree(p) ?: JsonNull
+    private fun tree(pre: String): JsonElement? {
+        val d = db!!
+        d[pre]?.let { return it }
+        val kids = d.keys.filter { it.startsWith("$pre/") }.map { it.removePrefix("$pre/").substringBefore('/') }.distinct()
+        return if (kids.isEmpty()) null else JsonObject(kids.associateWith { k -> tree("$pre/$k") ?: JsonNull })
+    }
     private var n = 0
     fun send(m: String, p: String, b: JsonElement?): String { val d = db!!
         fun put(q: String, v: JsonElement?) { d.keys.filter { it == q || it.startsWith("$q/") }.forEach { d.remove(it) }; if (v is JsonObject) v.forEach { (k, x) -> put("$q/$k", x) } else if (v != null && v !is JsonNull) d[q] = v }
