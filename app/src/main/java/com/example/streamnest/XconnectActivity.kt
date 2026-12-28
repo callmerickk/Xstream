@@ -144,21 +144,10 @@ class XconnectActivity : ComponentActivity() {
         AppFront.init(application)
         XcImages.init(this)
         if (intent.getBooleanExtra("demo", false)) {
-            kotlin.concurrent.thread { kotlinx.coroutines.runBlocking { FakeCloud.run(applicationContext) } }
-            kotlin.concurrent.thread {
-                val g = java.io.File(cacheDir, "g.gif"); g.outputStream().use { o -> resources.openRawResource(resources.getIdentifier("demo_wall", "raw", packageName)).use { it.copyTo(o) } }
-                val r = runCatching { XcFaces::class.java.getDeclaredMethod("sheet", java.io.File::class.java, String::class.java).apply { isAccessible = true }.invoke(XcFaces, g, "gif") as String? }
-                val sh = r.getOrNull()?.let { XcFaces.sheetOf(it) }
-                android.util.Log.i("DEMO", "face ${r.exceptionOrNull()} ${r.getOrNull()?.take(8)} ${r.getOrNull()?.length} frames ${sh?.n} ms ${sh?.ms}")
-                sh?.let { java.io.File(filesDir, "xc-faces").mkdirs(); java.io.File(filesDir, "xc-faces/demo.jpg").outputStream().use { o -> it.pic.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, o) }; java.io.File(filesDir, "xc-faces/demo.jpg.mov").writeText(r.getOrNull()!!); XcFaces.changed.value++ }
-                runCatching { XcRingback.set(1); Thread.sleep(2500); android.util.Log.i("DEMO", "calling sound " + (XcRingback::class.java.getDeclaredField("soft").apply { isAccessible = true }.get(XcRingback) as? android.media.AudioTrack)?.playState); XcRingback.set(2); Thread.sleep(1000); XcRingback.set(0) }.onFailure { android.util.Log.i("DEMO", "sound $it") }
-                android.util.Log.i("DEMO", "ring service " + XcRingService.start(this)); Thread.sleep(2000)
-                com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnCompleteListener { android.util.Log.i("DEMO", "push address " + it.isSuccessful + " " + (if (it.isSuccessful) it.result.length else it.exception)) }
-            }
             val id = DemoStore.chats.value.first().id
             XcWalls.file(this, id).outputStream().use { o -> resources.openRawResource(resources.getIdentifier("demo_wall", "raw", packageName)).use { it.copyTo(o) } }
             getSharedPreferences("xcWalls", MODE_PRIVATE).edit().putString("k_$id", "gif").putFloat("d_$id", 0.15f).apply()
-            setContent { StreamNestTheme { Box(Modifier.fillMaxSize()) { XcChatScreen(DemoStore, id) {}; Box(Modifier.align(androidx.compose.ui.Alignment.Center)) { XcAvatar("Demo", Color(0xFF7BE0FF), false, 150.dp, "demo") }; XcToastHost() } } }
+            setContent { StreamNestTheme { XconnectHome(DemoStore, null, {}, {}, { it(null) }, {}) } }
             return
         }
         askedChat(intent)
