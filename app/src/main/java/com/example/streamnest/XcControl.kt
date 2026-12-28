@@ -208,10 +208,17 @@ class XcControlService : AccessibilityService() {
     private fun money(pkg: String) = names.getOrPut(pkg) { XcMoney.covers(pkg, runCatching { packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() } }.getOrDefault("")) }
     private fun reason(): String {
         if ((getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) return "locked"
-        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root?.packageName?.toString() }
-        if ((apps + listOfNotNull(rootInActiveWindow?.packageName?.toString())).any { it != packageName && money(it) }) return "money"
-        if (findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isPassword == true) return "secret"
+        val roots = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root } + listOfNotNull(rootInActiveWindow)
+        if (roots.mapNotNull { it.packageName?.toString() }.distinct().any { it != packageName && money(it) }) return "money"
+        if ((roots.mapNotNull { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } + listOfNotNull(findFocus(AccessibilityNodeInfo.FOCUS_INPUT))).any(::secret)) return "secret"
         return ""
+    }
+
+    private fun secret(n: AccessibilityNodeInfo): Boolean {
+        if (n.isPassword) return true
+        val c = n.inputType and android.text.InputType.TYPE_MASK_CLASS; val v = n.inputType and android.text.InputType.TYPE_MASK_VARIATION
+        return c == android.text.InputType.TYPE_CLASS_TEXT && v in setOf(android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
+            c == android.text.InputType.TYPE_CLASS_NUMBER && v == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
     }
 
     // ── touches ──
@@ -246,8 +253,11 @@ class XcControlService : AccessibilityService() {
         val path = Path().apply { moveTo(from.x, from.y) }
         var to = from; while (todo.isNotEmpty()) { val p = todo.removeFirst(); if (p.x != to.x || p.y != to.y) path.lineTo(p.x, p.y); to = p }
         val more = !up
+        // A finger that rests: Android takes no empty piece (it would drop the touch), the stroke simply waits for the next move.
+        if (more && stroke != null && to === from) return
+        if (more && stroke != null && to.x == from.x && to.y == from.y) { last = to; return }
         // As long as the finger really took, but never so long that it falls behind.
-        val ms = if (to === from) (if (more) 40L else 10L) else (to.t - from.t).coerceIn(12L, 60L)
+        val ms = if (to === from) 10L else (to.t - from.t).coerceIn(12L, 60L)
         val s = runCatching { (stroke as? GestureDescription.StrokeDescription)?.continueStroke(path, 0, ms, more) ?: GestureDescription.StrokeDescription(path, 0, ms, more) }.getOrNull() ?: return reset()
         last = to; stroke = s; busy = true
         val ok = dispatchGesture(GestureDescription.Builder().addStroke(s).build(), object : GestureResultCallback() {
