@@ -50,6 +50,11 @@ function open() {
   CREATE TABLE IF NOT EXISTS phones(address TEXT PRIMARY KEY, uid TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS phones_uid ON phones(uid);
   CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
+  // Messages are locked on the phones (web/x/e2.js). Here are only public keys, and copies of a chat's key that this server can't open.
+  d.exec(`PRAGMA secure_delete=ON;
+  CREATE TABLE IF NOT EXISTS devs(ref TEXT NOT NULL, id TEXT NOT NULL, r TEXT NOT NULL, pub TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(ref,id));
+  CREATE TABLE IF NOT EXISTS wraps(chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, kid TEXT NOT NULL, dev TEXT NOT NULL, by TEXT NOT NULL, w TEXT NOT NULL, PRIMARY KEY(chat,kid,dev));`);
+  if (!qa('PRAGMA table_info(chats)').some((c) => c.name === 'kid')) d.exec('ALTER TABLE chats ADD COLUMN kid TEXT');
   if (!qa('PRAGMA table_info(chats)').some((c) => c.name === 'wall')) d.exec('ALTER TABLE chats ADD COLUMN wall TEXT');
 }
 
@@ -125,7 +130,14 @@ function chatOf(req, res, next) {
 }
 const open_ = (req, res, next) => { if (req.c.state !== 'ok') { res.status(403).json({ error: 'not accepted yet' }); return; } next(); };
 
-const msgOut = (m) => ({ id: m.id, who: m.who, kind: m.kind, text: m.text, meta: JSON.parse(m.meta), reply: m.reply, react: JSON.parse(m.react), cid: m.cid, at: m.at });
+const SEALED = /^e1\.[\w-]{12}\.[\w-]{38,24000}$/;
+const isSealed = (v, max = 24_000) => typeof v === 'string' && v.length <= max && SEALED.test(v);
+const HIDDEN = '🔒 Message';   // what an older app shows for a locked message
+const split = (re) => { const a = {}; const b = {}; for (const [k, v] of Object.entries(re)) (isSealed(v) ? b : a)[k] = v; return { react: a, re: b }; };
+const msgOut = (m) => ({ id: m.id, who: m.who, kind: m.kind, ...(isSealed(m.text) ? { text: m.kind === 'text' ? HIDDEN : '', e: m.text } : { text: m.text }), meta: JSON.parse(m.meta), reply: m.reply, ...split(JSON.parse(m.react)), cid: m.cid, at: m.at });
+/** The chat's phones, and the locked copies of its key for the one asking. */
+const devsOf = (c) => qa('SELECT id,r,pub FROM devs WHERE ref=? OR ref=? ORDER BY at', c.id, c.owner);
+const keysOut = (c, dev) => ({ kid: c.kid || '', devs: devsOf(c), have: qa('SELECT kid,dev FROM wraps WHERE chat=?', c.id).map((w) => `${w.kid}:${w.dev}`), wraps: dev ? qa('SELECT kid,by,w FROM wraps WHERE chat=? AND dev=?', c.id, String(dev).slice(0, 20)) : [] });
 /** A chat as [r] sees it: she never gets the name he gave her, he sees both. */
 const chatOut = (c, r) => ({
   id: c.id, state: c.state, clear: c.clear_h, at: c.at, last: c.last,
@@ -146,7 +158,7 @@ function dropMsgs(rows) { for (const m of rows) { for (const f of qa('SELECT id 
 function dropChat(c) {
   both(c, { t: 'gone' });
   for (const f of qa('SELECT id FROM files WHERE chat=?', c.id)) dropFile(f.id);
-  x('DELETE FROM chats WHERE id=?', c.id); rings.delete(c.id);
+  x('DELETE FROM devs WHERE ref=?', c.id); x('DELETE FROM chats WHERE id=?', c.id); rings.delete(c.id);
 }
 function sweep() {
   for (const c of qa('SELECT id,clear_h FROM chats WHERE clear_h>0')) {
@@ -246,7 +258,7 @@ export function mountGuest(app) {
     const id = rnd(9); const token = rnd(); x('INSERT INTO owners(id,tok,at) VALUES(?,?,?)', id, sha(token), now()); res.json({ id, token });
   });
   r.get('/owner', need('o'), (req, res) => res.json({ name: req.w.o.name || '', paused: !!req.w.o.paused }));
-  r.delete('/owner', need('o'), (req, res) => { for (const c of qa('SELECT * FROM chats WHERE owner=?', req.w.o.id)) dropChat(c); x('DELETE FROM owners WHERE id=?', req.w.o.id); res.json({ ok: 1 }); });
+  r.delete('/owner', need('o'), (req, res) => { for (const c of qa('SELECT * FROM chats WHERE owner=?', req.w.o.id)) dropChat(c); x('DELETE FROM devs WHERE ref=?', req.w.o.id); x('DELETE FROM owners WHERE id=?', req.w.o.id); res.json({ ok: 1 }); });
   r.post('/owner/name', need('o'), (req, res) => {
     const n = cleanName(req.body?.name); if (!NAME.test(n) || RESERVED.has(n)) { res.status(400).json({ error: 'bad name' }); return; }
     if (limited(`on:${req.w.o.id}`, 30, 3_600_000)) { res.status(429).json({ error: 'slow down' }); return; }
@@ -288,7 +300,9 @@ export function mountGuest(app) {
     if (limited(`bk:${o.id}:${name}`, 6, 3_600_000)) { res.status(429).json({ error: 'slow down' }); return; }
     const c = qa("SELECT * FROM chats WHERE owner=? AND pin IS NOT NULL AND state!='no'", o.id).find((v) => v.guest.toLowerCase() === name && crypto.timingSafeEqual(Buffer.from(v.pin), Buffer.from(pinHash(v.id, pin))));
     if (!c) { fail(); return; }
-    const token = rnd(); x('UPDATE chats SET tok=? WHERE id=?', sha(token), c.id); x('DELETE FROM push WHERE chat=?', c.id); res.json({ id: c.id, token });
+    const token = rnd(); x('UPDATE chats SET tok=? WHERE id=?', sha(token), c.id); x('DELETE FROM push WHERE chat=?', c.id);
+    // The PIN lets her in, but opens nothing: the other phone has to allow this one first.
+    for (const v of qa('SELECT id FROM devs WHERE ref=?', c.id)) x('DELETE FROM wraps WHERE chat=? AND dev=?', c.id, v.id); x('DELETE FROM devs WHERE ref=?', c.id); res.json({ id: c.id, token });
   });
   r.get('/push/key', (req, res) => res.json({ key: vapidKeys().pub }));
   r.post('/push', need('g'), (req, res) => {
@@ -299,7 +313,7 @@ export function mountGuest(app) {
   /** What her notification should say. */
   r.get('/peek', need('g'), (req, res) => {
     const c = req.w.c; const ring = rings.get(c.id); const l = q("SELECT * FROM msgs WHERE chat=? AND who='o' AND id>? ORDER BY id DESC LIMIT 1", c.id, c.read_g);
-    res.json({ peer: c.me, state: c.state, ring: ring && ring.by === 'o' && now() - ring.at < RING_MS ? { video: ring.video } : null, n: q("SELECT COUNT(*) n FROM msgs WHERE chat=? AND who='o' AND id>?", c.id, c.read_g).n, last: l ? msgOut(l) : null });
+    res.json({ id: c.id, peer: c.me, state: c.state, ring: ring && ring.by === 'o' && now() - ring.at < RING_MS ? { video: ring.video } : null, n: q("SELECT COUNT(*) n FROM msgs WHERE chat=? AND who='o' AND id>?", c.id, c.read_g).n, last: l ? msgOut(l) : null });
   });
 
   // ───────── the chat, for both ─────────
@@ -308,8 +322,50 @@ export function mountGuest(app) {
     const rows = after ? qa('SELECT * FROM msgs WHERE chat=? AND id>? ORDER BY id LIMIT 500', req.c.id, after)
       : qa('SELECT * FROM msgs WHERE chat=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT 60', req.c.id, before, before).reverse();
     const ring = rings.get(req.c.id);
-    res.json({ chat: chatOut(req.c, req.w.r), msgs: rows.map(msgOut), ring: ring && ring.by !== req.w.r && now() - ring.at < RING_MS ? { video: ring.video } : null });
+    res.json({ chat: { ...chatOut(req.c, req.w.r), ...keysOut(req.c, req.query.dev) }, msgs: rows.map(msgOut), ring: ring && ring.by !== req.w.r && now() - ring.at < RING_MS ? { video: ring.video } : null });
   });
+  // ───────── end-to-end encryption: this server keeps public keys and passes locked copies on ─────────
+  r.post('/dev', need(), (req, res) => {
+    const id = String(req.body?.id || ''); const pub = String(req.body?.pub || ''); const ref = req.w.r === 'o' ? req.w.o.id : req.w.c.id;
+    if (!/^[\w-]{87}$/.test(pub) || crypto.createHash('sha256').update(pub).digest('base64url').slice(0, 12) !== id) { res.status(400).json({ error: 'bad key' }); return; }
+    if (limited(`dev:${ref}`, 20, 3_600_000)) { res.status(429).json({ error: 'slow down' }); return; }
+    if (!q('SELECT 1 FROM devs WHERE ref=? AND id=?', ref, id)) {
+      x('INSERT INTO devs(ref,id,r,pub,at) VALUES(?,?,?,?,?)', ref, id, req.w.r, pub, now());
+      for (const v of qa('SELECT id FROM devs WHERE ref=? ORDER BY at DESC LIMIT 50 OFFSET 6', ref)) { x('DELETE FROM devs WHERE ref=? AND id=?', ref, v.id); x('DELETE FROM wraps WHERE dev=?', v.id); }
+      for (const c of req.w.r === 'g' ? [req.w.c] : qa('SELECT * FROM chats WHERE owner=?', ref)) both(c, { t: 'keys' });
+    }
+    res.json({ ok: 1 });
+  });
+  r.post('/chat/:id/keys', need(), chatOf, (req, res) => {
+    const kid = String(req.body?.kid || ''); const by = String(req.body?.by || ''); const w = Object.entries(req.body?.w || {}).slice(0, 20); const l = devsOf(req.c);
+    if (limited(`keys:${req.w.r}:${req.c.id}`, 60, 600_000)) { res.status(429).json({ error: 'slow down' }); return; }
+    if (!/^[\w-]{12}$/.test(kid) || !l.some((v) => v.id === by && v.r === req.w.r) || !w.every(([to, v]) => l.some((o) => o.id === to) && /^[\w-]{80}$/.test(v))) { res.status(400).json({ error: 'bad key' }); return; }
+    const known = kid === req.c.kid || q('SELECT 1 FROM wraps WHERE chat=? AND kid=?', req.c.id, kid);
+    if (!known) { if ((req.c.kid || '') !== String(req.body?.was || '')) { res.status(409).json({ error: 'another key' }); return; } x('UPDATE chats SET kid=? WHERE id=?', kid, req.c.id); }
+    for (const [to, v] of w) x('INSERT INTO wraps(chat,kid,dev,by,w) VALUES(?,?,?,?,?) ON CONFLICT(chat,kid,dev) DO UPDATE SET by=excluded.by, w=excluded.w', req.c.id, kid, to, by, v);
+    both(req.c, { t: 'keys' }); res.json({ ok: 1 });
+  });
+  // Messages from before: each phone locks its own ones, once.
+  const older = (req, res, next) => {
+    if (limited(`old:${req.w.r}:${req.c.id}`, 300, 60_000)) { res.status(429).json({ error: 'slow down' }); return; }
+    const m = q('SELECT * FROM msgs WHERE id=? AND chat=?', Number(req.params.m), req.c.id); if (!m || !req.c.kid) { res.status(404).json({ error: 'gone' }); return; } req.m = m; next();
+  };
+  r.post('/chat/:id/seal/:m', need(), chatOf, older, (req, res) => {
+    const { m } = req; const e = req.body?.e; const re = JSON.parse(m.react); const mine = req.body?.re;
+    if (e && isSealed(e) && m.who === req.w.r && ['text', 'gif', 'sticker'].includes(m.kind) && !isSealed(m.text)) x('UPDATE msgs SET text=? WHERE id=?', e, m.id);
+    if (mine && isSealed(mine, 200) && re[req.w.r] && !isSealed(re[req.w.r])) x('UPDATE msgs SET react=? WHERE id=?', JSON.stringify({ ...re, [req.w.r]: mine }), m.id);
+    res.json({ ok: 1 });
+  });
+  r.post('/chat/:id/sealfile/:m', need(), chatOf, older, express.raw({ type: () => true, limit: MAX_FILE + 64 }), (req, res) => {
+    const { m } = req; const e = String(req.query.e || ''); const meta = JSON.parse(m.meta);
+    if (m.who !== req.w.r || !meta.f || isSealed(m.text) || !isSealed(e, 1500) || !Buffer.isBuffer(req.body) || req.body.length < 41) { res.status(400).json({ error: 'nothing to do' }); return; }
+    const id = rnd(16); fs.writeFileSync(path.join(FILES, id), req.body, { mode: 0o600 });
+    x("INSERT INTO files(id,chat,msg,name,type,size,at) VALUES(?,?,?,'','',?,?)", id, req.c.id, m.id, req.body.length, m.at); x('UPDATE msgs SET text=?, meta=? WHERE id=?', e, JSON.stringify({ f: id, size: req.body.length }), m.id);
+    dropFile(meta.f); x('DELETE FROM files WHERE id=?', meta.f); res.json({ f: id, size: req.body.length });
+  });
+  /** Once a chat is encrypted, nothing open is taken any more. */
+  const shut = (req, res, ok) => { if (!req.c.kid || ok) return false; res.status(409).json({ error: 'Close this page and open it again' }); return true; };
+
   const canWrite = (req, res) => {
     if (limited(`w:${req.w.r}:${req.c.id}`, 40, 30_000)) { res.status(429).json({ error: 'slow down' }); return false; }
     if (req.c.state === 'ok') return true;
@@ -321,30 +377,32 @@ export function mountGuest(app) {
   r.post('/chat/:id/send', need(), chatOf, (req, res) => {
     const was = same(req); if (was) { res.json(msgOut(was)); return; }   // sent again after a lost answer: not twice
     const ok = canWrite(req, res); if (!ok) return;
-    const kind = req.body?.kind === 'gif' || req.body?.kind === 'sticker' ? req.body.kind : 'text'; const text = String(req.body?.text || '').trim().slice(0, ok === 'first' ? 300 : 4000);
-    if (!text || (kind !== 'text' && (ok === 'first' || !gifUrl(text)))) { res.status(400).json({ error: 'nothing to send' }); return; }
+    const kind = req.body?.kind === 'gif' || req.body?.kind === 'sticker' ? req.body.kind : 'text'; const e = isSealed(req.body?.e, ok === 'first' ? 2400 : 24_000) ? req.body.e : null; if (shut(req, res, e)) return;
+    const text = e || String(req.body?.text || '').trim().slice(0, ok === 'first' ? 300 : 4000);
+    if (!text || (!e && /^e1\./.test(text)) || (kind !== 'text' && (ok === 'first' || (!e && !gifUrl(text))))) { res.status(400).json({ error: 'nothing to send' }); return; }
     const rep = Number(req.body?.reply) || null;
     res.json(addMsg(req.c, req.w.r, kind, text, {}, rep && q('SELECT 1 FROM msgs WHERE id=? AND chat=?', rep, req.c.id) ? rep : null, String(req.body?.cid || '').slice(0, 40) || null));
   });
-  r.post('/chat/:id/file', need(), chatOf, open_, express.raw({ type: () => true, limit: MAX_FILE }), (req, res) => {
+  r.post('/chat/:id/file', need(), chatOf, open_, express.raw({ type: () => true, limit: MAX_FILE + 64 }), (req, res) => {
     const was = same(req); if (was) { res.json(msgOut(was)); return; }
     if (canWrite(req, res) !== true) return;
+    const e = isSealed(req.query.e, 1500) ? req.query.e : ''; if (shut(req, res, e)) return;
     if (!Buffer.isBuffer(req.body) || !req.body.length) { res.status(400).json({ error: 'empty file' }); return; }
     if ((q('SELECT SUM(size) s FROM files WHERE chat=?', req.c.id).s || 0) + req.body.length > MAX_CHAT_FILES) { res.status(413).json({ error: 'this chat is full, delete some files' }); return; }
-    const kind = ['photo', 'video', 'voice'].includes(req.query.kind) ? req.query.kind : 'file'; const type = String(req.query.type || '').replace(/[^\w.+/-]/g, '').slice(0, 80); const id = rnd(16);
-    const name = label(req.query.name, 120) || 'file'; const ms = Math.min(Number(req.query.ms) || 0, 3_600_000); const wave = String(req.query.wave || '').replace(/[^a-z]/g, '').slice(0, 48);
+    const kind = ['photo', 'video', 'voice'].includes(req.query.kind) ? req.query.kind : 'file'; const type = e ? '' : String(req.query.type || '').replace(/[^\w.+/-]/g, '').slice(0, 80); const id = rnd(16);
+    const name = e ? '' : label(req.query.name, 120) || 'file'; const ms = Math.min(Number(req.query.ms) || 0, 3_600_000); const wave = String(req.query.wave || '').replace(/[^a-z]/g, '').slice(0, 48);
     fs.writeFileSync(path.join(FILES, id), req.body, { mode: 0o600 });
     x('INSERT INTO files(id,chat,name,type,size,at) VALUES(?,?,?,?,?,?)', id, req.c.id, name, type, req.body.length, now());
-    const m = addMsg(req.c, req.w.r, kind, '', { f: id, name, type, size: req.body.length, ...(ms ? { ms } : {}), ...(wave ? { wave } : {}) }, null, String(req.query.cid || '').slice(0, 40) || null);
+    const m = addMsg(req.c, req.w.r, kind, e, e ? { f: id, size: req.body.length } : { f: id, name, type, size: req.body.length, ...(ms ? { ms } : {}), ...(wave ? { wave } : {}) }, null, String(req.query.cid || '').slice(0, 40) || null);
     x('UPDATE files SET msg=? WHERE id=?', m.id, id); res.json(m);
   });
   // The chat's background for both. One at a time; the old one is deleted.
-  r.post('/chat/:id/wall', need(), chatOf, open_, express.raw({ type: () => true, limit: MAX_FILE }), (req, res) => {
+  r.post('/chat/:id/wall', need(), chatOf, open_, express.raw({ type: () => true, limit: MAX_FILE + 64 }), (req, res) => {
     if (limited(`wall:${req.w.r}:${req.c.id}`, 20, 600_000)) { res.status(429).json({ error: 'slow down' }); return; }
-    const type = String(req.query.type || '').replace(/[^\w.+/-]/g, '').slice(0, 80); const has = Buffer.isBuffer(req.body) && req.body.length > 0;
-    if (has && !/^(image\/(png|jpe?g|gif|webp|avif)|video\/[\w.+-]+)$/.test(type)) { res.status(400).json({ error: 'pick a picture, GIF or video' }); return; }
+    const type = String(req.query.type || '').replace(/[^\w.+/-]/g, '').slice(0, 80); const has = Buffer.isBuffer(req.body) && req.body.length > 0; const e = isSealed(req.query.e, 1500) ? req.query.e : ''; if (has && shut(req, res, e)) return;
+    if (has && !e && !/^(image\/(png|jpe?g|gif|webp|avif)|video\/[\w.+-]+)$/.test(type)) { res.status(400).json({ error: 'pick a picture, GIF or video' }); return; }
     const old = req.c.wall ? JSON.parse(req.c.wall).f : null; const at = now(); let w = { at, by: req.w.r };
-    if (has) { const id = rnd(16); fs.writeFileSync(path.join(FILES, id), req.body, { mode: 0o600 }); x('INSERT INTO files(id,chat,name,type,size,at) VALUES(?,?,?,?,?,?)', id, req.c.id, 'background', type, req.body.length, at); w = { ...w, f: id, type, dim: Math.min(0.85, Math.max(0, Number(req.query.dim) || 0)) }; }
+    if (has) { const id = rnd(16); fs.writeFileSync(path.join(FILES, id), req.body, { mode: 0o600 }); x('INSERT INTO files(id,chat,name,type,size,at) VALUES(?,?,?,?,?,?)', id, req.c.id, 'background', type, req.body.length, at); w = e ? { ...w, f: id, e } : { ...w, f: id, type, dim: Math.min(0.85, Math.max(0, Number(req.query.dim) || 0)) }; }
     x('UPDATE chats SET wall=? WHERE id=?', JSON.stringify(w), req.c.id); if (old) { dropFile(old); x('DELETE FROM files WHERE id=?', old); }
     both(req.c, { t: 'wall', wall: w }); res.json({ wall: w });
   });
@@ -356,14 +414,15 @@ export function mountGuest(app) {
   });
   r.post('/chat/:id/react/:m', need(), chatOf, open_, (req, res) => {
     const m = q('SELECT * FROM msgs WHERE id=? AND chat=?', Number(req.params.m), req.c.id); if (!m) { res.status(404).json({ error: 'gone' }); return; }
-    const re = JSON.parse(m.react); const e = String(req.body?.e || '').slice(0, 16); if (!e || re[req.w.r] === e) delete re[req.w.r]; else re[req.w.r] = e;
-    x('UPDATE msgs SET react=? WHERE id=?', JSON.stringify(re), m.id); both(req.c, { t: 'react', id: m.id, react: re }); res.json({ ok: 1 });
+    const re = JSON.parse(m.react); const e = isSealed(req.body?.e, 200) ? req.body.e : String(req.body?.e || '').slice(0, 16); if (e && shut(req, res, isSealed(e))) return; if (!e || re[req.w.r] === e) delete re[req.w.r]; else re[req.w.r] = e;
+    x('UPDATE msgs SET react=? WHERE id=?', JSON.stringify(re), m.id); both(req.c, { t: 'react', id: m.id, ...split(re) }); res.json({ ok: 1 });
   });
   r.post('/chat/:id/edit/:m', need(), chatOf, open_, (req, res) => {
     const m = q("SELECT * FROM msgs WHERE id=? AND chat=? AND who=? AND kind='text'", Number(req.params.m), req.c.id, req.w.r); if (!m) { res.status(404).json({ error: 'gone' }); return; }
-    const text = String(req.body?.text || '').trim().slice(0, 4000); if (!text) { res.status(400).json({ error: 'nothing to send' }); return; }
+    const e = isSealed(req.body?.e) ? req.body.e : null; if (shut(req, res, e)) return;
+    const text = e || String(req.body?.text || '').trim().slice(0, 4000); if (!text || (!e && /^e1\./.test(text))) { res.status(400).json({ error: 'nothing to send' }); return; }
     if (limited(`w:${req.w.r}:${req.c.id}`, 40, 30_000)) { res.status(429).json({ error: 'slow down' }); return; }
-    if (text !== m.text) { x('UPDATE msgs SET text=?, meta=? WHERE id=?', text, JSON.stringify({ ...JSON.parse(m.meta), ed: 1 }), m.id); both(req.c, { t: 'edit', id: m.id, text }); } res.json({ ok: 1 });
+    if (text !== m.text) { x('UPDATE msgs SET text=?, meta=? WHERE id=?', text, JSON.stringify({ ...JSON.parse(m.meta), ed: 1 }), m.id); both(req.c, { t: 'edit', id: m.id, ...(e ? { text: HIDDEN, e } : { text }) }); } res.json({ ok: 1 });
   });
   r.delete('/chat/:id/msg/:m', need(), chatOf, (req, res) => {
     const m = q('SELECT * FROM msgs WHERE id=? AND chat=? AND who=?', Number(req.params.m), req.c.id, req.w.r); if (m) { dropMsgs([m]); both(req.c, { t: 'del', id: m.id }); } res.json({ ok: 1 });
@@ -429,7 +488,7 @@ export function mountGuest(app) {
   // ───────── the page ─────────
   const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.tenor.com; media-src 'self' blob:; connect-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
   const head = (res) => res.set({ 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex', 'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self), geolocation=()', 'Cache-Control': 'no-cache' });
-  for (const f of ['app.js', 'app.css', 'sw.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-mask.png']) app.get(`/x/${f}`, (req, res) => { head(res); res.sendFile(path.join(WEB, f)); });
+  for (const f of ['app.js', 'e2.js', 'app.css', 'sw.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-mask.png']) app.get(`/x/${f}`, (req, res) => { head(res); res.sendFile(path.join(WEB, f)); });
   app.get('/x', (req, res, next) => { if (req.path === '/x') { res.redirect(302, '/x/'); return; } next(); });
   app.get(['/x/', '/x/:name'], (req, res) => { head(res); res.sendFile(path.join(WEB, 'index.html')); });
   logEvent('info', 'xconnect: usernames and the private space are ready');
