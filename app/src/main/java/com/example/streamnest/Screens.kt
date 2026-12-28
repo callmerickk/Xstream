@@ -563,10 +563,13 @@ fun App(vm: AppViewModel = viewModel()) {
             // Warm-up starts a few seconds after Home is up (the app opens smoothly first). A title played before then
             // starts its own plugins at once, so playing is never slower. Plugins are checked (repaired, updated) and
             // woken on every start whenever any are switched on.
-            delay(4_000)
+            // 0.9.56 (owner): MovieBox first, 2 s after Home; the others are only loaded, later.
+            delay(2_000)
+            if (vm.pluginMode()) runCatching { CsPlugins.warmMovieBox(vm.appContext) }
+            delay(2_000)
             // 0.9.79: quiet start — not while you are scrolling (at most 15 s more).
             if (!BuildConfig.IS_TV) TvIdle.waitQuiet(1_500, 15_000)
-            runCatching { CsPlugins.init(vm.appContext); CsPlugins.upkeep(); if (CsPlugins.enabled.value.isNotEmpty()) CsPlugins.warmAll() }
+            runCatching { CsPlugins.init(vm.appContext); CsPlugins.upkeep(); if (CsPlugins.enabled.value.isNotEmpty()) CsPlugins.loadRest() }
             if (!(vm.store("csWarm") == "yes" || vm.pluginMode())) return@LaunchedEffect
             // Plugin mode: the first two Continue Watching titles get their Quick Play links fetched now (kept 10 minutes),
             // so tapping them starts at once.
@@ -574,7 +577,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 if (!vm.pluginMode() || vm.qsAddons().isEmpty()) return
                 vm.progress.value.filter { !(it.durationMs > 0 && it.positionMs >= it.durationMs * 0.95) }.take(2).forEach { pr ->
                     val type = if (pr.key.contains(":")) "series" else "movie"
-                    runCatching { kotlinx.coroutines.withTimeoutOrNull(40_000) { vm.streamsFlow(type, pr.key, only = vm.qsAddons()).first { it.second } } }
+                    runCatching { kotlinx.coroutines.withTimeoutOrNull(40_000) { PluginSources.modeStreams(vm, type, pr.key, setOf(MB_ANY), null).first { (l, d) -> d || l.isNotEmpty() } } }
                 }
             }
             cwAhead()
@@ -585,7 +588,8 @@ fun App(vm: AppViewModel = viewModel()) {
             while (true) {
                 kotlinx.coroutines.delay(3 * 60_000L); tick++
                 if (!vm.pluginMode()) continue
-                runCatching { CsPlugins.warmSome(vm.qsAddons() + vm.qs4kNames()) }
+                if (PlayingSrc.open > 0 || !AppFront.on.value) continue
+                runCatching { CsPlugins.warmMovieBox(vm.appContext) }
                 if (tick % 3 == 0) cwAhead()
             }
         }

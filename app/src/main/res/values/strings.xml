@@ -3,4 +3,5 @@
     <!-- app_name, brand_name and widget_start are brand values: set in app/build.gradle.kts (resValue). -->
     <string name="widget_music_desc">Music: the song playing; tap to open music.</string>
     <string name="widget_desc">Continue watching: resume your latest title in one tap.</string>
+    <string name="xc_control_about">Lets a friend you allowed tap and scroll on this phone during an Xconnect call, only while you share your screen. A red sign with Stop is always shown. Bank and payment apps, passwords and the lock screen stay covered. While nobody controls the phone, it does nothing and reads nothing.</string>
 </resources>

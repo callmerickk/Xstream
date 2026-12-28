@@ -229,6 +229,7 @@ object Call {
         var remoteAudio: AudioTrack? = null
         var remoteSet = false
         var again = false               // 0.9.41: a change waits for the last offer to finish
+        var ctl: DataChannel? = null    // 0.9.58: phone control, straight between the two phones
         val pendingIce = mutableListOf<IceCandidate>()
         val made = System.currentTimeMillis()
         var rated = false
@@ -467,8 +468,25 @@ object Call {
         }) ?: return null
         peer = Peer(uid, pc, offerer)
         peers[uid] = peer
+        if (Together.callMode) peer?.ctl = controlLine(uid, pc)
         return peer
     }
+
+    /** 0.9.58: the call's own small line for phone control. Both phones open the same number, so nothing has to be agreed; an
+     *  older app never opens it and the messages go nowhere. */
+    private fun controlLine(uid: String, pc: PeerConnection): DataChannel? = runCatching {
+        val ch = pc.createDataChannel("xctl", DataChannel.Init().apply { negotiated = true; id = 7; ordered = true }) ?: return null
+        ch.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(n: Long) {}
+            override fun onStateChange() {}
+            override fun onMessage(b: DataChannel.Buffer) { if (b.binary || b.data.remaining() > 64) return; val a = ByteArray(b.data.remaining()); b.data.get(a); XcControl.heard(uid, String(a, Charsets.US_ASCII)) }
+        })
+        ch
+    }.getOrNull()
+    fun control(uid: String, m: String) { scope.launch { peers[uid]?.ctl?.let { c -> runCatching { if (c.state() == DataChannel.State.OPEN) c.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(m.toByteArray(Charsets.US_ASCII)), false)) } } } }
+    /** The shared picture's size, for placing touches; and black pictures while something must stay covered. */
+    @Volatile var screenSize = 0 to 0
+    fun hideScreen(on: Boolean) { scope.launch { if (screenOn.value) runCatching { videoTrack?.setEnabled(!on) } } }
 
     /** Mic / camera off = this phone only receives (the mic isn't opened at all); on = sends too. */
     private fun dir(on: Boolean) = if (on) RtpTransceiver.RtpTransceiverDirection.SEND_RECV else RtpTransceiver.RtpTransceiverDirection.RECV_ONLY
@@ -690,6 +708,7 @@ object Call {
     private fun close(uid: String) {
         val p = peers.remove(uid) ?: return
         linked.value = linked.value - uid
+        runCatching { p.ctl?.unregisterObserver(); p.ctl?.dispose() }; p.ctl = null
         runCatching { p.pc.dispose() }
         if (Feature.wt2) quality.value = quality.value - uid
         refreshVideos()
@@ -792,7 +811,8 @@ object Call {
                 })
                 capturer = cap; texHelper = helper; videoSrc = src
                 cap.initialize(helper, ctx, src.capturerObserver)
-                cap.startCapture((b.first * k).toInt() and 1.inv(), (b.second * k).toInt() and 1.inv(), 20)
+                screenSize = ((b.first * k).toInt() and 1.inv()) to ((b.second * k).toInt() and 1.inv())
+                cap.startCapture(screenSize.first, screenSize.second, 20)
                 videoTrack = f.createVideoTrack("screen", src)
             }.onFailure { ActLog.add("ROOM", "call · the screen couldn't be shared: ${it.javaClass.simpleName} ${it.message}") }.isSuccess
             if (!ok) { stopCamera(); if (camBefore) startCamera() else camOn.value = false; renegotiate(); Together.announce(); return@launch }
