@@ -19,6 +19,8 @@ import { setting } from './db.js';
 import { notify } from './bus.js';
 import { classify, isEdit, contextBlock, chatFiles, applyEdits, saveReplyFiles, updateChatState, noteTiming, ttftOf, tripped, noteFail, noteOk } from './fastchat.js';
 import { buildPreview } from './preview.js';
+import { eyesText, eyesSaved, needsEyes } from './vision.js';
+import { isLinkModel } from './llmlinks.js';
 import { buildKb, kbContext, bankStamp } from './kb.js';
 import { agentAnswer, AGENT_RULES, runTool, liveVersions, isVersionQuestion } from './agent.js';
 
@@ -27,7 +29,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS app_chat_jobs (id TEXT PRIMARY KEY, chat_id 
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
 db.exec('CREATE INDEX IF NOT EXISTS app_chat_jobs_chat ON app_chat_jobs(chat_id, created_at)');
 // 0.5 Work mode: the job follows a hub task (manager → workers) instead of one model.
-for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0', "steps TEXT DEFAULT '[]'", 'strong INTEGER DEFAULT 0', 'legacy INTEGER DEFAULT 0', 'ttft_ms INTEGER', 'total_ms INTEGER']) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
+for (const col of ['task_id INTEGER', 'work INTEGER DEFAULT 0', "steps TEXT DEFAULT '[]'", 'strong INTEGER DEFAULT 0', 'legacy INTEGER DEFAULT 0', 'ttft_ms INTEGER', 'total_ms INTEGER', 'files TEXT']) { try { db.exec(`ALTER TABLE app_chat_jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
 
 const WEBSITE_RULE = 'For a website or web page request, unless the owner asks for a framework project, deliver ONE standalone, preview-ready index.html '
   + '(inline CSS and JS; Tailwind via its CDN script and React 18 UMD + Babel standalone are fine) in a single ```html block, so it opens directly in the in-app browser.';
@@ -220,7 +222,7 @@ export async function runPreferred({ system, prompt, prefer = ['chatgpt', 'mistr
 export async function runCheap({ system, prompt }) {
   const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
   const speed = (m) => ttftOf(m.id) ?? (m.ms || 6000);
-  const order = rankedModels().filter((m) => !isCli(m) && !tripped(m) && m.strength >= 55).sort((a, b) => speed(a) - speed(b)).slice(0, 4);
+  const order = rankedModels().filter((m) => !isCli(m) && !isLinkModel(m.model) && !tripped(m) && m.strength >= 55).sort((a, b) => speed(a) - speed(b)).slice(0, 4);
   for (const m of order) {
     const acc = usableAccount(m.provider, m.model); const provider = getProvider(m.provider);
     if (!acc || !provider) continue;
@@ -246,6 +248,23 @@ async function runJob(id) {
   save(id, { status: 'running', error: null });
   emit(id, { status: 'running' });
 
+  // 0.9.3: pictures, video, sound and scans become text first, so any model can answer about them (also in later questions of the chat).
+  if (messages.length) {
+    const parse = (r) => { try { return JSON.parse(r?.files || '[]') || []; } catch { return []; } };
+    const mine = parse(row); const parts = [];
+    if (needsEyes(mine).length) {
+      activity(id, st, { phase: 'read', text: 'Looking at your file…', detail: 'vision model' });
+      const stop = new Promise((r) => st.ac.signal.addEventListener('abort', () => r(null), { once: true }));
+      const seen = await Promise.race([eyesText(mine), stop]);
+      if (seen?.text) parts.push(seen.text);
+      if (seen?.by) { const n = `file read by ${seen.by}`; if (!st.notes.includes(n)) { st.notes.push(n); emit(id, { note: n }); } }
+    }
+    const before = row.chat_id ? all("SELECT files FROM app_chat_jobs WHERE chat_id = ? AND id <> ? AND created_at < ? AND files IS NOT NULL AND files <> '[]' ORDER BY created_at DESC LIMIT 3", row.chat_id, id, row.created_at).flatMap(parse) : [];
+    const old = eyesSaved([...new Set(before)].filter((f) => !mine.includes(f)).slice(0, 4));
+    if (old) parts.push(`FILES SENT EARLIER IN THIS CHAT:\n${old}`);
+    if (parts.length) { const last = messages[messages.length - 1]; const c = String(last.content); last.content = `${parts.join('\n\n')}\n\n${c.includes(MSG_MARK) ? '' : MSG_MARK}${c}`; }
+  }
+
   const legacy = Number(row.legacy) === 1;   // 0.7.0 bench: the 0.6 path, for before/after numbers
   const ask = ownerText(String(messages[messages.length - 1]?.content || ''));
   const kind = classify(ask);
@@ -270,7 +289,7 @@ async function runJob(id) {
     const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
     const floor = Number(row.strong) ? 75 : 55;
     const speed = (m) => ttftOf(m.id) ?? (m.ms ? m.ms * 0.6 : 6000);
-    order = rankedModels().filter((m) => !isCli(m) && m.strength >= floor && !tripped(m))
+    order = rankedModels().filter((m) => !isCli(m) && !isLinkModel(m.model) && m.strength >= floor && !tripped(m))
       .sort((x, y) => speed(x) - speed(y) || y.strength - x.strength);
   } else {
     order = (mode === 'code' ? modeModels('code') : rankedModels()).filter((m) => !tripped(m));
@@ -466,7 +485,7 @@ async function runSwarm(id, st, messages, order, flush) {
   const ask = ownerText(String(messages[messages.length - 1].content));
   const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
   order = order.filter((m) => !m.paid);   // never spend credit inside an automatic swarm
-  const quick = rankedModels().filter((m) => !isCli(m) && !m.paid && m.strength >= 70).sort((a, b) => (a.ms || 9e9) - (b.ms || 9e9));
+  const quick = rankedModels().filter((m) => !isCli(m) && !isLinkModel(m.model) && !m.paid && m.strength >= 70).sort((a, b) => (a.ms || 9e9) - (b.ms || 9e9));
   activity(id, st, { phase: 'plan', text: 'Splitting the work…' });
   const used = new Set();
   const plan = await oneShot(quick.length ? quick : order, { prompt: `REQUEST:\n${ask.slice(0, 12_000)}`, system: SPLIT_SYS, used, signal: st.ac.signal });
@@ -476,7 +495,7 @@ async function runSwarm(id, st, messages, order, flush) {
   parts = (Array.isArray(parts) ? parts : []).filter((p) => p?.instructions).slice(0, 6);
   if (parts.length < 2) { activity(id, st, { phase: 'think', text: 'One part is enough — writing it…' }); return false; }
   // Free / fast workers first, each part on a different account where possible.
-  const workers = rankedModels().filter((m) => !isCli(m) && !m.paid).sort((a, b) => (b.health === 'ok') - (a.health === 'ok') || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
+  const workers = rankedModels().filter((m) => !isCli(m) && !isLinkModel(m.model) && !m.paid).sort((a, b) => (b.health === 'ok') - (a.health === 'ok') || (a.ms || 9e9) - (b.ms || 9e9) || b.strength - a.strength);
   let done = 0;
   activity(id, st, { phase: 'hand', text: `Split into ${parts.length} parts · 0 done…`, detail: parts.map((p) => p.title).join(', ') });
   const results = await Promise.all(parts.map(async (p, k) => {
@@ -508,6 +527,31 @@ const MSG_MARK = '=== MESSAGE ===\n';
 /** The owner's own words (without the files / skills context put in front). */
 const ownerText = (t) => { const s = String(t || ''); const i = s.lastIndexOf(MSG_MARK); return i >= 0 ? s.slice(i + MSG_MARK.length) : s; };
 
+// 0.9.3 (owner): Work mode answers in the chat. Something becomes a task only when he says so, or taps "Add to tasks".
+const TASK_SAYS = [
+  /\b(?:add|put|send|save|move|turn|make|convert)\s+(?:this|it|that|these|them|all this|all of this)\b[^.?!\n]{0,30}\btasks?\b(?!\s*(?:manager|app|page|screen|bar|tracker|board|view|tab|button))/i,
+  /\b(?:as|into) (?:a |an |one )?(?:new |xcoder |hub )?task\b(?!\s*(?:manager|app|page|screen|list|bar|tracker|board|view|tab|button))/i,
+  /\b(?:create|start|make|add) (?:a |one )?(?:new |xcoder |hub )?task\b(?!\s*(?:manager|app|page|screen|list|bar|tracker|board|view|tab|button))/i,
+  /\b(?:give|send|assign|hand)\s+(?:this|it|that)\s+(?:over )?to\s+(?:the |my )?(?:xcoder )?(?:workers?|team)\b/i,
+];
+export function asksForTask(text) {
+  const t = String(text || '').trim();
+  if (/^(?:how|why|what|when|where|who|which|is|are|does|did|do you|should)\b/i.test(t)) return false;
+  if (/\b(?:don'?t|do not|never|not|without|stop|no)\b[^.?!\n]{0,50}\b(?:tasks?|workers?|team)\b/i.test(t)) return false;
+  return TASK_SAYS.some((re) => re.test(t));
+}
+function taskText({ ask, convo, files = '', code = false }) {
+  return `${workContext()}\n\n${kbContext(ask)}\n\n=== ANSWER STYLE ===\n${HOUSE_STYLE}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n${files ? `=== FILES THE OWNER SENT ===\n${files.slice(0, 60_000)}\n\n` : ''}=== OWNER REQUEST (Xcoder AI app, Work mode${code ? ', code' : ''}) ===\n${ask}\n\n${WEBSITE_RULE}`;
+}
+const titleOf = (t) => String(t || '').replace(/[#*`>_]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Work request';
+/** Long-press on a reply → "Add to tasks": the question, the reply and a little context become a planned hub task. */
+export function addReplyAsTask({ ask, reply, before = [] }) {
+  const r = String(reply || '').trim(); if (!r) throw new Error('That reply is empty.');
+  const q = String(ask || '').trim().slice(0, 12_000);
+  const convo = (Array.isArray(before) ? before : []).slice(-6).map((m) => `${m?.role === 'assistant' ? 'ASSISTANT' : 'OWNER'}: ${String(m?.content || '').slice(0, 3000)}`).join('\n\n');
+  return createTask(titleOf(q || r), taskText({ convo, ask: `${q || '(see the reply)'}\n\nThe owner added this reply to the tasks. Carry out what it proposes:\n--- REPLY ---\n${r.slice(0, 30_000)}\n--- END ---` }), true, [], 'fast').taskId;
+}
+
 export function createChatJob({ chatId, messages, mode, modelId, files, work = false, legacy = false }) {
   const msgs = (Array.isArray(messages) ? messages : []).slice(-30)
     .map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 60000) }));
@@ -521,17 +565,18 @@ export function createChatJob({ chatId, messages, mode, modelId, files, work = f
   const id = crypto.randomBytes(10).toString('hex');
   const now = Date.now();
   let taskId = null; let strong = 0;
-  // 0.7.0: in Work mode only real build/fix jobs go to the team; questions and discussion are answered directly by a strong fast model.
-  if (work && classify(ownerText(msgs[msgs.length - 1].content)) === 'question') { work = false; strong = 1; }
+  // 0.9.3: Work mode is answered here by a strong model with the hub's tools; only an explicit "add this to tasks" starts a task.
+  if (work && !asksForTask(ownerText(msgs[msgs.length - 1].content))) { work = false; strong = 1; }
   if (work) {
     // Work mode: the owner's rules (handbook, memory, bank) + the conversation become a planned hub task.
     const ask = ownerText(msgs[msgs.length - 1].content);
     const convo = msgs.slice(-8, -1).map((m) => `${m.role === 'assistant' ? 'ASSISTANT' : 'OWNER'}: ${m.content.slice(0, 4000)}`).join('\n\n');
-    const instructions = `${workContext()}\n\n${kbContext(ask)}\n\n=== ANSWER STYLE ===\n${HOUSE_STYLE}\n\n=== CONVERSATION SO FAR ===\n${convo || '(new)'}\n\n=== OWNER REQUEST (Xcoder AI app, Work mode${mode === 'code' ? ', code' : ''}) ===\n${ask}\n\n${WEBSITE_RULE}`;
-    taskId = createTask(ask.replace(/\s+/g, ' ').slice(0, 80) || 'Work request', instructions, true, [], 'fast').taskId;
+    const earlier = msgs.slice(0, -1).filter((m) => m.role === 'user').pop()?.content;
+    const instructions = taskText({ ask, convo, files: [ft, eyesSaved(files)].filter(Boolean).join('\n\n'), code: mode === 'code' });
+    taskId = createTask(titleOf(ask.length < 60 && earlier ? earlier : ask), instructions, true, [], 'fast').taskId;
   }
-  run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work, strong, legacy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0, strong, legacy ? 1 : 0);
+  run('INSERT INTO app_chat_jobs (id, chat_id, mode, status, text, messages, model_id, created_at, updated_at, task_id, work, strong, legacy, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    id, String(chatId || '').slice(0, 64), mode === 'code' ? 'code' : 'chat', 'running', '', JSON.stringify(msgs), Number(modelId) || null, now, now, taskId, work ? 1 : 0, strong, legacy ? 1 : 0, JSON.stringify((Array.isArray(files) ? files : []).slice(0, 10).map(String)));
   if (usedSkills.length) save(id, { notes: JSON.stringify(usedSkills.map((n) => `using skill: ${n}`)) });
   void runJob(id).catch((e) => { logEvent('error', `app chat job ${id} crashed: ${e.message}`); save(id, { status: 'paused', error: PAUSED_NOTE, retry_at: Date.now() + 60_000 }); live.delete(id); });
   return id;
@@ -621,7 +666,7 @@ setTimeout(() => {
 // ---------- 0.7.1: knowledge base upkeep (nightly + when the bank changes) and a Work-mode self-test ----------
 async function runStrong({ system, prompt }) {
   const isCli = (m) => getProvider(m.provider)?.kind === 'cli';
-  const order = rankedModels().filter((m) => !isCli(m) && !tripped(m) && m.strength >= 70).slice(0, 6);
+  const order = rankedModels().filter((m) => !isCli(m) && !isLinkModel(m.model) && !tripped(m) && m.strength >= 70).slice(0, 6);
   for (const m of order) {
     const acc = usableAccount(m.provider, m.model); const provider = getProvider(m.provider);
     if (!acc || !provider) continue;

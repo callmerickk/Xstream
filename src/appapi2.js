@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process';
 
 import { all, get, run, db, logEvent, DATA_DIR } from './db.js';
 import { readUpload } from './fileread.js';
+import { lookAt } from './vision.js';
 import { decrypt } from './secrets.js';
 import { rankedModels } from './appapi.js';
 import { mediaModels, mediaPlan, genImage, imageBytes, startVideo, pollOrVideo, noteUse } from './media.js';
@@ -169,7 +170,7 @@ export function mountAppApi2(app) {
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ name, total, mime: String(req.query.mime || ''), at: Date.now() }));
     const received = have + req.body.length;
     let read = null;
-    if (received >= total) { logEvent('info', `app upload: ${name} (${received} bytes)`); try { read = readUpload(dir)?.summary || null; } catch { read = null; } }
+    if (received >= total) { logEvent('info', `app upload: ${name} (${received} bytes)`); try { read = readUpload(dir)?.summary || null; } catch { read = null; } void lookAt(id); }   // 0.9.3: the vision model starts right away
     res.json({ received, done: received >= total, read });
   });
 

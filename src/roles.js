@@ -3,6 +3,7 @@
 // role's list first for that role's stages; the heartbeat (every minute) works out who is active and logs a
 // handover when the first choice errors or hits a limit, and the switch back when it recovers.
 
+import { isLinkModel } from './llmlinks.js';
 import { all, get, logEvent, setting, setSetting } from './db.js';
 import { getProvider } from './providers/index.js';
 import { strength } from './appapi.js';
@@ -90,6 +91,7 @@ export function options(role = '') {
     const p = getProvider(m.provider);
     if (!p || ['freebuff', 'freebuffweb', 'arena'].includes(m.provider)) continue;
     if (Number(m.paid)) continue;   // 0.6.5: paid (credit) models are never assigned to a role
+    if (isLinkModel(m.model)) continue;   // 0.9.3: notebook models answer one request at a time: kept free for the owner's chats
     // 0.5: Claude CLI only for the Manager, only Opus.
     if (isClaude(m) && (role !== 'manager' || m.model !== 'claude-opus')) continue;
     if (p.kind === 'cli') {

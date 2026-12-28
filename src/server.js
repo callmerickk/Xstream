@@ -40,6 +40,7 @@ import { mountAppApi4 } from './appapi4.js';
 import { mountAppApi5 } from './appapi5.js';
 import { mountXconnect } from './xconnect.js';
 import { mountGuest } from './guest.js';
+import { mountLinks, mountLinksOwner } from './llmlinks.js';
 
 const app = express();
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -49,6 +50,7 @@ const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+mountLinks(app);   // /llm/<name>/v1: the Kaggle models' fixed addresses (own keys, own body limit)
 app.use(express.json({ limit: '1mb' }));
 
 // --- sessions ---------------------------------------------------------------
@@ -402,6 +404,7 @@ mountAppApi2(app);
 mountAppApi3(app);
 mountAppApi4(app);
 mountAppApi5(app);
+mountLinksOwner(app);
 mountXconnect(app);   // Xconnect: Firebase-signed-in phones, not the owner key
 // Usernames and the private space. A fault in here must never stop the hub from starting.
 try { mountGuest(app); } catch (e) { logEvent('error', `xconnect private space is off: ${e.message}`); }

@@ -127,10 +127,12 @@ export const PROVIDERS = {
   }),
   custom: {
     id: 'custom', kind: 'api', label: 'Custom host', short: 'cu', needsSecret: true, wired: true, channels: ['api'], phase: 1,
-    async run({ prompt, system = '', messages = null, secret, signal, model, onProgress }) {
+    async run({ prompt, system = '', messages = null, secret, signal, model, onProgress, onActivity, jobId = '' }) {
       const { base, key } = parseCustom(secret);
       if (!base) throw new Error('custom account has no host');
-      return streamChat({ base, model: String(model || '').split('|').pop() || 'auto', key, prompt, system, messages, signal, onProgress });
+      return streamChat({ base, model: String(model || '').split('|').pop() || 'auto', key, prompt, system, messages, signal, onProgress, onActivity,
+        // 0.9.3: the Kaggle models think out of sight before they answer: little for chats, more for tasks
+        ...(/^http:\/\/127\.0\.0\.1:\d+\/llm\//.test(base) ? { effort: /^(chat-|app-|pref-)/.test(String(jobId)) ? 'low' : 'high', maxTokens: 8000, timeout: 600_000 } : {}) });
     },
     classify(err) { return classifyError(err); },
     async discover({ account, secret }) {

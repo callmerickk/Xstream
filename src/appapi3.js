@@ -11,6 +11,7 @@ import { addDiscoveredModels, discoverAll, bestModelFor } from './models.js';
 import { testAllInBackground, isTesting } from './testall.js';
 import { keyHash, rebalanceReserves } from './scale.js';
 import { listPlate } from './plate.js';
+import { addReplyAsTask } from './appjobs.js';
 import { loadPlaybook, savePlaybook, playbookVersion } from './playbook.js';
 import { listStaged, diffsForTask, applyStaged, rollbackLast } from './staging.js';
 
@@ -217,6 +218,11 @@ export function mountAppApi3(app) {
       id: t.id, title: t.title, status: t.status, mode: t.mode || 'fast', at: t.updated_at, ...stagesOf(t),
     }));
     res.json({ hours, tasks });
+  });
+
+  // 0.9.3: long-press on a reply → Add to tasks
+  app.post('/api/app/tasks', (req, res) => {
+    try { res.json({ ok: true, id: addReplyAsTask(req.body || {}) }); } catch (e) { res.status(400).json({ error: e.message }); }
   });
 
   app.get('/api/app/plate', (req, res) => {

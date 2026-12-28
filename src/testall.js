@@ -96,6 +96,7 @@ function pickModels(onlyUnhealthy) {
   const unique = [];
   const seen = new Set();
   for (const row of rows) {
+    if (/^cu-(MUSE|QWEN)\|/.test(row.model)) continue;   // on/off comes from the notebook itself, and a test would hold up a chat
     const key = `${row.provider}/${row.model}`;
     if (seen.has(key)) continue;
     seen.add(key);

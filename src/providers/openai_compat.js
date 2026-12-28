@@ -101,7 +101,7 @@ export async function listModels(base, { secret, signal } = {}) {
  * chunks arrive; returns the complete text of this attempt.
  */
 export async function streamChat({
-  base, model, key, prompt, system = '', messages = null, extraHeaders = {}, signal, onProgress, timeout = TIMEOUT_MS, maxTokens = 0,
+  base, model, key, prompt, system = '', messages = null, extraHeaders = {}, signal, onProgress, timeout = TIMEOUT_MS, maxTokens = 0, effort = '', onActivity = null,
 }) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error('provider timeout')), timeout);
@@ -128,6 +128,7 @@ export async function streamChat({
             { role: 'user', content: String(prompt || '') },
           ],
         max_tokens: maxTokens > 0 ? maxTokens : 4000,
+        ...(effort ? { reasoning_effort: effort } : {}),
         stream: true,
       }),
       signal: ac.signal,
@@ -174,7 +175,7 @@ export async function streamChat({
     const decoder = new TextDecoder();
     let text = '';
     let buffer = '';
-    let finishReason = null;
+    let finishReason = null; let thinking = false;
 
     for (;;) {
       const { done, value } = await reader.read();
@@ -200,6 +201,7 @@ export async function streamChat({
         }
         const choice = json?.choices?.[0];
         if (choice?.finish_reason) finishReason = String(choice.finish_reason);
+        if (!thinking && !text && (choice?.delta?.reasoning_content || choice?.delta?.reasoning)) { thinking = true; onActivity?.({ phase: 'think', text: 'Thinking it through…', detail: String(model).split('|').pop() }); }
         const delta = choice?.delta?.content ?? choice?.message?.content ?? choice?.text;
         if (typeof delta === 'string' && delta) {
           text += delta;
