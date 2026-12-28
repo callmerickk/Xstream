@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Wallpaper
@@ -1472,6 +1473,8 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                         if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${xcKeepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true
                     }
                     InfoRow(Icons.Outlined.StarOutline, "Starred messages", "${starred.size}") { tab = 3 }
+                    if (!chat.group && !store.encrypted && XcControl.can) { val cc by XcControl.changed.collectAsState(); val ok = remember(cc) { XcControl.allowed(chat.peer) }
+                        InfoRow(Icons.Outlined.PhoneAndroid, "Control of this phone", if (ok) "Allowed" else "Off") { if (ok) { XcControl.takeBack(chat.peer); XcToast.show("Taken back. ${chat.name} has to ask again") } else XcToast.show("${chat.name} can ask for it when you share your screen in a call") } }
                     if (store.encrypted) InfoRow(Icons.Outlined.Lock, "Encryption", "Safety number", onClick = onSafety)
                     else if (store.editable) { val kc by XcE2e.changed.collectAsState()
                         InfoRow(Icons.Outlined.Lock, "Encryption", remember(kc) { if (XcE2e.on(chat.id)) (if (XcE2e.checked(chat.id)) "End-to-end, checked" else "End-to-end") else XcE2e.waiting(chat.id).let { if (it.isEmpty()) "Getting ready" else "Waiting for $it to update" } }) { if (XcE2e.on(chat.id)) onSafety() else XcToast.show("It turns on by itself when everyone here has the new Xstream") } }

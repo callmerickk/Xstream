@@ -129,6 +129,11 @@
         <service android:name="com.example.streamnest.XcPushService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
+        <!-- 0.9.58: phone control in a call. Off until the phone's owner turns it on in Android's own settings. -->
+        <service android:name="com.example.streamnest.XcControlService" android:exported="true" android:label="Xconnect phone control" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/xc_control" />
+        </service>
         <receiver android:name="com.example.streamnest.XcCallReceiver" android:exported="false" />
         <!-- 0.9.43: Reply, heart and Mark as read on a message notification. -->
         <receiver android:name="com.example.streamnest.XcNoteReceiver" android:exported="false" />

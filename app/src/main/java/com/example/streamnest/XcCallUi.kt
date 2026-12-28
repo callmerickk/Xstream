@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -138,6 +139,7 @@ class XcCallActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Cloud.init(applicationContext)
         XcCalls.init(applicationContext)
+        XcControl.init(applicationContext)
         asked.value = intent
         // Back makes the call small instead of leaving it.
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
@@ -274,7 +276,9 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     fun shareScreen() {
         if (sharing) { XcCalls.stopShare(ctx); return }
         (ctx as? XcCallActivity)?.asking = true
-        runCatching { asker.launch((ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager).createScreenCaptureIntent()) }
+        runCatching { asker.launch((ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager).let { m ->
+            // 0.9.58: the whole screen, not one app: touches could not be placed on a single app's picture.
+            if (Build.VERSION.SDK_INT >= 34) m.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()) else m.createScreenCaptureIntent() }) }
             .onFailure { (ctx as? XcCallActivity)?.asking = false; XcToast.show("This phone can't share its screen") }
     }
     // 0.9.49: while the line is weak or changing, what was on the screen stays: the friend's camera counts as on until their
@@ -319,6 +323,10 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     // 0.9.43: 0 while your phone rings (name large, picture in the middle), 1 once it's answered (both have moved up).
     val moved = androidx.compose.animation.core.animateFloatAsState(if (c.phase == XcCallPhase.Ringing) 0f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 180f), label = "answered")
     var texting by remember(c.id) { mutableStateOf(false) }
+
+    // 0.9.58: phone control. In control, the friend's screen is all there is, with a slim pill over it.
+    val helper by XcControl.helper.collectAsState(); val by by XcControl.by.collectAsState()
+    if (helper == XcControl.Helper.On && !tiny && friendScreen) { XcDrive(videos[c.peer] ?: lastTrack, c.peerName); return }
 
     // Pulled down from the top, the whole call follows the finger and gets smaller; let go = the small window.
     val fall = remember { androidx.compose.animation.core.Animatable(0f) }; val fallScope = rememberCoroutineScope()
@@ -390,6 +398,15 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         if (sharing) Row(Modifier.align(Alignment.Center).padding(top = 150.dp).clip(CircleShape).background(XcColors.Accent).clickable { XcCalls.stopShare(ctx) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.StopScreenShare, null, Modifier.size(20.dp), tint = Color.White); Text("  You're sharing your screen. Stop", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
+        // Their screen is here: the hand takes control of it.
+        if (friendScreen && remote != null && linked) Row(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).graphicsLayer { alpha = if (helper == XcControl.Helper.Off) show.value.coerceAtLeast(0.55f) else 1f }.xcPress { if (helper == XcControl.Helper.Off) XcControl.take(c.peer, c.peerName) else XcControl.leave() }
+            .clip(CircleShape).background(XcColors.Accent).padding(horizontal = if (helper == XcControl.Helper.Off) 14.dp else 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.TouchApp, if (helper == XcControl.Helper.Off) "Take control of ${c.peerName}'s phone" else "Stop asking", Modifier.size(26.dp), tint = Color.White)
+            if (helper != XcControl.Helper.Off) Text(if (helper == XcControl.Helper.Setup) "  ${c.peerName} is turning it on" else "  Waiting for ${c.peerName}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        if (by != null) Row(Modifier.align(Alignment.Center).padding(top = 40.dp).clip(CircleShape).background(Color.White).clickable { XcControl.stop() }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.TouchApp, null, Modifier.size(20.dp), tint = Color(0xFF9C1020)); Text("  ${c.peerName} controls this phone. Stop", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9C1020))
+        }
 
         // ── Floating reactions ──
         floats.forEach { f ->
@@ -444,6 +461,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
             }
         }
 
+        XcControlAsk()
         // Decline with a message: it goes to your chat with them.
         XcSheet(texting && c.phase == XcCallPhase.Ringing, { texting = false }) {
             Text("Decline and send", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(bottom = 6.dp))
@@ -608,11 +626,11 @@ private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Bool
 }
 
 @Composable
-private fun CallVideo(track: VideoTrack, mirror: Boolean, whole: Boolean) {
+internal fun CallVideo(track: VideoTrack, mirror: Boolean, whole: Boolean, onShape: (Float) -> Unit = {}) {
     // 0.9.53: a shared screen is shown whole (its own shape), a camera fills the view.
     var shape by remember { mutableStateOf(0f) }
     Box(Modifier.fillMaxSize(), Alignment.Center) { AndroidView(
-        factory = { CallVideoView(it).also { v -> v.onShape = { r -> shape = r } } },
+        factory = { CallVideoView(it).also { v -> v.onShape = { r -> shape = r; onShape(r) } } },
         modifier = if (whole && shape > 0f) Modifier.aspectRatio(shape) else Modifier.fillMaxSize(),
         update = { v -> v.bind(track); v.setMirror(mirror) },
         onRelease = { it.release() },
