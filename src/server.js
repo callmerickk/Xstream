@@ -40,6 +40,7 @@ import { mountAppApi4 } from './appapi4.js';
 import { mountAppApi5 } from './appapi5.js';
 import { mountXconnect } from './xconnect.js';
 import { mountGuest } from './guest.js';
+import { fcmReady, saveKey } from './fcm.js';
 import { mountLinks, mountLinksOwner } from './llmlinks.js';
 
 const app = express();
@@ -411,6 +412,10 @@ try { mountGuest(app); } catch (e) { logEvent('error', `xconnect private space i
 
 // --- dashboard API (session auth) -----------------------------------------
 app.use('/api', requireAuth);
+
+// Xconnect: the owner's Firebase key for calls when the app is closed (/calls-key.html). It can be put in, never read back.
+app.get('/api/calls-key', (req, res) => res.json({ ready: fcmReady() }));
+app.post('/api/calls-key', async (req, res) => { const why = await saveKey(req.body); if (why) res.status(400).json({ error: why }); else res.json({ ready: true }); });
 mountVault(app);
 // Worker token for the Xcoder Web extension (dashboard login required).
 app.get('/api/worker-token', (req, res) => res.json({ token: process.env.WORKER_TOKEN || '', hubUrl: `https://${process.env.HUB_HOST || req.headers.host}` }));

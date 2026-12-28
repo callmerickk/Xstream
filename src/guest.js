@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, DATA_DIR, logEvent } from './db.js';
 import { signedIn } from './xconnect.js';
+import { fcmReady, push as fcmPush } from './fcm.js';
 
 const { DatabaseSync } = await import('node:sqlite');
 const FILES = path.join(DATA_DIR, 'guest-files');
@@ -46,7 +47,10 @@ function open() {
   CREATE INDEX IF NOT EXISTS msgs_chat ON msgs(chat,id);
   CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, msg INTEGER, name TEXT, type TEXT, size INTEGER, at INTEGER);
   CREATE TABLE IF NOT EXISTS push(ep TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, at INTEGER);
+  CREATE TABLE IF NOT EXISTS phones(address TEXT PRIMARY KEY, uid TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS phones_uid ON phones(uid);
   CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
+  if (!qa('PRAGMA table_info(chats)').some((c) => c.name === 'wall')) d.exec('ALTER TABLE chats ADD COLUMN wall TEXT');
 }
 
 // ── limits (in memory) ──
@@ -126,7 +130,7 @@ const msgOut = (m) => ({ id: m.id, who: m.who, kind: m.kind, text: m.text, meta:
 const chatOut = (c, r) => ({
   id: c.id, state: c.state, clear: c.clear_h, at: c.at, last: c.last,
   me: r === 'o' ? c.me : c.guest, peer: r === 'o' ? c.her : c.me, guest: r === 'o' ? c.guest : undefined, pin: r === 'g' ? !!c.pin : undefined,
-  read: r === 'o' ? c.read_g : c.read_o, got: r === 'o' ? c.got_g : c.got_o, online: online(r === 'o' ? `g:${c.id}` : `o:${c.owner}`),
+  wall: c.wall ? JSON.parse(c.wall) : null, read: r === 'o' ? c.read_g : c.read_o, got: r === 'o' ? c.got_g : c.got_o, online: online(r === 'o' ? `g:${c.id}` : `o:${c.owner}`),
 });
 function addMsg(c, w, kind, text, meta = {}, reply = null, cid = null) {
   const t = now();
@@ -213,6 +217,22 @@ export function mountGuest(app) {
     if (limited(`f:${req.uid}`, 30, 3_600_000)) { res.status(429).json({ error: 'slow down' }); return; }
     const h = q('SELECT uid,name FROM names WHERE name=?', cleanName(req.params.name));
     if (!h) { res.status(404).json({ error: 'nobody' }); return; } res.json({ uid: h.uid, name: h.name });
+  });
+
+  // ───────── calls when the app is closed: only "wake up" goes through Google, never who or what ─────────
+  app.post(both_('push'), fb, (req, res) => {
+    const a = String(req.body?.address || ''); if (!/^[\w:-]{60,400}$/.test(a)) { res.status(400).json({ error: 'not an address' }); return; }
+    x('INSERT INTO phones(address,uid,at) VALUES(?,?,?) ON CONFLICT(address) DO UPDATE SET uid=excluded.uid, at=excluded.at', a, req.uid, now());
+    for (const p of qa('SELECT address FROM phones WHERE uid=? ORDER BY at DESC LIMIT 100 OFFSET 6', req.uid)) x('DELETE FROM phones WHERE address=?', p.address);
+    res.json({ ready: fcmReady() });
+  });
+  app.post(both_('wake'), fb, (req, res) => {
+    const k = String(req.body?.k || ''); const to = k === 'test' ? req.uid : String(req.body?.to || '').slice(0, 128);
+    if (!['call', 'msg', 'test'].includes(k) || !to) { res.status(400).json({ error: 'what?' }); return; }
+    if (limited(`wk:${req.uid}`, 60, 60_000) || limited(`wk:${req.uid}:${to}:${k}`, k === 'msg' ? 30 : 6, 60_000)) { res.status(429).json({ error: 'slow down' }); return; }
+    const go = () => { for (const p of qa('SELECT address FROM phones WHERE uid=?', to)) fcmPush(p.address, k).then((r) => { if (r === 'gone') x('DELETE FROM phones WHERE address=?', p.address); }); };
+    if (k === 'test') setTimeout(go, 10_000).unref(); else go();
+    res.json({ ok: 1 });   // says nothing about whether that person exists
   });
 
   // ───────── private space ─────────
@@ -318,6 +338,16 @@ export function mountGuest(app) {
     const m = addMsg(req.c, req.w.r, kind, '', { f: id, name, type, size: req.body.length, ...(ms ? { ms } : {}), ...(wave ? { wave } : {}) }, null, String(req.query.cid || '').slice(0, 40) || null);
     x('UPDATE files SET msg=? WHERE id=?', m.id, id); res.json(m);
   });
+  // The chat's background for both. One at a time; the old one is deleted.
+  r.post('/chat/:id/wall', need(), chatOf, open_, express.raw({ type: () => true, limit: MAX_FILE }), (req, res) => {
+    if (limited(`wall:${req.w.r}:${req.c.id}`, 20, 600_000)) { res.status(429).json({ error: 'slow down' }); return; }
+    const type = String(req.query.type || '').replace(/[^\w.+/-]/g, '').slice(0, 80); const has = Buffer.isBuffer(req.body) && req.body.length > 0;
+    if (has && !/^(image\/(png|jpe?g|gif|webp|avif)|video\/[\w.+-]+)$/.test(type)) { res.status(400).json({ error: 'pick a picture, GIF or video' }); return; }
+    const old = req.c.wall ? JSON.parse(req.c.wall).f : null; const at = now(); let w = { at, by: req.w.r };
+    if (has) { const id = rnd(16); fs.writeFileSync(path.join(FILES, id), req.body, { mode: 0o600 }); x('INSERT INTO files(id,chat,name,type,size,at) VALUES(?,?,?,?,?,?)', id, req.c.id, 'background', type, req.body.length, at); w = { ...w, f: id, type, dim: Math.min(0.85, Math.max(0, Number(req.query.dim) || 0)) }; }
+    x('UPDATE chats SET wall=? WHERE id=?', JSON.stringify(w), req.c.id); if (old) { dropFile(old); x('DELETE FROM files WHERE id=?', old); }
+    both(req.c, { t: 'wall', wall: w }); res.json({ wall: w });
+  });
   r.get('/chat/:id/file/:f', need(), chatOf, (req, res) => {
     const f = q('SELECT * FROM files WHERE id=? AND chat=?', String(req.params.f), req.c.id); if (!f) { res.status(404).json({ error: 'gone' }); return; }
     // Always a plain download: a file someone sends must never run as a page of this address.
@@ -359,7 +389,7 @@ export function mountGuest(app) {
   });
   r.post('/chat/:id/call', need(), chatOf, open_, (req, res) => {
     if (limited(`call:${req.w.r}:${req.c.id}`, 400, 60_000)) { res.status(429).json({ error: 'slow down' }); return; }
-    const a = String(req.body?.a || ''); if (!['ring', 'accept', 'decline', 'end', 'offer', 'answer', 'ice', 'cam', 'react', 'heal'].includes(a)) { res.status(400).json({ error: 'what?' }); return; }
+    const a = String(req.body?.a || ''); if (!['ring', 'accept', 'decline', 'end', 'offer', 'answer', 'ice', 'cam', 'react', 'heal', 'mic', 'scr'].includes(a)) { res.status(400).json({ error: 'what?' }); return; }
     const data = req.body?.d ?? null; if (JSON.stringify(data).length > 60_000) { res.status(413).json({ error: 'too big' }); return; }
     if (a === 'ring') {
       const r0 = rings.get(req.c.id); if (r0 && r0.by !== req.w.r && now() - r0.at < RING_MS) { res.status(409).json({ error: 'they are calling you' }); return; }
