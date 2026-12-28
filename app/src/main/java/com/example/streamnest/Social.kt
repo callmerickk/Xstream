@@ -91,6 +91,7 @@ object Social {
 
     /** [quiet]: a refusal isn't shown to the user (extras like typing and pictures). */
     suspend fun get(path: String, quiet: Boolean = false, q: String = ""): JsonElement? = withContext(Dispatchers.IO) {
+        FakeCloud.db?.let { return@withContext FakeCloud.get(path) }
         val t = Cloud.token() ?: return@withContext null
         runCatching {
             Api.http.newCall(Request.Builder().url(url(path, t) + q).build()).execute().use { r ->
@@ -101,6 +102,7 @@ object Social {
     }
 
     suspend fun send(method: String, path: String, body: JsonElement? = null, quiet: Boolean = false): String? = withContext(Dispatchers.IO) {
+        FakeCloud.db?.let { return@withContext FakeCloud.send(method, path, body) }
         val t = Cloud.token() ?: return@withContext null
         runCatching {
             val b = Request.Builder().url(url(path, t))

@@ -9,6 +9,6 @@ tap() { adb shell input tap $(xy "$1"); }
 code() { for d in $(echo $1 | grep -o .); do tap $d; done; sleep 2; }
 adb shell settings put global window_animation_scale 1
 adb shell am start -n $P/$N.XconnectActivity --ez demo true; sleep 12; shot 1; sleep 0.6; shot 2; echo "== CHAT"; dump
-sleep 12; shot f3; sleep 0.7; shot f4; adb logcat -d -s DEMO
+sleep 12; shot f5; sleep 0.7; shot f6; adb logcat -d -s DEMO
 adb shell am start -n $P/$N.XcPrivateActivity -a android.intent.action.VIEW; sleep 4; code 123456; code 123456; echo "== SPACE"; dump; sleep 3
 echo "== CRASHES"; adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |Process: com.example" | head -60

@@ -144,6 +144,7 @@ class XconnectActivity : ComponentActivity() {
         AppFront.init(application)
         XcImages.init(this)
         if (intent.getBooleanExtra("demo", false)) {
+            kotlin.concurrent.thread { kotlinx.coroutines.runBlocking { FakeCloud.run(applicationContext) } }
             kotlin.concurrent.thread {
                 val g = java.io.File(cacheDir, "g.gif"); g.outputStream().use { o -> resources.openRawResource(resources.getIdentifier("demo_wall", "raw", packageName)).use { it.copyTo(o) } }
                 val r = runCatching { XcFaces::class.java.getDeclaredMethod("sheet", java.io.File::class.java, String::class.java).apply { isAccessible = true }.invoke(XcFaces, g, "gif") as String? }
