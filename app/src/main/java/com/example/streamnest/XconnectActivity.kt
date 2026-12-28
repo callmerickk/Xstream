@@ -140,7 +140,7 @@ class XconnectActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!Feature.xconnect) { finish(); return }
-        enableEdgeToEdge()
+        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))   // always dark here: light clock and battery
         AppFront.init(application)
         XcImages.init(this)
         askedChat(intent)
