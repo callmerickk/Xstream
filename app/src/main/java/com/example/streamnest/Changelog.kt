@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.56", "28 Dec 2026", "Xconnect follows your finger", listOf(
+        "Everything in Xconnect now closes the way it opened: chats, chat info, sheets, photos, searches and the private space",
+        "Chats and pages follow your finger: pull from the left side, or use your phone's back gesture, and let go halfway to stay",
+        "Pull a sheet down, or a photo up or down, to close it. A photo goes back to where you tapped it",
+        "Pull a call down from the top and it follows your finger into the small window",
+        "Signing out of your music account no longer touches the private space",
+    )),
     Release("0.9.55", "28 Dec 2026", "Friends' chats are end-to-end encrypted", listOf(
         "Your chats with friends are now end-to-end encrypted: the messages, photos, voice notes and backgrounds can only be opened on the phones in the chat",
         "It turns on by itself once both of you have this update. Each chat's info shows whether it's on, and a number you can compare to be sure nobody is in between",
@@ -849,6 +856,10 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.56", "28 Dec 2026", "XcSlide: finger-driven pages, sheets, photo, full windows (versionCode 118)", listOf(
+        "XcSlide.kt: one Animatable 0..1 per surface, PredictiveBackHandler, edge drag 48 dp, XcPages/XcSlide/XcSheet/XcZoom/XcFull; Bridge.deep for the private page",
+        "MusicSignIn: only Google origins cleared from WebStorage",
+    )),
     Release("0.9.55", "28 Dec 2026", "XcE2e: X25519+AES-GCM per-chat keys, no server access (versionCode 116)", listOf(
         "XcE2e.kt + xc/XcChatKeys.java (X25519 wrap per device, HKDF-SHA256, AES-256-GCM body bound to chat/epoch/sender/kind, 60-digit safety). Keys in XcVault (Keystore). No server key, no owner backdoor",
         "Chat key per 3-day epoch, rewrapped on a new/left device, old keys kept 12 days; this phone's key auto-published next to each chat (imgs/<chat>/ek_,ck,ck_<epoch>,b_<ref>)",

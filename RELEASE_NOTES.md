@@ -1,3 +1,14 @@
+Xstream 0.9.56
+
+Xconnect:
+• Everything in Xconnect now closes the way it opened: chats, chat info, sheets, photos, searches and the private space.
+• Chats and pages follow your finger: pull from the left side, or use your phone's back gesture, and let go halfway to stay.
+• Pull a sheet down, or a photo up or down, to close it. A photo goes back to where you tapped it.
+• Pull a call down from the top and it follows your finger into the small window.
+• Signing out of your music account no longer touches the private space.
+
+---
+
 Xstream 0.9.55
 
 Xconnect:
