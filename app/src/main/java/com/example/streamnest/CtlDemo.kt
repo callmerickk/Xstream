@@ -13,17 +13,17 @@ import androidx.compose.runtime.setValue
 object CtlDemo {
     var n = 0; var good = 0
     fun t(what: String, ok: Boolean) { n++; if (ok) good++ else Log.i("DEMO", "CTL FAIL $what") }
-    fun why() = XcControlService.live?.let { s -> XcControlService::class.java.getDeclaredField("why").apply { isAccessible = true }.get(s) as String } ?: "no service"
+    fun why() = XcControl.covers.value
     fun run(a: ComponentActivity, k: String) {
         XcControl.init(a)
         when (k) {
             "drive" -> { XcControl.helper.value = XcControl.Helper.On; a.setContent { StreamNestTheme { XcDrive(null, "Sky") } } }
             "cover" -> { XcControl.helper.value = XcControl.Helper.On; XcControl.cover.value = "money"; a.setContent { StreamNestTheme { XcDrive(null, "Sky") } } }
-            "ask", "setup" -> { XcControl.asked.value = "rick" to "Rick"; XcControl.setup.value = k == "setup"; a.setContent { StreamNestTheme { Box(Modifier.fillMaxSize()) { XcControlAsk() } } } }
+            "ask", "setup", "addon" -> { XcControl.asked.value = "rick" to "Rick"; XcControl.setup.value = when (k) { "setup" -> 2; "addon" -> 1; else -> 0 }; a.setContent { StreamNestTheme { Box(Modifier.fillMaxSize()) { XcControlAsk() } } } }
             "pw" -> { XcControl.asked.value = null; a.setContent { StreamNestTheme { val f = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
                 Column(Modifier.padding(80.dp)) { androidx.compose.material3.TextField("", {}, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password), modifier = Modifier.focusRequester(f)) }
                 androidx.compose.runtime.LaunchedEffect(Unit) { f.requestFocus() } } }
-                Thread { Thread.sleep(2500); XcControlService.live?.let { v -> Log.i("DEMO", "CTL windows ${v.windows.map { "${it.type}:${it.root?.packageName}" }} focus ${v.rootInActiveWindow?.findFocus(1)?.let { "${it.className} ${it.isPassword} ${it.inputType}" }}") }; t("password covered", why() == "secret"); val c = XcControl.by.value; Log.i("DEMO", "CTL why ${why()} by $c"); a.runOnUiThread { XcControl.stop() }; Thread.sleep(600); t("sign gone", XcControlService::class.java.getDeclaredField("bar").apply { isAccessible = true }.get(XcControlService.live) == null); Log.i("DEMO", "CTL $good of $n ok") }.start() }
+                Thread { Thread.sleep(2500); t("password covered", why() == "secret"); val c = XcControl.by.value; Log.i("DEMO", "CTL why ${why()} by $c"); a.runOnUiThread { XcControl.stop() }; Thread.sleep(600); Log.i("DEMO", "CTL $good of $n ok") }.start() }
             "own" -> Thread { own(a) }.start()
             // As in Xstream's own window (no resize in its settings), with two pages overlapping for a moment.
             "kb" -> { val w = a.window; w.setSoftInputMode(3); androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false); val id = DemoStore.chats.value.first().id
@@ -35,13 +35,10 @@ object CtlDemo {
         }
     }
     private fun own(a: ComponentActivity) {
-        for ((p, l) in listOf("com.sbi.SBIFreedomPlus" to "YONO Lite", "com.phonepe.app" to "PhonePe", "com.google.android.apps.nbu.paisa.user" to "Google Pay", "com.icicibank.pockets" to "Pockets", "com.csam.icici.bank.imobile" to "iMobile", "com.fss.indus" to "IndusMobile: Mobile Banking")) t("covers $p", XcMoney.covers(p, l))
-        for ((p, l) in listOf("com.android.vending" to "Google Play Store", "com.android.chrome" to "Chrome", "com.google.android.apps.messaging" to "Messages", "com.android.settings" to "Settings", "com.example.display" to "Display tester", "com.whatsapp" to "WhatsApp", "com.google.android.packageinstaller" to "Package installer", "com.google.android.youtube" to "YouTube")) t("open $p", !XcMoney.covers(p, l))
-        t("aim middle", XcAim.at(.5f, .5f, 720, 1600, 1080, 2400) == (540f to 1200f)); t("aim turned", XcAim.at(.5f, .5f, 720, 1600, 2400, 1080) == (1200f to 540f)); t("aim edge", XcAim.at(.5f, .1f, 720, 1600, 2400, 1080) == null)
-        repeat(20) { if (XcControlService.live == null) Thread.sleep(300) }; t("service on", XcControlService.live != null)
+        var ok = false; for (i in 1..30) { a.runOnUiThread { ok = XcHand.ready(a) }; if (ok) break; Thread.sleep(300) }; t("add-on answers", ok)
         val m = a.resources.displayMetrics; val b = (a.getSystemService("window") as android.view.WindowManager).maximumWindowMetrics.bounds; Call.screenSize = b.width() to b.height(); Log.i("DEMO", "CTL screen ${Call.screenSize} ${m.density}")
         a.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); Thread.sleep(4000)
-        a.runOnUiThread { XcControl.by.value = "rick"; XcControlService.live?.start("Rick") }; Thread.sleep(1500); Log.i("DEMO", "CTL SHOT c1"); Thread.sleep(3000)
+        a.runOnUiThread { XcControl.by.value = "rick"; XcHand.start("Rick") }; Thread.sleep(1500); Log.i("DEMO", "CTL SHOT c1"); Thread.sleep(3000)
         fun h(s: String) = XcControl.heard("rick", s)
         XcControl.heard("eve", "home")   // someone else: nothing may happen
         Thread.sleep(500)

@@ -1,5 +1,6 @@
 set -x
 adb install -r app/build/outputs/apk/phone/debug/*x86_64*.apk || adb install -r $(ls app/build/outputs/apk/phone/debug/*.apk | head -1)
+adb install -r control/build/outputs/apk/release/*.apk
 P=com.example.xstream; N=com.example.streamnest; mkdir -p shots
 adb root; sleep 3; adb logcat -c
 shot() { adb exec-out screencap -p > shots/$1.png; }
@@ -12,12 +13,12 @@ adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural; slee
 # a slow finger: from x y to x y; a picture halfway; the finger lets go at the end ("back" = goes back first, so nothing should close)
 drag() { local n=$1 x=$2 y=$3 X=$4 Y=$5; adb shell "input motionevent DOWN $x $y; for i in 1 2 3 4 5 6 7 8; do input motionevent MOVE \$(($x+($X-$x)*i/8)) \$(($y+($Y-$y)*i/8)); done"; shot $n; if [ "$6" = back ]; then adb shell "for i in 7 5 3 1; do input motionevent MOVE \$(($x+($X-$x)*i/8)) \$(($y+($Y-$y)*i/8)); done; sleep 0.2; input motionevent UP $x $y"; else adb shell "sleep 0.2; input motionevent UP $X $Y"; fi; sleep 1.6; }
 go() { adb shell am force-stop $P; sleep 1; adb shell am start -n $P/$N.XconnectActivity --es ctl $1; sleep ${2:-6}; }
-for k in drive cover ask setup; do go $k 9; shot k_$k; done
+for k in drive cover ask addon setup; do go $k 9; shot k_$k; done
 go rtc 24
 adb shell settings put secure show_ime_with_hard_keyboard 1; go kb 7; adb shell input tap $((W*45/100)) $((H*925/1000)); sleep 5; shot k_kb; adb shell dumpsys input_method | grep -m1 mInputShown
-adb shell settings put secure enabled_accessibility_services $P/$N.XcControlService; adb shell settings put secure accessibility_enabled 1; sleep 3
+adb shell settings put secure enabled_accessibility_services $P.control/com.example.xcontrol.Hand; adb shell settings put secure accessibility_enabled 1; sleep 3
 adb shell am start -n $P/$N.XconnectActivity --es ctl own --activity-clear-task
 for s in c1 c2 c3 c4 c5 c6; do for i in $(seq 1 60); do adb logcat -d -s DEMO | grep -q "SHOT $s" && break; sleep 0.5; done; shot $s; done
-sleep 4; adb shell am start -n $P/$N.XconnectActivity --es ctl pw --activity-clear-task; sleep 7; shot k_pw
+sleep 4; adb shell am start -n $P/$N.XconnectActivity --es ctl pw --activity-clear-task; sleep 7; shot k_pw; adb shell am force-stop $P; sleep 2; shot k_gone; adb shell dumpsys window windows | grep -c 'Xconnect phone control'
 adb logcat -d -s DEMO
 echo "== CRASHES"; adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |Process: com.example|XcControl" | head -60
