@@ -32,8 +32,8 @@ import java.security.MessageDigest
  *   ck_<epoch>  {"at":…, "k":{"uid.phone":"uid.phone of who wrapped it|wrap"}}
  *   b_<ref>     a long message's sealed text
  * A chat becomes encrypted when everyone in it has the new app, and never goes back. A key is replaced every 3 days and when
- * a phone leaves; old ones are deleted after 12 days (messages live 7 at most). A person's new phone gets the key by itself,
- * and the others see a notice, because a new key that nobody expected is what an intruder would look like.
+ * a phone leaves; old ones are deleted after 12 days (messages live 7 at most). A person's new phone gets no key until
+ * the others allow it, because a new phone that nobody expected is what an intruder would look like.
  */
 object XcE2e {
     private val P = XcTinkPrims.INSTANCE
@@ -67,20 +67,19 @@ object XcE2e {
     fun waiting(chat: String) = waits[chat].orEmpty()
     /** Someone whose keys changed since you last looked ("" = nobody). */
     fun news(chat: String) = sp()?.getString("new_$chat", "").orEmpty()
-    fun seen(chat: String) { sp()?.edit()?.remove("new_$chat")?.apply(); changed.value++ }
     fun checked(chat: String) = safety(chat).let { it.isNotEmpty() && sp()?.getString("ver_$chat", "") == it }
-    fun setChecked(chat: String) { sp()?.edit()?.putString("ver_$chat", safety(chat))?.apply(); seen(chat) }
+    fun setChecked(chat: String) { sp()?.edit()?.putString("ver_$chat", safety(chat))?.apply(); allow(chat) }
     /** The 60 digits both of you compare. */
     fun safety(chat: String): String {
         if (!on(chat)) return ""
         val c = Social.chats.value.firstOrNull { it.id == chat } ?: return ""
-        val l = people(c).flatMap { u -> known(u).map { (d, p) -> "$u.$d.$p" } }
+        val l = people(c).flatMap { u -> (known(u) + parse(sp()?.getString("pend_$u", "").orEmpty())).map { (d, p) -> "$u.$d.$p" } }
         return runCatching { XcChatKeys.safety(chat, l) }.getOrDefault("")
     }
 
     // ───────── phones ─────────
     /** A one-to-one chat's id holds its two people, so the server can't add a third. */
-    private fun people(c: ChatInfo) = if (c.group) c.members.keys else c.members.keys.filter { c.id == "dm_" + listOf(Social.me, it).sorted().joinToString("_") || it == Social.me }.toSet()
+    private fun people(c: ChatInfo): Set<String> = if (c.group) sp()?.getStringSet("m_${c.id}", null)?.let { m -> c.members.keys.filter { it in m }.toSet() } ?: c.members.keys else c.members.keys.filter { c.id == "dm_" + listOf(Social.me, it).sorted().joinToString("_") || it == Social.me }.toSet()
     private fun known(uid: String): Map<String, String> = parse(sp()?.getString("d_$uid", "").orEmpty())
     private fun parse(s: String): Map<String, String> = s.split(',').mapNotNull { e -> val d = e.substringBefore(':'); val k = e.substringAfter(':', ""); if (d.length == 8 && un(k)?.size == 32) d to k else null }.takeLast(6).toMap()
     private fun text(e: JsonElement?) = (e as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
@@ -103,14 +102,28 @@ object XcE2e {
         val bad = now.filter { (d, k) -> old[d] != null && old[d] != k }
         val good = now - bad.keys; val fresh = good.keys - old.keys
         if (good.isEmpty()) return if (bad.isEmpty()) emptyMap() else old
-        if (old.isNotEmpty() && (fresh.isNotEmpty() || bad.isNotEmpty())) {
-            val who = c.members[uid]?.ifBlank { null } ?: "Friend"
-            val chats = Social.chats.value.filter { uid in it.members }.map { it.id }
-            sp()?.edit()?.apply { chats.forEach { putString("new_$it", if (uid == Social.me) "You" else who) } }?.apply(); changed.value++
-            ActLog.add("XC", "keys: ${fresh.size} new phone(s) of a member${if (bad.isNotEmpty()) ", a changed key was refused" else ""}")
+        if (old.isEmpty()) { sp()?.edit()?.putString("d_$uid", list(good))?.apply(); return good }
+        // A phone that wasn't there before gets no key, and what it writes isn't opened, until you allow it: a dishonest cloud
+        // could have made it up.
+        if (fresh.isNotEmpty() || bad.isNotEmpty()) {
+            val was = sp()?.getString("pend_$uid", "").orEmpty(); val p = list(good - old.keys)
+            if (p != was || bad.isNotEmpty() && sp()?.getString("new_${c.id}", "").isNullOrEmpty()) {
+                val who = if (uid == Social.me) "You" else c.members[uid]?.ifBlank { null } ?: "Friend"
+                sp()?.edit()?.putString("pend_$uid", p)?.apply { Social.chats.value.filter { uid in it.members }.forEach { putString("new_${it.id}", who) } }?.apply(); changed.value++
+                ActLog.add("XC", "keys: ${fresh.size} new phone(s) of a member wait to be allowed${if (bad.isNotEmpty()) ", a changed key was refused" else ""}")
+            }
         }
-        if (fresh.isNotEmpty() || old.keys != good.keys) sp()?.edit()?.putString("d_$uid", good.entries.joinToString(",") { "${it.key}:${it.value}" })?.apply()
-        return good
+        return (good - fresh).ifEmpty { old }
+    }
+    private fun list(m: Map<String, String>) = m.entries.joinToString(",") { "${it.key}:${it.value}" }
+    /** You allowed what is new in this chat: phones and, in a group, people. */
+    fun allow(chat: String) {
+        val c = Social.chats.value.firstOrNull { it.id == chat } ?: return; val s = sp() ?: return; val e = s.edit()
+        if (c.group && s.contains("m_$chat")) e.putStringSet("m_$chat", c.members.keys.toSet())
+        for (u in if (c.group) c.members.keys else people(c)) { val p = s.getString("pend_$u", "").orEmpty(); if (p.isEmpty()) continue
+            e.putString("d_$u", list(known(u) + parse(p))).remove("pend_$u")
+            Social.chats.value.filter { u in it.members }.forEach { e.remove("new_${it.id}") } }
+        e.remove("new_$chat").apply(); ready.clear(); missed.clear(); changed.value++
     }
 
     // ───────── chat keys ─────────
@@ -153,9 +166,9 @@ object XcE2e {
         val w = lacking.joinToString(", "); if (waits.put(c.id, w).orEmpty() != w) changed.value++
         if (lacking.isNotEmpty() || people(c).size < 2) return last()
         // Someone who wasn't in this group before (the member list is the cloud's word): said to everyone.
-        if (c.group) { val was = s.getStringSet("m_${c.id}", null); val add = people(c) - was.orEmpty() - me
+        if (c.group) { val was = s.getStringSet("m_${c.id}", null); val add = c.members.keys - was.orEmpty() - me
             if (was != null && add.isNotEmpty()) { s.edit().putString("new_${c.id}", "+" + add.joinToString(", ") { c.members[it]?.ifBlank { null } ?: "Someone" }).apply(); changed.value++ }
-            if (was != people(c)) s.edit().putStringSet("m_${c.id}", people(c).toSet()).apply() }
+            if (was == null) s.edit().putStringSet("m_${c.id}", c.members.keys.toSet()).apply() }
 
         val ptr = Social.get("imgs/${c.id}/ck", quiet = true) ?: return last()
         var epoch = text(ptr)?.takeIf { it.matches(Regex("[a-z0-9]{8}")) }

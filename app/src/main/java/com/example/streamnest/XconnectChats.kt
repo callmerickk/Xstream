@@ -750,7 +750,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             AnimatedVisibility(keyNews.isNotEmpty(), Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp), enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut()) {
                 Row(Modifier.padding(horizontal = 10.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xF52A2118)).border(1.dp, Color(0x40FFC46B), RoundedCornerShape(20.dp)).clickable { safety = true }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp), tint = Color(0xFFFFC46B))
-                    Text(if (keyNews == "You") "  You signed in on another phone. Tap to check" else if (keyNews.startsWith("+")) "  ${keyNews.drop(1)} is new in this group. Tap to check" else "  $keyNews has a new phone or reinstalled. Tap to check", fontSize = 14.sp, color = Color.White)
+                    Text(if (keyNews == "You") "  You signed in on another phone. Tap to allow it" else if (keyNews.startsWith("+")) "  ${keyNews.drop(1)} is new in this group. Tap to allow" else "  $keyNews has a new phone or reinstalled. Tap to allow it", fontSize = 14.sp, color = Color.White)
                 }
             }
             // ── The name bar floats over the messages; holding a message turns it into that message's actions ──
@@ -921,8 +921,11 @@ private fun BoxScope.XcSafety(open: Boolean, chat: XcChat, onClose: () -> Unit) 
         Text("Check with ${chat.name}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
         Text("Read these numbers to each other in a call or side by side. If they are the same on both phones, nobody is in between.", Modifier.padding(top = 4.dp), fontSize = 14.sp, color = XcColors.Sub)
         Text(num.chunked(5).chunked(4).joinToString("\n") { it.joinToString("  ") }.ifEmpty { "Working it out…" }, Modifier.fillMaxWidth().padding(vertical = 18.dp), fontFamily = FontFamily.Monospace, fontSize = 18.sp, lineHeight = 31.sp, color = Color.White, textAlign = TextAlign.Center)
-        SheetRow(if (remember(n, num) { XcE2e.checked(chat.id) }) "Checked ✓" else "They are the same", XcColors.Red) { XcE2e.setChecked(chat.id); XcToast.show("Marked as checked"); onClose() }
-        SheetRow("Close", XcColors.Sub) { XcE2e.seen(chat.id); onClose() }
+        val new = remember(n) { XcE2e.news(chat.id) }
+        if (new.isNotEmpty()) Text((if (new.startsWith("+")) "${new.drop(1)} was added. They" else if (new == "You") "You signed in on another phone. It" else "$new has a new phone or reinstalled Xstream. It") + " can't open this chat until you allow it. Ask first if you didn't expect this.", Modifier.padding(bottom = 10.dp), fontSize = 14.sp, color = Color(0xFFFFC46B))
+        SheetRow(if (new.isEmpty() && remember(n, num) { XcE2e.checked(chat.id) }) "Checked ✓" else "They are the same", XcColors.Red) { XcE2e.setChecked(chat.id); XcToast.show("Marked as checked"); onClose() }
+        if (new.isNotEmpty()) SheetRow("Allow without comparing", Color.White) { XcE2e.allow(chat.id); XcToast.show("Allowed"); onClose() }
+        SheetRow("Not now", XcColors.Sub) { onClose() }
     }
 }
 
