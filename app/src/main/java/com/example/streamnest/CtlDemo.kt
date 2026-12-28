@@ -23,6 +23,12 @@ object CtlDemo {
                 androidx.compose.runtime.LaunchedEffect(Unit) { f.requestFocus() } } }
                 Thread { Thread.sleep(2500); t("password covered", why() == "secret"); val c = XcControl.by.value; Log.i("DEMO", "CTL why ${why()} by $c"); a.runOnUiThread { XcControl.stop() }; Thread.sleep(600); t("sign gone", XcControlService::class.java.getDeclaredField("bar").apply { isAccessible = true }.get(XcControlService.live) == null); Log.i("DEMO", "CTL $good of $n ok") }.start() }
             "own" -> Thread { own(a) }.start()
+            // As in Xstream's own window (no resize in its settings), with two pages overlapping for a moment.
+            "kb" -> { val w = a.window; w.setSoftInputMode(3); androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false); val id = DemoStore.chats.value.first().id
+                a.setContent { StreamNestTheme { var two by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+                    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(1000); two = 1; kotlinx.coroutines.delay(1000); two = 2 }
+                    if (two < 2) KeepKeyboardFit(); if (two >= 1) XcChatScreen(DemoStore, id) {} } }
+                Thread { Thread.sleep(4000); Log.i("DEMO", "CTL keyboard mode ${w.attributes.softInputMode}") }.start() }
             "rtc" -> Thread { runCatching { rtc(a) }.onFailure { Log.i("DEMO", "CTL rtc ${it}") } }.start()
         }
     }
@@ -46,7 +52,10 @@ object CtlDemo {
         h("home"); Thread.sleep(2000); Log.i("DEMO", "CTL SHOT c6 why ${why()}"); Thread.sleep(3000)
         Log.i("DEMO", "CTL $good of $n ok"); Log.i("DEMO", "CTL OWN DONE")
     }
-    open class S : SdpObserver { override fun onCreateSuccess(d: SessionDescription) {}; override fun onSetSuccess() {}; override fun onCreateFailure(e: String?) { Log.i("DEMO", "CTL sdp $e") }; override fun onSetFailure(e: String?) { Log.i("DEMO", "CTL set $e") } }
+    open class S : SdpObserver { override fun onCreateSuccess(d: SessionDescription) {}
+        override fun onSetSuccess() {}
+        override fun onCreateFailure(e: String?) { Log.i("DEMO", "CTL sdp $e") }
+        override fun onSetFailure(e: String?) { Log.i("DEMO", "CTL set $e") } }
     private fun rtc(a: ComponentActivity) {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a).createInitializationOptions()); val f = PeerConnectionFactory.builder().createPeerConnectionFactory()
         for ((case, na, nb) in listOf(Triple("both new", true, true), Triple("old answers", true, false), Triple("old calls", false, true))) {
@@ -60,7 +69,9 @@ object CtlDemo {
             val ca = if (na) ch(0) else null; val cb = if (nb) ch(1) else null
             pc[0]!!.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO); pc[0]!!.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO)
             pc[0]!!.createOffer(object : S() { override fun onCreateSuccess(d: SessionDescription) { pc[0]!!.setLocalDescription(S(), d); pc[1]!!.setRemoteDescription(object : S() { override fun onSetSuccess() { pc[1]!!.createAnswer(object : S() { override fun onCreateSuccess(d: SessionDescription) { pc[1]!!.setLocalDescription(S(), d); pc[0]!!.setRemoteDescription(S(), d) } }, MediaConstraints()) } }, d) } }, MediaConstraints())
-            Thread.sleep(4000); fun say(c: DataChannel?) = c?.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap("ask".toByteArray()), false)); say(ca); say(cb); Thread.sleep(800)
+            Thread.sleep(4000)
+            fun say(c: DataChannel?) { c?.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap("ask".toByteArray()), false)) }
+            say(ca); say(cb); Thread.sleep(800)
             Log.i("DEMO", "CTL rtc $case: ${st[0]} ${st[1]} messages $got channel ${ca?.state()} ${cb?.state()}")
         }
     }
