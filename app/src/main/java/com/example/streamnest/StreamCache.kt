@@ -110,7 +110,7 @@ object StreamCache {
     private fun cachedFactory(ctx: Context, upstream: DataSource.Factory): DataSource.Factory =
         CacheDataSource.Factory()
             .setCache(get(ctx))
-            .setUpstreamDataSourceFactory(upstream)
+            .setUpstreamDataSourceFactory(if (BuildConfig.IS_TV) upstream else MultiSource.Factory(upstream))   // 0.9.54: slow links, up to 32 connections
             .setCacheKeyFactory { spec -> keyFor(spec.uri) }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .setEventListener(object : CacheDataSource.EventListener {

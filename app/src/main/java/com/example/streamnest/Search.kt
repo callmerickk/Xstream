@@ -881,7 +881,7 @@ fun PremiumSearch(vm: AppViewModel, initial: String, onOpen: (Meta) -> Unit) {
             !BuildConfig.IS_TV && !wide -> Box(Modifier.fillMaxSize()) {
                 val backs = remember(hits) { hits.associate { it.meta.id to it.backdrop } }
                 // 0.9.52: the top result has its link looked up while you look at the list.
-                LaunchedEffect(hits.firstOrNull()?.meta?.id, loading) { if (!loading) hits.firstOrNull()?.meta?.let { LookAhead.peek(vm, it, 700) } }
+                LaunchedEffect(hits.firstOrNull()?.meta?.id, loading) { if (!loading) LookAhead.peek(vm, hits.take(4).map { it.meta }, 700) }
                 androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = 140.dp)) {
                     if (dym != null) item(key = "dym") {
                         Text(buildString { append("Did you mean "); append(dym); append("?") }, Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(14.dp)).clickable { setQuery(dym!!); addRecent(dym!!) }

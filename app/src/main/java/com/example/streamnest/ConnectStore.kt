@@ -51,6 +51,7 @@ object ConnectLocal {
     private var reads: SharedPreferences? = null
     val changed = MutableStateFlow(0)
     fun init(ctx: Context) {
+        XcE2e.init(ctx)
         if (sp != null) return
         sp = ctx.applicationContext.getSharedPreferences("connect", Context.MODE_PRIVATE)
         // Same "last read" as the Liquid Chats tab, so unread counts carry over.
@@ -135,7 +136,7 @@ object SocialXcStore : XcStore {
     fun init(ctx: Context) {
         if (app != null) return
         app = ctx.applicationContext
-        ConnectLocal.init(ctx); ConnectCalls.init(ctx)
+        ConnectLocal.init(ctx); ConnectCalls.init(ctx); XcE2e.init(ctx)
         // 0.9.41: opened from the shortcut, Xstream's profile isn't loaded: the name you used last is remembered.
         if (Together.myName.isBlank()) Together.myName = ConnectLocal.myName else ConnectLocal.myName = Together.myName
     }
@@ -168,6 +169,8 @@ object SocialXcStore : XcStore {
             launch { while (isActive) { openChat?.let { id -> runCatching { loadChat(id) } }; delay(3_000) } }
         }
         launch { delay(2_500); while (isActive) { app?.let { runCatching { XcFaces.sync(it) } }; delay(60_000) } }
+        // 0.9.54: this phone's key is put next to every chat, so chats become encrypted as soon as both have the new app.
+        launch { delay(1_500); while (isActive) { Social.chats.value.take(40).forEach { if (it.id != openChat) runCatching { XcE2e.key(it) } }; delay(10 * 60_000) } }
         launch { ConnectLocal.changed.collect { rebuild() } }
         launch { Social.chats.collect { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; rebuild() } }
         Unit
@@ -382,7 +385,7 @@ object SocialXcStore : XcStore {
         val full = (l.text.removeSuffix(shown) + t).take(1000)
         fun show(x: SocialLine) { synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) x else it } }; rebuild() }
         show(l.copy(text = full, edited = true))
-        io.launch { if (!Social.editLine(chatId, messageId, full)) { show(l); toast("Not changed. Check the connection") } }
+        io.launch { if (!Social.editLine(c, messageId, full)) { show(l); toast("Not changed. Check the connection") } }
     }
 
     override fun deleteForAll(chatId: String, messageIds: List<String>) {
@@ -401,8 +404,7 @@ object SocialXcStore : XcStore {
         synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) it.copy(reacts = next) else it } }
         rebuild()
         io.launch {
-            if (had) Social.send("DELETE", "msgs/$chatId/$messageId/r/${Social.me}")
-            else Social.send("PUT", "msgs/$chatId/$messageId/r/${Social.me}", JsonPrimitive(emoji))
+            info(chatId)?.let { c -> if (!Social.react(c, messageId, if (had) "" else emoji)) toast("The reaction wasn't sent") }
         }
     }
 
@@ -444,7 +446,7 @@ object SocialXcStore : XcStore {
         app?.let { XcChatNotes.cancel(it, chatId) }
         openChat = chatId; openState.value = chatId; ChatState.openId = chatId
         ConnectLocal.markRead(chatId); rebuild()
-        io.launch { runCatching { loadChat(chatId) } }
+        io.launch { info(chatId)?.let { XcE2e.key(it) }; runCatching { loadChat(chatId) } }
     }
 
     override fun closed(chatId: String) {
@@ -462,7 +464,7 @@ object SocialXcStore : XcStore {
     override fun deleteForMe(chatId: String, messageId: String) = ConnectLocal.add("hidden", "$chatId/$messageId")
     override fun setWallpaper(chatId: String, index: Int) = ConnectLocal.setWallpaper(chatId, index)
     override fun markVerified(chatId: String) {}
-    override fun safetyNumber(chatId: String): String = ""
+    override fun safetyNumber(chatId: String): String = XcE2e.safety(chatId)
 
     override suspend fun forward(toChatId: String, m: XcMessage): Boolean {
         val c = info(toChatId) ?: return false

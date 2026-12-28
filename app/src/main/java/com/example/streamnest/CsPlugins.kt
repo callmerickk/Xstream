@@ -106,10 +106,10 @@ object CsPlugins {
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch { runCatching { refresh() } }
         }
         // 0.9.52 (phone, owner): AllForU's MovieBox sends 1 MB clips: off (once; it can be switched on again).
-        if (!BuildConfig.IS_TV && !p.getBoolean("allforuMb0952", false) && catalog.value.any { it.repo == ALLFORU }) {
+        if (!BuildConfig.IS_TV && !p.getBoolean("allforuMb0954", false) && catalog.value.any { it.repo == ALLFORU }) {
             val off = catalog.value.filter { it.repo == ALLFORU && it.internalName.contains("moviebox", true) && it.key in enabled.value }.map { it.key }.toSet()
-            p.edit().putBoolean("allforuMb0952", true).apply()
-            if (off.isNotEmpty()) { logChange(enabled.value, enabled.value - off, "sends 1 MB clips"); enabled.value = enabled.value - off; p.edit().putStringSet("enabled", enabled.value).apply() }
+            p.edit().putBoolean("allforuMb0954", true).apply()
+            if (off.isNotEmpty()) { logChange(enabled.value, enabled.value - off, "sends 1 MB clips"); enabled.value = enabled.value - off; p.edit().putStringSet("enabled", enabled.value).putStringSet("enabledBackup", enabled.value).apply() }
         }
         if (!p.getBoolean("seededMovieBox", false) && catalog.value.any { it.internalName.startsWith("MovieBoxProvider") }) {
             enabled.value = enabled.value + catalog.value.filter { it.internalName.startsWith("MovieBoxProvider") }.map { it.key }
@@ -190,7 +190,7 @@ object CsPlugins {
                 logChange(enabled.value, enabled.value - off + on, "VegaMovies from Phisher")
                 enabled.value = enabled.value - off + on
                 off.forEach { loaded.remove(it) }
-                prefs?.edit()?.putBoolean("phisherVega0948", true)?.apply()
+                prefs?.edit()?.putBoolean("phisherVega0948", true)?.putStringSet("enabledBackup", enabled.value)?.apply()
             }
             save()
         }
@@ -421,7 +421,11 @@ object PluginGuard : okhttp3.Interceptor {
 
     override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
         val req = chain.request()
+        val t0 = android.os.SystemClock.elapsedRealtime()
         val r = chain.proceed(req)
+        // 0.9.54: every step of a MovieBox look-up with its time (which one keeps the light waiting).
+        val h = req.url.host
+        if (h.contains("aoneroom") || h.contains("inmoviebox")) ActLog.add("PLUGIN", "step · ${req.url.encodedPath.takeLast(46)} · ${r.code} · ${android.os.SystemClock.elapsedRealtime() - t0} ms")
         // A ranged read is a player-style read: fine. HEAD has no body to read.
         if (req.header("Range") != null || req.method == "HEAD") return r
         val body = r.body ?: return r

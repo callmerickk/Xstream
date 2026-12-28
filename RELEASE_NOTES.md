@@ -1,3 +1,23 @@
+Xstream 0.9.55
+
+Xconnect:
+• Your chats with friends are now end-to-end encrypted: the messages, photos, voice notes and backgrounds can only be opened on the phones in the chat.
+• It turns on by itself once both of you have this update. Each chat's info shows whether it's on, and a number you can compare to be sure nobody is in between.
+• If a friend gets a new phone or reinstalls, you're told, so a stranger can't slip in.
+• Calls between friends show 'End-to-end encrypted' once both have it.
+
+---
+
+Xstream 0.9.54
+
+• Slow links load over up to 32 connections at once: 8 first, then 16 and 32 while that makes them faster.
+• Downloads use up to 32 connections too, and carry on from the parts they already have after a pause or a cut.
+• Titles in view on Home, the next card and the first four search results are looked up before you open them.
+• Fewer other requests at the start, so the title you open gets the internet first.
+• MovieBox from AllForU (1 MB clips) is off and stays off: a self-repair kept switching it back on.
+
+---
+
 Xstream 0.9.53
 
 Xconnect:

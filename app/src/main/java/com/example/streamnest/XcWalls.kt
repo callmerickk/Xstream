@@ -107,7 +107,9 @@ object XcWalls {
             f.length() > MAX_SHARE -> return@withContext "This file is over 4.5 MB, so only you see it"
             else -> android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
         }
-        val ok = (if (body == null) Social.send("DELETE", "imgs/$chat/wall", quiet = true) else Social.send("PUT", "imgs/$chat/wall", kotlinx.serialization.json.JsonPrimitive(body), quiet = true)) != null &&
+        val info = Social.chats.value.firstOrNull { it.id == chat } ?: return@withContext "Couldn't share it. Only you see it for now"
+        val shut = body?.let { XcE2e.sealValue(info, "wall", it) ?: return@withContext "Couldn't share it. Only you see it for now" }
+        val ok = (if (shut == null) Social.send("DELETE", "imgs/$chat/wall", quiet = true) else Social.send("PUT", "imgs/$chat/wall", kotlinx.serialization.json.JsonPrimitive(shut), quiet = true)) != null &&
             Social.send("PUT", "imgs/$chat/wallv", kotlinx.serialization.json.JsonPrimitive("$at;$me;${dim(ctx, chat)};${kind ?: if (preset >= 0) "p$preset" else "none"}"), quiet = true) != null
         if (!ok) { ActLog.add("XC", "chat background: couldn't be shared"); return@withContext "Couldn't share it. Only you see it for now" }
         sp(ctx).edit().putLong("a_$chat", at).apply()
@@ -122,7 +124,7 @@ object XcWalls {
         if (at <= sp(ctx).getLong("a_$chat", 0L) || at > System.currentTimeMillis() + 86_400_000L) return@withContext
         if (kind == "none" || kind.startsWith("p")) { clear(ctx, chat); kind.drop(1).toIntOrNull()?.takeIf { kind.startsWith("p") }?.let { SocialXcStore.setWallpaper(chat, it) } }
         else {
-            val b = (Social.get("imgs/$chat/wall", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content ?: return@withContext
+            val b = (Social.get("imgs/$chat/wall", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.let { w -> XcE2e.openValue(Social.chats.value.firstOrNull { it.id == chat } ?: return@withContext, v.getOrNull(1).orEmpty(), "wall", w) } ?: return@withContext
             val why = if (b.startsWith("https://")) { if (tenor.matches(b)) fromLink(ctx, chat, b) else "not a Tenor address" } else runCatching { android.util.Base64.decode(b, android.util.Base64.NO_WRAP).inputStream().use { take(ctx, chat, it) } }.getOrDefault("broken")
             if (why != null) { ActLog.add("XC", "shared background: $why"); return@withContext }
             v.getOrNull(2)?.toFloatOrNull()?.let { setDim(ctx, chat, it.coerceIn(0f, 0.85f)) }

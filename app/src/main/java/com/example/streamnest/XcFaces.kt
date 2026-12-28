@@ -117,19 +117,20 @@ object XcFaces {
         val me = Social.me; if (me.isBlank()) return@withContext
         val p = sp(ctx)
         val my = of(ctx, me).takeIf { sharing(ctx) }
-        val stamp = if (my == null) "" else p.getString("stamp", "").orEmpty()
+        val stamp0 = if (my == null) "" else p.getString("stamp", "").orEmpty()
         val now = System.currentTimeMillis()
         for (c in Social.chats.value) {
             if (c.group) continue
             val uid = c.members.keys.firstOrNull { it != me } ?: continue
             if (!Social.isFriend(uid)) continue
+            val stamp = if (stamp0.isNotEmpty() && XcE2e.on(c.id)) "$stamp0:e" else stamp0   // sent again, sealed, once the chat is encrypted
             if (p.getString("sent_${c.id}", "") != stamp && now - p.getLong("tried_${c.id}", 0L) > 10 * 60_000L) {
                 p.edit().putLong("tried_${c.id}", now).apply()
                 val ok = if (my == null) Social.send("DELETE", "imgs/${c.id}/av_$me", quiet = true)
-                else Social.send("PUT", "imgs/${c.id}/av_$me", JsonPrimitive(Base64.encodeToString(my.readBytes(), Base64.NO_WRAP)), quiet = true)
+                else Social.send("PUT", "imgs/${c.id}/av_$me", JsonPrimitive(XcE2e.sealValue(c, "face", Base64.encodeToString(my.readBytes(), Base64.NO_WRAP)) ?: continue), quiet = true)
                 // 0.9.53: a GIF or video picture also goes as a small moving one (older apps don't look for it).
                 val mov = my?.let { moving(ctx, me).takeIf { it.exists() } }
-                if (ok != null) if (mov == null) Social.send("DELETE", "imgs/${c.id}/avm_$me", quiet = true) else if (Social.send("PUT", "imgs/${c.id}/avm_$me", JsonPrimitive(mov.readText()), quiet = true) == null) ActLog.add("SYNC", "profile picture: the moving one wasn't accepted")
+                if (ok != null) if (mov == null) Social.send("DELETE", "imgs/${c.id}/avm_$me", quiet = true) else if (Social.send("PUT", "imgs/${c.id}/avm_$me", JsonPrimitive(XcE2e.sealValue(c, "face", mov.readText()) ?: continue), quiet = true) == null) ActLog.add("SYNC", "profile picture: the moving one wasn't accepted")
                 if (ok != null) { p.edit().putString("sent_${c.id}", stamp).remove("tried_${c.id}").apply(); Social.sendRaw(uid, SocialMsg(t = "pic", item = c.id)) }
                 else ActLog.add("SYNC", "profile picture: couldn't be shared with a friend")
             }
@@ -143,10 +144,11 @@ object XcFaces {
         sp(ctx).edit().putLong("got_$chat", System.currentTimeMillis()).apply()
         val f = file(ctx, uid)
         if (e is JsonNull) { moving(ctx, uid).delete(); if (f.delete()) changed.value++; return@withContext }
-        val bytes = runCatching { Base64.decode((e as JsonPrimitive).contentOrNull ?: return@withContext, Base64.NO_WRAP) }.getOrNull() ?: return@withContext
+        val info = Social.chats.value.firstOrNull { it.id == chat } ?: Social.chat(chat) ?: return@withContext
+        val bytes = runCatching { Base64.decode(XcE2e.openValue(info, uid, "face", (e as JsonPrimitive).contentOrNull ?: return@withContext) ?: return@withContext, Base64.NO_WRAP) }.getOrNull() ?: return@withContext
         if (bytes.size > 400_000 || BitmapFactory.decodeByteArray(bytes, 0, bytes.size) == null) return@withContext
         ByteArrayOutputStream().use { it.write(bytes); f.writeBytes(it.toByteArray()) }
-        val mv = (Social.get("imgs/$chat/avm_$uid", quiet = true) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+        val mv = (Social.get("imgs/$chat/avm_$uid", quiet = true) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.let { XcE2e.openValue(info, uid, "face", it) }
         if (mv != null && mv.length < 900_000 && sheetOf(mv) != null) moving(ctx, uid).writeText(mv) else moving(ctx, uid).delete()
         changed.value++
     }

@@ -263,6 +263,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     var friendMuted by remember(c.id) { mutableStateOf(false) }
     LaunchedEffect(mutedNow) { if (mutedNow) delay(900); friendMuted = mutedNow }   // not for the moment before their mic starts
     val sharing by Call.screenOn.collectAsState()
+    val e2e by Call.endToEnd.collectAsState()
     val screens by Call.friendScreens.collectAsState()
     val friendScreen = c.peer in screens
     val asker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -367,7 +368,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                     Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x55000000)).padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         val weak = linked && (quality[c.peer] == 1 || c.phase == XcCallPhase.Reconnecting && nowMs - c.phaseAt > 6_000)
                         Icon(Icons.Filled.Lock, null, Modifier.size(11.dp), tint = XcColors.Seen)
-                        Text(if (weak) "  Weak connection" else "  Encrypted", fontSize = 12.sp, color = if (weak) Color(0xFFFFC46B) else Color(0xD9FFFFFF))
+                        Text(if (weak) "  Weak connection" else if (e2e) "  End-to-end encrypted" else "  Encrypted", fontSize = 12.sp, color = if (weak) Color(0xFFFFC46B) else Color(0xD9FFFFFF))
                     }
                     androidx.compose.animation.AnimatedVisibility(friendMuted) {
                         Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x8C000000)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

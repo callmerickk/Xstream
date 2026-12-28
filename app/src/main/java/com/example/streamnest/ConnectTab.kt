@@ -207,7 +207,7 @@ private fun ConnectYou() {
         }
         YouRow(Icons.Outlined.Visibility, "Who can see you", "${seeMe.size} can see what you watch · you see ${iCanSee.size}") {}
         YouRow(Icons.Outlined.Person, "Friends", "${friends.size} friends") {}
-        YouRow(Icons.Outlined.Lock, "Encryption", "These chats are private to their members but not end-to-end encrypted") {}
+        YouRow(Icons.Outlined.Lock, "Encryption", "Chats are end-to-end encrypted when both have the new Xstream. Each chat's info shows it") {}
         YouHeader("Sounds")
         YouRow(Icons.Outlined.Call, "Ringtone", remember(tones) { XcTones.label(ctx, "r_all") } + " · a friend's own is in their chat info", { tone = "r_all" }) {}
         YouRow(Icons.Outlined.MusicNote, "Message sound", remember(tones) { XcTones.label(ctx, "m_all") } + " · a chat's own is in its info", { tone = "m_all" }) {}

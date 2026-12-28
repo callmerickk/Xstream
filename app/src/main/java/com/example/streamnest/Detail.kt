@@ -262,7 +262,7 @@ fun DetailScreen(
         Prepare.start(vm, ctx, meta.type, playTarget.target.videoId, playTarget.resumeMs, runtimeMs(meta.runtime), quick, level, meta)
     }
     // 0.9.77: searches still running for titles you already left are stopped (memory: browsing fast stacked them up).
-    LaunchedEffect(playTarget.target.videoId) { PluginSources.focus(playTarget.target.videoId) }
+    LaunchedEffect(playTarget.target.videoId) { LookAhead.opened(playTarget.target.videoId); PluginSources.focus(playTarget.target.videoId) }
     // Plugin mode: the Upgrade to 4K plugins are asked as soon as the page opens (their answers are kept), so the player
     // can ready the 4K file the moment the first picture of Quick Play is on.
     LaunchedEffect(playTarget.target.videoId) {
