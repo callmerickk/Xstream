@@ -73,6 +73,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -619,6 +620,15 @@ object Call {
     }
 
     private fun onSignal(from: String, msg: JsonObject) {
+        // 0.9.54: a sealed set-up is opened first (one at a time, in order).
+        val sdp0 = msg["sdp"]?.jsonPrimitive?.contentOrNull
+        if (Together.callMode && sdp0 != null) {
+            if (sdp0.startsWith("e:")) {
+                scope.launch { opening.withLock { val o = XcE2e.openCall(from, sdp0); if (o == null) ActLog.add("XCALL", "a call set-up that didn't come from this friend was refused") else { endToEnd.value = true; onSignal(from, JsonObject(msg + ("sdp" to kotlinx.serialization.json.JsonPrimitive(o.first)) + ("ok" to kotlinx.serialization.json.JsonPrimitive(true)))) } } }
+                return
+            }
+            if (msg["ok"] == null) endToEnd.value = false
+        }
         when (msg["t"]?.jsonPrimitive?.contentOrNull) {
             "reneg" -> peers[from]?.takeIf { it.offerer }?.let { if (it.pc.signalingState() == PeerConnection.SignalingState.STABLE) { attachTracks(it); sendOffer(it) } else it.again = true }
             // 0.9.41: a friend's reaction in a call (older apps ignore it).
@@ -757,6 +767,9 @@ object Call {
     /** Friends whose picture is their screen now (shown whole, not cropped). */
     val friendScreens = MutableStateFlow<Set<String>>(emptySet())
     private var camBefore = false
+    /** 0.9.54: this call was set up with the two friends' own chat key. */
+    val endToEnd = MutableStateFlow(false)
+    private val opening = kotlinx.coroutines.sync.Mutex()
     private fun tellScreen() = peers.keys.toList().forEach { u -> Together.signal(u, buildJsonObject { put("t", "scr"); put("on", screenOn.value) }) }
 
     /** [data] is Android's own answer to "share your screen?"; the call's service must already run with the type mediaProjection. */
@@ -873,7 +886,7 @@ object Call {
             sigJob?.cancel(); sigJob = null
             statsJob?.cancel(); statsJob = null
             if (Feature.wt2) { saverJob?.cancel(); saverJob = null; dataSaver.value = false; quality.value = emptyMap() }
-            room = null; unwatchNet(); friendScreens.value = emptySet()
+            room = null; unwatchNet(); friendScreens.value = emptySet(); endToEnd.value = false
             peers.keys.toList().forEach { close(it) }
             stopCamera()
             runCatching { audioTrack?.dispose() }; audioTrack = null

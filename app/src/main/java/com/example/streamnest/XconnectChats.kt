@@ -601,6 +601,9 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     var going by remember(chatId) { mutableStateOf<List<String>>(emptyList()) }
     var askDelete by remember { mutableStateOf<List<XcMessage>>(emptyList()) }
     var safety by remember { mutableStateOf(false) }
+    val cloud = store.editable && !store.encrypted   // the friends' chats (their encryption is XcE2e)
+    val keysChanged by XcE2e.changed.collectAsState()
+    val keyNews = remember(keysChanged, chatId) { if (cloud) XcE2e.news(chatId) else "" }
     var viewing by remember { mutableStateOf<XcMessage?>(null) }
     var attach by remember { mutableStateOf(false) }
     // 0.9.33 (batch 2 B2): search in chat, forward, message info, chat info (media, links, docs, mute, wallpaper, disappearing).
@@ -717,7 +720,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                 }
                 items(rows.size, key = { i -> rows[i].let { r -> if (r is String) "$r#${rows.size - i}" else ((r as Pair<*, *>).first as XcMessage).key } }) { i ->
                     when (val r = rows[i]) {
-                        "e2e" -> EncryptionNotice(chat, store.encrypted) { if (store.encrypted) safety = true else chatInfo = true }
+                        "e2e" -> if (cloud) XcE2eNotice(chat) { if (XcE2e.on(chatId)) safety = true else chatInfo = true } else EncryptionNotice(chat, store.encrypted) { if (store.encrypted) safety = true else chatInfo = true }
                         is String -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
                             Text(r.removePrefix("day:"), Modifier.clip(RoundedCornerShape(9.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 4.dp), fontSize = 12.sp, color = XcColors.Sub)
                         }
@@ -742,6 +745,13 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                     }
                 }
             }
+            }
+            // Someone's keys changed: said once, until you've looked.
+            AnimatedVisibility(keyNews.isNotEmpty(), Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp), enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut()) {
+                Row(Modifier.padding(horizontal = 10.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xF52A2118)).border(1.dp, Color(0x40FFC46B), RoundedCornerShape(20.dp)).clickable { safety = true }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp), tint = Color(0xFFFFC46B))
+                    Text(if (keyNews == "You") "  You signed in on another phone. Tap to check" else "  $keyNews has a new phone or reinstalled. Tap to check", fontSize = 14.sp, color = Color.White)
+                }
             }
             // ── The name bar floats over the messages; holding a message turns it into that message's actions ──
             Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0x8007090D), Color.Transparent))).statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
@@ -838,7 +848,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             XcChatInfo(store, chat, messages, onClose = { chatInfo = false }, onSafety = { safety = true }, onPhoto = { viewing = it })
         }
         // ── Safety-number sheet ──
-        if (store.encrypted) SafetySheet(safety, chat, { store.safetyNumber(chatId) }, onClose = { safety = false }) {
+        if (cloud) XcSafety(safety, chat) { safety = false } else if (store.encrypted) SafetySheet(safety, chat, { store.safetyNumber(chatId) }, onClose = { safety = false }) {
             store.markVerified(chatId); safety = false; XcToast.show("Marked as verified ✓")
         }
         // ── Attach ──
@@ -887,6 +897,32 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
 private fun XcHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
     Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0x0FFFFFFF)).clickable(onClick = onClick), Alignment.Center) {
         Icon(icon, desc, Modifier.size(21.dp), tint = Color.White)
+    }
+}
+
+@Composable
+private fun XcE2eNotice(chat: XcChat, onClick: () -> Unit) {
+    val n by XcE2e.changed.collectAsState()
+    val on = remember(n) { XcE2e.on(chat.id) }; val wait = remember(n) { XcE2e.waiting(chat.id) }
+    Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), Alignment.Center) {
+        Text(if (on) "🔒 End-to-end encrypted. Only the phones in this chat can open the messages, photos and voice notes. Tap to check."
+            else if (wait.isNotEmpty()) "Not end-to-end encrypted yet. It turns on by itself when $wait has the new Xstream." else "Setting up encryption…",
+            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(14.dp)).background(Color(0xCC17131A)).border(1.dp, Color(0x2EFFB8AE), RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+            fontSize = 12.5.sp, color = NoticeYellow, textAlign = TextAlign.Center, lineHeight = 17.sp)
+    }
+}
+
+/** The number both of you compare: the same on both phones = nobody is in between. */
+@Composable
+private fun BoxScope.XcSafety(open: Boolean, chat: XcChat, onClose: () -> Unit) {
+    XcSheet(open, onClose) {
+        val n by XcE2e.changed.collectAsState()
+        val num by produceState("", open, n) { value = if (open) withContext(Dispatchers.Default) { XcE2e.safety(chat.id) } else "" }
+        Text("Check with ${chat.name}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("Read these numbers to each other in a call or side by side. If they are the same on both phones, nobody is in between.", Modifier.padding(top = 4.dp), fontSize = 14.sp, color = XcColors.Sub)
+        Text(num.chunked(5).chunked(4).joinToString("\n") { it.joinToString("  ") }.ifEmpty { "Working it out…" }, Modifier.fillMaxWidth().padding(vertical = 18.dp), fontFamily = FontFamily.Monospace, fontSize = 18.sp, lineHeight = 31.sp, color = Color.White, textAlign = TextAlign.Center)
+        SheetRow(if (remember(n, num) { XcE2e.checked(chat.id) }) "Checked ✓" else "They are the same", XcColors.Red) { XcE2e.setChecked(chat.id); XcToast.show("Marked as checked"); onClose() }
+        SheetRow("Close", XcColors.Sub) { XcE2e.seen(chat.id); onClose() }
     }
 }
 
@@ -1457,6 +1493,8 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     }
                     InfoRow(Icons.Outlined.StarOutline, "Starred messages", "${starred.size}") { tab = 3 }
                     if (store.encrypted) InfoRow(Icons.Outlined.Lock, "Encryption", "Safety number", onClick = onSafety)
+                    else if (store.editable) { val kc by XcE2e.changed.collectAsState()
+                        InfoRow(Icons.Outlined.Lock, "Encryption", remember(kc) { if (XcE2e.on(chat.id)) (if (XcE2e.checked(chat.id)) "End-to-end, checked" else "End-to-end") else XcE2e.waiting(chat.id).let { if (it.isEmpty()) "Getting ready" else "Waiting for $it to update" } }) { if (XcE2e.on(chat.id)) onSafety() else XcToast.show("It turns on by itself when everyone here has the new Xstream") } }
                 }
             }
             item {

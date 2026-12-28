@@ -239,7 +239,9 @@ object Social {
         val keep = ArrayList<Pair<String, SocialMsg>>()
         var changed = false
         for ((id, el) in box) {
-            val m = runCatching { Api.json.decodeFromJsonElement(SocialMsg.serializer(), el) }.getOrNull() ?: continue
+            var m = runCatching { Api.json.decodeFromJsonElement(SocialMsg.serializer(), el) }.getOrNull() ?: continue
+            // 0.9.54: an encrypted chat's message is told without its words; this phone opens it for the notification.
+            if (m.t == "msg" && m.aboutName.isBlank() && !ChatState.open(m.item)) runCatching { preview(m.item, m.from) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { m = m.copy(aboutName = it) }
             var done = true
             when (m.t) {
                 "fadd" -> { send("PUT", "friends/$me/${m.from}", nameJson(m.fromName)); SocialNotes.post(ctx, "${m.fromName} is now your watch friend", "You can ring them, plan and chat in Watch together", id) }
@@ -418,14 +420,17 @@ object Social {
     private suspend fun read(c: ChatInfo, all: JsonElement?): List<SocialLine> {
         val o = all.obj() ?: return emptyList()
         val cut = System.currentTimeMillis() - c.ttlH * 3_600_000L
-        val out = ArrayList<SocialLine>()
+        val out = ArrayList<SocialLine>(); val twice = HashSet<String>()
         for ((id, el) in o) {
             val m = el.obj() ?: continue
             val at = m.l("at") ?: 0L
-            if (at < cut) { if (dropped.add(id)) { send("DELETE", "msgs/${c.id}/$id"); send("DELETE", "imgs/${c.id}/$id") }; continue }
-            out += SocialLine(id, m.s("from") ?: "", m.s("n") ?: "", m.s("text") ?: "", (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
+            if (at < cut) { if (dropped.add(id)) { send("DELETE", "msgs/${c.id}/$id"); send("DELETE", "imgs/${c.id}/$id"); XcE2e.drop(c.id, id, m.s("text")) }; continue }
+            val sys = (m["sys"] as? JsonPrimitive)?.booleanOrNull == true; val from = m.s("from") ?: ""; val raw = m.s("text") ?: ""
+            // A sealed text that is there twice was copied by someone in the middle: once is enough.
+            if (XcE2e.sealed(raw) && !twice.add(raw)) continue
+            out += SocialLine(id, from, m.s("n") ?: "", XcE2e.openText(c, id, from, at, sys, raw), (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
                 (m["seen"] as? JsonPrimitive)?.booleanOrNull == true, (m["sys"] as? JsonPrimitive)?.booleanOrNull == true,
-                m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { k to it } }?.toMap().orEmpty(),
+                m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { XcE2e.openValue(c, k, "re:$id", it) }?.let { k to it } }?.toMap().orEmpty(),
                 (m["ed"] as? JsonPrimitive)?.booleanOrNull == true)
         }
         return out.sortedBy { it.at }
@@ -450,28 +455,44 @@ object Social {
 
     suspend fun post(c: ChatInfo, text: String, system: Boolean = false): Boolean {
         val t = text.trim().take(1000); if (t.isEmpty()) return false
-        val body = buildJsonObject { put("from", me); put("n", myName); put("text", t); put("at", System.currentTimeMillis()); if (system) put("sys", true) }
+        val body = buildJsonObject { put("from", me); put("n", myName); put("text", if (system) t else XcE2e.sealText(c, t) ?: return false); put("at", System.currentTimeMillis()); if (system) put("sys", true) }
         send("POST", "msgs/${c.id}", body) ?: return false
-        if (!system) c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = com.example.streamnest.xconnect.XcRich.plain(t).take(80))) }
+        if (!system) c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = if (XcE2e.on(c.id)) "" else com.example.streamnest.xconnect.XcRich.plain(t).take(80))) }
         return true
     }
 
     /** 0.9.49: changes the words of your own message, for everyone. Rules that don't know "ed" still take the new words. */
-    suspend fun editLine(chat: String, id: String, text: String): Boolean =
-        send("PATCH", "msgs/$chat/$id", buildJsonObject { put("text", text.take(1000)); put("ed", true) }, quiet = true) != null ||
-            send("PATCH", "msgs/$chat/$id", buildJsonObject { put("text", text.take(1000)) }) != null
+    suspend fun editLine(c: ChatInfo, id: String, text: String): Boolean {
+        XcE2e.drop(c.id, id)
+        val t = XcE2e.sealText(c, text.take(1000)) ?: return false
+        return send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t); put("ed", true) }, quiet = true) != null || send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t) }) != null
+    }
+    /** 0.9.54: a reaction, sealed like the messages ("" = taken back). */
+    suspend fun react(c: ChatInfo, id: String, emoji: String): Boolean {
+        val p = "msgs/${c.id}/$id/r/$me"
+        if (emoji.isEmpty()) return send("DELETE", p) != null
+        val v = XcE2e.sealValue(c, "re:$id", emoji) ?: return false
+        return (send("PUT", p, JsonPrimitive(v), quiet = v != emoji) != null).also { if (!it && v != emoji) ActLog.add("XC", "keys: a sealed reaction wasn't accepted") }
+    }
+    /** What a notification says for a sealed message: read and opened on this phone. */
+    internal suspend fun preview(chat: String, from: String): String {
+        val c = chat(chat) ?: return ""
+        val l = read(c, get("msgs/$chat", quiet = true, q = "&orderBy=%22%24key%22&limitToLast=3")).lastOrNull { it.from == from && !it.system } ?: return ""
+        return if (l.img) "Photo" else com.example.streamnest.xconnect.XcRich.plain(l.text).take(120)
+    }
     /** 0.9.49: takes your own message back for everyone, with its photo or voice. */
     suspend fun deleteLine(chat: String, id: String): Boolean {
         send("DELETE", "msgs/$chat/$id") ?: return false
-        send("DELETE", "imgs/$chat/$id", quiet = true); return true
+        XcE2e.drop(chat, id); send("DELETE", "imgs/$chat/$id", quiet = true); return true
     }
 
     /** A view-once photo (one-to-one chats only): kept in the cloud until the other person has opened and closed it. */
     suspend fun postPhoto(c: ChatInfo, jpeg: ByteArray): Boolean {
         if (c.group) return false
+        val pic = XcE2e.sealBytes(c, "media", jpeg) ?: return false
         val r = send("POST", "msgs/${c.id}", buildJsonObject { put("from", me); put("n", myName); put("text", ""); put("img", true); put("at", System.currentTimeMillis()) }) ?: return false
         val id = runCatching { Api.json.parseToJsonElement(r).jsonObject["name"].str() }.getOrNull() ?: return false
-        send("PUT", "imgs/${c.id}/$id", JsonPrimitive(android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP))) ?: return false
+        send("PUT", "imgs/${c.id}/$id", JsonPrimitive(android.util.Base64.encodeToString(pic, android.util.Base64.NO_WRAP))) ?: return false
         c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, aboutName = "📷 Photo · view once")) }
         return true
     }
@@ -479,15 +500,16 @@ object Social {
     /** 0.9.41: a voice note: a text line ([text] = XcRich.voice) and its sound where photos are kept, so it clears with the
      *  message. Returns the message's id, or null when it couldn't be sent (then nothing is left behind). */
     suspend fun postVoice(c: ChatInfo, text: String, sound: ByteArray): String? {
-        val r = send("POST", "msgs/${c.id}", buildJsonObject { put("from", me); put("n", myName); put("text", text); put("at", System.currentTimeMillis()) }) ?: return null
+        val words = XcE2e.sealText(c, text) ?: return null; val body = XcE2e.sealBytes(c, "media", sound) ?: return null
+        val r = send("POST", "msgs/${c.id}", buildJsonObject { put("from", me); put("n", myName); put("text", words); put("at", System.currentTimeMillis()) }) ?: return null
         val id = runCatching { Api.json.parseToJsonElement(r).jsonObject["name"].str() }.getOrNull() ?: return null
-        if (send("PUT", "imgs/${c.id}/$id", JsonPrimitive(android.util.Base64.encodeToString(sound, android.util.Base64.NO_WRAP))) == null) { send("DELETE", "msgs/${c.id}/$id"); return null }
-        c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = com.example.streamnest.xconnect.XcRich.plain(text))) }
+        if (send("PUT", "imgs/${c.id}/$id", JsonPrimitive(android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP))) == null) { send("DELETE", "msgs/${c.id}/$id"); return null }
+        c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = if (XcE2e.on(c.id)) "" else com.example.streamnest.xconnect.XcRich.plain(text))) }
         return id
     }
 
     suspend fun photo(c: ChatInfo, line: SocialLine): ByteArray? =
-        get("imgs/${c.id}/${line.id}").str()?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }.getOrNull() }
+        get("imgs/${c.id}/${line.id}").str()?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }.getOrNull() }?.let { XcE2e.openBytes(c, line.from, "media", it) }
 
     /** The photo was opened and closed: deleted from the cloud for good. */
     suspend fun photoSeen(c: ChatInfo, line: SocialLine) {

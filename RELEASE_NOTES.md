@@ -1,3 +1,13 @@
+Xstream 0.9.54
+
+Xconnect:
+• Your chats with friends are now end-to-end encrypted: the messages, photos, voice notes and backgrounds can only be opened on the phones in the chat.
+• It turns on by itself once both of you have this update. Each chat's info shows whether it's on, and a number you can compare to be sure nobody is in between.
+• If a friend gets a new phone or reinstalls, you're told, so a stranger can't slip in.
+• Calls between friends show 'End-to-end encrypted' once both have it.
+
+---
+
 Xstream 0.9.53
 
 Xconnect:

@@ -613,7 +613,9 @@ object Together {
     /** Voice / video signalling to one person in the room. */
     fun signal(to: String, msg: JsonObject) {
         val c = roomCode.value ?: return
-        io.launch { call("POST", "${base(c)}/sig/$to", JsonObject(msg + ("from" to JsonPrimitive(me))).toString()) }
+        // 0.9.54: a call between friends is set up with their chat's key, so nobody in the middle can swap the call's own keys.
+        io.launch { val m = msg["sdp"]?.jsonPrimitive?.contentOrNull?.takeIf { callMode }?.let { s -> JsonObject(msg + ("sdp" to JsonPrimitive(XcE2e.sealCall(to, s)))) } ?: msg
+            call("POST", "${base(c)}/sig/$to", JsonObject(m + ("from" to JsonPrimitive(me))).toString()) }
     }
 
     fun say(text: String) {

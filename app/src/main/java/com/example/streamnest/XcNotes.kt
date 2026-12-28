@@ -149,7 +149,7 @@ class XcNoteReceiver : BroadcastReceiver() {
                         XcChatNotes.REPLY -> Social.chat(chat)?.let { Social.post(it, text) } == true
                         XcChatNotes.LOVE -> Social.chat(chat)?.let { info ->
                             val last = Social.lines(info).lastOrNull { it.from != Social.me && !it.system }
-                            last != null && Social.send("PUT", "msgs/$chat/${last.id}/r/${Social.me}", JsonPrimitive("❤️")) != null
+                            last != null && Social.react(info, last.id, "❤️")
                         } == true
                         else -> true
                     }.also { if (it) { ConnectLocal.markRead(chat); Social.readChat(ctx, chat) } }

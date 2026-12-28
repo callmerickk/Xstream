@@ -13,6 +13,12 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.54", "28 Dec 2026", "Friends' chats are end-to-end encrypted", listOf(
+        "Your chats with friends are now end-to-end encrypted: the messages, photos, voice notes and backgrounds can only be opened on the phones in the chat",
+        "It turns on by itself once both of you have this update. Each chat's info shows whether it's on, and a number you can compare to be sure nobody is in between",
+        "If a friend gets a new phone or reinstalls, you're told, so a stranger can't slip in",
+        "Calls between friends show 'End-to-end encrypted' once both have it",
+    )),
     Release("0.9.53", "28 Dec 2026", "Screen sharing and backgrounds for two", listOf(
         "Share your screen in a call: one app or the entire screen. Your friend sees it whole, and one tap stops it",
         "When someone mutes, the other side sees it",
@@ -836,6 +842,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.54", "28 Dec 2026", "XcE2e: X25519+AES-GCM per-chat keys, no server access (versionCode 116)", listOf(
+        "XcE2e.kt + xc/XcChatKeys.java (X25519 wrap per device, HKDF-SHA256, AES-256-GCM body bound to chat/epoch/sender/kind, 60-digit safety). Keys in XcVault (Keystore). No server key, no owner backdoor",
+        "Chat key per 3-day epoch, rewrapped on a new/left device, old keys kept 12 days; this phone's key auto-published next to each chat (imgs/<chat>/ek_,ck,ck_<epoch>,b_<ref>)",
+        "Social.post/editLine/react/postVoice/postPhoto seal; read()/photo() open; XcFaces and XcWalls sealValue; new-device notice, refuses a changed key for a known device",
+        "Together.signal seals a call's SDP with the chat key; Call opens it in order, endToEnd flag; notification preview opened on-device",
+    )),
     Release("0.9.53", "28 Dec 2026", "Screen share, mute sign, shared background, push (versionCode 115)", listOf(
         "Call.startScreen / stopScreen (ScreenCapturerAndroid, long side 1600, 20 fps, resolution kept), signal scr, service type mediaProjection; CallVideo shows a shared screen in its own shape",
         "Mute sign from RoomMember.mic after 0.9 s; XcRingback 1 = calling pulse (AudioTrack), 2 = ringing",
