@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.54", "28 Dec 2026", "Up to 32 connections", listOf(
+        "Slow links load over up to 32 connections at once: 8 first, then 16 and 32 while that makes them faster",
+        "Downloads use up to 32 connections too, and carry on from the parts they already have after a pause or a cut",
+        "Titles in view on Home, the next card and the first four search results are looked up before you open them",
+        "Fewer other requests at the start, so the title you open gets the internet first",
+        "MovieBox from AllForU (1 MB clips) is off and stays off: a self-repair kept switching it back on",
+    )),
     Release("0.9.53", "28 Dec 2026", "Screen sharing and backgrounds for two", listOf(
         "Share your screen in a call: one app or the entire screen. Your friend sees it whole, and one tap stops it",
         "When someone mutes, the other side sees it",
@@ -836,6 +843,11 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.54", "28 Dec 2026", "MultiSource, MultiDownload, wider look ahead (versionCode 116)", listOf(
+        "MultiSource (upstream of the saved-video cache, phones): one connection until it is slow (<600 KB/s over 2 s of waiting, or <12 s loaded 6 s into a play), then ordered 512 KB pieces over 8→16→32 HTTP/1.1 connections; 403/429/503 halves the host's cap (Multi.cap), 200 = one. In the player's own loading because the cache range is locked by it (a side writer saves nothing)",
+        "MultiDownload: 4 MB pieces, piece map in files/dlparts/<id>.map, same climb, ordinary way when the server sends no 206",
+        "LookAhead takes a list (one after the other, stops when a title is opened); CsPlugins.enabledBackup follows our own switch-offs; ImdbIds kept in prefs; logs go out 8 s after green and when the app leaves the screen; 'step ·' lines time each MovieBox request",
+    )),
     Release("0.9.53", "28 Dec 2026", "Screen share, mute sign, shared background, push (versionCode 115)", listOf(
         "Call.startScreen / stopScreen (ScreenCapturerAndroid, long side 1600, 20 fps, resolution kept), signal scr, service type mediaProjection; CallVideo shows a shared screen in its own shape",
         "Mute sign from RoomMember.mic after 0.9 s; XcRingback 1 = calling pulse (AudioTrack), 2 = ringing",

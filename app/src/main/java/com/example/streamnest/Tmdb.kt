@@ -300,8 +300,7 @@ object ServiceRows {
             async {
                 runCatching {
                     val id = o["id"]?.jsonPrimitive?.content ?: return@runCatching null
-                    val imdb = Api.json.parseToJsonElement(Api.get("https://api.themoviedb.org/3/${if (tv) "tv" else "movie"}/$id/external_ids?api_key=$key")).jsonObject
-                        .str("imdb_id")?.takeIf { it.startsWith("tt") } ?: return@runCatching null
+                    val imdb = ImdbIds.get(if (tv) "tv" else "movie", id, key) ?: return@runCatching null
                     val poster = o.str("poster_path")?.let { "${IMG}w500$it" }
                     Meta(id = imdb, type = kind, name = o.str("title") ?: o.str("name") ?: return@runCatching null, poster = poster,
                         background = o.str("backdrop_path")?.let { "${IMG}w1280$it" },
@@ -342,8 +341,7 @@ object HindiTrending {
             async {
                 runCatching {
                     val id = o["id"]?.jsonPrimitive?.content ?: return@runCatching null
-                    val imdb = Api.json.parseToJsonElement(Api.get("https://api.themoviedb.org/3/${if (tv) "tv" else "movie"}/$id/external_ids?api_key=$key")).jsonObject
-                        .str("imdb_id")?.takeIf { it.startsWith("tt") } ?: return@runCatching null
+                    val imdb = ImdbIds.get(if (tv) "tv" else "movie", id, key) ?: return@runCatching null
                     val poster = o.str("poster_path")?.let { "${IMG}w780$it" }
                     Meta(id = imdb, type = kind, name = o.str("title") ?: o.str("name") ?: return@runCatching null, poster = poster,
                         background = o.str("backdrop_path")?.let { "${IMG}w1280$it" },
@@ -508,4 +506,15 @@ suspend fun AppViewModel.stingerOf(imdb: String): String? {
     }.getOrNull() ?: return null
     stingerCache[imdb] = r
     return r.ifEmpty { null }
+}
+
+/** 0.9.54: a title's IMDb number never changes: kept on the phone (25–40 of these were asked at every start, next to the links). */
+object ImdbIds {
+    private val prefs by lazy { Public.vm?.appContext?.getSharedPreferences("imdb_ids", android.content.Context.MODE_PRIVATE) }
+    suspend fun get(kind: String, id: String, key: String): String? {
+        val k = "$kind:$id"
+        prefs?.getString(k, null)?.let { return it }
+        return Api.json.parseToJsonElement(Api.get("https://api.themoviedb.org/3/$kind/$id/external_ids?api_key=$key")).jsonObject
+            .str("imdb_id")?.takeIf { it.startsWith("tt") }?.also { v -> prefs?.edit()?.putString(k, v)?.apply() }
+    }
 }

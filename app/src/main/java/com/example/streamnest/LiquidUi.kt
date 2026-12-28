@@ -278,7 +278,7 @@ internal fun LiquidDeck(vm: AppViewModel, items: List<DeckItem>, onScreen: State
     val cover by rememberMusicCover(frontArt)
     LaunchedEffect(cover) { if (cover.found) Liquid.tint.value = cover.deep }
     // 0.9.52: the card at rest in front has its link looked up, so its page opens ready.
-    LaunchedEffect(front, onScreen.value) { if (onScreen.value) LookAhead.peek(vm, items[front].meta, 1_200) }
+    LaunchedEffect(front, onScreen.value) { if (onScreen.value) LookAhead.peek(vm, listOf(items[front].meta, items[(front + 1) % n].meta), 900) }
     fun go(k: Float) { scope.launch { p.animateTo(k, spring(dampingRatio = 0.86f, stiffness = 260f)) } }
     LaunchedEffect(onScreen.value, held, n) {
         if (!onScreen.value || n < 2) return@LaunchedEffect

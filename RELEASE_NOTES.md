@@ -1,3 +1,13 @@
+Xstream 0.9.54
+
+• Slow links load over up to 32 connections at once: 8 first, then 16 and 32 while that makes them faster.
+• Downloads use up to 32 connections too, and carry on from the parts they already have after a pause or a cut.
+• Titles in view on Home, the next card and the first four search results are looked up before you open them.
+• Fewer other requests at the start, so the title you open gets the internet first.
+• MovieBox from AllForU (1 MB clips) is off and stays off: a self-repair kept switching it back on.
+
+---
+
 Xstream 0.9.53
 
 Xconnect:

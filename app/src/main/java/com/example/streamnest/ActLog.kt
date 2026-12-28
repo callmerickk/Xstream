@@ -6,6 +6,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -320,7 +322,7 @@ object ActLog {
      * arrived; "xshared/logs" takes every signed-in account's (as in Xstream). Each device says its app and version.
      */
     private val LOG_ROOT = "${CloudConfig.DB_URL}/xshared/logs"
-    private val importantRx = Regex("(?i)(\\bTOUR\\b|\\bTOGETHER\\b|\\bROOM\\b|\\bCALL\\b|length check|\\bERROR\\b|crash|app ended|froze|not responding|exception|failed|refused|can't play|cannot play|no streams|no links|nothing found|first picture|= ✓|stopped|gave up|timeout|timed out|HTTP [45]\\d\\d|wake word|live (closed|failed)|APP +opened|SWITCH|ladder|swap:|wrong title|MBDIRECT|SITE |plugins changed|NOSTREAM|PLAYFAIL|buffering at|playing again after|Watch next|93 %|episode ended|4K:|start · |opening the player|nothing played|screen rebuilt|display change|re-attached|glass · |data · |quality lane|launch · |cache · |frames · |manual start|light green|green breakdown|first link after|link ready after|links in \\d+ ms|source speed|better source|not loaded|\\d+ links, |70 %|next episode:|page open|looked ahead|not the title)")
+    private val importantRx = Regex("(?i)(\\bTOUR\\b|\\bTOGETHER\\b|\\bROOM\\b|\\bCALL\\b|length check|\\bERROR\\b|crash|app ended|froze|not responding|exception|failed|refused|can't play|cannot play|no streams|no links|nothing found|first picture|= ✓|stopped|gave up|timeout|timed out|HTTP [45]\\d\\d|wake word|live (closed|failed)|APP +opened|SWITCH|ladder|swap:|wrong title|MBDIRECT|SITE |plugins changed|NOSTREAM|PLAYFAIL|buffering at|playing again after|Watch next|93 %|episode ended|4K:|start · |opening the player|nothing played|screen rebuilt|display change|re-attached|glass · |data · |quality lane|launch · |cache · |frames · |manual start|light green|green breakdown|first link after|link ready after|links in \\d+ ms|source speed|better source|not loaded|\\d+ links, |70 %|next episode:|page open|looked ahead|not the title|step · |slow link|connections)")
 
     /** Sends the important lines written since the last upload (errors, crashes, play results) to shared/logs. */
     /** "Fire TV Stick 4K (TV)" instead of Amazon's codes (AFTMM…), so the TV is easy to find in the developer list. */
@@ -339,7 +341,13 @@ object ActLog {
         io.launch { runCatching { uploadImportant(u, token) } }
     }
 
-    private suspend fun uploadImportant(u0: CloudUser? = null, t0: String? = null) {
+    private val upLock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var soon: Job? = null
+    /** 0.9.54: the log goes out [ms] from now too (a light turned green, the app left the screen): short tries were never sent. */
+    fun sendSoon(ms: Long = 8_000) { if (BuildConfig.IS_TV) return; soon?.cancel(); soon = io.launch { delay(ms); runCatching { uploadImportant() } } }
+
+    private suspend fun uploadImportant(u0: CloudUser? = null, t0: String? = null) = upLock.withLock { uploadNow(u0, t0) }
+    private suspend fun uploadNow(u0: CloudUser?, t0: String?) {
         flush()
         val user = u0 ?: Cloud.user.value ?: return
         val t = t0 ?: Cloud.token() ?: return

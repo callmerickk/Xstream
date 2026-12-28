@@ -777,7 +777,7 @@ object DetailTiming {
         if (!Feature.detailTiming || p == null || p.key != key) return
         if (!firstLink && p.item != null) { firstLink = true; ActLog.add("TITLE", "first link after ${at()} · ${Public.streamName(p.item)}") }
         if (!linkReady && p.ready) { linkReady = true; ActLog.add("TITLE", "link ready after ${at()}") }
-        if (!green && p.ready && (p.playerReady || BuildConfig.IS_TV)) { green = true; ActLog.add("TITLE", "light green after ${at()}") }
+        if (!green && p.ready && (p.playerReady || BuildConfig.IS_TV)) { green = true; ActLog.add("TITLE", "light green after ${at()}"); ActLog.sendSoon() }
         if (!green && p.failed) { green = true; ActLog.add("TITLE", "nothing prepared after ${at()}") }
     }
 }

@@ -105,29 +105,48 @@ object LookAhead {
     @Volatile private var job: kotlinx.coroutines.Job? = null
     @Volatile private var last: String? = null
     private val done = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    fun peek(vm: AppViewModel, m: Meta, restMs: Long = 900) {
-        if (BuildConfig.IS_TV || !m.id.startsWith("tt") || PlayingSrc.open > 0 || !vm.pluginMode()) return
-        val id = if (m.type != "series") m.id else vm.progress.value.firstOrNull { it.key.startsWith(m.id + ":") }?.key ?: "${m.id}:1:1"
-        if (last == id && job?.isActive == true) return
-        if (System.currentTimeMillis() - (done[id] ?: 0L) < 20 * 60_000L) return
-        job?.cancel(); last = id
+    fun peek(vm: AppViewModel, m: Meta, restMs: Long = 900) = peek(vm, listOf(m), restMs)
+    /** Several, one after the other (the posters in view): a new call, or opening a title, replaces what is left. */
+    fun peek(vm: AppViewModel, list: List<Meta>, restMs: Long = 900) {
+        if (BuildConfig.IS_TV || PlayingSrc.open > 0 || !vm.pluginMode()) return
+        val now = System.currentTimeMillis()
+        val todo = list.filter { it.id.startsWith("tt") }.distinctBy { it.id }.map { m ->
+            m to (if (m.type != "series") m.id else vm.progress.value.firstOrNull { it.key.startsWith(m.id + ":") }?.key ?: "${m.id}:1:1")
+        }.filter { (_, id) -> now - (done[id] ?: 0L) > 20 * 60_000L }.take(8)
+        if (todo.isEmpty()) return
+        val key = todo.joinToString { it.second }
+        if (last == key && job?.isActive == true) return
+        job?.cancel(); last = key; only = null
         job = vm.viewModelScope.launch {
             kotlinx.coroutines.delay(restMs)
-            AppFront.await()
-            if (PlayingSrc.open > 0) return@launch
-            val t0 = System.currentTimeMillis()
-            PluginSources.noteMeta(m)
-            val l = withContext(Dispatchers.IO) {
-                val lang = async { OrigLang.load(vm, id) }
-                val r = withTimeoutOrNull(9_000) {
-                    var got: List<StreamItem> = emptyList()
-                    PluginSources.modeStreams(vm, m.type, id, setOf(MB_ANY), null).firstOrNull { (x, d) -> got = x; d || x.any { it.isPlaylist() } }
-                    got
-                }.orEmpty()
-                lang.await(); r
+            for ((m, id) in todo) {
+                AppFront.await()
+                if (PlayingSrc.open > 0 || only != null) return@launch
+                nowId = id
+                try { one(vm, m, id) } finally { nowId = null }
+                kotlinx.coroutines.delay(300)
             }
-            if (l.isNotEmpty()) { ManifestPeek.ask(l); done[id] = System.currentTimeMillis() }
-            ActLog.add("TITLE", "looked ahead · ${m.name} · ${l.size} links in ${System.currentTimeMillis() - t0} ms")
         }
+    }
+    /** A title page opened: only its own look-up goes on. */
+    fun opened(id: String) { only = id; if (nowId != id) { job?.cancel(); last = null } }
+    @Volatile private var only: String? = null
+    @Volatile private var nowId: String? = null
+
+    private suspend fun one(vm: AppViewModel, m: Meta, id: String) {
+        val t0 = System.currentTimeMillis()
+        PluginSources.noteMeta(m)
+        val l = withContext(Dispatchers.IO) {
+            val lang = async { OrigLang.load(vm, id) }
+            val r = withTimeoutOrNull(9_000) {
+                var got: List<StreamItem> = emptyList()
+                PluginSources.modeStreams(vm, m.type, id, setOf(MB_ANY), null).firstOrNull { (x, d) -> got = x; d || x.any { it.isPlaylist() } }
+                got
+            }.orEmpty()
+            lang.await(); r
+        }
+        if (l.isNotEmpty()) ManifestPeek.ask(l)
+        done[id] = System.currentTimeMillis()
+        ActLog.add("TITLE", "looked ahead · ${m.name} · ${l.size} links in ${System.currentTimeMillis() - t0} ms")
     }
 }
