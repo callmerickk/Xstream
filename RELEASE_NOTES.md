@@ -1,3 +1,14 @@
+Xstream 0.9.58
+
+Xconnect:
+• Phone control: when a friend shares their screen in a call, tap the hand and use their phone from yours. A slim bar has back, home, recent, mute and end.
+• They allow you once and turn on one switch in Android. A red sign with Stop stays on their screen the whole time.
+• Bank and payment apps, passwords and the lock screen stay covered, and it works only in end-to-end encrypted calls.
+• Take it back any time in the chat's info: Control of this phone.
+• Fixed: the message box jumped to the top of the screen when the keyboard opened.
+
+---
+
 Xstream 0.9.57
 
 Xconnect:

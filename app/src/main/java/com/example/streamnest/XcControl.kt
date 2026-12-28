@@ -211,9 +211,16 @@ class XcControlService : AccessibilityService() {
         val roots = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root } + listOfNotNull(rootInActiveWindow)
         if (roots.mapNotNull { it.packageName?.toString() }.distinct().any { it != packageName && money(it) }) return "money"
         if ((roots.mapNotNull { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } + listOfNotNull(findFocus(AccessibilityNodeInfo.FOCUS_INPUT))).any(::secret)) return "secret"
+        // Newer apps (Compose) don't say which field has the focus when asked: while the keyboard is open it is looked for.
+        if (windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } && roots.distinct().any(::hunt)) return "secret"
         return ""
     }
 
+    private fun hunt(root: AccessibilityNodeInfo): Boolean {
+        val q = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }; var seen = 0
+        while (q.isNotEmpty() && seen++ < 500) { val n = q.removeFirst(); if (n.isFocused && secret(n)) return true; for (i in 0 until n.childCount) n.getChild(i)?.let(q::addLast) }
+        return false
+    }
     private fun secret(n: AccessibilityNodeInfo): Boolean {
         if (n.isPassword) return true
         val c = n.inputType and android.text.InputType.TYPE_MASK_CLASS; val v = n.inputType and android.text.InputType.TYPE_MASK_VARIATION
