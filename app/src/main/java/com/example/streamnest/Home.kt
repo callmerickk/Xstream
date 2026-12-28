@@ -356,6 +356,8 @@ fun HomeScreen(
             if (moving) return@collect
             val vis = listState.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? String)?.takeIf { k -> k.startsWith("shelf:") }?.split(':')?.getOrNull(1)?.toIntOrNull() }
             if (vis.isEmpty()) return@collect
+            // 0.9.54: the first posters of the rows in view have their links looked up, one title at a time.
+            Public.vm?.let { v -> LookAhead.peek(v, vis.sorted().take(2).flatMap { shelves.getOrNull(it)?.items.orEmpty().take(4) }, 1_200) }
             val next = shelves.getOrNull(if (dir > 0) vis.max() + 1 else vis.min() - 1) ?: return@collect
             runCatching { Posters.warm(vm.appContext, next.items.take(12).map { hiResArt(it.poster) } + listOfNotNull(next.items.firstOrNull()?.let { hdPoster(it) })) }
         }

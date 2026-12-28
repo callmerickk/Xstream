@@ -1456,8 +1456,9 @@ fun PlayerScreen(
         val u = now?.url ?: return@LaunchedEffect
         if (!firstFrame || usingVlc || BuildConfig.IS_TV || !StreamCache.parallel || !u.startsWith("http") || isPlaylistLink(itemFor(u), u)) return@LaunchedEffect
         val size = StreamCache.sizes[u] ?: withContext(Dispatchers.IO) { StreamCache.probe(u) }.size.takeIf { it > 0 } ?: return@LaunchedEffect
-        if (size < 400L * 1024 * 1024) return@LaunchedEffect
+        if (size < 60L * 1024 * 1024) return@LaunchedEffect
         var boostedTo = 0L
+        val began = SystemClock.elapsedRealtime()
         // 0.9.7 (dataDiet): background saving follows BgSaveGuard: stops when the copy / quality changes, never more than
         // ~3 min ahead of the play position, paced to ~2× the file's bitrate, one connection (parts only at a start).
         val qKey0 = runCatching { player.videoFormat?.height?.toString() }.getOrNull()
@@ -1467,6 +1468,10 @@ fun PlayerScreen(
             val d = curDur()
             if (d <= 0 || !isPlayingNow()) continue
             val perMs = size.toDouble() / d
+            val aheadMs = curBuffered() - curPos()
+            // 0.9.54: it can't keep up: the player's own loading takes many connections (MultiSource).
+            if (aheadMs < 12_000 && SystemClock.elapsedRealtime() - began > 6_000 && curBuffered() < d - 20_000) { MultiSource.need(u, "${aheadMs / 1000} s loaded"); continue }
+            if (size < 400L * 1024 * 1024) continue
             val from = ((curBuffered() + 10_000) * perMs).toLong().coerceAtLeast(boostedTo)
             if (from >= size) break
             // Only when the player is less than ~40 s from it (no point fetching far ahead).

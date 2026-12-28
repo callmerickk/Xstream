@@ -23,7 +23,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /*
- * 0.9.54: end-to-end encryption of the friends' chats. The cloud only ever gets sealed bytes; the keys stay on the phones
+ * 0.9.55: end-to-end encryption of the friends' chats. The cloud only ever gets sealed bytes; the keys stay on the phones
  * (XcVault: files sealed by the phone's Keystore). There is no master key and no way round for the owner.
  *
  * In the cloud, next to the chat's photos (imgs/<chat>/…, so the same database rules apply):
@@ -44,10 +44,10 @@ object XcE2e {
     val changed = MutableStateFlow(0)
     @Volatile private var app: Context? = null
     private val lock = Mutex()
-    private val mem = HashMap<String, ByteArray>()                      // chat|epoch -> key
-    private val ready = HashMap<String, Pair<String, Long>>()           // chat -> newest epoch, checked when
+    private val mem = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()                      // chat|epoch -> key
+    private val ready = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()           // chat -> newest epoch, checked when
     private val waits = java.util.concurrent.ConcurrentHashMap<String, String>()   // chat -> who still needs the new app
-    private val missed = HashMap<String, Long>()                        // chat|epoch asked for and not there, when
+    private val missed = java.util.concurrent.ConcurrentHashMap<String, Long>()                        // chat|epoch asked for and not there, when
     private val bodies = android.util.LruCache<String, String>(200)     // long messages by their ref
     private val refs = java.util.Collections.synchronizedMap(HashMap<String, String>())   // message id -> ref
 
@@ -116,11 +116,11 @@ object XcE2e {
     // ───────── chat keys ─────────
     private fun blob(chat: String, epoch: String) = "k-" + h("$chat|$epoch")
     private fun have(chat: String, epoch: String): ByteArray? = mem["$chat|$epoch"] ?: runCatching { vault()?.read(blob(chat, epoch)) }.getOrNull()?.also { mem["$chat|$epoch"] = it }
-    private fun keep(chat: String, epoch: String, key: ByteArray, at: Long) {
+    private suspend fun keep(chat: String, epoch: String, key: ByteArray, at: Long) {
         mem["$chat|$epoch"] = key; vault()?.write(blob(chat, epoch), key)
         val l = sp()?.getString("ep_$chat", "").orEmpty().split(',').filter { it.contains(':') && !it.startsWith("$epoch:") } + "$epoch:$at"
         val (old, live) = l.partition { (it.substringAfter(':').toLongOrNull() ?: 0L) < System.currentTimeMillis() - KEEP_MS }
-        old.forEach { val e = it.substringBefore(':'); mem.remove("$chat|$e"); vault()?.delete(blob(chat, e)) }
+        old.forEach { val e = it.substringBefore(':'); mem.remove("$chat|$e"); vault()?.delete(blob(chat, e)); Social.send("DELETE", "imgs/$chat/ck_$e", quiet = true) }
         sp()?.edit()?.putString("ep_$chat", live.joinToString(","))?.apply()
     }
     private fun node(e: JsonElement?): JsonObject? = text(e)?.let { runCatching { Api.json.parseToJsonElement(it).jsonObject }.getOrNull() }
@@ -152,6 +152,10 @@ object XcE2e {
         all[myId] = myPub
         val w = lacking.joinToString(", "); if (waits.put(c.id, w).orEmpty() != w) changed.value++
         if (lacking.isNotEmpty() || people(c).size < 2) return last()
+        // Someone who wasn't in this group before (the member list is the cloud's word): said to everyone.
+        if (c.group) { val was = s.getStringSet("m_${c.id}", null); val add = people(c) - was.orEmpty() - me
+            if (was != null && add.isNotEmpty()) { s.edit().putString("new_${c.id}", "+" + add.joinToString(", ") { c.members[it]?.ifBlank { null } ?: "Someone" }).apply(); changed.value++ }
+            if (was != people(c)) s.edit().putStringSet("m_${c.id}", people(c).toSet()).apply() }
 
         val ptr = Social.get("imgs/${c.id}/ck", quiet = true) ?: return last()
         var epoch = text(ptr)?.takeIf { it.matches(Regex("[a-z0-9]{8}")) }
@@ -165,7 +169,6 @@ object XcE2e {
             val body = buildJsonObject { put("at", now); put("k", buildJsonObject { all.keys.forEach { put(it, wrapFor(e, k, it)) } }) }.toString()
             if (Social.send("PUT", "imgs/${c.id}/ck_$e", JsonPrimitive(body), quiet = true) == null) { ActLog.add("XC", "keys: the chat key wasn't accepted by the cloud"); return last() }
             if (Social.send("PUT", "imgs/${c.id}/ck", JsonPrimitive(e), quiet = true) == null) return last()
-            epoch?.let { old -> if (now - at > KEEP_MS) Social.send("DELETE", "imgs/${c.id}/ck_$old", quiet = true) }
             keep(c.id, e, k, now); epoch = e; key = k
         } else (all.keys - wraps(n).keys).takeIf { it.isNotEmpty() }?.let { more ->
             // A new phone of someone: it gets the key too.
@@ -200,8 +203,12 @@ object XcE2e {
         if (Social.send("PUT", "imgs/${c.id}/b_$ref", JsonPrimitive(b)) == null) return null
         bodies.put("${c.id}/$ref", b); return "$MARK#$ref"
     }
+    private const val NOKEY = "🔒 This phone doesn't have the key for this message"
+    /** Its key may still come: worth looking again. */
+    fun waits(t: String) = t == NOKEY
     fun sealed(t: String) = t.startsWith(MARK)
     fun note(id: String, raw: String) { if (raw.startsWith("$MARK#")) refs[id] = raw.removePrefix("$MARK#").filter { it.isLetterOrDigit() }.take(16) }
+    fun refOf(id: String): String? = refs[id]
     /** A deleted message takes its long text with it. */
     suspend fun drop(chat: String, id: String, raw: String? = null) { raw?.let { note(id, it) }; refs.remove(id)?.let { Social.send("DELETE", "imgs/$chat/b_$it", quiet = true) } }
 
@@ -211,7 +218,7 @@ object XcE2e {
         val b = if (v.startsWith("#")) { val r = v.drop(1).filter { it.isLetterOrDigit() }.take(16); bodies.get("${c.id}/$r") ?: text(Social.get("imgs/${c.id}/b_$r", quiet = true))?.also { bodies.put("${c.id}/$r", it) } } else v
         val s = b?.let { un(it) } ?: return "🔒 Couldn't load this message"
         val e = XcChatKeys.epochOf(s) ?: return "🔒 This message is damaged"
-        val k = keyFor(c, e) ?: return "🔒 This phone doesn't have the key for this message"
+        val k = keyFor(c, e) ?: return NOKEY
         return runCatching { String(XcChatKeys.open(k, c.id, from, "text", s)) }.getOrDefault("🔒 This message was changed on the way")
     }
 

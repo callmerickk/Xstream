@@ -19,7 +19,7 @@ object AppFront {
         reg = true
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) { n++; on.value = true }
-            override fun onActivityStopped(a: Activity) { n = (n - 1).coerceAtLeast(0); if (n == 0 && !a.isChangingConfigurations) on.value = false }
+            override fun onActivityStopped(a: Activity) { n = (n - 1).coerceAtLeast(0); if (n == 0 && !a.isChangingConfigurations) { on.value = false; ActLog.sendSoon(300) } }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
             override fun onActivityResumed(a: Activity) {}
             override fun onActivityPaused(a: Activity) {}

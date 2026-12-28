@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * 0.9.54: end-to-end encryption of the friends' chats that live in the cloud. Every phone has its own X25519 key that never
+ * 0.9.55: end-to-end encryption of the friends' chats that live in the cloud. Every phone has its own X25519 key that never
  * leaves it. A chat has a random 256-bit key, given to each member's phone in a wrap only that phone can open; messages,
  * photos and voice notes are AES-256-GCM under it. The parts are standard (X25519 from Tink, HKDF-SHA256, AES-GCM); this file
  * only puts them together. Checked on the JVM.

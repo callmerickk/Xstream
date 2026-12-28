@@ -50,7 +50,7 @@ object DlEngine {
         live.value[d.dmId]?.let { return it }
         val f = File(d.file)
         val done = isDone(ctx, d.dmId)
-        return DlLive(f.length(), if (done) f.length() else total(ctx, d.dmId), 0, isPaused(ctx, d.dmId), done, false)
+        return DlLive(if (!done && MultiDownload.has(ctx, d.dmId)) MultiDownload.bytes(ctx, d.dmId) else f.length(), if (done) f.length() else total(ctx, d.dmId), 0, isPaused(ctx, d.dmId), done, false)
     }
 
     private fun put(id: Long, s: DlLive) { live.value = live.value + (id to s) }
@@ -75,6 +75,7 @@ object DlEngine {
         jobs.remove(d.dmId)?.cancel()
         live.value = live.value - d.dmId
         p(ctx).edit().remove("done_${d.dmId}").remove("paused_${d.dmId}").remove("total_${d.dmId}").apply()
+        MultiDownload.clear(ctx, d.dmId)
         if (jobs.values.none { it.isActive }) DlService.stop(ctx)
     }
 
@@ -89,6 +90,15 @@ object DlEngine {
         while (scope.isActive && tries < 6) {
             val have = if (f.exists()) f.length() else 0L
             try {
+                // 0.9.54 (phone): many connections; the ordinary way below when the server doesn't send pieces.
+                var most = 0L
+                val multi = MultiDownload.run(ctx, d, f) { b, total, speed ->
+                    if (total(ctx, d.dmId) != total) p(ctx).edit().putLong("total_${d.dmId}", total).apply()
+                    if (b > most) { most = b; tries = 0 }
+                    put(d.dmId, DlLive(b, total, speed, false, false, false))
+                    DlService.progress(ctx, d.title, b.toFloat() / total, speed)
+                }
+                if (multi) { markDone(ctx, d, f); return }
                 val b = Request.Builder().url(d.url).header("Range", "bytes=$have-")
                 StreamHeaders.forUrl(d.url).forEach { (k, v) -> b.header(k, v) }
                 if (StreamHeaders.forUrl(d.url).keys.none { it.equals("User-Agent", true) }) b.header("User-Agent", PlayerUserAgent)

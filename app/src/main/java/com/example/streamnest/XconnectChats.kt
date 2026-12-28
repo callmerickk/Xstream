@@ -750,7 +750,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             AnimatedVisibility(keyNews.isNotEmpty(), Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp), enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut()) {
                 Row(Modifier.padding(horizontal = 10.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xF52A2118)).border(1.dp, Color(0x40FFC46B), RoundedCornerShape(20.dp)).clickable { safety = true }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp), tint = Color(0xFFFFC46B))
-                    Text(if (keyNews == "You") "  You signed in on another phone. Tap to check" else "  $keyNews has a new phone or reinstalled. Tap to check", fontSize = 14.sp, color = Color.White)
+                    Text(if (keyNews == "You") "  You signed in on another phone. Tap to check" else if (keyNews.startsWith("+")) "  ${keyNews.drop(1)} is new in this group. Tap to check" else "  $keyNews has a new phone or reinstalled. Tap to check", fontSize = 14.sp, color = Color.White)
                 }
             }
             // ── The name bar floats over the messages; holding a message turns it into that message's actions ──

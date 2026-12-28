@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -439,10 +440,13 @@ object Social {
 
     // ── smallSync: chats that send only what is new ──
     /** An open chat, live: its messages once, then each new message, reaction or "seen" by itself. */
-    fun follow(c: ChatInfo): kotlinx.coroutines.flow.Flow<List<SocialLine>> = kotlinx.coroutines.flow.flow { DbLive.flow("social/msgs/${c.id}").collect { emit(read(c, it)) } }
+    fun follow(c: ChatInfo): kotlinx.coroutines.flow.Flow<List<SocialLine>> = kotlinx.coroutines.flow.channelFlow { DbLive.flow("social/msgs/${c.id}").collectLatest {
+        var l = read(c, it); send(l)
+        while (l.any { x -> XcE2e.waits(x.text) }) { kotlinx.coroutines.delay(20_000); l = read(c, it); send(l) }   // a key that is still on its way
+    } }
     /** For the chat list: only the messages after the ones this phone has. null = couldn't ask. */
     suspend fun newer(c: ChatInfo, have: List<SocialLine>): List<SocialLine>? {
-        val last = have.maxByOrNull { it.id }?.id
+        val last = if (have.any { XcE2e.waits(it.text) }) null else have.maxByOrNull { it.id }?.id
         val o = get("msgs/${c.id}", q = if (last == null) "" else "&orderBy=%22%24key%22&startAt=%22" + java.net.URLEncoder.encode(last, "UTF-8") + "%22") ?: return null
         val got = read(c, o); val cut = System.currentTimeMillis() - c.ttlH * 3_600_000L
         // 0.9.49: the newest one this phone has is always asked for again; when it doesn't come back it was deleted.
@@ -463,9 +467,10 @@ object Social {
 
     /** 0.9.49: changes the words of your own message, for everyone. Rules that don't know "ed" still take the new words. */
     suspend fun editLine(c: ChatInfo, id: String, text: String): Boolean {
-        XcE2e.drop(c.id, id)
-        val t = XcE2e.sealText(c, text.take(1000)) ?: return false
-        return send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t); put("ed", true) }, quiet = true) != null || send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t) }) != null
+        val old = XcE2e.refOf(id); val t = XcE2e.sealText(c, text.take(1000)) ?: return false
+        val ok = send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t); put("ed", true) }, quiet = true) != null || send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t) }) != null
+        if (ok && old != null) send("DELETE", "imgs/${c.id}/b_$old", quiet = true)   // only when the new words are there
+        return ok
     }
     /** 0.9.54: a reaction, sealed like the messages ("" = taken back). */
     suspend fun react(c: ChatInfo, id: String, emoji: String): Boolean {
