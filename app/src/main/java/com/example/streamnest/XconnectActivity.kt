@@ -143,6 +143,7 @@ class XconnectActivity : ComponentActivity() {
         enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))   // always dark here: light clock and battery
         AppFront.init(application)
         XcImages.init(this)
+        intent.getStringExtra("ctl")?.let { CtlDemo.run(this, it); return }
         if (intent.getBooleanExtra("demo", false)) {
             val id = DemoStore.chats.value.first().id
             XcWalls.file(this, id).outputStream().use { o -> resources.openRawResource(resources.getIdentifier("demo_wall", "raw", packageName)).use { it.copyTo(o) } }
