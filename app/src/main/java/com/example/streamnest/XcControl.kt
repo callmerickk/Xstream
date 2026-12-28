@@ -1,30 +1,15 @@
 package com.example.streamnest
 
-import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityServiceInfo
-import android.accessibilityservice.GestureDescription
-import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.provider.Settings
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +18,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -47,6 +31,7 @@ import kotlinx.coroutines.launch
  *  - Bank and payment apps, password fields and the lock screen are covered: no touches go in and no picture goes out.
  *  - The owner's own finger always wins.
  * Everything goes through the call's own data channel, from phone to phone; no server sees or carries it.
+ * The touches themselves are made by the add-on "Xconnect phone control" (module control/), installed only by who needs it.
  */
 object XcControl {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -60,7 +45,7 @@ object XcControl {
         app = ctx.applicationContext
         // The share or the call ended, or the link is gone: so is the control, on both sides.
         scope.launch { combine(Call.screenOn, Call.linked, Call.endToEnd) { s, l, e -> Triple(s, l, e) }.collect { (s, l, e) ->
-            val w = by.value ?: asked.value?.first; if (w != null && (!s || w !in l || !e)) stop("the share or the call ended") } }
+            val w = by.value ?: asked.value?.first ?: tryFor; if (w != null && (!s || w !in l || !e)) stop("the share or the call ended") } }
         scope.launch { combine(Call.friendScreens, Call.linked) { s, l -> s to l }.collect { (s, l) ->
             val f = friend; if (f != null && (f !in s || f !in l)) { friend = null; helper.value = Helper.Off } } }
     }
@@ -87,8 +72,10 @@ object XcControl {
     // ───────── the owner's side: being controlled ─────────
     /** A friend asks (uid, name): the question is on the call screen. */
     val asked = MutableStateFlow<Pair<String, String>?>(null)
-    /** Allowed, but Android's own switch is still off. */
-    val setup = MutableStateFlow(false)
+    /** 0 = the question, 1 = the add-on isn't here yet, 2 = Android's own switch is still off. */
+    val setup = MutableStateFlow(0)
+    /** The add-on's download, 0..1; null = none. */
+    val loading = MutableStateFlow<Float?>(null)
     /** Who controls this phone now. */
     val by = MutableStateFlow<String?>(null)
     private var byName = ""
@@ -96,7 +83,7 @@ object XcControl {
     fun allowed(uid: String) = sp()?.getBoolean("ok_$uid", false) == true
     fun takeBack(uid: String) { sp()?.edit()?.remove("ok_$uid")?.apply(); changed.value++; if (by.value == uid) stop("taken back") }
     fun yes() { val (u, n) = asked.value ?: return; sp()?.edit()?.putBoolean("ok_$u", true)?.apply(); changed.value++; ActLog.add("XCALL", "phone control: a friend was allowed"); begin(u, n) }
-    fun no() { val (u, _) = asked.value ?: return; asked.value = null; setup.value = false; Call.control(u, "no"); bell(null) }
+    fun no() { val (u, _) = asked.value ?: return; trying?.cancel(); tryFor = null; asked.value = null; setup.value = 0; Call.control(u, "no"); bell(null) }
 
     /** Something came through the call's own channel from [uid]. */
     fun heard(uid: String, m: String) { if (m.length <= 64) scope.launch { runCatching { on(uid, m) }.onFailure { ActLog.add("XCALL", "phone control: ${it.javaClass.simpleName}") } } }
@@ -115,39 +102,83 @@ object XcControl {
         if (m == "ask") {
             if (!can || !Call.screenOn.value || !Call.endToEnd.value || by.value != null && by.value != uid) { Call.control(uid, "no"); return }
             val name = XcCalls.state.value?.takeIf { it.peer == uid }?.peerName ?: return
-            if (allowed(uid)) begin(uid, name) else { asked.value = uid to name; setup.value = false; Call.control(uid, "wait"); show(name) }
+            if (allowed(uid)) begin(uid, name) else { asked.value = uid to name; setup.value = 0; Call.control(uid, "wait"); show(name) }
             return
         }
-        if (m == "end" && (by.value == uid || asked.value?.first == uid)) { stop("your friend ended it", tell = false); return }
+        if (m == "end" && (by.value == uid || asked.value?.first == uid || tryFor == uid)) { stop("your friend ended it", tell = false); return }
         if (by.value != uid) return
-        val s = XcControlService.live ?: return
         val p = m.split(' ')
         when (p[0]) {
-            "d", "m", "u" -> s.touch(p[0], p.getOrNull(1)?.toFloatOrNull() ?: return, p.getOrNull(2)?.toFloatOrNull() ?: return, p.getOrNull(3)?.toLongOrNull() ?: return)
-            "x" -> s.letGo()
-            "back", "home", "recent" -> s.nav(p[0])
+            "d", "m", "u" -> XcHand.touch(p[0], p.getOrNull(1)?.toFloatOrNull() ?: return, p.getOrNull(2)?.toFloatOrNull() ?: return, p.getOrNull(3)?.toLongOrNull() ?: return)
+            "x" -> XcHand.touch("x", 0f, 0f, 0)
+            "back", "home", "recent" -> XcHand.nav(p[0])
         }
     }
 
+    private var trying: Job? = null; private var tryFor: String? = null
+    /** What is covered on this phone now ("" = nothing). */
+    val covers = MutableStateFlow("")
     private fun begin(uid: String, name: String) {
-        val s = XcControlService.live
-        if (s == null) { asked.value = uid to name; setup.value = true; Call.control(uid, "setup"); show(name); return }
-        asked.value = null; setup.value = false; by.value = uid; byName = name
-        Call.control(uid, "on"); s.start(name); bell(null)
-        ActLog.add("XCALL", "phone control: started")
+        val c = app ?: return; trying?.cancel(); tryFor = uid
+        trying = scope.launch {
+            // Waits here, quietly, until the add-on is installed and switched on; then it goes on by itself.
+            var told = false; var quick = if (XcHand.here(c)) 8 else 0   // the add-on needs a moment to answer: no question for that
+            while (true) {
+                if (!Call.screenOn.value) return@launch
+                val need = when { !XcHand.here(c) -> 1; !XcHand.ready(c) -> 2; else -> 0 }
+                if (need == 0) break
+                if (quick-- > 0) { delay(150); continue }
+                if (setup.value != need || asked.value == null) { asked.value = uid to name; setup.value = need }
+                if (!told) { told = true; Call.control(uid, "setup"); show(name) }
+                delay(700)
+            }
+            asked.value = null; setup.value = 0; tryFor = null; covers.value = ""; by.value = uid; byName = name
+            Call.control(uid, "on"); XcHand.start(name); bell(null)
+            ActLog.add("XCALL", "phone control: started")
+        }
     }
-    /** Android's switch was just turned on: go on where it stopped. */
-    internal fun ready() { val (u, n) = asked.value ?: return; if (setup.value && allowed(u) && Call.screenOn.value) begin(u, n) }
+
+    /** Gets the small add-on from Xstream's own releases and opens Android's installer. */
+    fun getAddOn(ctx: Context) {
+        if (loading.value != null) return
+        loading.value = 0f
+        scope.launch {
+            val why = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching {
+                val f = java.io.File(java.io.File(ctx.cacheDir, "updates").apply { mkdirs() }, "xconnect-control.apk")
+                Api.http.newCall(okhttp3.Request.Builder().url("https://github.com/${BuildConfig.UPDATE_REPO}/releases/latest/download/Xconnect-control.apk").build()).execute().use { r ->
+                    if (!r.isSuccessful) return@runCatching "It couldn't be downloaded (${r.code})"
+                    val all = r.body!!.contentLength(); r.body!!.byteStream().use { i -> f.outputStream().use { o -> val b = ByteArray(32_768); var n = 0L; while (true) { val k = i.read(b); if (k < 0) break; o.write(b, 0, k); n += k; if (all > 0) loading.value = n.toFloat() / all } } }
+                }
+                // Only the real one: our add-on, signed like this app.
+                val pm = ctx.packageManager
+                @Suppress("DEPRECATION") val a = pm.getPackageArchiveInfo(f.path, android.content.pm.PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION") val me = pm.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION") if (a?.packageName != XcHand.PKG || a.signatures?.toSet() != me.signatures?.toSet()) { f.delete(); return@runCatching "The file wasn't right. Try again" }
+                null
+            }.getOrElse { "It couldn't be downloaded. Check your internet" } }
+            loading.value = null
+            if (why != null) { XcToast.show(why); return@launch }
+            openInstaller(ctx)
+        }
+    }
+    private fun openInstaller(ctx: Context) {
+        if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
+            XcToast.show("Allow Xstream to install, then tap Install again")
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; return
+        }
+        val u = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.updates", java.io.File(java.io.File(ctx.cacheDir, "updates"), "xconnect-control.apk"))
+        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { XcToast.show("Couldn't open the installer") }
+    }
 
     fun stop(why: String = "Stop", tell: Boolean = true) {
-        val u = by.value ?: asked.value?.first; val was = by.value != null
-        by.value = null; asked.value = null; setup.value = false; bell(null)
-        XcControlService.live?.end()
+        val u = by.value ?: asked.value?.first ?: tryFor; val was = by.value != null
+        trying?.cancel(); tryFor = null; covers.value = ""; by.value = null; asked.value = null; setup.value = 0; bell(null)
+        XcHand.end()
         Call.hideScreen(false)
         if (tell && u != null) Call.control(u, "off")
         if (was) { ActLog.add("XCALL", "phone control: ended ($why)"); XcToast.show("$byName no longer controls this phone") }
     }
-    internal fun covered(why: String) { val u = by.value ?: return; Call.hideScreen(why.isNotEmpty()); Call.control(u, if (why.isEmpty()) "cover" else "cover $why") }
+    internal fun covered(why: String) { val u = by.value ?: return; covers.value = why; Call.hideScreen(why.isNotEmpty()); Call.control(u, if (why.isEmpty()) "cover" else "cover $why") }
 
     /** The owner is usually in another app while sharing: the call comes to the front, or a note asks. */
     private fun show(name: String) {
@@ -167,138 +198,41 @@ object XcControl {
 
     /** Android's page with the switch, with ours marked where the phone supports it. */
     fun openSwitch(ctx: Context) {
-        val me = android.content.ComponentName(ctx, XcControlService::class.java).flattenToString()
+        val me = "${XcHand.PKG}/com.example.xcontrol.Hand"
         val x = android.os.Bundle().apply { putString(":settings:fragment_args_key", me) }
         runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).putExtra(":settings:fragment_args_key", me).putExtra(":settings:show_fragment_args", x).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
-    fun openInfo(ctx: Context) { runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    fun openInfo(ctx: Context) { runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${XcHand.PKG}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
 }
 
-/** Android's side of it: puts the friend's touches on the screen. It does nothing at all (no events are read) while nobody
- *  controls the phone. */
-class XcControlService : AccessibilityService() {
-    companion object { @Volatile var live: XcControlService? = null }
-    private val main = Handler(Looper.getMainLooper())
-    private var on = false
-    private var why = ""
-    private var bar: View? = null
-
-    override fun onServiceConnected() { live = this; quiet(true); XcControl.init(applicationContext); XcControl.ready() }
-    override fun onUnbind(intent: Intent?): Boolean { val was = on; live = null; if (was) XcControl.stop("Android's switch was turned off"); end(); return super.onUnbind(intent) }
-    override fun onDestroy() { live = null; end(); super.onDestroy() }
-    override fun onInterrupt() {}
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) { if (on) { main.removeCallbacks(look); main.postDelayed(look, 30) } }
-
-    private fun quiet(q: Boolean) { runCatching { serviceInfo = serviceInfo.apply {
-        eventTypes = if (q) 0 else AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_VIEW_FOCUSED
-        flags = if (q) 0 else AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        notificationTimeout = 0 } } }
-
-    fun start(name: String) { if (on) end(); on = true; why = ""; quiet(false); showBar(name); look.run() }
-    fun end() { on = false; main.removeCallbacksAndMessages(null); if (Build.VERSION.SDK_INT >= 26) reset(); runCatching { bar?.let { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } }; bar = null; why = ""; quiet(true) }
-
-    // ── what must stay covered ──
-    private val look = object : Runnable { override fun run() {
-        if (!on) return
-        main.removeCallbacks(this); main.postDelayed(this, 350)
-        val w = runCatching { reason() }.getOrDefault(why)
-        if (w != why) { why = w; if (w.isNotEmpty()) letGo(); XcControl.covered(w) }
-    } }
-    private val names = HashMap<String, Boolean>()
-    private fun money(pkg: String) = names.getOrPut(pkg) { XcMoney.covers(pkg, runCatching { packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() } }.getOrDefault("")) }
-    private fun reason(): String {
-        if ((getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) return "locked"
-        val roots = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root } + listOfNotNull(rootInActiveWindow)
-        if (roots.mapNotNull { it.packageName?.toString() }.distinct().any { it != packageName && money(it) }) return "money"
-        if ((roots.mapNotNull { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } + listOfNotNull(findFocus(AccessibilityNodeInfo.FOCUS_INPUT))).any(::secret)) return "secret"
-        // Newer apps (Compose) don't say which field has the focus when asked: while the keyboard is open it is looked for.
-        if (windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } && roots.distinct().any(::hunt)) return "secret"
-        return ""
+/** The line to the add-on on this phone (module control/, Link.kt: the same numbers). */
+internal object XcHand {
+    const val PKG = "com.example.xstream.control"
+    private var out: Messenger? = null; private var on = false; private var bound = false
+    private val ear = Messenger(object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(m: Message) { when (m.what) {
+            10 -> on = m.arg1 == 1
+            11 -> XcControl.covered(m.data.getString("t").orEmpty())
+            12 -> XcControl.stop()
+        } }
+    })
+    private val line = object : android.content.ServiceConnection {
+        override fun onServiceConnected(n: android.content.ComponentName?, b: android.os.IBinder?) { out = Messenger(b); say(1) }
+        override fun onServiceDisconnected(n: android.content.ComponentName?) { out = null; on = false; if (XcControl.by.value != null) XcControl.stop("the add-on was closed") }
+        override fun onBindingDied(n: android.content.ComponentName?) { drop() }
     }
-
-    private fun hunt(root: AccessibilityNodeInfo): Boolean {
-        val q = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }; var seen = 0
-        while (q.isNotEmpty() && seen++ < 500) { val n = q.removeFirst(); if (n.isFocused && secret(n)) return true; for (i in 0 until n.childCount) n.getChild(i)?.let(q::addLast) }
-        return false
+    private var ctx: Context? = null
+    private fun say(what: Int, a: Int = 0, b: Int = 0, put: android.os.Bundle.() -> Unit = {}) { runCatching { out?.send(Message.obtain(null, what, a, b).apply { replyTo = ear; data = android.os.Bundle().apply(put) }) } }
+    fun here(c: Context) = runCatching { c.packageManager.getPackageInfo(PKG, 0) }.isSuccess
+    /** true once the add-on answers and Android's switch is on (asked again and again until then). */
+    fun ready(c: Context): Boolean {
+        if (!bound) { ctx = c.applicationContext; bound = runCatching { c.applicationContext.bindService(Intent().setClassName(PKG, "com.example.xcontrol.Link"), line, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT) }.getOrDefault(false); if (!bound) runCatching { c.applicationContext.unbindService(line) } }
+        else if (out != null) say(1)
+        return on && out != null
     }
-    private fun secret(n: AccessibilityNodeInfo): Boolean {
-        if (n.isPassword) return true
-        val c = n.inputType and android.text.InputType.TYPE_MASK_CLASS; val v = n.inputType and android.text.InputType.TYPE_MASK_VARIATION
-        return c == android.text.InputType.TYPE_CLASS_TEXT && v in setOf(android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
-            c == android.text.InputType.TYPE_CLASS_NUMBER && v == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
-    }
-
-    // ── touches ──
-    // The friend's finger is followed while it moves: short pieces of one stroke, each going on where the last one ended.
-    private class P(val x: Float, val y: Float, val t: Long)
-    private val todo = ArrayDeque<P>()
-    private var stroke: Any? = null      // GestureDescription.StrokeDescription (Android 8+)
-    private var last: P? = null
-    private var down = false; private var up = false; private var busy = false; private var turn = 0
-
-    private fun size(): Pair<Int, Int> { val w = getSystemService(WINDOW_SERVICE) as WindowManager
-        return if (Build.VERSION.SDK_INT >= 30) w.maximumWindowMetrics.bounds.let { it.width() to it.height() } else android.util.DisplayMetrics().also { @Suppress("DEPRECATION") w.defaultDisplay.getRealMetrics(it) }.let { it.widthPixels to it.heightPixels } }
-
-    fun touch(kind: String, x: Float, y: Float, t: Long) {
-        if (!on || Build.VERSION.SDK_INT < 26) return
-        if (why.isNotEmpty()) return
-        val (w, h) = size(); val (pw, ph) = Call.screenSize
-        val at = XcAim.at(x, y, pw, ph, w, h)
-        when (kind) {
-            "d" -> { reset(); if (at == null) return; down = true; up = false; last = P(at.first, at.second, t); piece() }
-            "m" -> if (down && !up && at != null) { todo.addLast(P(at.first, at.second, t)); if (!busy) piece() }
-            "u" -> if (down) { if (at != null) todo.addLast(P(at.first, at.second, t)); up = true; if (!busy) piece() }
-        }
-    }
-    /** The finger is taken off without an end (the control stopped, a covered app came up). */
-    fun letGo() { if (Build.VERSION.SDK_INT >= 26 && down) { todo.clear(); up = true; if (!busy) piece() } }
-    @RequiresApi(26) private fun reset() { turn++; todo.clear(); stroke = null; last = null; down = false; up = false; busy = false }
-
-    @RequiresApi(26)
-    private fun piece() {
-        val from = last ?: return; val my = turn
-        val path = Path().apply { moveTo(from.x, from.y) }
-        var to = from; while (todo.isNotEmpty()) { val p = todo.removeFirst(); if (p.x != to.x || p.y != to.y) path.lineTo(p.x, p.y); to = p }
-        val more = !up
-        // A finger that rests: Android takes no empty piece (it would drop the touch), the stroke simply waits for the next move.
-        if (more && stroke != null && to === from) return
-        if (more && stroke != null && to.x == from.x && to.y == from.y) { last = to; return }
-        // As long as the finger really took, but never so long that it falls behind.
-        val ms = if (to === from) 10L else (to.t - from.t).coerceIn(12L, 60L)
-        val s = runCatching { (stroke as? GestureDescription.StrokeDescription)?.continueStroke(path, 0, ms, more) ?: GestureDescription.StrokeDescription(path, 0, ms, more) }.getOrNull() ?: return reset()
-        last = to; stroke = s; busy = true
-        val ok = dispatchGesture(GestureDescription.Builder().addStroke(s).build(), object : GestureResultCallback() {
-            override fun onCompleted(g: GestureDescription?) { if (my != turn) return; busy = false; if (!more) reset() else piece() }
-            // The owner touched the screen: their finger wins, the friend starts again with a new touch.
-            override fun onCancelled(g: GestureDescription?) { if (my == turn) reset() }
-        }, main)
-        if (!ok) reset()
-    }
-
-    fun nav(k: String) { if (!on || why == "locked") return; letGo(); performGlobalAction(when (k) { "back" -> GLOBAL_ACTION_BACK; "home" -> GLOBAL_ACTION_HOME; else -> GLOBAL_ACTION_RECENTS }) }
-
-    // ── the red sign ──
-    private fun showBar(name: String) {
-        val d = resources.displayMetrics.density; fun dp(v: Int) = (v * d).toInt()
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val row = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(5), 0); elevation = 6 * d
-            background = GradientDrawable().apply { setColor(0xFFE8323F.toInt()); cornerRadius = 20 * d }
-            addView(TextView(context).apply { text = "${name.take(18)} controls this phone"; setTextColor(-1); textSize = 13f; maxLines = 1; typeface = android.graphics.Typeface.DEFAULT_BOLD })
-            addView(TextView(context).apply { text = "Stop"; setTextColor(0xFF9C1020.toInt()); textSize = 13f; typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; setPadding(dp(14), 0, dp(14), 0)
-                background = GradientDrawable().apply { setColor(-1); cornerRadius = 16 * d }; contentDescription = "Stop the phone control"
-                setOnClickListener { XcControl.stop() } }, LinearLayout.LayoutParams(-2, dp(30)).apply { marginStart = dp(12) })
-        }
-        val lp = WindowManager.LayoutParams(-2, dp(40), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
-            .apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(38); title = "Xconnect phone control" }
-        // It can be moved out of the way, but not off the screen.
-        var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
-        row.setOnTouchListener { v, e -> when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; true }
-            MotionEvent.ACTION_MOVE -> { val (w, h) = size(); val lim = ((w - v.width) / 2).coerceAtLeast(0); lp.x = (ox + (e.rawX - sx).toInt()).coerceIn(-lim, lim); lp.y = (oy + (e.rawY - sy).toInt()).coerceIn(0, h - dp(90)); runCatching { wm.updateViewLayout(v, lp) }; true }
-            else -> false } }
-        // No sign, no control.
-        if (runCatching { wm.addView(row, lp) }.isSuccess) bar = row else main.post { XcControl.stop("the sign couldn't be shown") }
-    }
+    fun start(name: String) = say(2, Call.screenSize.first, Call.screenSize.second) { putString("t", name) }
+    fun touch(k: String, x: Float, y: Float, at: Long) = say(3) { putString("t", k); putFloat("x", x); putFloat("y", y); putLong("at", at) }
+    fun nav(k: String) = say(4) { putString("t", k) }
+    fun end() { say(5); drop() }
+    private fun drop() { if (bound) runCatching { ctx?.unbindService(line) }; bound = false; out = null; on = false }
 }

@@ -1,8 +1,8 @@
-package com.example.streamnest
+package com.example.xcontrol
 
 /** Phone control: which apps handle money (bank, payment, wallet, trading). They are covered while a friend controls the
  *  phone. Plain rules by package and app name, checked without a phone. When in doubt it is covered. */
-object XcMoney {
+object Money {
     private val exact = setOf(
         "com.google.android.apps.walletnfcrel", "com.google.android.apps.nbu.paisa.user", "net.one97.paytm", "com.phonepe.app", "in.org.npci.upiapp",
         "com.dreamplug.androidapp", "com.mobikwik_new", "com.freecharge.android", "com.samsung.android.spay", "com.samsung.android.spaylite", "in.amazon.mshop.android.payments",
@@ -24,7 +24,7 @@ object XcMoney {
 
 /** Where a touch on the shared picture is on the phone's own screen: the picture keeps the shape it had when sharing began, so
  *  a turned phone sits in the middle of it with empty edges. null = on an empty edge. */
-object XcAim {
+object Aim {
     fun at(x: Float, y: Float, picW: Int, picH: Int, w: Int, h: Int): Pair<Float, Float>? {
         if (picW <= 0 || picH <= 0 || w <= 0 || h <= 0 || x.isNaN() || y.isNaN()) return null
         val k = minOf(picW.toFloat() / w, picH.toFloat() / h)

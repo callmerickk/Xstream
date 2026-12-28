@@ -12,7 +12,7 @@ plugins {
 // 0.9.2: shared Gradle part (this file is synced to StreamX by tools/sync-to-streamx.sh, so both apps get the same
 // Firebase setup). app/google-services.json holds all four apps (StreamX, StreamX TV, Xstream, Xstream TV).
 subprojects {
-    pluginManager.withPlugin("com.android.application") {
+    if (name == "app") pluginManager.withPlugin("com.android.application") {
         apply(plugin = "com.google.gms.google-services")
         apply(plugin = "com.google.firebase.crashlytics")
         apply(plugin = "com.google.firebase.firebase-perf")
