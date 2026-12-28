@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- 0.9.53: sharing the screen in a call; ringing while the app is closed. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- 0.9.6: lets the app see whether the VLC app is installed (the slim build's last-resort hand-off, VlcApp.kt). -->
@@ -118,7 +122,11 @@
             android:exported="false"
             android:theme="@style/Theme.StreamX" />
         <service android:name="com.example.streamnest.XcPrivCallService" android:exported="false" android:foregroundServiceType="microphone|camera" />
-        <service android:name="com.example.streamnest.XcCallService" android:exported="false" android:foregroundServiceType="microphone|camera" />
+        <service android:name="com.example.streamnest.XcCallService" android:exported="false" android:foregroundServiceType="microphone|camera|mediaProjection" />
+        <service android:name="com.example.streamnest.XcRingService" android:exported="false" android:foregroundServiceType="phoneCall" />
+        <service android:name="com.example.streamnest.XcPushService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
         <receiver android:name="com.example.streamnest.XcCallReceiver" android:exported="false" />
         <!-- 0.9.43: Reply, heart and Mark as read on a message notification. -->
         <receiver android:name="com.example.streamnest.XcNoteReceiver" android:exported="false" />

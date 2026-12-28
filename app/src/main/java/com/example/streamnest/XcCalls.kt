@@ -77,6 +77,7 @@ object XcCalls {
         loadHistory()
         io.launch { for (list in effects) list.forEach { e -> runCatching { run(e) }.onFailure { ActLog.add("XCALL", "step failed: ${it.javaClass.simpleName} ${it.message}") } } }
         inbox = io.launch { listen() }
+        XcPush.register(ctx)
         ConnectLocal.init(ctx); XcPriv.start(ctx)   // 0.9.45: alerts of the private space, when there is one
         io.launch { repeat(20) { if (Cloud.user.value != null) { Call.warmRelay(); return@launch }; delay(3000) } }   // 0.9.39: call servers ready before the first call
     }
@@ -119,6 +120,7 @@ object XcCalls {
      *  audio. The call goes on when it's turned off. A video call's sound moves from the earpiece to the speaker. */
     fun camera(ctx: Context, on: Boolean) {
         if (state.value?.phase?.over != false) return
+        shareEnd = null
         if (on) {
             Call.hdCamera = true
             Call.setCam(true)
@@ -132,6 +134,14 @@ object XcCalls {
         }
         ActLog.add("XCALL", "camera ${if (on) "on" else "off"} during the call")
     }
+    /** 0.9.53: your screen in the call. Android asked first; the call's service then has to say it shares the screen. */
+    @Volatile internal var shareEnd: android.content.Intent? = null
+    fun share(ctx: Context, data: android.content.Intent) {
+        if (state.value?.phase?.over != false) return
+        shareEnd = data
+        XcCallService.start(ctx, false, screen = true)   // it starts the picture when Android has accepted it
+    }
+    fun stopShare(ctx: Context) { shareEnd = null; Call.stopScreen(); io.launch { delay(700); if (state.value?.phase?.over == false) XcCallService.start(ctx, Call.camOn.value) } }
     fun decline() = dispatch(XcCallEvent.Decline)
     /** 0.9.43: declines and sends [text] to your chat with the caller. */
     fun declineWith(text: String) {
@@ -148,7 +158,7 @@ object XcCalls {
     fun dispatch(e: XcCallEvent) {
         val fx = synchronized(machine) { machine.handle(e).also { state.value = machine.call } }
         if (fx.isNotEmpty()) effects.trySend(fx)
-        XcRingback.set(state.value?.let { it.phase == com.example.streamnest.xconnect.XcCallPhase.Calling && it.remoteRinging } == true)
+        XcRingback.set(state.value?.takeIf { it.phase == XcCallPhase.Calling }?.let { if (it.remoteRinging) 2 else 1 } ?: 0)
         if (state.value != null) loops() else stopLoops()
     }
 
@@ -176,7 +186,7 @@ object XcCalls {
             is XcCallEffect.Media -> if (e.on) mediaOn(ctx, e.video) else mediaOff(ctx)
             is XcCallEffect.Ring -> if (e.on) XcRinger.start(ctx, state.value?.peer.orEmpty()) else { XcRinger.stop(); XcCallNotify.cancelIncoming(ctx) }
             is XcCallEffect.ShowIncoming -> {
-                XcCallNotify.incoming(ctx, e.call)
+                if (!XcRingService.start(ctx)) XcCallNotify.incoming(ctx, e.call)
                 // In front (the app is open): the full-screen page straight away. In the background Android only allows
                 // the notification's full-screen page; a blocked start does nothing.
                 runCatching { ctx.startActivity(Intent(ctx, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -473,17 +483,34 @@ object XcAudio {
     }
 }
 
-/** The ringtone and vibration of an incoming call (the phone's own ringtone; silent mode = nothing, vibrate = only vibrate). */
-/** 0.9.40: the "tuut… tuut…" the caller hears while the friend's phone rings. */
+/** What the caller hears. 1 = calling (their phone hasn't answered yet): two soft, short notes. 2 = it rings there: the
+ *  long "tuut… tuut…" (0.9.40; the calling sound is 0.9.53). */
 object XcRingback {
     private var tone: android.media.ToneGenerator? = null
-    @Synchronized fun set(on: Boolean) {
-        if (on == (tone != null)) return
-        if (on) tone = runCatching { android.media.ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).also { it.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE) } }.getOrNull()
-        else { runCatching { tone?.stopTone(); tone?.release() }; tone = null }
+    private var soft: android.media.AudioTrack? = null
+    private var now = 0
+    @Synchronized fun set(to: Int) {
+        if (to == now) return
+        now = to
+        runCatching { tone?.stopTone(); tone?.release() }; tone = null
+        runCatching { soft?.stop(); soft?.release() }; soft = null
+        if (to == 2) tone = runCatching { android.media.ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70).also { it.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE) } }.getOrNull()
+        if (to == 1) soft = runCatching { pulse() }.getOrNull()
+    }
+    private fun pulse(): android.media.AudioTrack {
+        val rate = 16_000; val pcm = ShortArray(rate * 17 / 10)
+        fun note(at: Double, f: Double) { val from = (at * rate).toInt(); val n = rate * 13 / 100
+            for (i in 0 until n) { val e = kotlin.math.sin(Math.PI * i / n); pcm[from + i] = (kotlin.math.sin(2 * Math.PI * f * i / rate) * e * 5200).toInt().toShort() } }
+        note(0.05, 523.25); note(0.21, 659.25)
+        val t = android.media.AudioTrack(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+            android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build(),
+            pcm.size * 2, android.media.AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE)
+        t.write(pcm, 0, pcm.size); t.setLoopPoints(0, pcm.size, -1); t.play()
+        return t
     }
 }
 
+/** The ringtone and vibration of an incoming call (the phone's own ringtone; silent mode = nothing, vibrate = only vibrate). */
 object XcRinger {
     private var tone: android.media.Ringtone? = null
     private var vib: android.os.Vibrator? = null

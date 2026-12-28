@@ -24,6 +24,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
+import android.os.Build
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.repeatOnLifecycle
 
 /*
  * 0.9.43: friends' profile pictures in Xconnect (lists, calls, notifications). A small square copy of your Xstream profile
@@ -46,9 +49,11 @@ object XcFaces {
     /** Xstream picked a profile: its picture is the one friends see. [kind] = Profile.avatar ("" = none). */
     suspend fun mine(ctx: Context, src: File, kind: String, ver: Int) = withContext(Dispatchers.IO) {
         val me = Social.me; if (me.isBlank()) return@withContext
-        val stamp = if (kind.isEmpty() || !src.exists()) "" else "${src.name}:$ver:${src.length()}"
+        val stamp = if (kind.isEmpty() || !src.exists()) "" else "2:${src.name}:$ver:${src.length()}"
         if (sp(ctx).getString("stamp", null) == stamp && (stamp.isEmpty() || of(ctx, me) != null)) return@withContext
         val f = file(ctx, me)
+        moving(ctx, me).delete()
+        if (stamp.isNotEmpty() && kind != "img") runCatching { sheet(src, kind) }.getOrNull()?.let { moving(ctx, me).writeText(it) }
         if (stamp.isEmpty()) f.delete() else {
             val small = runCatching { square(src, kind) }.getOrNull() ?: return@withContext
             f.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 82, it) }
@@ -68,6 +73,45 @@ object XcFaces {
         return Bitmap.createScaledBitmap(Bitmap.createBitmap(b, (b.width - s) / 2, (b.height - s) / 2, s, s), SIZE, SIZE, true)
     }
 
+    // ── 0.9.53: a moving picture: up to 40 small frames in one JPEG ("frames;ms each;base64"). No video player per row, so a
+    //    whole list of them stays smooth.
+    const val CELL = 160; const val COLS = 8
+    private fun moving(ctx: Context, uid: String) = File(file(ctx, uid).path + ".mov")
+    class Sheet(val pic: Bitmap, val n: Int, val ms: Int)
+    private val sheets = android.util.LruCache<String, Sheet>(12)
+    fun sheetOf(s: String): Sheet? = runCatching {
+        val (n, ms, b) = s.split(';', limit = 3); val raw = Base64.decode(b, Base64.NO_WRAP)
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        val rows = (n.toInt() + COLS - 1) / COLS
+        require(n.toInt() in 2..40 && ms.toInt() in 40..500 && o.outWidth == CELL * COLS && o.outHeight == CELL * rows)
+        Sheet(BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 })!!, n.toInt(), ms.toInt())
+    }.getOrNull()
+    fun sheet(ctx: Context, uid: String): Sheet? {
+        val f = moving(ctx, uid); if (!f.exists()) return null
+        val k = "$uid:${f.lastModified()}:${f.length()}"
+        return sheets.get(k) ?: sheetOf(f.readText())?.also { sheets.put(k, it) }
+    }
+    private fun sheet(src: File, kind: String): String? {
+        val bytes = if (kind == "gif") src.readBytes() else null
+        @Suppress("DEPRECATION") val gif = bytes?.let { android.graphics.Movie.decodeByteArray(it, 0, it.size) }?.takeIf { it.duration() > 0 && it.width() > 0 }
+        val vid = if (gif == null) MediaMetadataRetriever().apply { setDataSource(src.path) } else null
+        try {
+            val dur = (gif?.let { @Suppress("DEPRECATION") it.duration() } ?: vid!!.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull() ?: 0).coerceAtMost(6_000)
+            if (dur < 150) return null
+            val n = (dur / 100).coerceIn(2, 40); val step = dur / n
+            val out = Bitmap.createBitmap(CELL * COLS, CELL * ((n + COLS - 1) / COLS), Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(out); c.drawColor(android.graphics.Color.BLACK)
+            val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            for (i in 0 until n) {
+                val b = if (gif != null) @Suppress("DEPRECATION") Bitmap.createBitmap(gif.width(), gif.height(), Bitmap.Config.ARGB_8888).also { gif.setTime(i * step); gif.draw(android.graphics.Canvas(it), 0f, 0f) }
+                    else (if (Build.VERSION.SDK_INT >= 27) vid!!.getScaledFrameAtTime(i * step * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, 480, 480) else vid!!.getFrameAtTime(i * step * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)) ?: return null
+                val s = minOf(b.width, b.height); val x = i % COLS * CELL; val y = i / COLS * CELL
+                c.drawBitmap(b, android.graphics.Rect((b.width - s) / 2, (b.height - s) / 2, (b.width + s) / 2, (b.height + s) / 2), android.graphics.Rect(x, y, x + CELL, y + CELL), p); b.recycle()
+            }
+            val o = ByteArrayOutputStream(); out.compress(Bitmap.CompressFormat.JPEG, 74, o); out.recycle()
+            return "$n;${step.coerceIn(40, 500)};${Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP)}"
+        } finally { runCatching { vid?.release() } }
+    }
+
     /** While Xconnect is open: gives friends your picture when it's new, and gets theirs (at most twice a day). */
     suspend fun sync(ctx: Context) = withContext(Dispatchers.IO) {
         val me = Social.me; if (me.isBlank()) return@withContext
@@ -83,6 +127,9 @@ object XcFaces {
                 p.edit().putLong("tried_${c.id}", now).apply()
                 val ok = if (my == null) Social.send("DELETE", "imgs/${c.id}/av_$me", quiet = true)
                 else Social.send("PUT", "imgs/${c.id}/av_$me", JsonPrimitive(Base64.encodeToString(my.readBytes(), Base64.NO_WRAP)), quiet = true)
+                // 0.9.53: a GIF or video picture also goes as a small moving one (older apps don't look for it).
+                val mov = my?.let { moving(ctx, me).takeIf { it.exists() } }
+                if (ok != null) if (mov == null) Social.send("DELETE", "imgs/${c.id}/avm_$me", quiet = true) else if (Social.send("PUT", "imgs/${c.id}/avm_$me", JsonPrimitive(mov.readText()), quiet = true) == null) ActLog.add("SYNC", "profile picture: the moving one wasn't accepted")
                 if (ok != null) { p.edit().putString("sent_${c.id}", stamp).remove("tried_${c.id}").apply(); Social.sendRaw(uid, SocialMsg(t = "pic", item = c.id)) }
                 else ActLog.add("SYNC", "profile picture: couldn't be shared with a friend")
             }
@@ -95,15 +142,18 @@ object XcFaces {
         val e = Social.get("imgs/$chat/av_$uid", quiet = true) ?: return@withContext
         sp(ctx).edit().putLong("got_$chat", System.currentTimeMillis()).apply()
         val f = file(ctx, uid)
-        if (e is JsonNull) { if (f.delete()) changed.value++; return@withContext }
+        if (e is JsonNull) { moving(ctx, uid).delete(); if (f.delete()) changed.value++; return@withContext }
         val bytes = runCatching { Base64.decode((e as JsonPrimitive).contentOrNull ?: return@withContext, Base64.NO_WRAP) }.getOrNull() ?: return@withContext
         if (bytes.size > 400_000 || BitmapFactory.decodeByteArray(bytes, 0, bytes.size) == null) return@withContext
         ByteArrayOutputStream().use { it.write(bytes); f.writeBytes(it.toByteArray()) }
+        val mv = (Social.get("imgs/$chat/avm_$uid", quiet = true) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+        if (mv != null && mv.length < 900_000 && sheetOf(mv) != null) moving(ctx, uid).writeText(mv) else moving(ctx, uid).delete()
         changed.value++
     }
 
     /** A friend changed their picture (told through the inbox). */
     internal suspend fun heard(ctx: Context, m: SocialMsg) {
+        if (m.plan == "wall") { if (Social.chats.value.any { it.id == m.item && m.from in it.members }) XcWalls.look(ctx, m.item); return }
         if (Social.approved(m.from) && m.item == dmOf(m.from)) fetch(ctx, m.item, m.from)
     }
     /** The id of your one-to-one chat with [uid] (as in Social.dm). */
@@ -117,6 +167,21 @@ internal fun XcFace(uid: String) {
     val ctx = LocalContext.current
     val n by XcFaces.changed.collectAsState()
     val f = remember(uid, n) { XcFaces.of(ctx, uid) } ?: return
+    val saving = remember { (ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true }
+    val sheet by androidx.compose.runtime.produceState<XcFaces.Sheet?>(null, uid, n) { value = if (saving) null else withContext(Dispatchers.IO) { XcFaces.sheet(ctx, uid) } }
+    val sh = sheet
+    if (sh != null) {
+        val img = remember(sh) { sh.pic.asImageBitmap() }
+        val at = remember(sh) { androidx.compose.runtime.mutableIntStateOf(0) }
+        val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        androidx.compose.runtime.LaunchedEffect(sh, life) { life.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { while (true) { kotlinx.coroutines.delay(sh.ms.toLong()); at.intValue = (at.intValue + 1) % sh.n } } }
+        val c = XcFaces.CELL
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {   // only this drawing is done again for a new frame
+            val i = at.intValue
+            drawImage(img, androidx.compose.ui.unit.IntOffset(i % XcFaces.COLS * c, i / XcFaces.COLS * c), androidx.compose.ui.unit.IntSize(c, c), androidx.compose.ui.unit.IntOffset.Zero, androidx.compose.ui.unit.IntSize(size.width.toInt() + 1, size.height.toInt() + 1))
+        }
+        return
+    }
     AsyncImage(
         remember(f, n) { ImageRequest.Builder(ctx).data(f).memoryCacheKey("face_${uid}_${f.lastModified()}").diskCachePolicy(CachePolicy.DISABLED).build() },
         null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,

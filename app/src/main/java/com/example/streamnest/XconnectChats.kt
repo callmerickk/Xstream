@@ -1422,7 +1422,8 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
     var wallLink by remember { mutableStateOf<String?>(null) }
     var wallGif by remember { mutableStateOf(false) }
     var wallBusy by remember { mutableStateOf(false) }
-    fun wall(get: suspend () -> String?) { wallBusy = true; scope.launch { val why = get(); wallBusy = false; if (why != null) XcToast.show(why) else wallLink = null } }
+    fun wall(get: suspend () -> String?) { wallBusy = true; scope.launch { val why = get(); if (why == null && XcWalls.forBoth(ctx)) XcWalls.share(ctx, chat.id).let { XcToast.show(it ?: if (chat.group) "Everyone in the group sees it" else "You both see it now") }; wallBusy = false; if (why != null) XcToast.show(why) else wallLink = null } }
+    fun wallOff(preset: Int = -1) { XcWalls.clear(ctx, chat.id); if (preset >= 0) store.setWallpaper(chat.id, preset); if (XcWalls.forBoth(ctx)) scope.launch { XcWalls.share(ctx, chat.id, preset)?.let { XcToast.show(it) } } }
     val pickBack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) wall { XcWalls.fromUri(ctx, chat.id, u) } }
     if (wallGif) XcGifSearch(false, { wallGif = false }) { h -> wallGif = false; wall { XcWalls.fromLink(ctx, chat.id, h.full) } }
     val linkRe = remember { Regex("""https?://[^\s]+""") }
@@ -1501,6 +1502,11 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
         }
         XcSheet(pickWall, { pickWall = false }) {
             Text("Chat background", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val all = remember(walls) { XcWalls.forBoth(ctx) }
+                Text(if (chat.group) "For everyone in the group" else "For both of you", Modifier.weight(1f), fontSize = 15.sp, color = Color.White)
+                androidx.compose.material3.Switch(all, { on -> XcWalls.setForBoth(ctx, on); if (on && XcWalls.kind(ctx, chat.id) != null) wall { null } }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
+            }
             Text(if (wallBusy) "Getting it ready…" else "Only you see it. A video can be 15 seconds and plays without sound.", Modifier.padding(bottom = 10.dp), fontSize = 13.sp, color = if (wallBusy) XcColors.Accent else XcColors.Sub)
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf<Pair<String, () -> Unit>>("Gallery" to { runCatching { pickBack.launch(arrayOf("image/*", "video/*")) } }, "Link" to { wallLink = if (wallLink == null) "" else null }, "GIFs" to { wallGif = true }).forEach { (t, act) ->
@@ -1522,7 +1528,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     Text("Darker", fontSize = 15.sp, color = Color.White)
                     androidx.compose.material3.Slider(dim, { dim = it }, Modifier.weight(1f).padding(horizontal = 12.dp), valueRange = 0f..0.85f, onValueChangeFinished = { XcWalls.setDim(ctx, chat.id, dim) },
                         colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = XcColors.Accent, inactiveTrackColor = Color(0x33FFFFFF)))
-                    Text("Remove", Modifier.clip(CircleShape).clickable { XcWalls.clear(ctx, chat.id) }.padding(8.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = XcColors.Seen)
+                    Text("Remove", Modifier.clip(CircleShape).clickable { wallOff() }.padding(8.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = XcColors.Seen)
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1530,7 +1536,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(72.dp, 120.dp).clip(RoundedCornerShape(14.dp)).background(XcColors.Bg).background(xcWallpaper(i))
                             .border(2.dp, if (chat.wallpaper == i) XcColors.Accent else XcColors.Line, RoundedCornerShape(14.dp))
-                            .clickable { XcWalls.clear(ctx, chat.id); store.setWallpaper(chat.id, i); pickWall = false })
+                            .clickable { wallOff(i); pickWall = false })
                         Text(name, Modifier.padding(top = 4.dp), fontSize = 12.sp, color = if (chat.wallpaper == i) XcColors.Accent else XcColors.Sub)
                     }
                 }

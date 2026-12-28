@@ -33,6 +33,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,8 @@ import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
@@ -255,6 +258,23 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     val talking by Call.talking.collectAsState()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val linked = c.phase == XcCallPhase.Connected || c.phase == XcCallPhase.Reconnecting
+    // 0.9.53: their microphone is off (told by their phone), your screen, their screen.
+    val mutedNow = linked && members[c.peer]?.let { !it.mic } == true
+    var friendMuted by remember(c.id) { mutableStateOf(false) }
+    LaunchedEffect(mutedNow) { if (mutedNow) delay(900); friendMuted = mutedNow }   // not for the moment before their mic starts
+    val sharing by Call.screenOn.collectAsState()
+    val screens by Call.friendScreens.collectAsState()
+    val friendScreen = c.peer in screens
+    val asker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        (ctx as? XcCallActivity)?.asking = false
+        r.data?.takeIf { r.resultCode == android.app.Activity.RESULT_OK }?.let { XcCalls.share(ctx, it) }
+    }
+    fun shareScreen() {
+        if (sharing) { XcCalls.stopShare(ctx); return }
+        (ctx as? XcCallActivity)?.asking = true
+        runCatching { asker.launch((ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager).createScreenCaptureIntent()) }
+            .onFailure { (ctx as? XcCallActivity)?.asking = false; XcToast.show("This phone can't share its screen") }
+    }
     // 0.9.49: while the line is weak or changing, what was on the screen stays: the friend's camera counts as on until their
     // phone says otherwise, and the last picture is kept until the next one comes. Never a blank or black screen.
     var camKnown by remember(c.id) { mutableStateOf(false) }
@@ -266,7 +286,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     var lastTrack by remember(c.id) { mutableStateOf<VideoTrack?>(null) }
     LaunchedEffect(videos[c.peer]) { videos[c.peer]?.let { lastTrack = it } }
     val remote = (videos[c.peer] ?: lastTrack).takeIf { linked && friendCam }
-    val self = mine.takeIf { cam && !c.phase.over }
+    val self = mine.takeIf { cam && !sharing && !c.phase.over }
     var selfBig by remember(c.id) { mutableStateOf(false) }
     var controls by remember(c.id) { mutableStateOf(true) }
     val both = remote != null && self != null
@@ -315,7 +335,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
             }
         }
         // The two pictures. Each is one layer that moves and scales, so swapping never blinks or restarts the video.
-        if (remote != null) Picture(remote, false, big = !selfBig, tiny = tiny, W, H, onBig = { controls = !controls; pickReact = false }) {
+        if (remote != null) Picture(remote, false, big = !selfBig, tiny = tiny, W, H, whole = friendScreen, onBig = { controls = !controls; pickReact = false }) {
             selfBig = !selfBig; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
         }
         if (self != null && !(tiny && !selfFull)) Picture(self, front, big = selfFull || (both && selfBig), tiny = tiny, W, H, onBig = { controls = !controls; pickReact = false }) {
@@ -349,10 +369,21 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                         Icon(Icons.Filled.Lock, null, Modifier.size(11.dp), tint = XcColors.Seen)
                         Text(if (weak) "  Weak connection" else "  Encrypted", fontSize = 12.sp, color = if (weak) Color(0xFFFFC46B) else Color(0xD9FFFFFF))
                     }
+                    androidx.compose.animation.AnimatedVisibility(friendMuted) {
+                        Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x8C000000)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.MicOff, null, Modifier.size(14.dp), tint = Color(0xFFFF8D95)); Text("  ${c.peerName} is muted", fontSize = 13.sp, color = Color.White, maxLines = 1)
+                        }
+                    }
                     camNote?.takeIf { c.video && !cam }?.let { Text(it, Modifier.padding(top = 6.dp), fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center) }
                 }
                 if (self != null) Round(Icons.Filled.Cameraswitch, "Flip the camera", Modifier.align(Alignment.TopEnd)) { Call.flip() }
             }
+        }
+
+        // With the buttons hidden, the mute sign stays in the corner. Your own shared screen has a clear way to stop.
+        if (friendMuted && !controls) Box(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp).size(36.dp).clip(CircleShape).background(Color(0x8C000000)), Alignment.Center) { Icon(Icons.Filled.MicOff, "${c.peerName} is muted", Modifier.size(19.dp), tint = Color(0xFFFF8D95)) }
+        if (sharing) Row(Modifier.align(Alignment.Center).padding(top = 150.dp).clip(CircleShape).background(XcColors.Accent).clickable { XcCalls.stopShare(ctx) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.StopScreenShare, null, Modifier.size(20.dp), tint = Color.White); Text("  You're sharing your screen. Stop", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
 
         // ── Floating reactions ──
@@ -397,9 +428,11 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                 }
                 c.phase.over -> {}
                 else -> Row(Modifier.graphicsLayer { translationY = (1f - moved.value) * 180.dp.toPx(); alpha = moved.value.coerceIn(0f, 1f) }.fillMaxWidth().clip(RoundedCornerShape(34.dp)).background(Color(0xE614161F)).padding(horizontal = 10.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    SmallButton(if (cam) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (cam) "Stop video" else "Video", cam) { onCam(!cam) }
+                    val mineOn = cam && !sharing
+                    SmallButton(if (mineOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (mineOn) "Stop video" else "Video", mineOn) { onCam(!mineOn) }
                     SmallButton(routeIcon(route), route.label, route != XcAudio.Route.Earpiece) { XcAudio.next(ctx) }
                     SmallButton(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Muted", !mic) { Call.setMic(!mic) }
+                    SmallButton(if (sharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare, if (sharing) "Stop sharing your screen" else "Share your screen", sharing) { if (linked) shareScreen() else XcToast.show("Share your screen when the call is connected") }
                     SmallButton(Icons.Filled.EmojiEmotions, "React", pickReact) { if (linked) pickReact = !pickReact }
                     SmallButton(Icons.Filled.CallEnd, "End", false, XcColors.Red) { XcCalls.hangup() }
                 }
@@ -447,8 +480,8 @@ private fun statusLine(c: XcCallInfo, now: Long): String = when {
 @Composable
 private fun SmallButton(icon: ImageVector, label: String, on: Boolean, colour: Color? = null, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(colour ?: if (on) Color.White else Color(0x2EFFFFFF), tween(200), label = "callBtn")
-    Box(Modifier.size(56.dp).xcPress(onClick).clip(CircleShape).background(bg), Alignment.Center) {
-        Icon(icon, label, Modifier.size(26.dp), tint = if (on && colour == null) Color(0xFF14060A) else Color.White)
+    Box(Modifier.size(48.dp).xcPress(onClick).clip(CircleShape).background(bg), Alignment.Center) {
+        Icon(icon, label, Modifier.size(24.dp), tint = if (on && colour == null) Color(0xFF14060A) else Color.White)
     }
 }
 
@@ -530,7 +563,7 @@ private class WindowCut(private val top: Float, private val r: Float) : androidx
  * side. Changing between them only moves and scales the layer (the video itself keeps running at full size).
  */
 @Composable
-private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Boolean, W: androidx.compose.ui.unit.Dp, H: androidx.compose.ui.unit.Dp, onBig: () -> Unit, onSmall: () -> Unit) {
+private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Boolean, W: androidx.compose.ui.unit.Dp, H: androidx.compose.ui.unit.Dp, whole: Boolean = false, onBig: () -> Unit, onSmall: () -> Unit) {
     val d = LocalDensity.current
     val w = with(d) { W.toPx() }; val h = with(d) { H.toPx() }
     val sw = with(d) { 108.dp.toPx() }; val sh = with(d) { 160.dp.toPx() }
@@ -566,17 +599,19 @@ private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Bool
             }
             .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = if (big) "Show or hide the buttons" else "Swap the two pictures") { if (isBig) tapBig() else tapSmall() }
             .background(Color.Black),
-    ) { CallVideo(track, mirror = mirror, Modifier.fillMaxSize()) }
+    ) { CallVideo(track, mirror = mirror, whole = whole) }
 }
 
 @Composable
-private fun CallVideo(track: VideoTrack, mirror: Boolean, modifier: Modifier) {
-    AndroidView(
-        factory = { CallVideoView(it) },
-        modifier = modifier,
+private fun CallVideo(track: VideoTrack, mirror: Boolean, whole: Boolean) {
+    // 0.9.53: a shared screen is shown whole (its own shape), a camera fills the view.
+    var shape by remember { mutableStateOf(0f) }
+    Box(Modifier.fillMaxSize(), Alignment.Center) { AndroidView(
+        factory = { CallVideoView(it).also { v -> v.onShape = { r -> shape = r } } },
+        modifier = if (whole && shape > 0f) Modifier.aspectRatio(shape) else Modifier.fillMaxSize(),
         update = { v -> v.bind(track); v.setMirror(mirror) },
         onRelease = { it.release() },
-    )
+    ) }
 }
 
 /** A call's video filling its view (cropped, never stretched). */
@@ -599,7 +634,15 @@ class CallVideoView(ctx: Context) : TextureView(ctx), TextureView.SurfaceTexture
 
     fun setMirror(m: Boolean) { if (ready) renderer.setMirror(m) }
 
-    override fun onFrame(f: VideoFrame) { if (ready) renderer.onFrame(f) }
+    /** Width / height of the pictures that arrive, told on the screen's thread when it changes. */
+    var onShape: ((Float) -> Unit)? = null
+    private var lastShape = 0f
+    override fun onFrame(f: VideoFrame) {
+        if (!ready) return
+        val r = f.rotatedWidth.toFloat() / f.rotatedHeight.coerceAtLeast(1)
+        if (kotlin.math.abs(r - lastShape) > 0.01f) { lastShape = r; post { onShape?.invoke(r) } }
+        renderer.onFrame(f)
+    }
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
         if (!ready) return
         if (height > 0) renderer.setLayoutAspectRatio(width.toFloat() / height)
@@ -636,7 +679,8 @@ object XcCallNotify {
     private fun action(ctx: Context, what: String, req: Int) = PendingIntent.getBroadcast(ctx, req,
         Intent(ctx, XcCallReceiver::class.java).setAction(what), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    fun incoming(ctx: Context, c: XcCallInfo) = runCatching {
+    fun incoming(ctx: Context, c: XcCallInfo) = runCatching { NotificationManagerCompat.from(ctx).notify(ID_RING, incomingNote(ctx, c)) }
+    fun incomingNote(ctx: Context, c: XcCallInfo): android.app.Notification {
         channels(ctx)
         val face = XcChatNotes.face(ctx, c.peer, c.peerName)
         fun base() = NotificationCompat.Builder(ctx, RING).setSmallIcon(R.drawable.ic_stat_signal).setColor(0xFFE8323F.toInt()).setLargeIcon(face)
@@ -647,10 +691,7 @@ object XcCallNotify {
         val no = action(ctx, XcCallReceiver.DECLINE, 3); val yes = screen(ctx, accept = true, req = 4)
         // 0.9.43: Android's own call notification with the friend's picture; a plain one if this phone refuses it.
         val person = androidx.core.app.Person.Builder().setName(c.peerName).setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(face)).setImportant(true).build()
-        val styled = runCatching { NotificationManagerCompat.from(ctx).notify(ID_RING, base().setStyle(NotificationCompat.CallStyle.forIncomingCall(person, no, yes).setIsVideo(c.video)).build()) }
-        if (styled.isSuccess) return@runCatching
-        val n = base().addAction(0, "Decline", no).addAction(0, "Accept", yes).build()
-        NotificationManagerCompat.from(ctx).notify(ID_RING, n)
+        return runCatching { base().setStyle(NotificationCompat.CallStyle.forIncomingCall(person, no, yes).setIsVideo(c.video)).build() }.getOrElse { base().addAction(0, "Decline", no).addAction(0, "Accept", yes).build() }
     }
 
     fun cancelIncoming(ctx: Context) { runCatching { NotificationManagerCompat.from(ctx).cancel(ID_RING) } }
@@ -695,8 +736,8 @@ class XcCallReceiver : BroadcastReceiver() {
 /** Keeps a call alive while the app is in the background (types microphone, and camera for a video call). */
 class XcCallService : Service() {
     companion object {
-        fun start(ctx: Context, camera: Boolean) {
-            runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, XcCallService::class.java).putExtra("camera", camera)) }
+        fun start(ctx: Context, camera: Boolean, screen: Boolean = false) {
+            runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, XcCallService::class.java).putExtra("camera", camera).putExtra("screen", screen)) }
                 .onFailure { ActLog.add("XCALL", "background service couldn't start: ${it.javaClass.simpleName}") }
         }
         fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, XcCallService::class.java)) } }
@@ -707,10 +748,12 @@ class XcCallService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val cam = intent?.getBooleanExtra("camera", false) == true && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val types = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or (if (cam) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0) else 0
+        val screen = intent?.getBooleanExtra("screen", false) == true
+        val types = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or (if (cam) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0) or (if (screen) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0) else 0
         val ok = runCatching { ServiceCompat.startForeground(this, XcCallNotify.ID_ONGOING, XcCallNotify.ongoing(this, XcCalls.state.value), types) }
             .onFailure { ActLog.add("XCALL", "background service refused: ${it.javaClass.simpleName}") }.isSuccess
-        if (!ok) { stopSelf(); return START_NOT_STICKY }
+        if (!ok) { if (!screen) stopSelf() else XcToast.show("Android didn't allow sharing the screen"); return START_NOT_STICKY }
+        if (screen) XcCalls.shareEnd?.let { XcCalls.shareEnd = null; Call.startScreen(it) }
         if (scope == null) scope = CoroutineScope(SupervisorJob() + Dispatchers.Main).also { s ->
             s.launch {
                 var last: XcCallPhase? = null

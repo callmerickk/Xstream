@@ -13,6 +13,14 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.53", "28 Dec 2026", "Screen sharing and backgrounds for two", listOf(
+        "Share your screen in a call: one app or the entire screen. Your friend sees it whole, and one tap stops it",
+        "When someone mutes, the other side sees it",
+        "A soft calling sound until the friend's phone rings, then the normal ring",
+        "A GIF or video profile picture now moves for your friends too, in lists, chats and calls",
+        "A chat background shows for both of you. You can still keep one only for yourself",
+        "Calls and messages can reach you when Xstream is closed. It starts working when the server has its Firebase key",
+    )),
     Release("0.9.52", "28 Dec 2026", "Green light, much sooner", listOf(
         "The app stopped its own searches for the title you had just opened: fixed",
         "Languages and length are read before a copy is opened, so a wrong dub or a short clip no longer costs 3 seconds",
@@ -828,6 +836,13 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.53", "28 Dec 2026", "Screen share, mute sign, shared background, push (versionCode 115)", listOf(
+        "Call.startScreen / stopScreen (ScreenCapturerAndroid, long side 1600, 20 fps, resolution kept), signal scr, service type mediaProjection; CallVideo shows a shared screen in its own shape",
+        "Mute sign from RoomMember.mic after 0.9 s; XcRingback 1 = calling pulse (AudioTrack), 2 = ringing",
+        "XcFaces: imgs/<chat>/avm_<uid> = up to 40 frames of 160 px in one JPEG, drawn on a Canvas, still in battery saver",
+        "XcWalls.share / look: imgs/<chat>/wallv and wall, inbox pic with plan wall, 4.5 MB limit for GIF and video, Tenor GIFs by address",
+        "XcPush.kt: Firebase Messaging wake-ups (call, msg, test) without content, XcRingService (type phoneCall); You tab: Try it, app settings, lock screen permission",
+    )),
     Release("0.9.52", "28 Dec 2026", "focus() fix, ManifestPeek, LookAhead, ClipWatch (versionCode 114)", listOf(
         "PluginSources.focus / trimExcept: the title id is after the LAST | of the key (the open title's own searches were cancelled); sharedK atomic; withDeadline cancels with its caller",
         "ManifestPeek: DASH / HLS audio languages + duration before choosing; SrcOrder.lang trusts them over names; Prepare keeps its clock over restarts and doesn't wait for subtitles",
