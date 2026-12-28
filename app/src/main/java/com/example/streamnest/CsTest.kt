@@ -64,7 +64,8 @@ fun StreamItem.manualOk(): Boolean = !isInstantDownload() && effectiveRes() !in 
  *  timeout the work is abandoned instead of waited for. */
 internal suspend fun <T> withDeadline(ms: Long, block: suspend () -> T): T? {
     val d = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).async { block() }
-    return withTimeoutOrNull(ms) { d.await() } ?: run { d.cancel(); null }
+    // 0.9.52: also stopped when the caller is (you left the title): five 14 s searches went on behind the next one.
+    return try { withTimeoutOrNull(ms) { d.await() } } finally { d.cancel() }
 }
 
 /** One server's links for one title, grouped like CloudStream shows them: qualities, audio and subtitles together. */

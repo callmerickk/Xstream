@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PhoneInTalk
+import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material3.Icon
@@ -209,6 +211,17 @@ private fun ConnectYou() {
         YouHeader("Sounds")
         YouRow(Icons.Outlined.Call, "Ringtone", remember(tones) { XcTones.label(ctx, "r_all") } + " · a friend's own is in their chat info", { tone = "r_all" }) {}
         YouRow(Icons.Outlined.MusicNote, "Message sound", remember(tones) { XcTones.label(ctx, "m_all") } + " · a chat's own is in its info", { tone = "m_all" }) {}
+        YouHeader("Calls when Xstream is closed")
+        val pushReady by XcPush.ready.collectAsState()
+        LaunchedEffect(Unit) { XcPush.register(ctx) }
+        val sc = rememberCoroutineScope()
+        YouRow(Icons.Outlined.PhoneInTalk, "Try it", when (pushReady) { true -> "Tap, then close Xstream. A test note comes in 10 seconds"; false -> "Not on yet: the server waits for the Firebase key"; null -> "Checking…" },
+            { sc.launch { Snack.show(XcPush.test(ctx) ?: "Close Xstream now. The test comes in 10 seconds") } }) {}
+        YouRow(Icons.Outlined.BatteryFull, "If it doesn't ring", "Open Xstream's settings: turn on Auto launch, and set battery to Unrestricted",
+            { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }) {}
+        if (android.os.Build.VERSION.SDK_INT >= 34 && !(ctx.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).canUseFullScreenIntent())
+            YouRow(Icons.Outlined.PhoneAndroid, "Show calls on the lock screen", "Off. Tap to allow it",
+                { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }) {}
         YouHeader("Linked devices")
         YouRow(Icons.Outlined.PhoneAndroid, "This phone", "Signed in now") {}
         YouRow(Icons.Outlined.Devices, "Other devices", "Sign in with the same account on a TV or tablet to see your chats there") {}

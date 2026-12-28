@@ -70,6 +70,7 @@ object Prepare {
     @Volatile private var lastArgs: Args? = null
     /** Copies rejected for their length, per title: (addon, minutes) — two sources agreeing on a length are trusted. */
     private val offLens = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, Double>>>()
+    private val clock = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val trustedLen = java.util.concurrent.ConcurrentHashMap<String, Double>()
 
     /** 0.9.48 (phone): every sound track says its language and none is one you'd hear (Purstream's French): why, else null. */
@@ -250,7 +251,8 @@ object Prepare {
             var list = live.value.first
             if (Feature.detailTiming) tLinks = android.os.SystemClock.elapsedRealtime()   // 0.9.1: links are in (green breakdown)
             // Subtitles never hold the preparing back: whatever answered within 0.7 s goes along (the player finds the rest).
-            val subs = withTimeoutOrNull(700) { subsJob.await() }.orEmpty()
+            // 0.9.52 (phone): not waited for at all; the player finds them.
+            val subs = if (BuildConfig.IS_TV) withTimeoutOrNull(700) { subsJob.await() }.orEmpty() else if (subsJob.isCompleted) subsJob.await() else emptyList()
             val tried = HashSet<String>()
             val bad = failed.getOrPut(id) { java.util.concurrent.ConcurrentHashMap.newKeySet() }
             var lastWhy = ""
@@ -264,6 +266,21 @@ object Prepare {
                 // 0.9.4 (cloudPrep): a link the cloud checked under 10 minutes ago counts as checked (no second request).
                 val cloudPr = if (known == null && Feature.cloudPrep) CloudPrep.probeOf(url) else null
                 if (cloudPr != null) ActLog.add("PLAY", "prepare · ${s.addonName}: checked in the cloud (${cloudPr.size / 1_048_576} MB, ${if (cloudPr.seekable) "seekable" else "not seekable"}) — no second check")
+                // 0.9.49 (phone): a playlist is opened in the waiting player at once, checked at the same time (the check came first).
+                val quickMime = if (BuildConfig.IS_TV || replace || known != null || cloudPr != null) null else StreamType.mimeFor(url, s.fileName())
+                if (quickMime != null) {
+                    put(Prepared(id, "Ready · streaming playlist · $label", 1f, ready = true, item = s, list = list, subs = subs))
+                    readyPlayer(vm, ctx, id, s, url, quickMime, subs, list, resumeMs)
+                    if (Feature.detailTiming) tProbe = android.os.SystemClock.elapsedRealtime()
+                    val p0 = StreamCache.probe(url)
+                    if (p0.ok || state.value?.let { it.key == id && it.playerReady } == true) { Ranker.noteHostOk(url); return true }
+                    lastWhy = p0.error ?: "HTTP ${p0.status}"
+                    if (Preloader.has(id)) Preloader.release(id)
+                    if (state.value?.key == id) state.value = Prepared(id, "Checking another link…", list = list, subs = subs)
+                    bad += url
+                    if (Ranker.isDeadReason(p0.status, p0.type, url)) { Ranker.markDeadUrl(url); Ranker.recordFail(s, "prepare: $lastWhy") }
+                    return false
+                }
                 val pr = known ?: cloudPr ?: StreamCache.probe(url)
                 if (!pr.ok) {
                     // 0.9.1 (cloudFind): a link that came from the cloud was refused (401 / 403 / 410: often a link made for
@@ -301,7 +318,8 @@ object Prepare {
                 // 0.9.42 (phone): a tiny file is never the film (MovieBox now sends an 800 KB clip instead of the movie).
                 if (!BuildConfig.IS_TV && pr.size in 1 until Rules.int(Rules.CHECK_FAKE_MB) * 1024L * 1024) {
                     lastWhy = "only a ${pr.size / 1024} KB clip"; bad += url; Ranker.markDeadUrl(url)
-                    ActLog.add("PLAY", "prepare · ${s.addonName}: $lastWhy, not the title"); return false
+                    ClipWatch.clip(url, id, lastWhy)
+                    ActLog.add("PLAY", "prepare · ${ClipWatch.owner(url) ?: s.addonName}: $lastWhy, not the title"); return false
                 }
                 if (!pr.seekable) { lastWhy = "file can't be jumped inside (not seekable)"; bad += url; return false }
                 // One minute from the start (or from your resume point); very big files: ~15 seconds.
@@ -363,8 +381,10 @@ object Prepare {
             // 0.9.48 (phone): the owner's order (SrcOrder). MovieBox, VegaMovies and 4KHDHub are asked together; the best of them that
             //    works turns the light green. A backup may do so after 4 s, and is replaced when one of the three comes before Play.
             if (ottFirst && !BuildConfig.IS_TV) {
-                val t0 = System.currentTimeMillis()
-                OrigLang.load(vm, id, 1_000)
+                // A copy dropped after opening starts this again: the waits go on counting from the page's opening.
+                val nowMs = System.currentTimeMillis()
+                val t0 = clock[id]?.takeIf { nowMs - it < 40_000 } ?: nowMs.also { clock.clear(); clock[id] = it }
+                val langJob = launch { OrigLang.load(vm, id) }
                 var got: StreamItem? = null
                 val limit = if (hd) 90_000L else 45_000L
                 while (isActive) {
@@ -373,9 +393,23 @@ object Prepare {
                     val waited = System.currentTimeMillis() - t0
                     val done = live.value.second
                     val ranked = withContext(Dispatchers.Default) { vm.rankedCandidates(list, level, quickOnly = false) }.filter { it.stream.url !in tried && it.stream.url !in bad }
+                    // 0.9.52: languages and length from the playlists themselves, before one is chosen.
+                    val unread = ranked.filter { it.isPlaylist() && !ManifestPeek.asked(it.stream.url) }.take(6)
+                    if (unread.isNotEmpty()) { ManifestPeek.ask(unread); if (OrigLang.code() == null) withTimeoutOrNull(300) { langJob.join() } }
+                    val args = lastArgs
+                    var dropped = false
+                    for (s in ranked) {
+                        val u = s.stream.url ?: continue
+                        val len = ManifestPeek.of(u)?.ms ?: continue
+                        val why = if (len <= 0 || args?.id != id) null else if (len < 180_000) "a clip of ${len / 1000} s" else lengthProblem(args!!, s.addonName, len)
+                        if (why != null) { bad += u; dropped = true; if (len < 180_000) ClipWatch.clip(u, id, why); ActLog.add("SWITCH", "prepare · not the title ($why) · ${ClipWatch.owner(u) ?: s.addonName}") }
+                    }
+                    if (dropped) continue
                     val cur = got
                     val pick = (if (cur == null) SrcOrder.now(vm, ranked, waited, done, hd)
                         else SrcOrder.now(vm, ranked.filter { SrcOrder.better(vm, it, cur, hd) }, waited, done, hd)).distinctBy { hostOf(it.stream.url) }.take(3)
+                    // The title's language decides between dubs: a moment for it when the links were quicker.
+                    if (pick.isNotEmpty() && OrigLang.code() == null && langJob.isActive && waited < 2_500) { withTimeoutOrNull(700) { langJob.join() }; if (OrigLang.code() != null) continue }
                     var won = false
                     for ((i, s) in pick.withIndex()) {
                         s.stream.url?.let { tried += it }
@@ -564,6 +598,7 @@ object Prepare {
                         ?: a?.let { foreignOnly(it.vm, s, p) }
                     if (why == null) {
                         state.value = cur.copy(playerReady = true)
+                        ClipWatch.ok(url, id)
                         // 0.9.1 (detailTiming): where the time went, from the title page opening to green.
                         if (Feature.detailTiming) {
                             val now = android.os.SystemClock.elapsedRealtime()

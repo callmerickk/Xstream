@@ -214,7 +214,7 @@ object Call {
     private var egl: EglBase? = null
     private var audioSrc: AudioSource? = null
     private var audioTrack: AudioTrack? = null
-    private var capturer: CameraVideoCapturer? = null
+    private var capturer: org.webrtc.VideoCapturer? = null
     private var texHelper: SurfaceTextureHelper? = null
     private var videoSrc: VideoSource? = null
     private var videoTrack: VideoTrack? = null
@@ -435,6 +435,7 @@ object Call {
                         PeerConnection.IceConnectionState.CHECKING -> if (status.value != "Connected") status.value = "Connecting call…"
                         PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
                             offers.remove(uid); status.value = "Connected"; logRoute(peer); linked.value = linked.value + uid
+                            if (screenOn.value) tellScreen()
                             peer?.let { if (it.lostAt > 0L) ActLog.add("ROOM", "call · back after ${(System.currentTimeMillis() - it.lostAt) / 100 / 10.0} s"); it.lostAt = 0L }
                             if (Feature.wt2 && dataSaver.value) peer?.let { tellSaver(it) }   // 0.9.8: a new call learns we're saving
                         }
@@ -496,7 +497,11 @@ object Call {
                 val st = CallSteps.of(p.step)
                 p.audioT?.sender?.let { a -> val ap = a.parameters; ap.encodings.forEach { it.bitratePriority = 4.0; it.networkPriority = org.webrtc.Priority.HIGH }; a.parameters = ap }
                 prm.degradationPreference = RtpParameters.DegradationPreference.BALANCED
-                prm.encodings.forEach { it.maxBitrateBps = st.max; it.minBitrateBps = 30_000; it.maxFramerate = st.fps; it.scaleResolutionDownBy = st.scale }
+                if (screenOn.value) {
+                    // A screen has to stay readable: fewer pictures a second before a smaller one.
+                    prm.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                    prm.encodings.forEach { it.maxBitrateBps = st.max; it.minBitrateBps = 30_000; it.maxFramerate = minOf(st.fps, if (p.step >= 3) 6 else 20); it.scaleResolutionDownBy = minOf(st.scale, 1.5) }
+                } else prm.encodings.forEach { it.maxBitrateBps = st.max; it.minBitrateBps = 30_000; it.maxFramerate = st.fps; it.scaleResolutionDownBy = st.scale }
                 s.parameters = prm
                 if (!p.rated) { p.rated = true; p.pc.setBitrate(30_000, 1_200_000, 3_000_000) }   // starts at 1.2 Mbps instead of creeping up from 300 kbps
                 return@runCatching
@@ -619,6 +624,7 @@ object Call {
             // 0.9.41: a friend's reaction in a call (older apps ignore it).
             // 0.9.49: the friend's phone lost the way to us (older apps never send it).
             "heal" -> peers[from]?.takeIf { it.offerer }?.let { heal(it, true) }
+            "scr" -> friendScreens.value = if (msg["on"]?.jsonPrimitive?.contentOrNull == "true") friendScreens.value + from else friendScreens.value - from
             "react" -> msg["e"]?.jsonPrimitive?.contentOrNull?.take(8)?.let { callReacts.tryEmit(it) }
             "offer" -> {
                 val cid = msg["c"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -736,11 +742,62 @@ object Call {
     }
 
     fun setCam(on: Boolean) {
+        if (screenOn.value) { stopScreen(on); return }
         camOn.value = on
         scope.launch {
             if (on) startCamera() else stopCamera()
             renegotiate()
             Together.announce()
+        }
+    }
+
+    // ── 0.9.53: your screen instead of your camera ──
+    /** True while this phone's screen is sent. */
+    val screenOn = MutableStateFlow(false)
+    /** Friends whose picture is their screen now (shown whole, not cropped). */
+    val friendScreens = MutableStateFlow<Set<String>>(emptySet())
+    private var camBefore = false
+    private fun tellScreen() = peers.keys.toList().forEach { u -> Together.signal(u, buildJsonObject { put("t", "scr"); put("on", screenOn.value) }) }
+
+    /** [data] is Android's own answer to "share your screen?"; the call's service must already run with the type mediaProjection. */
+    fun startScreen(data: android.content.Intent) {
+        scope.launch {
+            val ctx = app ?: return@launch
+            val f = ensureFactory() ?: return@launch
+            camBefore = camOn.value
+            stopCamera()
+            val ok = runCatching {
+                val b = (ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).let { w ->
+                    if (android.os.Build.VERSION.SDK_INT >= 30) w.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+                    else android.util.DisplayMetrics().also { @Suppress("DEPRECATION") w.defaultDisplay.getRealMetrics(it) }.let { it.widthPixels to it.heightPixels }
+                }
+                val k = minOf(1.0, 1600.0 / maxOf(b.first, b.second))
+                val src = f.createVideoSource(true)
+                val helper = SurfaceTextureHelper.create("screen", egl?.eglBaseContext)
+                val cap = org.webrtc.ScreenCapturerAndroid(data, object : android.media.projection.MediaProjection.Callback() {
+                    override fun onStop() { scope.launch { if (screenOn.value) { ActLog.add("ROOM", "call · Android ended the screen share"); stopScreen() } } }
+                })
+                capturer = cap; texHelper = helper; videoSrc = src
+                cap.initialize(helper, ctx, src.capturerObserver)
+                cap.startCapture((b.first * k).toInt() and 1.inv(), (b.second * k).toInt() and 1.inv(), 20)
+                videoTrack = f.createVideoTrack("screen", src)
+            }.onFailure { ActLog.add("ROOM", "call · the screen couldn't be shared: ${it.javaClass.simpleName} ${it.message}") }.isSuccess
+            if (!ok) { stopCamera(); if (camBefore) startCamera() else camOn.value = false; renegotiate(); Together.announce(); return@launch }
+            screenOn.value = true; camOn.value = true
+            ActLog.add("ROOM", "call · sharing the screen")
+            renegotiate(); Together.announce(); tellScreen()
+        }
+    }
+    /** Back to the camera if it was on before, else no picture. */
+    fun stopScreen(camera: Boolean = camBefore) {
+        scope.launch {
+            if (!screenOn.value) return@launch
+            screenOn.value = false
+            stopCamera()
+            camOn.value = camera
+            if (camera) startCamera()
+            renegotiate(); Together.announce(); tellScreen()
+            ActLog.add("ROOM", "call · screen share ended")
         }
     }
 
@@ -798,7 +855,7 @@ object Call {
 
     fun flip() {
         frontCam.value = !frontCam.value
-        scope.launch { capturer?.switchCamera(null) }
+        scope.launch { (capturer as? CameraVideoCapturer)?.switchCamera(null) }
     }
 
     fun setHear(on: Boolean) {
@@ -816,7 +873,7 @@ object Call {
             sigJob?.cancel(); sigJob = null
             statsJob?.cancel(); statsJob = null
             if (Feature.wt2) { saverJob?.cancel(); saverJob = null; dataSaver.value = false; quality.value = emptyMap() }
-            room = null; unwatchNet()
+            room = null; unwatchNet(); friendScreens.value = emptySet()
             peers.keys.toList().forEach { close(it) }
             stopCamera()
             runCatching { audioTrack?.dispose() }; audioTrack = null

@@ -1,4 +1,28 @@
-Xstream 0.9.49
+Xstream 0.9.53
+
+Xconnect:
+• Share your screen in a call: one app or the entire screen. Your friend sees it whole, and one tap stops it.
+• When someone mutes, the other side sees it.
+• A soft calling sound until the friend's phone rings, then the normal ring.
+• A GIF or video profile picture now moves for your friends too, in lists, chats and calls.
+• A chat background shows for both of you. You can still keep one only for yourself.
+• Calls and messages can reach you when Xstream is closed. It starts working when the server has its Firebase key.
+
+---
+
+Xstream 0.9.52
+
+Green light, much sooner:
+• The app stopped its own searches for the title you had just opened: fixed.
+• Languages and length are read before a copy is opened, so a wrong dub or a short clip no longer costs 3 seconds.
+• The card in front on Home and the top search result are looked up before you open them.
+• MovieBoxIN is asked first.
+• Sources that keep sending 1 MB clips switch themselves off, with a note.
+• A slow subtitle server no longer holds up the video or a language change.
+
+---
+
+Xstream 0.9.51
 
 Xconnect:
 • Video calls carry on when the internet gets weak: the picture gets smaller, then grows back. No blank or black screens.
@@ -9,6 +33,25 @@ Xconnect:
 • Edit your messages, or delete them for both. Undo for 5 seconds.
 • Hold an emoji to make it a favourite: it comes first in your quick reactions.
 • Private chats open at once.
+
+---
+
+Xstream 0.9.50
+
+Language changes don't hang:
+• Changing the language takes a few seconds at most: when the smooth way is stuck, it opens directly.
+• The app knows better which language you're hearing, so better copies fade in more often.
+
+---
+
+Xstream 0.9.49
+
+Quicker green light:
+• The light turns green sooner: the first link is used the moment it is found.
+• MovieBox: the source that answers fastest on your phone is asked first, the others are its backup.
+• Films and shows that aren't English start in Hindi.
+• Changing the language fades in much sooner.
+• VegaMovies and RogMovies fade in before 4KHDHub; MovieBox's own file when neither is there.
 
 ---
 

@@ -13,7 +13,23 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-    Release("0.9.49", "28 Dec 2026", "Calls that never go blank, a new chat look", listOf(
+    Release("0.9.53", "28 Dec 2026", "Screen sharing and backgrounds for two", listOf(
+        "Share your screen in a call: one app or the entire screen. Your friend sees it whole, and one tap stops it",
+        "When someone mutes, the other side sees it",
+        "A soft calling sound until the friend's phone rings, then the normal ring",
+        "A GIF or video profile picture now moves for your friends too, in lists, chats and calls",
+        "A chat background shows for both of you. You can still keep one only for yourself",
+        "Calls and messages can reach you when Xstream is closed. It starts working when the server has its Firebase key",
+    )),
+    Release("0.9.52", "28 Dec 2026", "Green light, much sooner", listOf(
+        "The app stopped its own searches for the title you had just opened: fixed",
+        "Languages and length are read before a copy is opened, so a wrong dub or a short clip no longer costs 3 seconds",
+        "The card in front on Home and the top search result are looked up before you open them",
+        "MovieBoxIN is asked first",
+        "Sources that keep sending 1 MB clips switch themselves off, with a note",
+        "A slow subtitle server no longer holds up the video or a language change",
+    )),
+    Release("0.9.51", "28 Dec 2026", "Calls that never go blank, a new chat look", listOf(
         "Video calls carry on when the internet gets weak: the picture gets smaller, then grows back. No blank or black screens",
         "Switching between Wi-Fi and mobile data no longer interrupts a call",
         "GIF backgrounds and GIFs in chats play everywhere in Xconnect",
@@ -22,6 +38,17 @@ private val UserReleases get() = listOf(
         "Edit your messages, or delete them for both. Undo for 5 seconds",
         "Hold an emoji to make it a favourite: it comes first in your quick reactions",
         "Private chats open at once",
+    )),
+    Release("0.9.50", "28 Dec 2026", "Language changes don't hang", listOf(
+        "Changing the language takes a few seconds at most: when the smooth way is stuck, it opens directly",
+        "The app knows better which language you're hearing, so better copies fade in more often",
+    )),
+    Release("0.9.49", "28 Dec 2026", "Quicker green light", listOf(
+        "The light turns green sooner: the first link is used the moment it is found",
+        "MovieBox: the source that answers fastest on your phone is asked first, the others are its backup",
+        "Films and shows that aren't English start in Hindi",
+        "Changing the language fades in much sooner",
+        "VegaMovies and RogMovies fade in before 4KHDHub; MovieBox's own file when neither is there",
     )),
     Release("0.9.48", "28 Dec 2026", "MovieBox, VegaMovies and 4KHDHub first", listOf(
         "Every title asks MovieBox, VegaMovies and 4KHDHub first, all at once. The others are the backup",
@@ -809,13 +836,39 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
-    Release("0.9.49", "28 Dec 2026", "Call steps and ICE restart, floating chat bars, edit and delete for both (versionCode 111)", listOf(
+    Release("0.9.53", "28 Dec 2026", "Screen share, mute sign, shared background, push (versionCode 115)", listOf(
+        "Call.startScreen / stopScreen (ScreenCapturerAndroid, long side 1600, 20 fps, resolution kept), signal scr, service type mediaProjection; CallVideo shows a shared screen in its own shape",
+        "Mute sign from RoomMember.mic after 0.9 s; XcRingback 1 = calling pulse (AudioTrack), 2 = ringing",
+        "XcFaces: imgs/<chat>/avm_<uid> = up to 40 frames of 160 px in one JPEG, drawn on a Canvas, still in battery saver",
+        "XcWalls.share / look: imgs/<chat>/wallv and wall, inbox pic with plan wall, 4.5 MB limit for GIF and video, Tenor GIFs by address",
+        "XcPush.kt: Firebase Messaging wake-ups (call, msg, test) without content, XcRingService (type phoneCall); You tab: Try it, app settings, lock screen permission",
+    )),
+    Release("0.9.52", "28 Dec 2026", "focus() fix, ManifestPeek, LookAhead, ClipWatch (versionCode 114)", listOf(
+        "PluginSources.focus / trimExcept: the title id is after the LAST | of the key (the open title's own searches were cancelled); sharedK atomic; withDeadline cancels with its caller",
+        "ManifestPeek: DASH / HLS audio languages + duration before choosing; SrcOrder.lang trusts them over names; Prepare keeps its clock over restarts and doesn't wait for subtitles",
+        "MovieBox plugins keyed one by one (only one of three ran, the others copied its answer); order MovieBoxIN, Phisher, CNCVerse; AllForU's off once",
+        "LookAhead: Liquid deck front card, poster held, top search result; MovieBox link + playlist only",
+        "Hidden players: no text track, ready at 0.5 s loaded; heavy plugins after 3 s; browse-only shelves not asked; > 1080p files after 4 s",
+    )),
+    Release("0.9.51", "28 Dec 2026", "Call steps and ICE restart, floating chat bars, edit and delete for both (versionCode 113)", listOf(
         "Call: heal() = ICE restart on the same connection every 3 s while lost (signal type heal for the side that didn't call), default-network callback; rebuilt only after 25 s",
         "CallSteps: 720/480/360/240/180p by availableOutgoingBitrate, up after 4 s; min bitrate 30 kbps (was 150, below it no video was sent), audio first; presence 75 s, call dropped after 60 s",
         "CallBody keeps the last track and the friend's last known camera state; no Reconnecting text, Weak connection after 6 s",
         "XcImages.init in XconnectActivity and XcPrivateActivity (Coil GIF decoder was only set by MainActivity / MusicActivity)",
         "XcChatScreen: list under floating bars, picked messages, XcQuickReact popup, XcEmojiFav, XcEmojiGrid; Social.editLine (text + ed), deleteLine",
         "XcPrivateActivity: one warm WebView behind the list, page functions xgGo / xgPad / xgBack, placeholder until APP.shown; works with the older page too",
+    )),
+    Release("0.9.50", "28 Dec 2026", "Language change 5 s limit, heardLang for CNCVerse labels", listOf(
+        "ottSwapTo (Audio →): 5 s to open (was 25), then switchTo; the failure line says the player's state",
+        "heardLang: \"original + english\" / \"hindi + english\" labels on one-track copies (owner's log: a Telugu film heard as English)",
+    )),
+    Release("0.9.49", "28 Dec 2026", "Links as they come, MbSpeed, ladder before lane (versionCode 111)", listOf(
+        "modeStreams: light plugins hand over each link at once (partial); alternative names no longer hold up Latin titles (was up to 2 s); a playlist opens in the waiting player while it is checked",
+        "MbSpeed: MovieBox sources timed to the first link for 5 titles, then the fastest first (again every 15th title)",
+        "OrigLang.order: English → English; anything else → Hindi, then the original (Indian) or English (foreign)",
+        "ottSwapTo: tapped changes open 1.5 s or more ahead (was at least 8 s); automatic length limit 4 s on phones; one untagged track counts when the file names one language",
+        "Phones: the ladder (Vega / Rog, 4KHDHub after 25 s, MovieBox MP4 last) runs before the quality lane; starts after 10 s with 15 s loaded",
+        "Activity log upload: TITLE timings, links per plugin, source speed",
     )),
     Release("0.9.48", "28 Dec 2026", "SrcOrder, OrigLang, strict fade, next episode at 70 % (versionCode 110)", listOf(
         "SrcOrder: MovieBox · Vega / Rog · 4KHDHub (light, asked together) → OTT → HDHub4U → rest → Nuvio; backups after 4 s, unnamed / <720p after 9 s; used by Prepare, the player's search and rankedCandidates",

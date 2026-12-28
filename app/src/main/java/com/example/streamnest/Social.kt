@@ -129,6 +129,8 @@ object Social {
     private suspend fun inbox(to: String, m: SocialMsg) {
         if (to.isBlank() || to == me) return
         send("POST", "inbox/$to", Api.json.encodeToJsonElement(SocialMsg.serializer(), m.copy(from = me, fromName = myName, sent = System.currentTimeMillis())))
+        // 0.9.53: their phone may have Xstream closed.
+        if (m.t == "msg" || m.t == "call" && m.plan == "ring") XcPush.wake(to, if (m.t == "msg") "msg" else "call")
     }
 
     /** 0.9.43: "typing…" for a friend's phone. One place per person (inbox/<friend>/typ_<you>), so it never piles up; the

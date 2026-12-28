@@ -24,7 +24,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.InputStream
 
-/** 0.9.45: a chat's own background: a picture, a GIF or a silent video of up to 15 s. Kept on this phone, only you see it. */
+/** 0.9.45: a chat's own background: a picture, a GIF or a silent video of up to 15 s. 0.9.53: for everyone in the chat, or only you. */
 object XcWalls {
     private const val MAX = 25L * 1024 * 1024
     val changed = MutableStateFlow(0)
@@ -61,7 +61,7 @@ object XcWalls {
                 if (ms > 15_500) return "The video must be 15 seconds or shorter"
             }
             tmp.copyTo(file(ctx, chat), true)
-            sp(ctx).edit().putString("k_$chat", kind).apply(); changed.value++
+            sp(ctx).edit().putString("k_$chat", kind).remove("l_$chat").apply(); changed.value++
             return null
         } finally { tmp.delete() }
     }
@@ -78,8 +78,57 @@ object XcWalls {
             Api.http.newCall(Request.Builder().url(real).header("User-Agent", "Mozilla/5.0").build()).execute().use { r ->
                 if (!r.isSuccessful) "The site didn't give the file (error ${r.code})" else r.body?.byteStream()?.use { take(ctx, chat, it) } ?: "That file is empty"
             }
-        }.getOrDefault("Couldn't download that link")
+        }.getOrDefault("Couldn't download that link").also { if (it == null && tenor.matches(real)) sp(ctx).edit().putString("l_$chat", real).apply() }
     }
+
+    // ── 0.9.53: the same background for everyone in the chat ──
+    // imgs/<chat>/wallv = "when;who;darkness;kind" (small, looked at when the chat opens) and imgs/<chat>/wall = the picture,
+    // GIF or video itself (or the address of a Tenor GIF). The newest one wins, also over a background only you had.
+    private val tenor = Regex("""https://(media\d*|c)\.tenor\.com/[\w./%-]{10,200}""")
+    private const val MAX_SHARE = 4_500_000L
+    fun forBoth(ctx: Context) = sp(ctx).getBoolean("both", true)
+    fun setForBoth(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("both", on).apply(); changed.value++ }
+
+    /** Shows this phone's background to the others too ([preset] = one of the built-in ones, -1 = none). Null = done, else why not. */
+    suspend fun share(ctx: Context, chat: String, preset: Int = -1): String? = withContext(Dispatchers.IO) {
+        val me = Social.me; if (me.isBlank()) return@withContext "Sign in first"
+        val at = System.currentTimeMillis(); val kind = kind(ctx, chat); val f = file(ctx, chat)
+        val link = sp(ctx).getString("l_$chat", null)
+        val body = when {
+            kind == null -> null
+            link != null -> link
+            kind == "img" -> {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; android.graphics.BitmapFactory.decodeFile(f.path, o)
+                var n = 1; while (maxOf(o.outWidth, o.outHeight) / (n * 2) >= 1600) n *= 2
+                val b = runCatching { if (android.os.Build.VERSION.SDK_INT >= 28) android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(f)) { d, _, _ -> d.setTargetSampleSize(n); d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE }
+                    else android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = n }) }.getOrNull() ?: return@withContext "Couldn't share this picture. Only you see it"
+                val out = java.io.ByteArrayOutputStream(); b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out); android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+            }
+            f.length() > MAX_SHARE -> return@withContext "This file is over 4.5 MB, so only you see it"
+            else -> android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+        }
+        val ok = (if (body == null) Social.send("DELETE", "imgs/$chat/wall", quiet = true) else Social.send("PUT", "imgs/$chat/wall", kotlinx.serialization.json.JsonPrimitive(body), quiet = true)) != null &&
+            Social.send("PUT", "imgs/$chat/wallv", kotlinx.serialization.json.JsonPrimitive("$at;$me;${dim(ctx, chat)};${kind ?: if (preset >= 0) "p$preset" else "none"}"), quiet = true) != null
+        if (!ok) { ActLog.add("XC", "chat background: couldn't be shared"); return@withContext "Couldn't share it. Only you see it for now" }
+        sp(ctx).edit().putLong("a_$chat", at).apply()
+        Social.chats.value.firstOrNull { it.id == chat }?.members?.keys?.filter { it != me }?.forEach { runCatching { Social.sendRaw(it, SocialMsg(t = "pic", item = chat, plan = "wall")) } }
+        null
+    }
+    private val looking = kotlinx.coroutines.sync.Mutex()
+    /** Takes the background somebody in this chat set for everyone, when it is newer than this phone's. */
+    suspend fun look(ctx: Context, chat: String) = withContext(Dispatchers.IO) { looking.lock(); try {
+        val v = (Social.get("imgs/$chat/wallv", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.split(';') ?: return@withContext
+        val at = v.getOrNull(0)?.toLongOrNull() ?: return@withContext; val kind = v.getOrNull(3).orEmpty()
+        if (at <= sp(ctx).getLong("a_$chat", 0L) || at > System.currentTimeMillis() + 86_400_000L) return@withContext
+        if (kind == "none" || kind.startsWith("p")) { clear(ctx, chat); kind.drop(1).toIntOrNull()?.takeIf { kind.startsWith("p") }?.let { SocialXcStore.setWallpaper(chat, it) } }
+        else {
+            val b = (Social.get("imgs/$chat/wall", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content ?: return@withContext
+            val why = if (b.startsWith("https://")) { if (tenor.matches(b)) fromLink(ctx, chat, b) else "not a Tenor address" } else runCatching { android.util.Base64.decode(b, android.util.Base64.NO_WRAP).inputStream().use { take(ctx, chat, it) } }.getOrDefault("broken")
+            if (why != null) { ActLog.add("XC", "shared background: $why"); return@withContext }
+            v.getOrNull(2)?.toFloatOrNull()?.let { setDim(ctx, chat, it.coerceIn(0f, 0.85f)) }
+        }
+        sp(ctx).edit().putLong("a_$chat", at).apply(); changed.value++
+    } finally { looking.unlock() } }
 }
 
 /** Draws the chat's own background (nothing when it has none). A video stands still in battery saver and stops with the chat. */
@@ -87,6 +136,7 @@ object XcWalls {
 internal fun XcWallView(chat: String) {
     val ctx = LocalContext.current
     val n by XcWalls.changed.collectAsState()
+    LaunchedEffect(chat) { runCatching { XcWalls.look(ctx, chat) } }
     val kind = remember(chat, n) { XcWalls.kind(ctx, chat) } ?: return
     val f = remember(chat) { XcWalls.file(ctx, chat) }
     val ver = remember(chat, n) { f.lastModified() }

@@ -13,6 +13,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
@@ -103,6 +104,9 @@ object PluginSources {
             val orig = (arr[if (series) "original_name" else "original_title"] as? kotlinx.serialization.json.JsonPrimitive)?.content
             // 0.9.9: TMDB's English name (find answers in en-US): first for a name in another script.
             val en = (arr[if (series) "name" else "title"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            // 0.9.49: the English name is usable at once; the other names follow.
+            OrigLang.learn(imdb, (arr["original_language"] as? kotlinx.serialization.json.JsonPrimitive)?.content)
+            if (!BuildConfig.IS_TV && !latin(name) && en != null) altOf[altKey(name)] = listOf(en)
             val alt = Api.json.parseToJsonElement(Api.get("https://api.themoviedb.org/3/${if (series) "tv" else "movie"}/$id/alternative_titles?api_key=$key")) as kotlinx.serialization.json.JsonObject
             val list = ((alt["results"] ?: alt["titles"]) as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { e ->
                 val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
@@ -220,7 +224,7 @@ object PluginSources {
      */
     fun neverSkip(n: String): Boolean = n.lowercase().let { "netflix" in it || "prime" in it || "hotstar" in it || "4k" in it || "hdhub" in it || "m player" in it || "mplayer" in it }
     /** Disney / Marvel / Star Wars / Pixar shelves: browse-only, never return links — not asked on TV. */
-    fun browseShelf(n: String): Boolean = n.trim().lowercase().let { it == "disney" || it == "marvel" || it == "star wars" || it == "pixar" }
+    fun browseShelf(n0: String): Boolean = n0.removePrefix("CloudStream · ").trim().lowercase().let { it == "disney" || it == "marvel" || it == "star wars" || it == "pixar" }
     /** Languages of India (TMDB codes): RogMovies is for these titles, VegaMovies for the rest. */
     private val indianLangs = setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "or", "as", "ur", "bh", "sa")
     private val indianOf = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -528,15 +532,20 @@ object PluginSources {
      * for the request already running instead of starting another.
      */
     private val answers = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, kotlinx.coroutines.Deferred<List<StreamItem>>>>()
+    /** 0.9.49: "<plugin>|<title>" → the links it has found so far, while it is still looking. */
+    private val partial = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.flow.MutableStateFlow<List<StreamItem>>>()
     private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private suspend fun shared(api: MainAPI, id: String, fetch: suspend () -> List<StreamItem>): List<StreamItem> = sharedK("${apiKey(api)}|$id", fetch)
     /** 0.9.78: the same shared answer for any key ("<source>|<title id>"): Nuvio plugins too, so an answer that comes
      *  after the player stopped listening is kept and the next look-up gets it at once. */
     private suspend fun sharedK(k: String, fetch: suspend () -> List<StreamItem>): List<StreamItem> {
         val now = System.currentTimeMillis()
-        val cur = answers[k]
-        val d = if (cur != null && now - cur.first < 10 * 60_000L && !(cur.second.isCompleted && runCatching { cur.second.getCompleted() }.getOrNull().isNullOrEmpty() && now - cur.first > 60_000L)) cur.second
+        val d = synchronized(answers) {
+            val cur = answers[k]
+            if (cur != null && now - cur.first < 10 * 60_000L && !(cur.second.isCompleted && runCatching { cur.second.getCompleted() }.getOrNull().isNullOrEmpty() && now - cur.first > 60_000L)) cur.second
             else bg.async { runCatching { fetch() }.getOrDefault(emptyList()) }.also { answers[k] = now to it }
+        }
+        if (partial.size > 200) partial.clear()
         if (answers.size > 400) answers.entries.filter { now - it.value.first > 10 * 60_000L }.forEach { answers.remove(it.key) }
         // 0.9.77: a search stopped by [focus] (you moved to another title) answers "nothing" to anyone still waiting.
         return try { d.await() } catch (e: kotlinx.coroutines.CancellationException) {
@@ -549,7 +558,7 @@ object PluginSources {
         val keep = setOfNotNull(id.substringBefore(':'), playingKey?.substringBefore(':'))
         var n = 0
         answers.entries.toList().forEach { e ->
-            val tid = e.key.substringAfter('|').substringBefore(':')
+            val tid = e.key.substringAfterLast('|').substringBefore(':')   // 0.9.52: keys are "<class>|<name>|<address>|<title>": the title you opened was never recognised and its own searches were stopped
             if (tid !in keep && !e.value.second.isCompleted) { e.value.second.cancel(); answers.remove(e.key); n++ }
         }
         if (n > 0) ActLog.add("PLUGIN", "stopped $n search(es) for titles you left")
@@ -560,7 +569,7 @@ object PluginSources {
     /** 0.9.77: memory short — keep only the answers for the title on screen / playing. */
     fun trimExcept(id: String?) {
         val keep = setOfNotNull(id?.substringBefore(':'), playingKey?.substringBefore(':'))
-        answers.keys.filter { it.substringAfter('|').substringBefore(':') !in keep }.forEach { k -> answers.remove(k)?.second?.cancel() }
+        answers.keys.filter { it.substringAfterLast('|').substringBefore(':') !in keep }.forEach { k -> answers.remove(k)?.second?.cancel() }
     }
     /** TV 0.9.14: every plugin answer already in for [id] (the play search's results; nothing is asked again). */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -614,12 +623,17 @@ object PluginSources {
             runOf["${core(meta.name)}|$year"] = year to maxOf(year, end)
         }
         // TMDB's other names for the title (a plugin's site may list it under one of them), at most 2 s.
-        kotlinx.coroutines.withTimeoutOrNull(2_000) { runCatching { loadAltNames(vm, id.substringBefore(':'), meta.name, series) } }
+        // 0.9.49 (phone): only waited for when the name is in another script (every title waited up to 2 s before anything was asked).
+        if (BuildConfig.IS_TV) kotlinx.coroutines.withTimeoutOrNull(2_000) { runCatching { loadAltNames(vm, id.substringBefore(':'), meta.name, series) } }
+        else {
+            val names = bg.launch { runCatching { loadAltNames(vm, id.substringBefore(':'), meta.name, series) } }
+            if (!latin(meta.name) && englishFor(meta.name) == null) kotlinx.coroutines.withTimeoutOrNull(2_000) { while (names.isActive && englishFor(meta.name) == null) kotlinx.coroutines.delay(40) }
+        }
         // TV 0.8.7: VegaMovies for foreign titles, RogMovies for Indian ones (each is only asked for what it carries).
         val indian = if (BuildConfig.IS_TV) runCatching { isIndian(vm, id.substringBefore(':')) }.getOrNull() else null
         fun tvAsk(n: String): Boolean {
+            if (browseShelf(n)) return false   // 0.9.52: phones too
             if (!BuildConfig.IS_TV) return true
-            if (browseShelf(n)) return false
             val l = n.lowercase()
             if (indian == true && "vegamovies" in l) return false
             if (indian == false && "rogmovies" in l) return false
@@ -642,6 +656,8 @@ object PluginSources {
             var pending = entries.size + (if (nuvio.isEmpty()) 0 else 1) + (if (direct != null) 1 else 0)
             if (pending == 0) { send(emptyList<StreamItem>() to true); return@coroutineScope }
             suspend fun add(l: List<StreamItem>, delta: Int = -1) = lock.withLock {
+                // The finished answer's copies carry the subtitles: they replace the ones shown while it was looking.
+                if (!BuildConfig.IS_TV && l.isNotEmpty()) { val u = l.mapNotNullTo(HashSet()) { it.stream.url }; acc.removeAll { it.stream.url in u } }
                 acc += l.filter { keep(it) && !it.isInstantDownload() && !TitleMatch.wrong(it, type, id) && !vm.extHides(it) }
                 pending += delta
                 send(acc.distinctBy { it.stream.url } to (pending <= 0))
@@ -650,7 +666,7 @@ object PluginSources {
             // 0.9.4 (lightPlugins): only the light plugins run now; a heavy one counts as answered at once and runs later,
             // quietly, only if nothing playable came from the light ones within the plugin wait (HeavyGate). Tests ask all.
             val gate = Feature.lightPlugins && !BuildConfig.IS_TV && !all
-            HeavyGate.begin(id)
+            if (BuildConfig.IS_TV || only != setOf(MB_ANY)) HeavyGate.begin(id)   // a look ahead (LookAhead) doesn't start the clock
             suspend fun heavyLater(name: String, fetch: suspend () -> List<StreamItem>) {
                 add(emptyList())
                 if (!HeavyGate.await(id)) { ActLog.add("PLUGIN", "$name: not run on the phone (light plugins had something) · $id"); return }
@@ -663,6 +679,11 @@ object PluginSources {
                 if (gate) HeavyGate.noteLight(id, l)
                 add(l)
             }
+            // 0.9.49 (phone): the MovieBox source that is fastest here goes first; the others come when it has nothing, or a little later.
+            if (!BuildConfig.IS_TV) MbSpeed.init(ctx)
+            val mbAll = if (BuildConfig.IS_TV) emptyList() else entries.filter { MbSpeed.isMb(it) }
+            val mbPlace = if (mbAll.isEmpty() || all) null else MbSpeed.places(mbAll, id)
+            val mbFirst = kotlinx.coroutines.CompletableDeferred<Boolean>()
             entries.forEach { e -> jobs += launch {
                 val reg = runCatching { CsPlugins.ensureLoaded(e) }.onFailure { x -> ActLog.add("PLUGIN", "${e.name}: not loaded — ${x.message ?: x.javaClass.simpleName}".take(200)) }.getOrNull()
                 val apis = reg?.apis?.filter { wanted(csDisplayName(it.name)) && !musicOnly(it) && tvAsk(it.name) }.orEmpty()
@@ -681,13 +702,36 @@ object PluginSources {
                     val isMb = api.name.contains("moviebox", true)
                     val got = if (isMb && direct != null) direct.await() else null
                     if (got != null && got.isNotEmpty()) { MovieBoxDirect.noteOk(); add(emptyList()); return@launch }
-                    val l = shared(api, id) {
+                    // 0.9.49 (phone): each link is used the moment the plugin finds it (MovieBox lists every dub before it is done).
+                    val pk = if (isMb && !BuildConfig.IS_TV) "${e.key}|$id" else "${apiKey(api)}|$id"   // three plugins are called "MovieBox": each has its own answer (0.9.52)
+                    val part = if (BuildConfig.IS_TV) null else partial.getOrPut(pk) { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }
+                    val place = if (isMb) mbPlace?.get(e.key) ?: 0 else 0
+                    if (place > 0) { if (kotlinx.coroutines.withTimeoutOrNull(700L * place) { mbFirst.await() } == true) kotlinx.coroutines.delay(4_000) }
+                    val tAsk = System.currentTimeMillis()
+                    val firstAt = java.util.concurrent.atomic.AtomicLong(0)
+                    val feed = part?.let { f -> launch { f.collect { x -> if (x.isNotEmpty()) {
+                        firstAt.compareAndSet(0, System.currentTimeMillis())
+                        if (isMb) mbFirst.complete(true)
+                        ClipWatch.note(e, x)
+                        if (gate) HeavyGate.noteLight(id, x)
+                        add(x, delta = 0)
+                    } } } }
+                    var fresh = false
+                    val l = sharedK(pk) {
+                        fresh = true
+                        part?.value = emptyList()
                         val run: suspend () -> List<StreamItem> = {
                             if (BuildConfig.IS_TV && TvWeak.on && !isOttName(api.name)) tvGate.withPermit { linksFrom(api, meta.name, year, series, season, episode) }
-                            else linksFrom(api, meta.name, year, series, season, episode)
+                            else linksFrom(api, meta.name, year, series, season, episode, onLink = part?.let { f -> { s: StreamItem -> f.update { (it + s).takeLast(120) } } })
                         }
                         // 0.9.7 (dataDiet): MovieBox answers are reused for 30 min (one ask per title, not one per ladder / prep call).
-                        if (Feature.dataDiet && isMb && !BuildConfig.IS_TV) MovieBoxCache.links("${api.name}|$id", run) else run()
+                        if (Feature.dataDiet && isMb && !BuildConfig.IS_TV) MovieBoxCache.links("${e.key}|$id", run) else run()
+                    }
+                    feed?.cancel()
+                    if (!BuildConfig.IS_TV) ClipWatch.note(e, l)
+                    if (!BuildConfig.IS_TV && isMb) {
+                        if (l.isNotEmpty()) mbFirst.complete(true) else if (place == 0 && mbPlace != null) mbFirst.complete(false)
+                        if (fresh) MbSpeed.note(e, if (l.isEmpty()) null else (firstAt.get().takeIf { it > 0 } ?: System.currentTimeMillis()) - tAsk, id)
                     }
                     if (isMb && got != null && l.isNotEmpty()) MovieBoxDirect.noteBroken("nothing found for \"${meta.name}\" while ${api.name} found ${l.size}")
                     // Timing of each plugin (Activity log → PLUGIN), to see which one is slow.
@@ -797,7 +841,7 @@ object HeavyGate {
             kotlinx.coroutines.delay(200)
         }
     }
-    private const val HEAD_START_MS = 1_500L
+    private const val HEAD_START_MS = 3_000L   // 0.9.52: ten more sites asked at 1.5 s slowed the first three down
 }
 
 /**

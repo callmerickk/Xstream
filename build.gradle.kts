@@ -24,6 +24,7 @@ subprojects {
             "implementation"(platform("com.google.firebase:firebase-bom:33.5.1"))
             "implementation"("com.google.firebase:firebase-crashlytics")
             "implementation"("com.google.firebase:firebase-perf")
+            "implementation"("com.google.firebase:firebase-messaging")   // 0.9.53: Xconnect calls when the app is closed
         }
     }
 }

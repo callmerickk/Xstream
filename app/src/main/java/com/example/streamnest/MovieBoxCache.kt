@@ -47,7 +47,7 @@ object MovieBoxCache {
     suspend fun links(key: String, fetch: suspend () -> List<StreamItem>): List<StreamItem> {
         runCatching { lookup(key) }.getOrNull()?.let { ActLog.add("MBCACHE", "hit · $key · ${it.size} links"); return it }
         return Singleflight.run("mb|$key") {
-            runCatching { lookup(key) }.getOrNull() ?: fetch().also { l -> runCatching { store(key, l) }; ActLog.add("MBCACHE", "miss · $key · ${l.size} links") }
+            runCatching { lookup(key) }.getOrNull() ?: fetch().also { l -> if (l.isNotEmpty() || kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) runCatching { store(key, l) }; ActLog.add("MBCACHE", "miss · $key · ${l.size} links") }
         }
     }
 }

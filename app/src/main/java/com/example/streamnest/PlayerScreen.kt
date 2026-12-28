@@ -282,6 +282,9 @@ fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, c
         if (tv) 60_000 else if (diet) DataDiet.PHONE_MAX_MS else if (BuildConfig.HAS_LIVE || topTier) 120_000 else 60_000,
         if (fast) 1_500 else 2_500, if (fast) 3_000 else 5_000,
         budgetMb * 1024 * 1024, false, if (tv) 10_000 else 20_000, true) {
+        // 0.9.52 (phone): a hidden player is ready with half a second loaded (it waited for 1.5 s); it goes on loading.
+        override fun shouldStartPlayback(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean =
+            (hold0?.get() == true && !tv && parameters.bufferedDurationUs >= 500_000L) || super.shouldStartPlayback(parameters)
         override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
             // 0.9.78: ~5 s / 6 MB. The byte cap waits until enough is loaded to start (3 s), so a big 4K file still
             // shows "ready" — never past the old 16 MB ceiling.
@@ -356,6 +359,8 @@ fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, c
                 sLang == "off" -> setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 sLang.isNotEmpty() -> setPreferredTextLanguage(sLang)
             }
+            // 0.9.52 (phone): no subtitle is loaded while a hidden player gets ready (a slow subtitle server could hold up the whole video).
+            if (hidden && !tv) setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         }.build()
     }
 }
@@ -1871,7 +1876,7 @@ fun PlayerScreen(
                 StreamType.mimeFor(n.url, itemFor(n.url)?.fileName()) != androidx.media3.common.MimeTypes.APPLICATION_M3U8) {
                 val size = withTimeoutOrNull(4_000) { runCatching { StreamCache.probe(n.url).size }.getOrNull() } ?: -1L
                 if (now?.url != n.url) return@LaunchedEffect
-                if (size in 1 until Rules.int(Rules.CHECK_FAKE_MB) * 1024L * 1024) { rejectFake("file only ${size / 1024} KB"); return@LaunchedEffect }
+                if (size in 1 until Rules.int(Rules.CHECK_FAKE_MB) * 1024L * 1024) { ClipWatch.clip(n.url, p.key, "${size / 1024} KB"); rejectFake("file only ${size / 1024} KB"); return@LaunchedEffect }
             }
         }
         // 0.9.3: the length check can be switched off in the rules (on by default).
@@ -2038,6 +2043,8 @@ fun PlayerScreen(
             // Prepared at the lowest quality (instant first picture): now up to the best the connection allows.
             if (player.trackSelectionParameters.forceLowestBitrate)
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setForceLowestBitrate(false).build()
+            if (!BuildConfig.IS_TV && vm.playerPref("subs") != "off")
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
             player.playWhenReady = true
         } else now?.let { load(it, p.resumeMs) }
     }
@@ -2494,6 +2501,7 @@ fun PlayerScreen(
                     while (!started) {
                         val l = vm.filtered(pool.value).list.filter { it.stream.url !in tried && !it.slowMp4() }
                             .let { tvCamFilter(it, SystemClock.elapsedRealtime() - findT0, allDone) }
+                            .also { if (!BuildConfig.IS_TV) ManifestPeek.ask(it) }
                             .let { if (BuildConfig.IS_TV) it else SrcOrder.now(vm, it.filter { x -> x.stream.url !in raced }, SystemClock.elapsedRealtime() - findT0, allDone) }
                         val fresh = l.filter { it.stream.url !in raced }
                         if (fresh.isNotEmpty()) {
@@ -3547,8 +3555,13 @@ fun PlayerScreen(
         delay(3_000)
         val named = itemFor(u)?.languages().orEmpty().filter { it != "multi" && it != "original" }
         val count = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
-        ((if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow()
-            ?: OrigLang.code()?.takeIf { !BuildConfig.IS_TV && count < 2 && itemFor(u)?.languages() == listOf("original") })?.let { heardLang = it }
+        // 0.9.50 (phone): CNCVerse writes "original + english" / "hindi + english" on single-language copies: the original, or the dub, is what you hear.
+        val said = itemFor(u)?.languages().orEmpty()
+        val inside = ManifestPeek.of(u)?.langs.orEmpty()
+        val one = if (BuildConfig.IS_TV || count > 1) null else if (inside.size == 1) inside.first() else if ("original" in said && OrigLang.code() != null) OrigLang.code()
+            else named.filter { it != "english" }.singleOrNull()?.let { langCodeOf(it) }
+        (one ?: (if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow()
+            ?: OrigLang.code()?.takeIf { !BuildConfig.IS_TV && count < 2 && itemFor(u)?.languages().orEmpty().let { x -> "original" in x && named.isEmpty() } })?.let { heardLang = it }
     }
     // ───── Watch next, loaded in the corner ─────
     var wnLoad by remember { mutableStateOf<WnLoad?>(null) }
@@ -3792,7 +3805,7 @@ fun PlayerScreen(
     /** Why the last fade didn't happen: smooth… / timing… / cut… (a quick switch is fine), other = skip that copy. */
     var swapFail by remember { mutableStateOf<String?>(null) }
     /** How long a quiet copy took to open (for the head start of the next fade). */
-    var swapOpenMs by remember { mutableLongStateOf(4_000L) }
+    var swapOpenMs by remember { mutableLongStateOf(if (BuildConfig.IS_TV) 4_000L else 2_500L) }
     /** Source groups whose copy lacked your audio language (not tried again for this title). */
     val langMissGroups = remember { mutableSetOf<String>() }
     /**
@@ -3828,13 +3841,17 @@ fun PlayerScreen(
         val audioLang = runCatching { if (usingVlc || langChange) null else player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
             ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } } }.getOrNull()
         if (audioLang != null) sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLang).build()
+        // 0.9.52 (phone): the second player loads no subtitles until it has taken over (see buildPlayer).
+        val textOff = sp.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+        if (!BuildConfig.IS_TV) sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         var failed = false
         sp.addListener(object : Player.Listener { override fun onPlayerError(error: PlaybackException) { failed = true } })
         val mime = StreamType.mimeFor(url, c.fileName())
         val subsNow = withSubs(c, now?.subs.orEmpty())
         // Head start: how long such a file takes to open here (measured), plus 4 s — a slow file used to arrive after its
         // moment and the fade gave up silently (RogMovies / VegaMovies tried 5 times in a row).
-        val lead = (swapOpenMs + 4_000L).coerceIn(8_000L, 25_000L)
+        // 0.9.49 (phone): what you tapped (a language, Upgrade) doesn't wait 8 s for its moment: just the time it takes to open.
+        val lead = if (asked && !BuildConfig.IS_TV) (swapOpenMs + 400L).coerceIn(1_500L, 12_000L) else (swapOpenMs + 4_000L).coerceIn(8_000L, 25_000L)
         val tOpen = SystemClock.elapsedRealtime()
         var target = curPos() + lead
         sp.setMediaItem(MediaItem.Builder().setUri(url).apply { if (mime != null) setMimeType(mime) }.setSubtitleConfigurations(subtitleConfigs(subsNow)).build(), target)
@@ -3848,8 +3865,14 @@ fun PlayerScreen(
             return false
         }
         PlayTiming.late("swap: opening $name quietly at ${fmtTime(target)}")
-        if (!ready(25_000)) { swapFail = "open"; PlayTiming.late("swap: $name didn't open in time"); swLog(auto, "$why — failed", url, "not switched: didn't open in 25 s"); drop(); return false }
-        swapOpenMs = maxOf(2_000L, (swapOpenMs + (SystemClock.elapsedRealtime() - tOpen)) / 2)
+        // 0.9.50 (phone): a language you tapped never hangs for 25 s: 5 s, then it is opened the direct way.
+        val openMs = if (langChange && !BuildConfig.IS_TV) 5_000L else 25_000L
+        if (!ready(openMs)) {
+            swapFail = "open"; PlayTiming.late("swap: $name didn't open in time")
+            swLog(auto, "$why — failed", url, "not switched: didn't open in ${openMs / 1000} s (state ${sp.playbackState} · loading ${sp.isLoading} · ${sp.bufferedPosition - sp.currentPosition} ms loaded · ${sp.currentTracks.groups.size} tracks · ${sp.playerError?.errorCodeName ?: "no error"})")
+            drop(); return false
+        }
+        swapOpenMs = maxOf(if (BuildConfig.IS_TV) 2_000L else 700L, (swapOpenMs + (SystemClock.elapsedRealtime() - tOpen)) / 2)
         // The copy must really be at the asked moment (a file that ignores the start time began at 0:00 — Mirzapur).
         if (target > 30_000 && kotlin.math.abs(sp.currentPosition - target) > 3_000) {
             swapFail = "seek"; Ranker.markUnseekable(url, c.fileName())
@@ -3868,7 +3891,7 @@ fun PlayerScreen(
         val dMain = curDur(); val dSh = sp.duration
         // Same length (the 0.8.1 fade): within 1.5 s for the automatic steps; when you tapped Upgrade, within 10 s (4K
         // copies are often a few seconds longer or shorter at the credits — they used to reload with "Resuming at").
-        if (dMain <= 0 || dSh <= 0 || kotlin.math.abs(dMain - dSh) > (if (asked) Rules.int(Rules.CHECK_SWAP_ASKED_MS) else Rules.int(Rules.CHECK_SWAP_MS))) {
+        if (dMain <= 0 || dSh <= 0 || kotlin.math.abs(dMain - dSh) > (if (asked) Rules.int(Rules.CHECK_SWAP_ASKED_MS) else if (BuildConfig.IS_TV) Rules.int(Rules.CHECK_SWAP_MS) else maxOf(4_000, Rules.int(Rules.CHECK_SWAP_MS)))) {
             swapFail = if (dMain > 0 && dSh > 0 && kotlin.math.abs(dMain - dSh) < dMain * 0.08) "cut (${kotlin.math.abs(dMain - dSh) / 1000} s longer/shorter)" else "length"
             if (!asked && why.startsWith("ladder")) { swLog(true, "$why — not faded", url, "lengths differ (${fmtTime(dMain)} vs ${fmtTime(dSh)})"); drop(); return false }
             PlayTiming.late("swap: lengths differ (${fmtTime(dMain)} vs ${fmtTime(dSh)})" + if (asked) " — switching the usual way" else " — Upgrade quality offered instead")
@@ -3884,6 +3907,8 @@ fun PlayerScreen(
             val tr = sp.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
             fun codeOf(t: Pair<Tracks.Group, Int>) = roomLangCode(t.first.getTrackFormat(t.second))?.take(2)?.lowercase()
             val hit = if (hear == null) null else tr.firstOrNull { codeOf(it) == hear && it.first.isTrackSupported(it.second) }
+                // One track without a tag in a file that names exactly this language.
+                ?: tr.singleOrNull()?.takeIf { codeOf(it) == null && c.languages().singleOrNull()?.let { n -> langCodeOf(n) } == hear }
             if (hit == null) {
                 swapFail = "lang"; swLog(true, "$why — skipped", url, "not switched: same audio not confirmed (hearing ${hear ?: "?"}, file has ${tr.joinToString { codeOf(it) ?: "?" }})"); drop(); return false
             }
@@ -3914,7 +3939,7 @@ fun PlayerScreen(
             val pos = curPos()
             if (pos > target - 40 && pos < target + 250 && isPlayingNow()) break
             if (pos >= target + 250 || pos < target - 90_000) {
-                target = pos + lead
+                target = pos + (if (asked && !BuildConfig.IS_TV) 1_500L else lead)
                 sp.seekTo(target)
                 if (!ready(15_000)) { swapOpenMs = maxOf(swapOpenMs, SystemClock.elapsedRealtime() - tOpen); swLog(auto, "$why — failed", url, "not switched: it couldn't reach the moment in time (next try gets a longer head start)"); drop(); return false }
                 continue
@@ -3943,6 +3968,7 @@ fun PlayerScreen(
         runCatching { old.release() }
         ways = waysFor(url, "exo", manifest = mime != null); wayIdx = 0
         now = Now(url, subsNow, c.stream.name ?: c.addonName, c.addonName)
+        if (!BuildConfig.IS_TV && !textOff && ext == null) sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         vm.rememberLink(p.key, url, now?.source, now?.addon)
         if (speed != 1f) sp.setPlaybackSpeed(speed)
         playing = sp.isPlaying; buffering = false
@@ -4097,7 +4123,7 @@ fun PlayerScreen(
         scope.launch {
             val pool = java.util.concurrent.ConcurrentHashMap<String, StreamItem>()
             val gather = scope.launch {
-                if (Feature.dataDiet) delay(20_000)   // 0.9.7: no second search while the film starts
+                if (Feature.dataDiet) delay(if (BuildConfig.IS_TV) 20_000 else 2_000)   // 0.9.7: no second search while the film starts
                 runCatching { vm.streamsFlow(type, p.key).collect { (l, _) -> vm.filtered(l).list.filter { rung(it) >= 1 }.forEach { s -> s.stream.url?.let { u -> pool.putIfAbsent(u, s) } } } }
             }
             try {
@@ -4111,7 +4137,7 @@ fun PlayerScreen(
                     val cur = now?.url?.let { itemFor(it) } ?: break
                     if (usingVlc || byHand || cur.addonName == LiveServer.NAME) break
                     val here = rungNow(cur)
-                    if (here >= 3) break
+                    if (here >= 3 || !BuildConfig.IS_TV && laneState == 1) break
                     // 0.9.9: no climbing while in a Watch together room (waits; climbs again after the room).
                     if (Together.active()) { delay(2_000); continue }
                     // Never at the cost of the film you're watching: only while it plays smoothly with 30 s loaded ahead —
@@ -4122,17 +4148,18 @@ fun PlayerScreen(
                     while (stallTicks.isNotEmpty() && tNow - stallTicks.first() > 60_000) stallTicks.removeFirst()
                     val struggling = stallTicks.size >= Rules.int(Rules.WEAK_STRUGGLE)
                     // 0.9.7 (addonFirst): the quality lane goes first; the ladder climbs only when it found nothing (≤ 90 s wait).
-                    if (Feature.addonFirst && !struggling) {
+                    // 0.9.49: on phones this ladder goes first (the lane's 4KHDHub came in while VegaMovies was there).
+                    if (BuildConfig.IS_TV && Feature.addonFirst && !struggling) {
                         if (laneState == 1) break
                         if (laneState == 0 && tNow - t0 < 90_000) { delay(1_000); continue }
                     }
                     // 0.9.7 (dataDiet): not in the first 30 s; ≥ 20 s ahead on Wi-Fi, ≥ 30 s on mobile data.
-                    val needAhead = if (Feature.dataDiet) (if (isOnWifi(ctx)) DataDiet.AHEAD_WIFI_MS else DataDiet.AHEAD_MOBILE_MS) else 30_000L
-                    val tooEarly = Feature.dataDiet && tNow - t0 < DataDiet.CLIMB_AFTER_MS
+                    val needAhead = if (!BuildConfig.IS_TV) 15_000L else if (Feature.dataDiet) (if (isOnWifi(ctx)) DataDiet.AHEAD_WIFI_MS else DataDiet.AHEAD_MOBILE_MS) else 30_000L
+                    val tooEarly = Feature.dataDiet && tNow - t0 < (if (BuildConfig.IS_TV) DataDiet.CLIMB_AFTER_MS else 10_000L)
                     if (!struggling && (buffering || tooEarly || curBuffered() - curPos() < needAhead)) { delay(1_000); continue }
                     // 0.9.75 (from Xstream 0.8.11): no heavy upgrades on weak internet (they took the speed the film needed),
                     // 3 tries per title. Phones; TV has its own rules.
-                    if (!BuildConfig.IS_TV && (hlsCap > 0 || (lastSlowAt > 0 && SystemClock.uptimeMillis() - lastSlowAt < Rules.ms(Rules.WEAK_COOLDOWN)) || tried.size >= Rules.int(Rules.SWITCH_TRIES) ||
+                    if (!BuildConfig.IS_TV && (hlsCap > 0 || (lastSlowAt > 0 && SystemClock.uptimeMillis() - lastSlowAt < Rules.ms(Rules.WEAK_COOLDOWN)) || tried.size >= Rules.int(Rules.SWITCH_TRIES).let { if (BuildConfig.IS_TV) it else maxOf(it, 6) } ||
                         (bwNow[0] in 1 until (Rules.num(Rules.WEAK_MIN_BW) * 1_000_000).toLong()))) { delay(2_000); continue }
                     val hdrOff = HdrRule.banned(vm)
                     // The language you're hearing: a copy that names its languages and doesn't have it is skipped
@@ -4149,7 +4176,8 @@ fun PlayerScreen(
                     }
                     val waited = SystemClock.elapsedRealtime() - t0 >= Rules.ms(Rules.SWITCH_VEGA_WAIT) + (if (Feature.dataDiet) 20_000L else 0L) || struggling
                     // VegaMovies / RogMovies first; after 25 s without them, the highest rung that is there.
-                    val c = ok.firstOrNull { rung(it) == 3 }
+                    // 0.9.49: VegaMovies / RogMovies; 4KHDHub after 25 s without them; MovieBox's MP4 when none of those is there.
+                    val c = ok.firstOrNull { rung(it) == 3 && (it.isVega() || waited) }
                         ?: (if (waited) (ok.firstOrNull { rung(it) == 2 } ?: ok.firstOrNull { rung(it) == 1 }) else null)
                     if (c == null) { delay(1_000); continue }
                     tried += c.stream.url!!
@@ -4184,11 +4212,12 @@ fun PlayerScreen(
             val weak = hlsCap > 0 || (lastSlowAt > 0 && SystemClock.uptimeMillis() - lastSlowAt < Rules.ms(Rules.WEAK_COOLDOWN)) ||
                 (bwNow[0] in 1 until (Rules.num(Rules.WEAK_MIN_BW) * 1_000_000).toLong())
             if (byHand || usingVlc) { laneState = 2; return@LaunchedEffect }
-            if (!buffering && !weak && shadow == null && !Together.active() &&   // 0.9.9: never in a room
+            if (!buffering && !weak && shadow == null && !Together.active() && (!ottSwapping || SystemClock.elapsedRealtime() - t0 > 90_000) &&   // 0.9.9: never in a room
                 DataDiet.climbOk(SystemClock.elapsedRealtime() - t0, curBuffered() - curPos(), isOnWifi(ctx))) { ready = true; break }
             delay(1_000)
         }
         val cur = now?.url?.let { itemFor(it) }
+        if (!BuildConfig.IS_TV && cur != null && rung(cur) >= 3) { laneState = 2; return@LaunchedEffect }
         if (!ready || cur == null || Together.active()) { laneState = 2; return@LaunchedEffect }
         val found = QualityLane.fetch(vm, type, p.key)
         if (found.isEmpty()) { ActLog.add("SWITCH", "auto · quality lane — nothing from the addons"); laneState = 2; return@LaunchedEffect }

@@ -215,8 +215,9 @@ fun HomeScreen(
     // and Play are ready; posters merely scrolled past ask nothing.
     LaunchedEffect(holdFor?.first?.id) {
         val m = holdFor?.first ?: return@LaunchedEffect
+        LookAhead.peek(vm, m, 300)
         delay(1_000)
-        if (holdFor?.first?.id != m.id || m.type != "movie") return@LaunchedEffect
+        if (!BuildConfig.IS_TV || holdFor?.first?.id != m.id || m.type != "movie") return@LaunchedEffect
         runCatching { if (vm.qsActive()) vm.quickStreams("movie", m.id) else vm.allStreams("movie", m.id) }
     }
     val homeBlur by androidx.compose.animation.core.animateDpAsState(if (lifted != null && !BuildConfig.IS_TV) 14.dp else 0.dp,
