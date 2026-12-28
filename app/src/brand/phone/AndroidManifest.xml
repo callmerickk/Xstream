@@ -79,6 +79,7 @@
              Activity closes at once. -->
         <activity
             android:name="com.example.streamnest.XconnectActivity"
+            android:enableOnBackInvokedCallback="true"
             android:taskAffinity="${applicationId}.xconnect"
             android:label="Xconnect"
             android:icon="@mipmap/ic_xconnect"
@@ -113,6 +114,7 @@
         <!-- 0.9.45: the private space: its own task, never in recent apps; only this app and its shortcuts open it. -->
         <activity
             android:name="com.example.streamnest.XcPrivateActivity"
+            android:enableOnBackInvokedCallback="true"
             android:taskAffinity="${applicationId}.xcp"
             android:label="Xconnect"
             android:launchMode="singleTask"
