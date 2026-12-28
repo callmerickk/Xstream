@@ -136,7 +136,8 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         super.onCreate(null)   // never restored into an unlocked state
         if (!Feature.xconnect) { finish(); return }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        enableEdgeToEdge(); XcImages.init(this)
+        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))   // always dark here: light clock and battery
+        XcImages.init(this)
         Cloud.init(applicationContext); SocialXcStore.init(applicationContext); XcPriv.start(applicationContext)
         if (Feature.xcCalls) XcCalls.init(applicationContext)
         wanted = intent.getStringExtra("open"); intent.removeExtra("open")

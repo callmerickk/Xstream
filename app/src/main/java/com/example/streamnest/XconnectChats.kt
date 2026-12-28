@@ -537,7 +537,7 @@ private object XcVoicePlayer {
 private val reactionList = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
 
 /** 0.9.49: the floating bars: see-through enough for the background, dark enough to read on. */
-private val XcBar = Color(0xD917131A)
+private val XcBar = Color(0xEB17131A)
 private val XcBarLine = Color(0x1FFFFFFF)
 
 @Composable
