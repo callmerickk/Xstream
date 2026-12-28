@@ -1,3 +1,15 @@
+Xstream 0.9.52
+
+Green light, much sooner:
+• The app stopped its own searches for the title you had just opened: fixed.
+• Languages and length are read before a copy is opened, so a wrong dub or a short clip no longer costs 3 seconds.
+• The card in front on Home and the top search result are looked up before you open them.
+• MovieBoxIN is asked first.
+• Sources that keep sending 1 MB clips switch themselves off, with a note.
+• A slow subtitle server no longer holds up the video or a language change.
+
+---
+
 Xstream 0.9.51
 
 Xconnect:

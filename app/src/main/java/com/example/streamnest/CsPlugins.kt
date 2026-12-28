@@ -105,6 +105,12 @@ object CsPlugins {
             defaultRepos.first().let { u -> if (repos.value.none { it.url.contains("phisher98", true) }) repos.value = repos.value + CsRepo(u) }
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch { runCatching { refresh() } }
         }
+        // 0.9.52 (phone, owner): AllForU's MovieBox sends 1 MB clips: off (once; it can be switched on again).
+        if (!BuildConfig.IS_TV && !p.getBoolean("allforuMb0952", false) && catalog.value.any { it.repo == ALLFORU }) {
+            val off = catalog.value.filter { it.repo == ALLFORU && it.internalName.contains("moviebox", true) && it.key in enabled.value }.map { it.key }.toSet()
+            p.edit().putBoolean("allforuMb0952", true).apply()
+            if (off.isNotEmpty()) { logChange(enabled.value, enabled.value - off, "sends 1 MB clips"); enabled.value = enabled.value - off; p.edit().putStringSet("enabled", enabled.value).apply() }
+        }
         if (!p.getBoolean("seededMovieBox", false) && catalog.value.any { it.internalName.startsWith("MovieBoxProvider") }) {
             enabled.value = enabled.value + catalog.value.filter { it.internalName.startsWith("MovieBoxProvider") }.map { it.key }
             p.edit().putBoolean("seededMovieBox", true).putStringSet("enabled", enabled.value).apply()

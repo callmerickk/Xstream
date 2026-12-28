@@ -91,7 +91,9 @@ object SrcOrder {
 
     /** 0 = a language this play should start in (or several), 1 = the name doesn't say, 2 = one of your others, 3 = another. */
     fun lang(vm: AppViewModel, s: StreamItem): Int {
-        val l = OrigLang.same(s.languages())
+        // What the playlist itself says beats the copy's name.
+        val real = ManifestPeek.of(s.stream.url)?.langs?.takeIf { it.isNotEmpty() }?.map { c -> QsLanguages.keys.firstOrNull { langCodeOf(it) == c } ?: langName(c) ?: c }
+        val l = OrigLang.same(real ?: s.languages())
         val want = LangPick.current?.let { listOf(it) } ?: OrigLang.order(emptyList())
         return when {
             want.first() in l || "multi" in l || (want.first() == "original" || want.first() == "english") && l.any { it in want } -> 0
@@ -111,9 +113,12 @@ object SrcOrder {
             when {
                 done -> true
                 weak(s) || l == 3 -> waited >= WEAK_MS
-                l == 2 && t == 0 && OrigLang.name() in s.languages() -> waited >= 2_200   // no Hindi so far: the original
+                l == 2 && t == 0 && l == 2 && (ManifestPeek.of(s.stream.url)?.langs?.contains(OrigLang.code()) ?: (OrigLang.name() in s.languages())) -> waited >= 2_200   // no Hindi so far: the original
                 t > 2 || l == 2 -> waited >= BACKUP_MS
                 hd && t == 2 -> waited >= HD_ALONE_MS
+                s.effectiveRes() > 1200 -> waited >= BACKUP_MS   // a 2160p file needs 5 s to get ready
+                // The MovieBox plugin before the CNCVerse add-on's copy of it, unless that one is sure to be right already.
+                t == 0 && AddonFirst.isCnc(s) -> waited >= 2_500 || !ManifestPeek.of(s.stream.url)?.langs.isNullOrEmpty()
                 t == 0 -> true
                 else -> waited >= 1_200
             }

@@ -3,12 +3,11 @@ package com.example.streamnest
 import android.content.Context
 
 /**
- * 0.9.49 (phone): which MovieBox source answers first on THIS phone. For the first [TEST] titles all are asked together and
- * timed (to the first link); after that the fastest is asked first and the others are its backup. Every 15th title is a
- * test again, so a source that got slow loses its place. MovieBoxIN leads until there are measurements.
+ * 0.9.49 (phone): which MovieBox source answers first on THIS phone. The fastest (timed to its first
+ * link, last 8 titles) is asked first, the others 0.7 s apart while it has nothing. Every 15th title all are asked together,
+ * so a source that got slow loses its place. MovieBoxIN leads until there are measurements.
  */
 object MbSpeed {
-    private const val TEST = 5
     private const val MISS = 9_000L
     private var prefs: android.content.SharedPreferences? = null
     private val last = java.util.concurrent.ConcurrentHashMap<String, List<Long>>()
@@ -17,7 +16,7 @@ object MbSpeed {
 
     fun init(ctx: Context) {
         if (prefs != null) return
-        val p = ctx.applicationContext.getSharedPreferences("mb_speed", Context.MODE_PRIVATE); prefs = p
+        val p = ctx.applicationContext.getSharedPreferences("mb_speed2", Context.MODE_PRIVATE); prefs = p
         titles = p.getInt("titles", 0)
         p.all.forEach { (k, v) -> if (k.startsWith("s_") && v is String) last[k.drop(2)] = v.split(',').mapNotNull { it.toLongOrNull() } }
     }
@@ -26,8 +25,8 @@ object MbSpeed {
     /** The place of each MovieBox plugin (0 = asked first); null while testing: all at once. */
     fun places(l: List<CsPluginEntry>, id: String): Map<String, Int>? {
         if (counted.add(id)) { titles++; prefs?.edit()?.putInt("titles", titles)?.apply() }
-        if (l.size < 2 || titles <= TEST || titles % 15 == 0) return null
-        return l.sortedWith(compareBy({ avg(it.key) ?: 5_000L }, { if (it.internalName.endsWith("IN")) 0 else 1 })).mapIndexed { i, e -> e.key to i }.toMap()
+        if (l.size < 2 || titles % 15 == 0) return null
+        return l.sortedWith(compareBy({ avg(it.key) ?: if (it.internalName.endsWith("IN")) 2_500L else if (it.repo.contains("phisher98")) 3_000L else 3_500L }, { if (it.internalName.endsWith("IN")) 0 else 1 })).mapIndexed { i, e -> e.key to i }.toMap()
     }
     /** [ms] to the first link; null = it had none. */
     fun note(e: CsPluginEntry, ms: Long?, id: String) {

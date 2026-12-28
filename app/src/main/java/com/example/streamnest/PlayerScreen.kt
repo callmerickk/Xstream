@@ -282,6 +282,9 @@ fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, c
         if (tv) 60_000 else if (diet) DataDiet.PHONE_MAX_MS else if (BuildConfig.HAS_LIVE || topTier) 120_000 else 60_000,
         if (fast) 1_500 else 2_500, if (fast) 3_000 else 5_000,
         budgetMb * 1024 * 1024, false, if (tv) 10_000 else 20_000, true) {
+        // 0.9.52 (phone): a hidden player is ready with half a second loaded (it waited for 1.5 s); it goes on loading.
+        override fun shouldStartPlayback(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean =
+            (hold0?.get() == true && !tv && parameters.bufferedDurationUs >= 500_000L) || super.shouldStartPlayback(parameters)
         override fun shouldContinueLoading(parameters: androidx.media3.exoplayer.LoadControl.Parameters): Boolean {
             // 0.9.78: ~5 s / 6 MB. The byte cap waits until enough is loaded to start (3 s), so a big 4K file still
             // shows "ready" — never past the old 16 MB ceiling.
@@ -356,6 +359,8 @@ fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, c
                 sLang == "off" -> setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 sLang.isNotEmpty() -> setPreferredTextLanguage(sLang)
             }
+            // 0.9.52 (phone): no subtitle is loaded while a hidden player gets ready (a slow subtitle server could hold up the whole video).
+            if (hidden && !tv) setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         }.build()
     }
 }
@@ -1871,7 +1876,7 @@ fun PlayerScreen(
                 StreamType.mimeFor(n.url, itemFor(n.url)?.fileName()) != androidx.media3.common.MimeTypes.APPLICATION_M3U8) {
                 val size = withTimeoutOrNull(4_000) { runCatching { StreamCache.probe(n.url).size }.getOrNull() } ?: -1L
                 if (now?.url != n.url) return@LaunchedEffect
-                if (size in 1 until Rules.int(Rules.CHECK_FAKE_MB) * 1024L * 1024) { rejectFake("file only ${size / 1024} KB"); return@LaunchedEffect }
+                if (size in 1 until Rules.int(Rules.CHECK_FAKE_MB) * 1024L * 1024) { ClipWatch.clip(n.url, p.key, "${size / 1024} KB"); rejectFake("file only ${size / 1024} KB"); return@LaunchedEffect }
             }
         }
         // 0.9.3: the length check can be switched off in the rules (on by default).
@@ -2038,6 +2043,8 @@ fun PlayerScreen(
             // Prepared at the lowest quality (instant first picture): now up to the best the connection allows.
             if (player.trackSelectionParameters.forceLowestBitrate)
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setForceLowestBitrate(false).build()
+            if (!BuildConfig.IS_TV && vm.playerPref("subs") != "off")
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
             player.playWhenReady = true
         } else now?.let { load(it, p.resumeMs) }
     }
@@ -2494,6 +2501,7 @@ fun PlayerScreen(
                     while (!started) {
                         val l = vm.filtered(pool.value).list.filter { it.stream.url !in tried && !it.slowMp4() }
                             .let { tvCamFilter(it, SystemClock.elapsedRealtime() - findT0, allDone) }
+                            .also { if (!BuildConfig.IS_TV) ManifestPeek.ask(it) }
                             .let { if (BuildConfig.IS_TV) it else SrcOrder.now(vm, it.filter { x -> x.stream.url !in raced }, SystemClock.elapsedRealtime() - findT0, allDone) }
                         val fresh = l.filter { it.stream.url !in raced }
                         if (fresh.isNotEmpty()) {
@@ -3549,7 +3557,8 @@ fun PlayerScreen(
         val count = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.sumOf { it.length }
         // 0.9.50 (phone): CNCVerse writes "original + english" / "hindi + english" on single-language copies: the original, or the dub, is what you hear.
         val said = itemFor(u)?.languages().orEmpty()
-        val one = if (BuildConfig.IS_TV || count > 1) null else if ("original" in said && OrigLang.code() != null) OrigLang.code()
+        val inside = ManifestPeek.of(u)?.langs.orEmpty()
+        val one = if (BuildConfig.IS_TV || count > 1) null else if (inside.size == 1) inside.first() else if ("original" in said && OrigLang.code() != null) OrigLang.code()
             else named.filter { it != "english" }.singleOrNull()?.let { langCodeOf(it) }
         (one ?: (if (named.size == 1 && count < 2) langCodeOf(named[0]) else null) ?: audioLangNow()
             ?: OrigLang.code()?.takeIf { !BuildConfig.IS_TV && count < 2 && itemFor(u)?.languages().orEmpty().let { x -> "original" in x && named.isEmpty() } })?.let { heardLang = it }
@@ -3832,6 +3841,9 @@ fun PlayerScreen(
         val audioLang = runCatching { if (usingVlc || langChange) null else player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
             ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } } }.getOrNull()
         if (audioLang != null) sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(audioLang).build()
+        // 0.9.52 (phone): the second player loads no subtitles until it has taken over (see buildPlayer).
+        val textOff = sp.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+        if (!BuildConfig.IS_TV) sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         var failed = false
         sp.addListener(object : Player.Listener { override fun onPlayerError(error: PlaybackException) { failed = true } })
         val mime = StreamType.mimeFor(url, c.fileName())
@@ -3956,6 +3968,7 @@ fun PlayerScreen(
         runCatching { old.release() }
         ways = waysFor(url, "exo", manifest = mime != null); wayIdx = 0
         now = Now(url, subsNow, c.stream.name ?: c.addonName, c.addonName)
+        if (!BuildConfig.IS_TV && !textOff && ext == null) sp.trackSelectionParameters = sp.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         vm.rememberLink(p.key, url, now?.source, now?.addon)
         if (speed != 1f) sp.setPlaybackSpeed(speed)
         playing = sp.isPlaying; buffering = false
