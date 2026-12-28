@@ -44,7 +44,7 @@ object XcPush {
     /** Tells the server this phone's push address: when it changes, when the account changes, and once a day. */
     fun register(ctx: Context) {
         if (!Feature.xcCalls) return
-        runCatching { FirebaseMessaging.getInstance().token.addOnSuccessListener { t -> io.launch { runCatching { send(ctx, t) } } } }
+        runCatching { FirebaseMessaging.getInstance().token.addOnSuccessListener { t -> io.launch { runCatching { send(ctx, t) } } }.addOnFailureListener { ActLog.add("XC", "calls when closed: no push address (${it.message?.take(120)})") } }
     }
     internal suspend fun send(ctx: Context, address: String) {
         repeat(10) { if (Cloud.user.value != null) return@repeat; delay(1_500) }
