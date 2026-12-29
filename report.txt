@@ -1,0 +1,42 @@
+== fresh launcher entries
+IconSignalX XconnectLauncher XpressLauncher 
+shortcuts: ShortcutInfo {id=xconnect, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xpress, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xstream_music, flags=0x85 [DynIc-rStr] 
+tapped Xpress 195 83
+tapped Rocket 262 412
+== Xpress = rocket launcher entries
+IconSignalX XconnectLauncher XpIcon3dRocket 
+shortcuts: ShortcutInfo {id=xconnect, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xpress, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xstream_music, flags=0x85 [DynIc-rStr] 
+tapped Xconnect 264 83
+tapped Dark Chat 194 412
+== Xconnect = dark chat launcher entries
+IconSignalX XcIcon3dBubble XpIcon3dRocket 
+shortcuts: ShortcutInfo {id=xconnect, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xpress, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xstream_music, flags=0x85 [DynIc-rStr] 
+tapped Music 126 83
+tapped Gold Vinyl 58 412
+== after a restart (must stay) launcher entries
+IconSignalX XcIcon3dBubble XpIcon3dRocket 
+shortcuts: ShortcutInfo {id=xconnect, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xpress, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xstream_music, flags=0x85 [DynIc-rStr] 
+tapped Popcorn 58 312
+tapped Restart now 208 414
+== Xstream = popcorn launcher entries
+Icon3dPopcorn XcIcon3dBubble XpIcon3dRocket 
+shortcuts: ShortcutInfo {id=xconnect, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xpress, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xstream_music, flags=0x85 [DynIc-rStr] 
+top:     topResumedActivity=ActivityRecord{c0dfd27 u0 com.example.xstream/com.example.streamnest.Icon3dPopcorn t12}
+tapped Reset all logos 160 608
+tapped Reset 228 381
+== after reset launcher entries
+IconSignalX XconnectLauncher XpressLauncher 
+shortcuts: ShortcutInfo {id=xconnect, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xpress, flags=0x85 [DynIc-rStr] ShortcutInfo {id=xstream_music, flags=0x85 [DynIc-rStr] 
+== crash
+12-29 23:35:32.291   523   749 W ShortcutService: com.example.xstream is no longer main activity. Disabling shorcut xconnect.
+12-29 23:35:32.291   523   749 W ShortcutService: com.example.xstream is no longer main activity. Disabling shorcut xpress.
+12-29 23:35:32.291   523   749 W ShortcutService: com.example.xstream is no longer main activity. Disabling shorcut xstream_music.
+12-29 23:35:32.297   523   550 E ShortcutService: Failed to report usage via AppSearch. Couldn't report usage on a nonexistent document: (namespace: 'android$com.example.xstream/com.example.xstream', 
+12-29 23:35:32.297   523   550 E ShortcutService: Failed to report usage via AppSearch. Couldn't report usage on a nonexistent document: (namespace: 'android$com.example.xstream/com.example.xstream', 
+12-29 23:35:32.297   523   550 E ShortcutService: Failed to report usage via AppSearch. Couldn't report usage on a nonexistent document: (namespace: 'android$com.example.xstream/com.example.xstream', 
+12-29 23:36:09.633   523  2549 W ShortcutService: com.example.xstream is no longer main activity. Disabling shorcut xconnect.
+12-29 23:36:09.633   523  2549 W ShortcutService: com.example.xstream is no longer main activity. Disabling shorcut xpress.
+12-29 23:36:09.633   523  2549 W ShortcutService: com.example.xstream is no longer main activity. Disabling shorcut xstream_music.
+12-29 23:36:09.634   523   550 E ShortcutService: Failed to report usage via AppSearch. Couldn't report usage on a nonexistent document: (namespace: 'android$com.example.xstream/com.example.xstream', 
+12-29 23:36:09.637   523   550 E ShortcutService: Failed to report usage via AppSearch. Couldn't report usage on a nonexistent document: (namespace: 'android$com.example.xstream/com.example.xstream', 
+12-29 23:36:09.642   523   550 E ShortcutService: Failed to report usage via AppSearch. Couldn't report usage on a nonexistent document: (namespace: 'android$com.example.xstream/com.example.xstream', 
