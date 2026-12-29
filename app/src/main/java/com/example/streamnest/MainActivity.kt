@@ -71,6 +71,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         MusicShortcut.publish(this)
         // Xconnect X1: its launcher entry and "Xconnect" shortcut follow Feature.xconnect.
         XconnectSetup.apply(this)
+        XpressSetup.apply(this)   // "Xpress" when the app icon is held
         // The music notification was tapped: open Now playing.
         if (intent?.getBooleanExtra("openMusic", false) == true) MusicPlayer.openNow.value = true
         if (intent?.getBooleanExtra("musicHome", false) == true) MusicPlayer.splash.value = true

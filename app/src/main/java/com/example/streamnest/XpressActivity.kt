@@ -58,3 +58,22 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 }
+
+/** The ways into Xpress from Xstream: the Library tile and "Xpress" when the Xstream icon is held. */
+object XpressSetup {
+    private fun intent(ctx: android.content.Context) = android.content.Intent(ctx, XpressActivity::class.java)
+        .setAction(android.content.Intent.ACTION_MAIN).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    fun open(ctx: android.content.Context) { runCatching { ctx.startActivity(intent(ctx)) }.onFailure { ActLog.add("APP", "Xpress didn't open: ${it.message}") } }
+
+    /** Called from MainActivity at start. */
+    fun apply(ctx: android.content.Context) {
+        if (!Feature.xpress) return
+        runCatching {
+            androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(ctx, androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "xpress")
+                .setShortLabel("Xpress").setLongLabel("Xpress")
+                .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(ctx, R.mipmap.ic_xpress))
+                .setIntent(intent(ctx)).build())
+        }
+    }
+}
