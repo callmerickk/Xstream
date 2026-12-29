@@ -320,7 +320,7 @@ private fun LibraryHome(vm: AppViewModel, friends: List<Person>, onOpen: (Meta) 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (Feature.music) LibTile("Music", "Songs, albums, videos", Icons.Default.MusicNote, true, Modifier.weight(1f)) { MusicPlayer.openLibrary.value = true }
                 // Xpress sits beside Music; Watch Together then moves down next to "Watched".
-                if (Feature.xpress) LibTile("Xpress", "YouTube videos and Shorts", Icons.Default.PlayArrow, true, Modifier.weight(1f)) { XpressSetup.open(ctx) }
+                if (Feature.xpress) LibTile("Xpress", "Videos and Shorts", Icons.Default.PlayArrow, true, Modifier.weight(1f)) { XpressSetup.open(ctx) }
                 else TogetherTile(friends.size, shared.size, Modifier.weight(1f)) { onTile("together") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

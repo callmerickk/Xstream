@@ -1,3 +1,14 @@
+Xstream 0.9.61
+
+Xpress:
+• Xpress is new: videos and Shorts in their own app inside Xstream. Open it from Library, or from its own icon.
+• Videos start in the best quality your screen can show. Choose Auto and the quality follows your internet, without reloading.
+• Double-tap to skip 10 seconds, change the speed or audio language, go full screen, or keep watching in the small player while you browse.
+• Sign in with Google to bring your subscriptions, playlists, liked videos and history. It's the same sign-in as Music.
+• This is the first version. Comments, captions and downloads come later.
+
+---
+
 Xstream 0.9.60
 
 Music:
