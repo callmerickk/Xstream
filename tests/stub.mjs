@@ -12,6 +12,7 @@ let cutDone = false;
 let rateHit = false;
 let pairHit = false;
 let raHit = false;
+const limHit = new Set();
 let lenPart = 0;
 let batchBroken = false;
 
@@ -162,6 +163,15 @@ http.createServer((req, res) => {
       return;
     }
 
+    // The manager's lists: ch-dead is always out of quota; ch-lim and ch-lim2 hit it once, ch-lim in the middle of its answer.
+    if (model === 'ch-dead' || (/^ch-lim/.test(model) && !limHit.has(model) && /LIMMARK/.test(allText))) {
+      limHit.add(model);
+      sse(res);
+      if (model === 'ch-lim') sendDelta(res, 'HALF1 ');
+      setTimeout(() => { res.write(`data: ${JSON.stringify({ error: { message: 'daily quota exceeded' } })}\n\n`); res.end(); }, 60);
+      return;
+    }
+
     const content = contentFor(allText);
     sse(res);
     const half = Math.ceil(content.length / 2);
@@ -172,7 +182,8 @@ http.createServer((req, res) => {
     };
 
     // SLOWMARK keeps a job in flight long enough to observe concurrency caps.
-    if (/SLOWMARK/.test(allText)) setTimeout(respond, 700);
+    if (/HOLDMARK/.test(allText) && !/WORK TO REVIEW/.test(allText)) setTimeout(respond, 9000);
+    else if (/SLOWMARK/.test(allText)) setTimeout(respond, 700);
     else respond();
   });
 }).listen(Number(process.env.STUB_PORT || 3001), '127.0.0.1', () => console.log('stub up'));

@@ -18,7 +18,8 @@ import { listProviders } from './providers/index.js';
 import { loadPlaybook, playbookVersion, savePlaybook } from './playbook.js';
 import { takePlate } from './plate.js';
 import { testAllInBackground } from './testall.js';
-import { askOracle } from './router.js';
+import { askOracle, pairCoolingSnapshot } from './router.js';
+import { refuseChoices, workersList, routeText, isDefaultModel } from './choice.js';
 import { resolveFiles } from './files.js';
 import { applyStaged, listStaged, rollbackLast, stagedDiff } from './staging.js';
 import {
@@ -193,9 +194,20 @@ export function registerTools(server, role = 'owner') {
     return addToolRaw(s, name, config, safe);
   };
 
+  // The manager's lists (owner key only): first = chosen, rest = backups. Leave them out = the hub's normal order.
+  const who = z.array(z.object({ provider: z.string().min(1).max(60), model: z.string().min(1).max(200), account: z.string().min(1).max(40).optional() }));
+  const choiceFields = role === 'owner' ? { workers: who.optional(), reviewers: who.optional() } : {};
+  const choiceNote = role === 'owner' ? ' workers / reviewers: who does it, first = chosen, rest = backups (see workers_list); workers need reviewers unless mode is ask.' : '';
+
+  addTool(server, 'workers_list', {
+    title: 'Workers ready now',
+    description: 'Who can work right now: one line per provider/model with ready, reserve, busy and limited accounts, context size and score. Call once before each job. provider = only that one; offset = next page.',
+    inputSchema: { provider: z.string().max(60).optional(), offset: z.coerce.number().int().min(0).optional() },
+  }, async ({ provider, offset }) => reply(workersList({ provider, offset, pairs: pairCoolingSnapshot() })));
+
   addTool(server, 'submit_task', {
     title: 'Submit task',
-    description: 'Queue a task. mode fast (default) = write -> review; full = write -> review -> supervise; ask = one answer, no review, nothing staged. plan:true makes the acting manager split it first (subtasks use the same mode). files: up to 12 project-relative paths to send with every stage.',
+    description: 'Queue a task. mode fast (default) = write -> review; full = write -> review -> supervise; ask = one answer, no review, nothing staged. plan:true makes the acting manager split it first (subtasks use the same mode). files: up to 12 project-relative paths to send with every stage.' + choiceNote,
     inputSchema: {
       title: z.string().min(1).max(200),
       instructions: z.string().min(1).max(20000),
@@ -204,10 +216,14 @@ export function registerTools(server, role = 'owner') {
       assistant: z.boolean().optional(),
       run_tests: z.boolean().optional(),
       files: z.array(z.string().max(300)).max(12).optional(),
+      ...choiceFields,
     },
-  }, async ({ title, instructions, plan, mode, files, assistant, run_tests: runTests }) => {
+  }, async ({ title, instructions, plan, mode, files, assistant, run_tests: runTests, workers, reviewers }) => {
     const picked = resolveFiles(files);
     let cleanMode = ['full', 'ask'].includes(mode) ? mode : 'fast';
+    // A planned task reviews its parts even in ask mode, so there the reviewers are needed too.
+    const refused = refuseChoices({ workers, reviewers, mode: plan === true && cleanMode === 'ask' ? 'fast' : cleanMode, pairs: pairCoolingSnapshot() });
+    if (refused) return reply(refused);
     const guest = role === 'guest';
     if (guest) {
       if (!guestSpend()) return reply(LIMIT_TEXT());
@@ -216,6 +232,8 @@ export function registerTools(server, role = 'owner') {
     const { taskId } = createTask(title, instructions, !guest && plan === true, picked.files.map((file) => file.path), cleanMode, {
       assistant,
       run_tests: runTests === true,
+      workers,
+      reviewers,
     });
     if (guest) run('INSERT INTO guest_tasks (task_id, day, at) VALUES (?, ?, ?)', taskId, istDay(), Date.now());
     const skipped = picked.refused.length
@@ -729,17 +747,22 @@ export function registerTools(server, role = 'owner') {
 
   addTool(server, 'submit_batch', {
     title: 'Submit a batch',
-    description: 'One parent task, items as parallel subtasks (no AI planning), then assemble + verify. Returns batch #N, item count and eta.',
+    description: 'One parent task, items as parallel subtasks (no AI planning), then assemble + verify. Returns batch #N, item count and eta.' + choiceNote,
     inputSchema: {
       title: z.string().min(1).max(200),
       items: z.array(z.object({
         title: z.string().max(120).optional(),
         instructions: z.string().min(1).max(6000),
         files: z.array(z.string().max(300)).max(12).optional(),
+        ...choiceFields,
       })).min(1).max(40),
       run_tests: z.boolean().optional(),
     },
   }, async ({ title, items, run_tests: runTests }) => {
+    for (const [i, item] of items.entries()) {
+      const refused = refuseChoices({ workers: item.workers, reviewers: item.reviewers, label: `item ${i + 1}: `, pairs: pairCoolingSnapshot() });
+      if (refused) return reply(refused);
+    }
     const created = createBatch(title, items, { run_tests: runTests === true });
     if (!created) return reply('batch needs at least one item with instructions');
     const task = get('SELECT * FROM tasks WHERE id = ?', created.taskId);
@@ -981,7 +1004,7 @@ export function registerTools(server, role = 'owner') {
 
   addTool(server, 'job_peek', {
     title: 'Peek at a task\'s jobs',
-    description: 'One line per job of a task: stage, provider/alias, status, attempts, last error (max 1000 chars).',
+    description: 'One line per job of a task: stage, provider/alias, model, chosen or backup and why it jumped, status, attempts, last error (max 1300 chars).',
     inputSchema: { task_id: z.coerce.number().int().positive() },
   }, async ({ task_id: taskId }) => {
     const task = get('SELECT * FROM tasks WHERE id = ?', Number(taskId));
@@ -993,9 +1016,10 @@ export function registerTools(server, role = 'owner') {
       const sub = Number(job.sub || 0) ? `#${job.sub} ` : '';
       const who = `${job.provider || '-'}${alias ? `/${alias}` : ''}`;
       const err = job.error ? ` · ${String(job.error).replace(/\s+/g, ' ').slice(0, 90)}` : '';
-      return `${sub}${job.stage} · ${who} · ${job.status} · a${Number(job.attempts || 0)}${err}`;
+      const model = job.model ? ` · ${isDefaultModel(job.provider, job.model) ? 'default model' : String(job.model).split('|').pop()}` : '';
+      return `${sub}${job.stage} · ${who}${model}${routeText(job)} · ${job.status} · a${Number(job.attempts || 0)}${err}`;
     });
-    return { content: [{ type: 'text', text: `#${task.id} ${task.status} (${task.mode || 'fast'})\n${clip(lines.join('\n'), 1000)}` }] };
+    return { content: [{ type: 'text', text: `#${task.id} ${task.status} (${task.mode || 'fast'})\n${clip(lines.join('\n'), 1300)}` }] };
   });
 }
 

@@ -31,6 +31,11 @@ for (const stray of ['src/x.js', 'src/bad.js']) fs.rmSync(stray, { force: true }
 const stubOut = fs.openSync('/tmp/stub.log', 'w');
 const stub = spawn('node', ['tests/stub.mjs'], { stdio: ['ignore', stubOut, stubOut] });
 
+// A fake Vibe CLI that answers with the model name it was given.
+const FAKE_BIN = '/tmp/e2e-bin';
+fs.mkdirSync(FAKE_BIN, { recursive: true });
+fs.writeFileSync(`${FAKE_BIN}/vibe`, '#!/bin/sh\necho "{\\"role\\":\\"assistant\\",\\"content\\":\\"VIBE[$VIBE_ACTIVE_MODEL]\\"}"\n', { mode: 0o755 });
+
 function spawnHub() {
   const out = fs.openSync('/tmp/hub-test.log', 'a');
   return spawn('node', ['src/server.js'], {
@@ -50,6 +55,8 @@ function spawnHub() {
       NOTIFY_WEBHOOK: 'http://127.0.0.1:3001/webhook',
       NOTIFY_LOG: '/tmp/notify.jsonl',
       HUB_MAX_RUNNING: '40',
+      MCP_GUEST_TOKEN: 'guesttoken123',
+      PATH: `${FAKE_BIN}:${process.env.PATH}`,
       PROJECT_ROOT: ROOT,
     },
     stdio: ['ignore', out, out],
@@ -941,7 +948,137 @@ async function main() {
     !JSON.stringify(page1).includes('e2e-freellmapi') && !JSON.stringify(filtered).includes('bulk-key'));
 }
 
-main()
+// --- the manager chooses the workers (src/choice.js) -------------------------
+// Own accounts and models, so nothing from the scenarios above matters. ONLY=choice runs just this part.
+async function choiceChecks() {
+  await waitHub();
+  const { all, get, run, insertAccount } = await import('../src/db.js');
+  const { encrypt } = await import('../src/secrets.js');
+  const base = 'http://127.0.0.1:3001/v1';
+  run("UPDATE jobs SET status = 'failed' WHERE status IN ('queued', 'running')");
+  for (const t of ['accounts', 'models', 'app_acct_models', 'app_cli']) run(`DELETE FROM ${t}`);
+  run("DELETE FROM settings WHERE key LIKE 'role_list_%'");
+  const acc = (provider, alias, secret, kind = 'api') => insertAccount({ provider, alias, kind, channel: kind, secretEnc: secret ? encrypt(secret) : null });
+  const host = JSON.stringify({ base, key: 'stub-key-choice' });
+  for (const a of ['kg-AAAA', 'kg-BBBB']) acc('kaggle', a, host);
+  for (const a of ['cu-AAAA', 'cu-BBBB']) acc('custom', a, host);
+  acc('freellmapi', 'fl-AAAA', 'stub-key-choice');
+  for (const a of ['ms-AAAA', 'ms-BBBB']) acc('mistral', a, 'stub-key-choice', 'cli');
+  run('UPDATE accounts SET reserve = 0');
+  const idOf = (alias) => get('SELECT id FROM accounts WHERE alias = ?', alias)?.id;
+  const addModel = (provider, model, tier = 'worker', brain = 40, ctx = 60000) => run('INSERT INTO models (provider, model, tier, brain, ctx, enabled, healthy, last_test) VALUES (?,?,?,?,?,1,1,?)', provider, model, tier, brain, ctx, Date.now());
+  for (const m of ['ch-one', 'ch-lim', 'ch-lim2', 'ch-dead', 'ch-rev']) addModel('kaggle', m, 'oracle');
+  for (const m of ['cu-AAAA|ch-two', 'cu-AAAA|ch-rev']) addModel('custom', m, 'oracle');
+  addModel('mistral', 'flash', 'oracle'); addModel('mistral', 'vibe-exact', 'oracle');
+  addModel('freellmapi', 'norm-write', 'worker', 90); addModel('freellmapi', 'norm-review', 'reviewer', 90); addModel('freellmapi', 'auto', 'worker', 10);
+  run("INSERT INTO app_acct_models (account_id, model, status) VALUES (?, 'vibe-exact', 'ok')", idOf('ms-AAAA'));
+  // Role lists must stay out of these checks: an empty, locked list = the tier order.
+  for (const r of ['manager', 'assistant', 'supervisor', 'reviewer', 'workers']) for (const [k, v] of [[`role_list_${r}`, '[]'], [`role_lock_${r}`, '1']]) run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, v);
+  hub.kill('SIGTERM'); await sleep(1500); hub = spawnHub(); await waitHub(); await sleep(1500);
+  run("UPDATE accounts SET reserve = 0, status = 'ready', cooldown_until = 0"); run('UPDATE models SET healthy = 1, enabled = 1, cooldown_until = 0');
+  await sleep(11000);   // the hub re-reads its account list every 10 s
+
+  const w = (model, account) => ({ provider: 'kaggle', model, ...(account ? { account } : {}) });
+  const c = (model) => ({ provider: 'custom', model: `cu-AAAA|${model}` });
+  const REV = [c('ch-rev'), { provider: 'freellmapi', model: 'norm-review' }];
+  const tasks = () => get('SELECT COUNT(*) AS n FROM tasks').n;
+  const start = async (args) => { const text = await mcp('submit_task', { title: 'choice', instructions: 'write it', ...args }); return { text, id: Number(/task #(\d+) queued/.exec(text)?.[1]) }; };
+  const done = (id) => waitFor(`task ${id}`, async () => { const t = get('SELECT * FROM tasks WHERE id = ?', id); return t.status === 'working' ? null : t; }, 90000);
+  const job = (id, stage = 'write', sub = 0) => get('SELECT j.*, a.alias FROM jobs j LEFT JOIN accounts a ON a.id = j.account_id WHERE task_id = ? AND stage = ? AND sub = ?', id, stage, sub);
+  const rest = async () => { run("UPDATE accounts SET status = 'ready', cooldown_until = 0, reserve = 0"); await sleep(11000); };
+  const show = (j) => `${j?.provider}/${j?.alias}/${j?.model} ${j?.route_log}`;
+
+  // what is ready, and clear refusals that start nothing
+  const list = await mcp('workers_list', {});
+  check('(ch) workers_list: ready aliases, context and score', /kaggle\/ch-one · ready kg-AAAA kg-BBBB · ctx 60k · score 40/.test(list), list.slice(0, 300));
+  check('(ch) workers_list: default model, and an exact model only on the account that has it',
+    /mistral\/flash \(default model\) · ready ms-AAAA ms-BBBB/.test(list) && /mistral\/vibe-exact · ready ms-AAAA ·/.test(list), list.split('\n').filter((l) => l.startsWith('mistral')).join(' | '));
+  const only = await mcp('workers_list', { provider: 'mistral' });
+  check('(ch) workers_list: provider filter, no keys', only.split('\n').every((l) => l.startsWith('mistral/')) && !/stub-key/.test(list), only);
+  for (let i = 0; i < 40; i += 1) addModel('kaggle', `ch-page-${String(i).padStart(2, '0')}`, 'oracle', 5);
+  const p1 = await mcp('workers_list', {}); const off = Number(/offset=(\d+)/.exec(p1)?.[1]); const p2 = await mcp('workers_list', { offset: off });
+  check('(ch) workers_list: at most 1500 characters, with pages', p1.length <= 1500 && off > 0 && !p1.includes(p2.split('\n')[0]), `${p1.length} chars, offset ${off}`);
+  run("DELETE FROM models WHERE model LIKE 'ch-page-%'");
+  const n0 = tasks();
+  const noRev = await start({ workers: [w('ch-one')] });
+  check('(ch) workers without reviewers: not started, shows who is ready', !noRev.id && /not started/.test(noRev.text) && /custom\/cu-AAAA\|ch-rev/.test(noRev.text), noRev.text.slice(0, 200));
+  const badP = await start({ workers: [{ provider: 'mistrall', model: 'flash' }], reviewers: REV });
+  const badM = await start({ workers: [w('ch-onee')], reviewers: REV });
+  const badA = await start({ workers: [w('ch-one', 'kg-AAAB')], reviewers: REV });
+  const badX = await start({ workers: [{ provider: 'mistral', model: 'vibe-exact', account: 'ms-BBBB' }], reviewers: REV });
+  const badC = await start({ workers: [w('ch-one')], reviewers: [{ provider: 'claude', model: 'claude-opus' }] });
+  check('(ch) wrong provider, model, account: closest names', /mistral/.test(badP.text.split('Closest')[1]) && /ch-one/.test(badM.text) && /kg-AAAA/.test(badA.text) && /ms-AAAA/.test(badX.text) && /Manager/.test(badC.text),
+    [badP, badM, badA, badX, badC].map((b) => b.text).join(' || '));
+  const badB = await mcp('submit_batch', { title: 'b', items: [{ instructions: 'x', workers: [w('ch-one')], reviewers: REV }, { instructions: 'y', workers: [w('ch-one')] }] });
+  check('(ch) a batch with one bad item starts nothing', /item 2/.test(badB) && tasks() === n0, badB.slice(0, 80));
+
+  // the chosen worker, the named account
+  let t = await start({ workers: [w('ch-one', 'kg-BBBB'), c('ch-two')], reviewers: REV }); let r = await done(t.id);
+  check('(ch) the chosen worker and the named account answer', r.status === 'ready' && job(t.id).alias === 'kg-BBBB' && job(t.id).model === 'ch-one', show(job(t.id)));
+  check('(ch) the chosen reviewer reviews', job(t.id, 'review').model === 'cu-AAAA|ch-rev', show(job(t.id, 'review')));
+  const peek = await mcp('job_peek', { task_id: t.id });
+  check('(ch) job_peek shows the model and "chosen"', /write · kaggle\/kg-BBBB · ch-one · chosen · done/.test(peek), peek);
+  t = await start({ mode: 'ask', workers: [{ provider: 'mistral', model: 'vibe-exact' }] }); r = await done(t.id);
+  const viaDefault = await start({ mode: 'ask', workers: [{ provider: 'mistral', model: 'flash' }] }); const r2 = await done(viaDefault.id);
+  check('(ch) exact CLI model is sent, the default sends no name', r.final === 'VIBE[vibe-exact]' && r2.final === 'VIBE[]' && job(t.id).alias === 'ms-AAAA', `${r.final} ${r2.final}`);
+
+  // limits
+  t = await start({ instructions: 'LIMMARK write it', workers: [w('ch-lim'), c('ch-two')], reviewers: REV }); r = await done(t.id);
+  check('(ch) limit in the middle: backup 1 continues the saved text', job(t.id).result === 'HALF1 PART2' && job(t.id).model === 'cu-AAAA|ch-two', `${job(t.id).result} ${show(job(t.id))}`);
+  const peek2 = await mcp('job_peek', { task_id: t.id });
+  check('(ch) job_peek says why it jumped', /ch-two · backup 1 · jumped: chosen limit reached/.test(peek2), peek2);
+  await rest();
+  t = await start({ instructions: 'LIMMARK write it', workers: [w('ch-lim2', 'kg-AAAA')], reviewers: REV }); r = await done(t.id);
+  check('(ch) list used up: the other account of the same provider', job(t.id).alias === 'kg-BBBB' && job(t.id).model === 'ch-lim2' && /same provider/.test(job(t.id).route_log), show(job(t.id)));
+  await rest();
+  t = await start({ workers: [w('ch-dead')], reviewers: [w('ch-dead'), c('ch-rev')] }); r = await done(t.id);
+  check('(ch) then the normal order', r.status === 'ready' && job(t.id).model === 'norm-write' && /normal order/.test(job(t.id).route_log), show(job(t.id)));
+  check('(ch) the reviewer\'s backup steps in', job(t.id, 'review').model === 'cu-AAAA|ch-rev' && /"as":"backup 1"/.test(job(t.id, 'review').route_log), show(job(t.id, 'review')));
+  await rest();
+  t = await start({ workers: [w('ch-one')], reviewers: [w('ch-rev'), c('ch-rev')] }); await done(t.id);
+  check('(ch) the writer\'s provider comes last for the review', job(t.id, 'review').provider === 'custom' && /same provider as the writer/.test(job(t.id, 'review').route_log), show(job(t.id, 'review')));
+
+  // busy: jumps right away
+  const hold = await start({ mode: 'ask', instructions: 'HOLDMARK long one', workers: [w('ch-one', 'kg-AAAA')] });
+  await waitFor('holding', async () => job(hold.id).status === 'running');
+  const t0 = Date.now(); t = await start({ mode: 'ask', workers: [w('ch-one', 'kg-AAAA'), c('ch-two')] }); await done(t.id);
+  check('(ch) busy: the next one right away', job(t.id).model === 'cu-AAAA|ch-two' && job(hold.id).status === 'running' && Date.now() - t0 < 6000, `${Date.now() - t0} ms ${show(job(t.id))}`);
+  await done(hold.id);
+
+  // a restart keeps the lists
+  t = await start({ instructions: 'HOLDMARK over a restart', workers: [w('ch-one', 'kg-BBBB'), c('ch-two')], reviewers: REV });
+  await waitFor('running', async () => job(t.id).status === 'running');
+  const beforeList = job(t.id).workers;
+  hub.kill('SIGKILL'); await sleep(800); hub = spawnHub(); await waitHub();
+  r = await done(t.id);
+  check('(ch) a restart keeps the lists and the choice', r.status === 'ready' && job(t.id).workers === beforeList && job(t.id).alias === 'kg-BBBB' && job(t.id, 'review').model === 'cu-AAAA|ch-rev', `${show(job(t.id))} ${show(job(t.id, 'review'))}`);
+
+  // plan and batch: every part has the lists
+  run("DELETE FROM models WHERE provider = 'mistral' OR (provider = 'kaggle' AND model = 'auto')");   // the restart seeded real models again
+  // One account of two is a reserve after a restart: it is not used just because the other is busy, so a part moves on.
+  t = await start({ instructions: 'HOLDMARK x', mode: 'ask', workers: [w('ch-one')] }); await waitFor('running', async () => job(t.id).status === 'running');
+  const over = await start({ mode: 'ask', workers: [w('ch-one')] }); await done(over.id);
+  check('(ch) all choices busy: normal order, job_peek says why', job(over.id).model === 'norm-write' && /normal order · jumped: chosen busy/.test(await mcp('job_peek', { task_id: over.id })), show(job(over.id)));
+  await done(t.id); await rest();
+  t = await start({ plan: true, workers: [w('ch-one')], reviewers: REV }); r = await done(t.id);
+  const parts = all("SELECT * FROM jobs WHERE task_id = ? AND stage = 'write'", t.id);
+  check('(ch) plan: every part uses the list, the plan itself does not', r.status === 'ready' && parts.length === 2 && parts.every((p) => p.workers && p.provider === 'kaggle') && job(t.id, 'plan').provider === 'freellmapi', `${show(job(t.id, 'plan'))} ${String(job(t.id, 'plan').result).slice(0, 200)} ${parts.map(show).join(' | ')}`);
+  const b = await mcp('submit_batch', { title: 'two', items: [{ instructions: 'x', workers: [w('ch-one')], reviewers: REV }, { instructions: 'y', workers: [c('ch-two')], reviewers: [{ provider: 'freellmapi', model: 'norm-review' }] }] });
+  const bid = Number(/#(\d+)/.exec(b)?.[1]); await done(bid);
+  check('(ch) batch: each item has its own list', job(bid, 'write', 1)?.model === 'ch-one' && job(bid, 'write', 2)?.model === 'cu-AAAA|ch-two' && job(bid, 'review', 2)?.model === 'norm-review', b);
+
+  // without lists: as before
+  t = await start({}); r = await done(t.id);
+  check('(ch) an old call runs the normal order, nothing saved', r.status === 'ready' && job(t.id).model === 'norm-write' && job(t.id, 'review').status === 'done' && !job(t.id).workers && !job(t.id).route_log && !job(t.id, 'review').route_log, `${show(job(t.id))} ${show(job(t.id, 'review'))}`);
+  const guest = await (await fetch(`${B}/mcp/guesttoken123`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }) })).json();
+  const gt = guest.result.tools;
+  check('(ch) guest keys: no workers_list, no lists', gt.length > 5 && !gt.some((x) => x.name === 'workers_list') && !/workers|reviewers/.test(JSON.stringify(gt.find((x) => x.name === 'submit_task'))), gt.map((x) => x.name).join(','));
+}
+
+(process.env.ONLY === 'choice' ? choiceChecks() : main().catch((err) => {
+  console.error('DRIVER ERROR:', err.message);
+  results.push({ name: 'driver', ok: false });
+}).then(() => { stopWorker = true; return choiceChecks(); }))
   .catch((err) => {
     console.error('DRIVER ERROR:', err.message);
     results.push({ name: 'driver', ok: false });

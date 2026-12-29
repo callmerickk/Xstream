@@ -203,6 +203,11 @@ ensureColumn('tasks', 'eta_min', 'INTEGER');
 ensureColumn('plate', 'verified', 'INTEGER DEFAULT 0');
 ensureColumn('plate', 'test_tail', 'TEXT');
 
+// The manager's choice per job (src/choice.js): two ordered lists, and the route the job took.
+ensureColumn('jobs', 'workers', 'TEXT');
+ensureColumn('jobs', 'reviewers', 'TEXT');
+ensureColumn('jobs', 'route_log', 'TEXT');
+
 // Look accounts up by key hash, never by the key itself.
 db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_key_hash ON accounts(provider, key_hash)');
 

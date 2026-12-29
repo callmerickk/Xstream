@@ -84,16 +84,21 @@ function describeModel(key) {
   return { key, modelId, accountId, name, provider: p?.label || m.provider, strength: strength(m), available: !why, why };
 }
 
+/** May this model be given work? (the same filter for the role lists and for workers_list) */
+export function pickable(m, role = '') {
+  if (!getProvider(m.provider) || ['freebuff', 'freebuffweb', 'arena'].includes(m.provider)) return false;
+  if (Number(m.paid)) return false;   // 0.6.5: paid (credit) models are never assigned to a role
+  if (isLinkModel(m.model)) return false;   // 0.9.3: notebook models answer one request at a time: kept free for the owner's chats
+  // 0.5: Claude CLI only for the Manager, only Opus.
+  return !isClaude(m) || (role === 'manager' && m.model === 'claude-opus');
+}
+
 /** Every pickable entry: CLI models once per CLI account, other models once (any account). Smartest first. */
 export function options(role = '') {
   const out = [];
   for (const m of all('SELECT * FROM models WHERE enabled = 1')) {
+    if (!pickable(m, role)) continue;
     const p = getProvider(m.provider);
-    if (!p || ['freebuff', 'freebuffweb', 'arena'].includes(m.provider)) continue;
-    if (Number(m.paid)) continue;   // 0.6.5: paid (credit) models are never assigned to a role
-    if (isLinkModel(m.model)) continue;   // 0.9.3: notebook models answer one request at a time: kept free for the owner's chats
-    // 0.5: Claude CLI only for the Manager, only Opus.
-    if (isClaude(m) && (role !== 'manager' || m.model !== 'claude-opus')) continue;
     if (p.kind === 'cli') {
       for (const a of all('SELECT id FROM accounts WHERE provider = ? ORDER BY id ASC', m.provider)) out.push(describe(`${m.id}@${a.id}`));
     } else if (all('SELECT 1 AS x FROM accounts WHERE provider = ? LIMIT 1', m.provider).length) out.push(describe(String(m.id)));

@@ -14,6 +14,7 @@ import { roleCandidates, roleOfStage } from './roles.js';
 import { playbookPrompt } from './playbook.js';
 import { promptWithPartial, partialText, lastCheckpointId, makeProgressWriter } from './checkpoints.js';
 import { promptForJob, hasTaskFiles } from './files.js';
+import { choicesOf, usedChoices, hasModel, accountOut, isDefaultModel, whyNot, nameOf, noteStart, noteJump } from './choice.js';
 import {
   hubMaxRunning, providerOptions, accountsByProvider, invalidateAccounts, promoteReserve,
   recoverAccount, rebalanceAll, recordLimitHit, noteRecovery, limitUntil, providerLimit,
@@ -181,6 +182,7 @@ export async function applyFailure({ job, account, provider, model = null, cls, 
   // is the only safe thing to rest.
   if (reason === 'rate' && !model) reason = 'limit';
   const message = `${reason}: ${shortError(detail)}`.slice(0, 400);
+  noteJump(job, reason);
 
   if (reason === 'rate') {
     // Exact reset from the provider when it says one (Retry-After, reset headers,
@@ -424,6 +426,42 @@ function pinnedRoute(model, accountId, skip, promptChars, routing = {}) {
   return { provider, account, model, channel: account.channel || account.kind };
 }
 
+/**
+ * The manager's own list (jobs.workers / jobs.reviewers), before the normal order:
+ * a) the list in order; an entry that already failed on this job, or can't start right now, is passed over at once;
+ * b) another free account of the same provider that has the same model, in list order.
+ */
+function chosenRoute(job, list, avoidSet, skip, promptChars, routing) {
+  const used = usedChoices(job);
+  const skipped = [];
+  job.skipped = skipped;   // for job_peek (noteStart), also when the job ends up in the normal order
+  // A named choice is only blocked by an account that failed, not by another failure at the same provider.
+  const failedAccounts = new Set([...skip].filter((key) => String(key).startsWith('acct:')));
+  const without = (base, c) => new Set([...base, ...accountsByProvider(c.provider)
+    .filter((a) => accountOut(a) || !hasModel(a, c.provider, c.model)).map((a) => `acct:${a.id}`)]);
+  const row = (c) => get('SELECT * FROM models WHERE provider = ? AND model = ?', c.provider, c.model);
+  const listed = list.map((c, i) => ({ c, i, model: row(c) }));
+  const entries = listed.filter((e) => !avoidSet.has(e.c.provider));
+
+  for (const { c, i, model } of listed) {
+    if (used.has(i)) continue;
+    if (avoidSet.has(c.provider)) { skipped.push({ i, why: 'same provider as the writer' }); continue; }
+    let route = null;
+    if (model && c.account) {
+      const account = accountsByProvider(c.provider).find((a) => a.alias === c.account);
+      const works = Number(model.healthy) || isDefaultModel(c.provider, c.model);
+      if (account && works && !accountOut(account) && hasModel(account, c.provider, c.model)) route = pinnedRoute(model, account.id, failedAccounts, promptChars, routing);
+    } else if (model) route = routeFor(model, avoidSet, without(failedAccounts, c), promptChars, routing);
+    if (route) return { ...route, via: { i, as: nameOf(i) } };
+    skipped.push({ i, why: whyNot(c, pairCoolingSnapshot(), (m) => promptTokens(promptChars) > (Number(m.ctx || 0) || 16000)) });
+  }
+  for (const { c, model } of entries) {
+    const route = model && routeFor(model, avoidSet, without(skip, c), promptChars, routing);
+    if (route) return { ...route, via: { i: -1, as: 'same provider' } };
+  }
+  return null;
+}
+
 function choose(job, routing = {}) {
   const avoid = new Set(parseAvoid(job.avoid_providers));
   const skip = tried.get(job.id) || new Set();
@@ -443,7 +481,10 @@ function choose(job, routing = {}) {
     roles = roles.map((c, i) => ({ c, i, l: load.get(c.model.provider) || 0 })).sort((x, y) => x.l - y.l || x.i - y.i).map((x) => x.c);
     routing = { ...routing, spreadLoad: load };
   }
+  const list = choicesOf(job);
   for (const avoidSet of [avoid, new Set()]) {
+    const mine = list.length ? chosenRoute(job, list, avoidSet, skip, promptChars, routing) : null;
+    if (mine) return mine;
     // 0.4 role tree: the role's own ordered list goes first (an entry can pin one account, e.g. "Claude 2").
     for (const c of roles) {
       if (avoidSet.has(c.model.provider)) continue;
@@ -556,7 +597,7 @@ async function execute(job, provider, account, model) {
   }
 }
 
-function launch(job, { provider, account, model, channel }) {
+function launch(job, { provider, account, model, channel, via = null }) {
   const now = Date.now();
   const boundary = lastCheckpointId(job.id);
   run(
@@ -567,6 +608,7 @@ function launch(job, { provider, account, model, channel }) {
   if (provider.kind === 'cli') run("UPDATE accounts SET status = 'busy', last_used = ? WHERE id = ?", now, account.id);
   else run('UPDATE accounts SET last_used = ? WHERE id = ?', now, account.id);
   invalidateAccounts();
+  noteStart(job, via, model.model);
 
   const jobWithBoundary = { ...job, provider: provider.id, account_id: account.id, model: model.model, ckpt_start: boundary };
 

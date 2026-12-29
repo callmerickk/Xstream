@@ -36,11 +36,13 @@ function updateTask(id, fields) {
   run(`UPDATE tasks SET ${sets}, updated_at = ? WHERE id = ?`, ...keys.map((key) => fields[key]), Date.now(), Number(id));
 }
 
-function insertJob({ taskId, parentId = null, stage, title, prompt, avoid = [], sub = 0 }) {
+const listText = (list) => (Array.isArray(list) ? (list.length ? JSON.stringify(list) : null) : list || null);
+
+function insertJob({ taskId, parentId = null, stage, title, prompt, avoid = [], sub = 0, workers = null, reviewers = null }) {
   const now = Date.now();
   const res = run(
-    `INSERT INTO jobs (task_id, parent_id, stage, title, prompt, status, avoid_providers, sub, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
+    `INSERT INTO jobs (task_id, parent_id, stage, title, prompt, status, avoid_providers, sub, workers, reviewers, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
     Number(taskId),
     parentId === null ? null : Number(parentId),
     String(stage),
@@ -48,6 +50,8 @@ function insertJob({ taskId, parentId = null, stage, title, prompt, avoid = [], 
     String(prompt),
     JSON.stringify(avoid.filter(Boolean)),
     Number(sub) || 0,
+    listText(workers),
+    listText(reviewers),
     now,
     now,
   );
@@ -63,7 +67,8 @@ function existingStage(taskId, stage, sub = 0) {
 
 /**
  * Insert a task and its first job (plan or write). mode: 'fast' (default) or 'full'.
- * options: { assistant, run_tests, batch, items } — items skip AI planning and
+ * options: { assistant, run_tests, batch, items, workers, reviewers } — workers / reviewers
+ * are the manager's lists (choice.js), kept on the job; items skip AI planning and
  * become subtasks directly (swarm batches).
  */
 export function createTask(title, instructions, plan = false, files = [], mode = 'fast', options = {}) {
@@ -80,6 +85,8 @@ export function createTask(title, instructions, plan = false, files = [], mode =
         title: String(item.title || `item ${index + 1}`).slice(0, 120),
         instructions: String(item.instructions).slice(0, 6000),
         files: Array.isArray(item.files) ? item.files.filter((entry) => typeof entry === 'string').slice(0, 12) : [],
+        workers: item.workers,
+        reviewers: item.reviewers,
       }))
     : null;
   const planned = Boolean(plan) || Boolean(items?.length);
@@ -100,20 +107,22 @@ export function createTask(title, instructions, plan = false, files = [], mode =
       const picked = resolveFiles(item.files);
       const block = filesBlock(picked.files);
       const prompt = `${item.instructions}${block ? `\n\n${block}` : ''}\n\n--- SUBTASK ${index + 1} OF ${items.length} (context) ---\n${cleanInstructions}`;
-      return insertJob({ taskId, stage: 'write', title: item.title, prompt, sub: index + 1 });
+      return insertJob({ taskId, stage: 'write', title: item.title, prompt, sub: index + 1, workers: item.workers, reviewers: item.reviewers });
     });
     logEvent('info', `task #${taskId} queued (batch of ${items.length}, ${cleanMode} mode, eta ~${eta}m)`);
     return { taskId, jobId: ids[0] };
   }
 
+  const lists = { workers: options.workers, reviewers: options.reviewers };
   const jobId = planned
     ? insertJob({
         taskId,
         stage: 'plan',
         title: cleanTitle,
         prompt: `${cleanInstructions}\n\nReturn ONLY a JSON array of at most 8 objects: [{"title": "...", "instructions": "..."}]. No prose, no code fences.`,
+        ...lists,
       })
-    : insertJob({ taskId, stage: 'write', title: cleanTitle, prompt: cleanInstructions });
+    : insertJob({ taskId, stage: 'write', title: cleanTitle, prompt: cleanInstructions, ...lists });
 
   logEvent('info', `task #${taskId} queued (${planned ? 'plan' : 'write'} job #${jobId}, ${cleanMode} mode${assistant ? ', assistant' : ''})`);
   return { taskId, jobId };
@@ -259,6 +268,8 @@ function handlePlan(task, job) {
       title: item.title,
       prompt,
       sub: index + 1,
+      workers: job.workers,
+      reviewers: job.reviewers,
     });
     logEvent('info', `task #${task.id}: subtask ${index + 1}/${items.length} "${item.title}" -> write job #${jobId}`);
   });
@@ -279,6 +290,7 @@ function handleWrite(task, job) {
     prompt,
     avoid: [job.provider],
     sub,
+    reviewers: job.reviewers,
   });
   logEvent('info', `task #${task.id}${sub ? ` sub ${sub}` : ''}: review job #${id} queued (avoiding ${job.provider || 'nobody'})`);
 }
@@ -474,7 +486,7 @@ export function retryTask(taskId, note = '') {
     `UPDATE jobs
         SET status = 'queued', prompt = ?, result = NULL, error = NULL, attempts = 0,
             provider = NULL, account_id = NULL, model = NULL, ckpt_start = 0,
-            avoid_providers = '[]', sub = 0, updated_at = ?
+            avoid_providers = '[]', sub = 0, route_log = NULL, updated_at = ?
       WHERE id = ?`,
     prompt, Date.now(), first.id,
   );
