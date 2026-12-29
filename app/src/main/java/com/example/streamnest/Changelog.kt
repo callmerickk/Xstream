@@ -13,11 +13,21 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-    Release("0.9.68", "29 Dec 2026", "Xpress: your profile, sponsor skipping, calls", listOf(
+    Release("0.9.70", "29 Dec 2026", "Xpress: your profile, sponsor skipping, calls", listOf(
         "Xpress opens with your last profile by itself. Change it under You > Switch, on the same profile page as Xstream. Xstream keeps its own last profile",
         "Xpress skips sponsors, self promotion and like-and-subscribe reminders by itself, with Undo. Choose what to skip under You > Skip sponsors. Uses SponsorBlock data",
         "Xpress keeps playing when YouTube limits requests: YouTube's own player takes over in the same frame, with Xpress' controls and gestures",
         "Fixed: Xpress videos didn't start during a call on some phones, such as Motorola",
+    )),
+    Release("0.9.69", "29 Dec 2026", "Surf UI: a new theme", listOf(
+        "New theme: Surf UI. Turn it on in Settings › Layout › Theme. Every other theme stays as it was",
+        "One bottom bar for the whole app: Music, Xpress and Xconnect open like any other tab. The bar folds into a round X and their own tabs open beside it; tap the X and they merge back",
+        "The bar's icons are bold white line art, your profile picture keeps moving, and the bar goes away completely while you scroll down",
+        "Pages fade and move together with the bar when you change tabs",
+        "Downloads, Notifications and Xconnect's menus grow out of their own button. Hold the mark in the corner and slide: the panel follows your finger and closes, or springs open again",
+        "Music in the bar: a turning cover at the end of the tabs rolls out into the small player",
+        "Player in Surf UI: lock on the left side, Watch together and VR beside Quality, a bigger Play button, compact panels that open from their button, and Audio & Subtitles in three tabs",
+        "Watch together in Surf UI: the film and the room share the screen, 55 to 45",
     )),
     Release("0.9.67", "29 Dec 2026", "Xpress: cards, panels and full channels", listOf(
         "Xpress Home: each big card shows its whole picture with the title underneath, cards no longer cover each other, and swiping is smoother",
@@ -939,6 +949,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.69", "29 Dec 2026", "Surf UI theme (versionCode 131)", listOf(
+        "SurfUi.kt: SurfBar (one Canvas, springs, drag to pick), SurfPublish/SurfChrome (sections hand their tabs to the bar), SurfPop (panel engine with the corner mark), SurfPanels host, SurfMusic / SurfXpress (sections as tabs 5 and 6)",
+        "Theme key: texts[liquid] = surf; Liquid.on is true for it too, so Home deck, Me and player glass are Liquid's. Feature.surf switches it",
+        "PlayerScreen: panelBody / moreBody / qualityBody shared by the old bubbles and SurfPop; btnRects next to btnCenters; WtSplitHost share 0.55",
+        "LocalBarSpace: Music lists leave room for the bar. SxProfileSwitcher (hold Me) is not in the Surf bar, as in Liquid glass",
+    )),
     Release("0.9.66", "29 Dec 2026", "XcInside: control inside this app's own windows (versionCode 128)", listOf(
         "XcInside.kt: touches, back and typing go to the front Activity's window roots (WindowInspector); private space, passwords, call screen and lock screen take none. XcControl: 'on in' mode, whole() = the add-on",
         "XcControl.toWatch / follow: a film under control turns the call room into a watch room with a code told over the call's channel; hook in PlayerScreen next to appliedRev, Home in Screens.kt",

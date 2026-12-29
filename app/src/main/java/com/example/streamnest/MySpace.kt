@@ -556,7 +556,8 @@ fun NotificationsPage(onBack: () -> Unit, onTogether: () -> Unit, embedded: Bool
         Public.vm?.setText("bellGone", (gone + idOf(a)).toList().takeLast(120).joinToString("|"))
     }
     if (!embedded) BackHandler { onBack() }
-    LazyColumn(Modifier.fillMaxSize().background(if (embedded) Color.Transparent else Bg), contentPadding = PaddingValues(bottom = if (embedded) 12.dp else 120.dp)) {
+    // In a Surf UI panel the list is only as tall as what is in it.
+    LazyColumn((if (embedded && LocalSurfPanels.current != null) Modifier.fillMaxWidth() else Modifier.fillMaxSize()).background(if (embedded) Color.Transparent else Bg), contentPadding = PaddingValues(bottom = if (embedded) 12.dp else 120.dp)) {
         if (!embedded) item { PageHead("Notifications", onBack) }
         if (alerts.isNotEmpty()) item { Text("Tap to open · swipe left to remove", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 12.sp, color = HubMuted) }
         if (pending.isNotEmpty()) item {

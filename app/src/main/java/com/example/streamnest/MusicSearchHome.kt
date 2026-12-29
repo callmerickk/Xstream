@@ -85,7 +85,7 @@ fun MusicSearchEmpty(
     modifier: Modifier = Modifier,
 ) {
     val sub = Color(0xFFAAAAAA)
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + LocalBarSpace.current)) {
         if (recent.isNotEmpty() || texts.isNotEmpty()) item(key = "h1") { SectionHead("Recent searches") }
         if (recent.isNotEmpty()) item(key = "covers") {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

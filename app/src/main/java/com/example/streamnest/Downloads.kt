@@ -298,11 +298,24 @@ fun DownloadsButton(onPlay: (Screen.Player) -> Unit) {
     var open by remember { mutableStateOf(false) }
     // The download notification was tapped: open this bubble.
     val req by DlEngine.openReq.collectAsState()
-    LaunchedEffect(req) { if (req > 0) { open = true; DlEngine.openReq.value = 0 } }
+    // Surf UI: the panel grows out of the button itself and can be slid closed, like Notifications.
+    val surfPanels = LocalSurfPanels.current
+    val list by rememberUpdatedState(items)
+    fun showIt() {
+        if (surfPanels == null) { open = true; return }
+        surfPanels.show("downloads") {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 20.dp)) {
+                Text("Downloads", Modifier.padding(start = 18.dp, bottom = 6.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (list.isEmpty()) Text("Nothing downloaded yet. Tap Download on a title.", Modifier.padding(horizontal = 18.dp, vertical = 10.dp), fontSize = 13.sp, color = Color(0xFFB9ABAD))
+                else Column(Modifier.heightIn(max = 460.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) { DownloadsSection { p -> surfPanels.close(); onPlay(p) } }
+            }
+        }
+    }
+    LaunchedEffect(req) { if (req > 0) { showIt(); DlEngine.openReq.value = 0 } }
     val blink = androidx.compose.animation.core.rememberInfiniteTransition(label = "dl")
     val a by blink.animateFloat(1f, 0.25f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(650), androidx.compose.animation.core.RepeatMode.Reverse), label = "dlA")
     Box {
-        Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0x99101420)).border(1.dp, Color(0x33FFFFFF), CircleShape).clickable { open = true }, Alignment.Center) {
+        Box(Modifier.surfSource(surfPanels, "downloads").size(42.dp).clip(CircleShape).background(Color(0x99101420)).border(1.dp, Color(0x33FFFFFF), CircleShape).clickable { showIt() }, Alignment.Center) {
             Icon(Icons.Default.Download, "Downloads", Modifier.size(21.dp), tint = Color.White)
         }
         if (active > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp).graphicsLayer { alpha = a }

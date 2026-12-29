@@ -1,9 +1,22 @@
-Xstream 0.9.68
+Xstream 0.9.70
 
 • Xpress opens with your last profile by itself. Change it under You > Switch, on the same profile page as Xstream. Xstream keeps its own last profile.
 • Xpress skips sponsors, self promotion and like-and-subscribe reminders by itself, with Undo. Choose what to skip under You > Skip sponsors. Uses SponsorBlock data.
 • Xpress keeps playing when YouTube limits requests: YouTube's own player takes over in the same frame, with Xpress' controls and gestures.
 • Fixed: Xpress videos didn't start during a call on some phones, such as Motorola.
+
+---
+
+Xstream 0.9.69
+
+• New theme: Surf UI. Turn it on in Settings › Layout › Theme. Every other theme stays as it was.
+• One bottom bar for the whole app: Music, Xpress and Xconnect open like any other tab. The bar folds into a round X and their own tabs open beside it; tap the X and they merge back.
+• The bar's icons are bold white line art, your profile picture keeps moving, and the bar goes away completely while you scroll down.
+• Pages fade and move together with the bar when you change tabs.
+• Downloads, Notifications and Xconnect's menus grow out of their own button. Hold the mark in the corner and slide: the panel follows your finger and closes, or springs open again.
+• Music in the bar: a turning cover at the end of the tabs rolls out into the small player.
+• Player in Surf UI: lock on the left side, Watch together and VR beside Quality, a bigger Play button, compact panels that open from their button, and Audio & Subtitles in three tabs.
+• Watch together in Surf UI: the film and the room share the screen, 55 to 45.
 
 ---
 

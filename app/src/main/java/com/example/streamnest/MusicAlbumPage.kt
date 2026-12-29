@@ -127,7 +127,7 @@ fun MusicAlbumPage(
         )
     }
 
-    LazyColumn(modifier.fillMaxSize().background(AlbBg)) {
+    LazyColumn(modifier.fillMaxSize().background(AlbBg), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalBarSpace.current)) {
         item {
             IconButton(onClick = onBack, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
                 Icon(Icons.Rounded.ArrowBack, "Back", tint = Color.White)

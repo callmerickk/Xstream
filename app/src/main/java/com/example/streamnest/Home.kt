@@ -411,10 +411,16 @@ fun HomeScreen(
                     if (!BuildConfig.IS_TV) {
                         val notesPending by Social.pending.collectAsStateWithLifecycle()
                         var notesOpen by remember { mutableStateOf(false) }
+                        val surfPanels = LocalSurfPanels.current
                     if (!BuildConfig.IS_TV) { DownloadsButton(onPlay); Spacer(Modifier.width(10.dp)) }
                         Box {
                             Box(Modifier.size(42.dp).clip(CircleShape).background(if (notesOpen) Color(0x33FFFFFF) else Color(0x99101420)).border(1.dp, Color(0x22FFFFFF), CircleShape)
-                                .clickable { notesOpen = !notesOpen }, contentAlignment = Alignment.Center) {
+                                .surfSource(surfPanels, "bell")
+                                .clickable {
+                                    // Surf UI: the panel grows out of the bell itself and can be slid closed.
+                                    if (surfPanels == null) notesOpen = !notesOpen
+                                    else surfPanels.show("bell") { NotesBody(onClose = { surfPanels.close() }, onAll = { surfPanels.close(); onNotes() }, onTogether = { surfPanels.close(); onTogether() }, surf = true) }
+                                }, contentAlignment = Alignment.Center) {
                                 Icon(Icons.Default.Notifications, "Notifications", Modifier.size(22.dp), tint = Color.White)
                                 if (notesPending.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(8.dp).clip(CircleShape).background(Color(0xFFE50914)))
                             }
@@ -1500,14 +1506,20 @@ private fun NotesBubble(onClose: () -> Unit, onAll: () -> Unit, onTogether: () -
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.92f, 0f)
                 }
                 .shadow(22.dp, shape).clip(shape).background(Color(0xF71A1820)).border(1.dp, Color(0x26FFFFFF), shape),
-        ) {
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Notifications", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("See all", Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onAll).padding(horizontal = 10.dp, vertical = 6.dp),
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Accent)
-            }
-            Box(Modifier.fillMaxWidth().heightIn(max = 400.dp)) { NotificationsPage(onBack = onClose, onTogether = onTogether, embedded = true) }
+        ) { NotesBody(onClose, onAll, onTogether) }
+    }
+}
+
+@Composable
+private fun NotesBody(onClose: () -> Unit, onAll: () -> Unit, onTogether: () -> Unit, surf: Boolean = false) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Notifications", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("See all", Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onAll).padding(horizontal = 10.dp, vertical = 6.dp),
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Accent)
         }
+        Box(Modifier.fillMaxWidth().heightIn(max = 400.dp)) { NotificationsPage(onBack = onClose, onTogether = onTogether, embedded = true) }
+        if (surf) Spacer(Modifier.height(16.dp))   // room for the mark in the corner
     }
 }
 

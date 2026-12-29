@@ -73,7 +73,7 @@ fun MusicSuggestionList(
     onMenu: (YtmItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + LocalBarSpace.current)) {
         items(s.texts.take(2), key = { "a:$it" }) { LiveTextRow(it, s.q, { onSearch(it) }, { onFill(it) }) }
         items(s.rich, key = { "r:" + it.kind.name + ":" + it.id }) { LiveRichRow(it, { onOpen(it) }, { onMenu(it) }) }
         items(s.texts.drop(2), key = { "b:$it" }) { LiveTextRow(it, s.q, { onSearch(it) }, { onFill(it) }) }

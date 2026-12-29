@@ -269,6 +269,8 @@ fun XconnectHome(
     you: @Composable () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val surf = LocalSurf.current
+    val panels = if (surf) LocalSurfPanels.current else null   // Surf UI: menus grow out of their button
     var picking by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(XcTab.Chats) }
@@ -313,7 +315,10 @@ fun XconnectHome(
                             XcTab.Chats -> Column(Modifier.fillMaxSize()) {
                                 TopBar("Chats", brand = true, onBack = onExit) {
                                     Box {
-                                        RoundIcon(Icons.Filled.MoreVert, "More") { menu = true }
+                                        Box(Modifier.surfSource(panels, "xcMenu")) { RoundIcon(Icons.Filled.MoreVert, "More") {
+                                            if (panels == null) menu = true
+                                            else panels.show("xcMenu", 212.dp) { SurfMenu(Triple(Icons.Outlined.ChatBubbleOutline, "New chat") { picking = true }, Triple(Icons.Outlined.Call, "New call") { tab = XcTab.Calls }, Triple(Icons.Outlined.Person, "Settings") { tab = XcTab.You }, panels = panels) }
+                                        } }
                                         androidx.compose.material3.DropdownMenu(menu, { menu = false }, Modifier.background(XcColors.Card)) {
                                             @Composable fun row(label: String, icon: ImageVector, act: () -> Unit) = androidx.compose.material3.DropdownMenuItem(
                                                 text = { Text(label, color = Color.White) }, leadingIcon = { Icon(icon, null, tint = Color.White) }, onClick = { menu = false; act() })
@@ -333,11 +338,15 @@ fun XconnectHome(
                     }
                     androidx.compose.animation.AnimatedVisibility(tab == XcTab.Chats, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 96.dp),
                         enter = androidx.compose.animation.scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f)) + fadeIn(), exit = androidx.compose.animation.scaleOut(tween(140)) + fadeOut(tween(140))) {
-                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable { picking = true }, Alignment.Center) {
+                        Box(Modifier.surfSource(panels, "xcNew").size(56.dp).clip(RoundedCornerShape(18.dp)).background(XcColors.Accent).clickable {
+                            if (panels == null) picking = true
+                            else panels.show("xcNew", 212.dp) { SurfMenu(Triple(Icons.Outlined.ChatBubbleOutline, "New chat") { picking = true }, Triple(Icons.Outlined.Call, "New call") { tab = XcTab.Calls }, Triple(Icons.Outlined.Groups, "New room") { tab = XcTab.Rooms }, panels = panels) }
+                        }, Alignment.Center) {
                             Icon(Icons.Filled.Add, "New chat", tint = XcColors.OnAccent)
                         }
                     }
-                    TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
+                    if (surf) SurfPublish("xconnect", tab.ordinal, hidden = openChat != null || picking) { tab = XcTab.values()[it] }
+                    else TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
                 }
             }) { id -> XcChatScreen(store, id) { openChat = null } }
             if (picking) pickNew { id -> picking = false; if (id != null) openChat = id }
