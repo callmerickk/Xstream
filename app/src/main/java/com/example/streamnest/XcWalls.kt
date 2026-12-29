@@ -70,7 +70,8 @@ object XcWalls {
 
     /** Null = it worked, else why not. */
     suspend fun fromUri(ctx: Context, chat: String, u: Uri): String? = withContext(Dispatchers.IO) {
-        runCatching { ctx.contentResolver.openInputStream(u)?.use { take(ctx, chat, it) } ?: "Couldn't read that file" }.getOrElse { ActLog.add("XC", "chat background: file not read: ${it.javaClass.simpleName} ${it.message?.take(100)}"); "Couldn't read that file" }
+        runCatching { val i = ctx.contentResolver.openInputStream(u); if (i == null) "Couldn't read that file" else i.use { take(ctx, chat, it) }   // take gives null when all went well
+        }.getOrElse { ActLog.add("XC", "chat background: file not read: ${it.javaClass.simpleName} ${it.message?.take(100)}"); "Couldn't read that file" }
     }
     suspend fun fromLink(ctx: Context, chat: String, link: String): String? = withContext(Dispatchers.IO) {
         val u = link.trim()
@@ -78,7 +79,7 @@ object XcWalls {
         val real = runCatching { WebGifs.resolve(u) }.getOrNull() ?: u   // a Tenor or GIPHY page becomes its GIF
         runCatching {
             Api.http.newCall(Request.Builder().url(real).header("User-Agent", "Mozilla/5.0").build()).execute().use { r ->
-                if (!r.isSuccessful) "The site didn't give the file (error ${r.code})" else r.body?.byteStream()?.use { take(ctx, chat, it) } ?: "That file is empty"
+                if (!r.isSuccessful) "The site didn't give the file (error ${r.code})" else { val i = r.body?.byteStream(); if (i == null) "That file is empty" else i.use { take(ctx, chat, it) } }
             }
         }.getOrDefault("Couldn't download that link").also { if (it == null && tenor.matches(real)) sp(ctx).edit().putString("l_$chat", real).apply() }
     }

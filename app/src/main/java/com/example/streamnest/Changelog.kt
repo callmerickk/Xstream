@@ -20,7 +20,7 @@ private val UserReleases get() = listOf(
         "No faces show while a screen is shared, on either phone",
         "Fixed: the microphone went off when another app played sound",
         "In video calls the name and buttons hide by themselves after 4 seconds. Pull the small window off the side to put it away, and drag the hand anywhere",
-        "Chat backgrounds reach your friend also when you leave the page at once, and are sent again when the internet comes back",
+        "Fixed: a photo, GIF or video you set as chat background never reached your friend. Now it does, and it's sent again by itself after bad internet. Set yours once more",
         "Control of the whole phone is still there for your own phones: chat info, Take control",
     )),
     Release("0.9.65", "29 Dec 2026", "Xpress: new look, new player", listOf(
