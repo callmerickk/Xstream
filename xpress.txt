@@ -1,0 +1,12 @@
+--------- beginning of main
+12-29 11:31:55.729  3956  3956 I XPRESS  : stopped (queue cleared)
+12-29 11:32:30.158  3956  3956 I XPRESS  : Music app in front
+12-29 11:32:30.254  3956  3956 I XPRESS  : stopped (queue cleared)
+12-29 11:32:48.307  5675  5675 I XPRESS  : Account: profile smoke opened (not asked yet)
+12-29 11:32:49.259  5675  5675 I XPRESS  : top this week · 20 items · more · 767 ms
+12-29 11:32:49.295  5675  5675 I XPRESS  : search (filter) · 29 items · more · 824 ms
+12-29 11:32:49.300  5675  5675 I XPRESS  : top this week · 20 items · more · 816 ms
+12-29 11:32:49.312  5675  5675 I XPRESS  : top this week · 20 items · more · 828 ms
+12-29 11:33:17.344  5675  5716 I XPRESS  : GYgYqnsIUnU · VISIONOS · LOGIN_REQUIRED · Sign in to confirm you’re not a bot
+12-29 11:33:17.364  5675  5675 I XPRESS  : GYgYqnsIUnU · nothing playable · Sign in to confirm you’re not a bot · 1544 ms
+12-29 11:33:36.782  5675  5675 I XPRESS  : Nb-LqCfKjp8 · nothing playable ·  · 0 ms
