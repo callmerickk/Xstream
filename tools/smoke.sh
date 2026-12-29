@@ -65,7 +65,7 @@ adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.
 adb shell input tap $((W*40/100)) $((H*30/100)); sleep 13; shot 9a-bars
 # The floating box: made small, moved to the top left, pulled bigger, then Home = the phone's small window; screen off = sound only.
 adb shell input swipe $((W/2)) $VY $((W/2)) $((VY+$(dp 420))) 300; sleep 2; shot 9a-box
-adb shell input swipe $((W*68/100)) $((H*36/100)) $((W*25/100)) $((H*72/100)) 500 & sleep 0.4; shot 9a-drag; wait; sleep 1.5; shot 9a-left
+adb shell input swipe $((W*62/100)) $((H*19/100)) $((W*22/100)) $((H*66/100)) 500 & sleep 0.4; shot 9a-drag; wait; sleep 1.5; shot 9a-left
 adb shell input keyevent HOME; sleep 3; shot 9a-window; adb shell input keyevent SLEEP; sleep 4
 card() { echo "$1: $(adb shell dumpsys activity services com.example.xstream/com.example.streamnest.XpressService | grep -oE 'isForeground=[a-z]+' | head -1) · $(adb shell dumpsys media_session | grep -A14 'xpress' | grep -oE 'state=PlaybackState \{state=[A-Z_0-9()]+|description=[^,]{0,40}' | head -2 | tr '\n' ' ')" | tee -a back.txt; }
 card "screen off"; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 2; shot 9a-window2; adb shell cmd statusbar expand-notifications; sleep 2; shot 9b-card; adb shell cmd statusbar collapse; sleep 30; card "40 s after Home"; sleep 10
@@ -75,8 +75,8 @@ adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.
 adb shell input tap $((W*68/100)) $((H*81/100)); sleep 2; adb shell input tap $((W*68/100)) $((H*81/100)); sleep 6; shot 9-remembered1
 adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-remembered2
 # The X: over to Xstream with the same profile (no picker), then its Xpress tab.
-adb shell input tap $(dp 44) $((H-$(dp 44))); sleep 1.5; shot 9e-x; adb shell input tap $(dp 44) $((H-$(dp 44))); sleep 1; shot 9e-go; sleep 8; shot 9e-xstream; echo "after the X: $(top)" >> back.txt
-adb shell input tap $((W*48/100)) $((H-$(dp 44))); sleep 6; shot 9e-tab; adb shell dumpsys activity activities | grep -oE 'com.example.streamnest.[A-Z][A-Za-z]+Activity' | sort | uniq -c | tr '\n' ' ' >> back.txt
+adb shell input tap $(dp 44) $((H-$(dp 44))); sleep 1.5; shot 9e-x; adb shell input tap $(dp 44) $((H-$(dp 44))); sleep 1; shot 9e-go; sleep 4; adb shell input tap $((W/2)) $((H*873/1000)); sleep 5; shot 9e-xstream; echo "after the X: $(top)" >> back.txt
+adb shell input tap $((W*48/100)) $((H-$(dp 44))); sleep 6; shot 9e-tab; adb shell am start -n com.example.xstream/com.example.streamnest.MusicActivity > /dev/null; sleep 24; shot 9f-music; adb shell input tap $(dp 44) $((H-$(dp 44))); sleep 1.5; shot 9f-x; adb shell input tap $(dp 95) $((H-$(dp 44))); sleep 5; shot 9f-search; adb shell dumpsys activity activities | grep -oE 'com.example.streamnest.[A-Z][A-Za-z]+Activity' | sort | uniq -c | tr '\n' ' ' >> back.txt
 adb devices | grep -q emulator || { echo "::warning title=Smoke::the emulator died"; exit 0; }
 adb logcat -d -s XPRESS > xpress.txt || true
 adb logcat -d -b crash > crash.txt || true
