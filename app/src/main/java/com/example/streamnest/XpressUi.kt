@@ -915,6 +915,7 @@ private fun SignInPage(st: XpState, profileId: String) {
             MusicAccount.signIn(ctx, profileId, cookie)
             ActLog.add("XPRESS", "signed in with Google (same sign-in as Music)")
             st.forget(); st.pages.clear(); st.tab = 0
+            if (st.play.needsSignIn) { st.play.again(); st.big = true }   // back to the video that asked for it
         }
     })
 }
