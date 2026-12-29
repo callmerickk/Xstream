@@ -317,7 +317,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             err != null -> Column(Modifier.fillMaxSize().background(Color(0xD90B0809)).padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text(err, fontSize = 14.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Pill("Try again", true) { p.again() }; if (st.full) Pill("Leave full screen", false) { st.full = false } }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { XpPill("Try again", true) { p.again() }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
             }
             p.loading && !shown -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 3.dp)
         }
@@ -410,7 +410,7 @@ private fun PageControls(st: XpState, v: XpItem, drag: Float?, onDrag: (Float?) 
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 6.dp, bottom = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Times(st, v, drag, Modifier.weight(1f))
-                RoundIcon(Icons.Default.Fullscreen, "Full screen", 26.dp) { st.full = true }
+                XpRoundIcon(Icons.Default.Fullscreen, "Full screen", 26.dp) { st.full = true }
             }
             if (!v.live) Timeline(st, drag, onDrag, Modifier.padding(end = 10.dp).offset(y = (-6).dp), onTouch)
         }
@@ -423,7 +423,7 @@ private fun Times(st: XpState, v: XpItem, drag: Float?, modifier: Modifier) {
     val at = drag?.let { (it * p.durMs).toLong() } ?: p.posMs
     val ch = st.info?.chapters.orEmpty().lastOrNull { it.at <= at }?.title
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(if (v.live) "LIVE" else "${clock(at)} / ${clock(p.durMs)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(if (v.live) "LIVE" else "${xpClock(at)} / ${xpClock(p.durMs)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         if (!ch.isNullOrEmpty()) Text("  ·  $ch", Modifier.weight(1f, fill = false), fontSize = 13.sp, color = Color(0xD9FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -521,7 +521,7 @@ private fun Peek(st: XpState, at: Float, w: Dp) {
             val s = sheet!!.second; val tw = s.width / board!!.cols; val th = s.height / board.rows
             if (sheet!!.first == tile!!.url && tw > 0 && th > 0 && (tile.y + 1) * th <= s.height) drawImage(s, IntOffset(tile.x * tw, tile.y * th), IntSize(tw, th), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
         }
-        Text(clock(ms) + (st.info?.chapters.orEmpty().lastOrNull { it.at <= ms }?.title?.let { "  $it" } ?: ""), Modifier.padding(top = 5.dp).clip(CircleShape).background(Color(0xB3000000)).padding(horizontal = 9.dp, vertical = 3.dp), fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(xpClock(ms) + (st.info?.chapters.orEmpty().lastOrNull { it.at <= ms }?.title?.let { "  $it" } ?: ""), Modifier.padding(top = 5.dp).clip(CircleShape).background(Color(0xB3000000)).padding(horizontal = 9.dp, vertical = 3.dp), fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -577,7 +577,7 @@ internal fun PanelContent(st: XpState, k: String) {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
         if (sub != k) Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundIcon(Icons.Default.KeyboardArrowLeft, "Back", 26.dp) { sub = k }
+            XpRoundIcon(Icons.Default.KeyboardArrowLeft, "Back", 26.dp) { sub = k }
             Text(when (sub) { "speed" -> "Speed"; "sleep" -> "Sleep timer"; "info" -> "Info"; else -> "Audio & Subtitles" }, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         when (sub) {
@@ -694,7 +694,7 @@ internal fun MiniText(st: XpState, v: XpItem, g: StageGeo) {
             Text(v.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(st.play.error ?: v.channel, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        RoundIcon(if (st.play.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", 26.dp) { st.play.toggle() }
-        RoundIcon(Icons.Default.Close, "Close", 22.dp) { st.play.close() }
+        XpRoundIcon(if (st.play.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", 26.dp) { st.play.toggle() }
+        XpRoundIcon(Icons.Default.Close, "Close", 22.dp) { st.play.close() }
     }
 }

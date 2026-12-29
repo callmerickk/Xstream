@@ -87,7 +87,7 @@ internal fun Modifier.press(scaleTo: Float = 0.97f, onClick: () -> Unit): Modifi
 }
 
 @Composable
-internal fun RoundIcon(icon: ImageVector, what: String, size: Dp = 24.dp, tint: Color = Color.White, onClick: () -> Unit) {
+internal fun XpRoundIcon(icon: ImageVector, what: String, size: Dp = 24.dp, tint: Color = Color.White, onClick: () -> Unit) {
     Box(Modifier.size(44.dp).press(0.85f, onClick), Alignment.Center) { Icon(icon, what, Modifier.size(size), tint = tint) }
 }
 
@@ -237,7 +237,7 @@ internal fun GlassNav(icons: List<Pair<ImageVector, String>>, on: Int, modifier:
 
 /** Big cards on top of each other. The front one follows the finger and flies off with its own speed; the rest move up. */
 @Composable
-internal fun Deck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, onOpen: (XpItem) -> Unit, card: @Composable BoxScope.(XpItem) -> Unit) {
+internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, onOpen: (XpItem) -> Unit, card: @Composable BoxScope.(XpItem) -> Unit) {
     if (list.isEmpty()) return
     val scope = rememberCoroutineScope()
     val dx = remember { Animatable(0f) }
@@ -284,7 +284,7 @@ internal fun Deck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, onOpen: (XpI
 internal val XpShade = Brush.verticalGradient(0f to Color(0x40000000), 0.3f to Color.Transparent, 0.45f to Color(0x14000000), 1f to Color(0xE6000000))
 
 @Composable
-internal fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
+internal fun XpSectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (action != null) Text(action, Modifier.press(0.93f, onAction).padding(vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = XpSub)
