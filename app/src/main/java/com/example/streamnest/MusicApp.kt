@@ -1167,8 +1167,9 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                     // Spatial (0.9.18): the queue as an endless 3D ring of covers, ringed by the visualiser. Spinning only
                     // chooses; tapping a cover plays it. The ring turns a little with the phone.
                     val q by MusicPlayer.queue.collectAsStateWithLifecycle()
-                    Box(Modifier.fillMaxWidth().spatialTilt(sTilt, 0.8f), Alignment.Center) {
-                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.fillMaxWidth(0.98f).aspectRatio(1f))
+                    // 0.9.60: a little lower and the ring a little smaller, so it stays clear of the Song / Video capsule.
+                    Box(Modifier.fillMaxWidth().offset(y = 7.dp).spatialTilt(sTilt, 0.8f), Alignment.Center) {
+                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.fillMaxWidth(0.94f).aspectRatio(1f))
                         if (q.isNotEmpty()) CoverRing(q.size, now.index.coerceIn(0, q.lastIndex), onPick = { i ->
                             if (i != now.index) { MusicLog.add("Cover ring: tapped \"${q.getOrNull(i)?.title}\""); MusicPlayer.jumpTo(i) }
                         }) { i, focused ->

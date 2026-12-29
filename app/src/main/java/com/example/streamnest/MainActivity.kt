@@ -22,6 +22,8 @@ import coil.decode.VideoFrameDecoder
 class MainActivity : androidx.appcompat.app.AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 0.9.60: the phone's music card asked for the app while a song is loaded: Music, not the main app.
+        if (savedInstanceState == null && MusicRoute.fromSystemBar(this, intent)) { startActivity(MusicOpen.playerIntent(this)); finish(); return }
         com.lagradost.cloudstream3.CommonActivity.host = this
         CrashLog.install(this)
         TouchInput.on = !BuildConfig.IS_TV || packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
@@ -201,6 +203,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        if (MusicRoute.fromSystemBar(this, intent)) { startActivity(MusicOpen.playerIntent(this)); return }
         // 0.9.7: MainActivity is singleTask in Xstream: a running app gets its links (invites, widget, Music) here.
         if (!BuildConfig.IS_TV) {
             setIntent(intent)

@@ -38,6 +38,14 @@ import java.util.concurrent.ConcurrentHashMap
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var fade: MusicFade? = null
+
+    companion object {
+        /** 0.9.60: the player itself, for the lyrics clock and the Island (main thread only). */
+        var live: ExoPlayer? = null
+            private set
+        fun hasSong(): Boolean = live?.let { it.mediaItemCount > 0 && it.playbackState != Player.STATE_IDLE } == true
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -91,7 +99,24 @@ class MusicService : MediaSessionService() {
         // Music. 0.9.23.1: one shared PendingIntent (MusicOpen) for the notification, the Island and the widget: always
         // the Music full player, whatever started the song.
         val open = MusicOpen.player(ctx)
-        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+        // 0.9.60: songs fade into each other. The second player only plays a song's last seconds.
+        fade = MusicFade(ctx, player) {
+            ExoPlayer.Builder(ctx, FfRenderers(ctx).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast()))
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
+                .build()
+        }.also { it.start() }
+        live = player
+        session = MediaSession.Builder(this, player).setSessionActivity(open).setCallback(object : MediaSession.Callback {
+            // Next from the notification, lock screen or headphones fades too. The app's own button has already faded.
+            override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
+                val next = playerCommand == Player.COMMAND_SEEK_TO_NEXT || playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                val app = controller.packageName == packageName && !session.isMediaNotificationController(controller)
+                if (!next || app || !player.isPlaying || !player.hasNextMediaItem()) return androidx.media3.session.SessionResult.RESULT_SUCCESS
+                MusicFade.skip { player.seekToNextMediaItem() }
+                return androidx.media3.session.SessionResult.RESULT_INFO_SKIPPED
+            }
+        }).build()
         MusicLog.attach(player)   // 0.9.8: every song, pause, jump, buffering and error in the log
         // Auto quality: a song that stops to load for more than 1.5 s drops to 128 kbps at the same second; after a
         // minute of smooth play the next songs go back to 160 kbps.
@@ -157,6 +182,7 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        fade?.stop(); fade = null; live = null
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
@@ -806,10 +832,10 @@ object MusicPlayer {
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }.getOrDefault(true)
 
-    fun next() { MusicLog.add("tap: next (skipped at ${MusicLog.t(controller?.currentPosition ?: 0)})"); controller?.seekToNextMediaItem(); publish() }
-    fun previous() { MusicLog.add("tap: previous"); controller?.let { if (it.currentPosition > 4_000) it.seekTo(0) else it.seekToPreviousMediaItem() }; publish() }
+    fun next() { MusicLog.add("tap: next (skipped at ${MusicLog.t(controller?.currentPosition ?: 0)})"); MusicFade.skip { controller?.seekToNextMediaItem(); publish() } }
+    fun previous() { MusicLog.add("tap: previous"); if ((controller?.currentPosition ?: 0) > 4_000) { controller?.seekTo(0); publish() } else MusicFade.skip { controller?.seekToPreviousMediaItem(); publish() } }
     fun seekTo(ms: Long) { MusicLog.add("tap: seek ${MusicLog.t(controller?.currentPosition ?: 0)} → ${MusicLog.t(ms)}"); controller?.seekTo(ms); publish() }
-    fun jumpTo(i: Int) { MusicLog.add("tap: queue item ${i + 1}"); controller?.let { it.seekTo(i, 0); it.play() }; publish() }
+    fun jumpTo(i: Int) { MusicLog.add("tap: queue item ${i + 1}"); val id = queue.value.getOrNull(i)?.id; MusicFade.skip { val at = if (queue.value.getOrNull(i)?.id == id) i else queue.value.indexOfFirst { t -> t.id == id }.coerceAtLeast(0); controller?.let { it.seekTo(at, 0); it.play() }; publish() } }
     fun shuffle() {
         if (inRoom()) { Snack.show("Shuffle is off in a shared room"); return }
         MusicLog.add("tap: shuffle"); controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }; publish()

@@ -1,3 +1,13 @@
+Xstream 0.9.60
+
+Music:
+• Songs fade into each other, by themselves and when you skip. Set the length or turn it off in Sound.
+• Lyrics light up letter by letter and keep better time.
+• Tapping the song in your phone's island opens the Music player, not the main app.
+• The covers sit a little lower, clear of the Song and Video switch.
+
+---
+
 Xstream 0.9.59
 
 Music:

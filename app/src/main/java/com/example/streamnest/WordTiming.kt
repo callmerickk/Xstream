@@ -49,16 +49,20 @@ object WordTiming {
     if (line.wordTimed || line.text.isBlank() || line.words.isEmpty()) return line
 
     val count = line.words.size
-    val duration = if (line.endMs > line.startMs) line.endMs - line.startMs else 0L
+    val whole = if (line.endMs > line.startMs) line.endMs - line.startMs else 0L
+    // 0.9.60: done a moment before the next line starts. A fast line (under 120 ms a word) used to run past its own end,
+    // so the lyrics fell behind and then jumped to the next line.
+    val duration = if (whole > 1_200L) whole - 200L else whole
     val cappedDuration = minOf(duration, count.toLong() * 900L)
-    val minimumDuration = count.toLong() * 120L
+    val each = if (duration > 0L) minOf(120L, duration / count) else 120L
+    val minimumDuration = count.toLong() * each
     val allocatedDuration = maxOf(cappedDuration, minimumDuration)
 
     val weights = line.words.map { syllables(it.text).toLong() }
     val totalWeight = weights.sum().coerceAtLeast(1L)
     val remaining = allocatedDuration - minimumDuration
 
-    val durations = LongArray(count) { 120L }
+    val durations = LongArray(count) { each }
     var distributed = 0L
     for (i in 0 until count) {
       val share = if (i == count - 1) {

@@ -13,6 +13,12 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.60", "29 Dec 2026", "Songs that flow into each other", listOf(
+        "Music: songs fade into each other, by themselves and when you skip. Set the length or turn it off in Sound",
+        "Music: lyrics light up letter by letter and keep better time",
+        "Music: tapping the song in your phone's island opens the Music player, not the main app",
+        "Music: the covers sit a little lower, clear of the Song and Video switch",
+    )),
     Release("0.9.59", "29 Dec 2026", "Sharp covers in Music", listOf(
         "Music: covers are sharp from the first song, also for songs you play from search",
         "Music: the next two songs get ready one second into a song, also with the screen off",
@@ -878,6 +884,11 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.60", "29 Dec 2026", "MusicFade, LetterWord, OpenRouter (versionCode 122)", listOf(
+        "MusicFade.kt: second ExoPlayer plays the song's tail (same audio session), main player goes on with equal-power ramps; fallback fade-out; skip fades via MediaSession.Callback and MusicFade.skip; off in rooms, videos, repeat one",
+        "MusicLyricsPro: LetterWord (per grapheme), clock read from MusicService.live and smoothed, lines come in 180 ms early; WordTiming.fill no longer runs past the line's end",
+        "OpenRouter (CATEGORY_INFO) + MusicRoute: getLaunchIntentForPackage from the system's music card goes to MusicActivity while a song is loaded",
+    )),
     Release("0.9.59", "29 Dec 2026", "Music: cover host fix, real lookup timeouts (versionCode 121)", listOf(
         "MusicImages.canSize: *.googleusercontent.com and *.ggpht.com are sized up (yt3.googleusercontent.com was not, so list covers stayed at thumbnail size); songArt accepts it too; 'cover ready' logs host and size",
         "YtDirect.probe cancellable (was blocking past the 2.5 s / 6 s limits); warmNext tries 2 and 3 use force = true (were inside the 40 s failed-memory)",

@@ -137,6 +137,11 @@ fun SoundSheet(open: Boolean, onClose: () -> Unit) = MusicSheet(open, onClose) {
                 }
                 Switch(s.skipSilence, { set(s.copy(skipSilence = it)) }, colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFFE50914)))
             }
+            Label("Fade between songs")
+            val fade by MusicFade.sec.collectAsState()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 3, 5, 8).forEach { v -> Chip(if (v == 0) "Off" else "$v s", fade == v) { MusicFade.set(ctx, v) } }
+            }
             Label("Sleep timer")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(15, 30, 45, 60).forEach { m -> Chip("$m min", false) { MusicPlayer.sleepIn(m * 60_000L); Snack.show("Music stops in $m minutes") } }
