@@ -282,6 +282,7 @@ object MusicPlayer {
             var retried: String? = null
             var tries = 0            // 0.9.39: how often this song was asked again
             var waited: String? = null   // 0.9.39: the song that already got its 30 s wait
+            var netId: String? = null; var netTries = 0   // 0.9.61: how often this song was asked again on slow internet
             var ownSkip = false      // 0.9.39: the app skipped, not you: the failure count goes on
             fun skipOn(why: String) {
                 val t = queue.value.getOrNull(mc.currentMediaItemIndex)?.title?.ifBlank { null } ?: "this song"
@@ -326,6 +327,20 @@ object MusicPlayer {
                     }
                     // 0.9.23: every source was already asked for this song: say so and move on (no retry, no silence).
                     val unplayable = generateSequence(error.cause) { it.cause }.filterIsInstance<MusicChain.Unplayable>().firstOrNull()
+                    // 0.9.61: nobody answered in time: that is the internet, not the song. Wait and ask again, never skip it.
+                    if (unplayable?.net == true || unplayable == null && error.errorCode in setOf(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
+                        if (netId != id) { netId = id; netTries = 0 }
+                        netTries++
+                        val at = mc.currentPosition; val idx = mc.currentMediaItemIndex
+                        if (netTries > 8) { MusicLog.add("slow internet: stopped at $vid, play asks again"); now.value = now.value.copy(error = "The internet is too slow · tap play to try again"); netTries = 0; mc.pause(); return }
+                        val wait = (netTries * 2_000L).coerceAtMost(10_000L)
+                        now.value = now.value.copy(error = "Slow internet · trying again")
+                        MusicLog.add("slow internet: asking again for $vid in ${wait / 1000} s (try $netTries)")
+                        YtDirect.forget(vid); YtDirect.freshConnections()
+                        retryHandler.removeCallbacksAndMessages(null)
+                        retryHandler.postDelayed({ if (mc.currentMediaItemIndex == idx && mc.currentMediaItem?.mediaId == id) { mc.seekTo(idx, at); mc.prepare() } }, wait)
+                        return
+                    }
                     if (unplayable != null) {
                         now.value = now.value.copy(error = unplayable.message)
                         MusicLog.add("skipped · $vid · ${unplayable.reason}")
@@ -368,7 +383,7 @@ object MusicPlayer {
                     val own = ownSkip; ownSkip = false
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && !own) { failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) }
                 }
-                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { warmSoon(); failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) } }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { warmSoon(); failStreak = 0; netTries = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) } }
             })
             pending?.invoke(); pending = null
             publish()
@@ -484,15 +499,17 @@ object MusicPlayer {
             try {
                 // 0.9.23: the whole chain (YouTube, signed-in, SimpMusic, JioSaavn), not just YouTube + SimpMusic.
                 var why: String? = null
+                var net = false
                 // 0.9.59: tries 2 and 3 really ask YouTube again. They fell inside the 40 s "just failed" memory, so one
                 // slow moment took a playable song out of the queue.
                 val ok = try { MusicChain.audio(vid, force = (warmFails[wid] ?: 0) > 0); true }
-                    catch (e: MusicChain.Unplayable) { why = e.reason; false }
+                    catch (e: MusicChain.Unplayable) { why = e.reason; net = e.net; false }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { why = e.javaClass.simpleName; false }
                 if (ok) { warmFails.remove(wid); MusicLog.add("next song ready · $vid") }
                 else {
                     if (YtDirect.blocked()) { warmWaitUntil[wid] = System.currentTimeMillis() + 5_000L }
+                    else if (net) { warmWaitUntil[wid] = System.currentTimeMillis() + 6_000L; MusicLog.add("next song not ready · $vid · slow internet, asking again (not counted)") }
                     else {
                         val n = (warmFails[wid] ?: 0) + 1
                         warmFails[wid] = n

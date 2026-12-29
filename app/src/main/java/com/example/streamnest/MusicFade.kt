@@ -40,6 +40,10 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
     /** 0 nothing · 1 the second player is ready · 2 it has started, silent · 3 crossing · -1 only fade out at the end */
     private var phase = 0
     private var since = 0L
+    /** 0.9.61: how long this phone's second player needs from "play" to sound (learned; ~0.7 s on the owner's phone). */
+    private var lag = 650L
+    private var mark = 0L
+    private var aligned = false
     private var crossing = false
     private var needIn = false
     private var lastId: String? = null
@@ -50,7 +54,7 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
         override fun run() { if (main.isPlaying) h.postDelayed(this, runCatching { step() }.getOrDefault(500L)) }
     }
 
-    fun start() { sec.value = prefs(ctx).getInt("fadeSec", 5); live = this; main.addListener(this) }
+    fun start() { sec.value = prefs(ctx).getInt("fadeSec", 5); lag = prefs(ctx).getLong("fadeLag", 650L).coerceIn(0L, 1_300L); live = this; main.addListener(this) }
     fun stop() { if (live === this) live = null; main.removeListener(this); h.removeCallbacksAndMessages(null); dropTail() }
 
     private fun room() = Feature.listenTogether && ListenRoom.isMusicRoom.value
@@ -104,19 +108,25 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
         if (phase == 3) return 500L
         when {
             rem > len + 15_000L -> if (phase != 0) { dropTail(); phase = 0 }
-            phase == 0 && rem > len + 1_500L -> prepareTail(dur - len)
+            phase == 0 && rem > len + 2_500L -> prepareTail(dur - len)
             phase == 0 -> phase = -1
-            phase == 1 && rem <= len + 90L ->
-                if (tail?.playbackState == Player.STATE_READY && nextReady(next)) { tail?.play(); phase = 2; since = now }
+            phase == 1 && rem <= len + lag + 60L ->
+                if (tail?.playbackState == Player.STATE_READY && nextReady(next)) { tail?.play(); phase = 2; since = now; mark = tailStart; aligned = false }
                 else if (rem < len - 1_000L) { MusicLog.add("fade: the next song wasn't ready, only fading out"); dropTail(); phase = -1 }
             phase == 2 -> {
                 val t = tail
-                if (t != null && t.isPlaying && t.currentPosition > tailStart + 30L) cross(t)
-                else if (now - since > 1_200L) { dropTail(); phase = -1 }
+                if (t != null && t.isPlaying && t.currentPosition > mark + 30L) {
+                    // Both play the same song now, the second one silent. It must be at the same place, or a bit of the song
+                    // is heard twice.
+                    val behind = main.currentPosition - t.currentPosition
+                    if (!aligned) { aligned = true; lag = (lag + behind).coerceIn(0L, 1_300L); prefs(ctx).edit().putLong("fadeLag", lag).apply() 
+                        if (kotlin.math.abs(behind) > 60L) { mark = main.currentPosition + 120L; since = now; t.seekTo(mark); return 12L } }
+                    cross(t)
+                } else if (now - since > 2_500L) { MusicLog.add("fade: the second player didn't start in time, only fading out"); dropTail(); phase = -1 }
             }
         }
         if (ending) { stopMainRamp(); main.volume = (rem / 1_800f).coerceIn(0f, 1f) }
-        return if (phase == 2) 12L else if (rem < len + 1_500L || ending || rem < 2_500L) 25L else 500L
+        return if (phase == 2) 12L else if (rem < len + 2_500L || ending || rem < 2_500L) 25L else 500L
     }
 
     private fun nextReady(i: Int): Boolean {

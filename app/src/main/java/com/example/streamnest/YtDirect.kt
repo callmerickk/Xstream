@@ -351,10 +351,23 @@ object YtDirect {
         val c = clientOf.remove(videoId)
         musicCache.remove(videoId); musicFailed.remove(videoId)
         if (c == null || clientBad(c)) return
-        clientBadUntil[c] = System.currentTimeMillis() + 6 * 3600_000L
+        // 0.9.61: some songs are refused by every client while others play on. One refused song used to switch a client off
+        // for 6 h for all songs; now only for that song. Two different songs within 10 min = the client itself, for 30 min.
+        val list = refusedBy.getOrPut(c) { java.util.concurrent.ConcurrentHashMap() }
+        list[videoId] = now
+        val songs = list.values.count { now - it < 10 * 60_000L }
+        if (songs < 2) { ActLog.add("MUSIC", "$videoId · ${c} link refused by YouTube (403 while playing) · other clients for this song"); return }
+        clientBadUntil[c] = now + 30 * 60_000L
         clientOf.entries.filter { it.value == c }.forEach { musicCache.remove(it.key) }
-        ActLog.add("MUSIC", "$c links refused by YouTube (403 while playing) · other clients for the next 6 h")
+        ActLog.add("MUSIC", "$c links refused by YouTube for $songs songs · other clients for the next 30 min")
     }
+    private val refusedBy = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, Long>>()
+    private fun refusedFor(c: String, videoId: String) = refusedBy[c]?.get(videoId)?.let { System.currentTimeMillis() - it < 3 * 3600_000L } == true
+    /** 0.9.61: songs whose last lookup ran into slow internet (a client didn't answer in time), not a "no" from YouTube. */
+    private val slow = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun wasSlow(videoId: String) = videoId in slow
+    /** Connections that stopped answering are closed, so the next try starts with new ones. */
+    fun freshConnections() { runCatching { http.connectionPool.evictAll() }; runCatching { Api.http.connectionPool.evictAll() }; runCatching { LiveServer.http.connectionPool.evictAll() } }
     /** 0.9.16: songs on screen get their address ready one by one, so a tap starts at once (at most 4 at a time). */
     private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private var prefetchJob: kotlinx.coroutines.Job? = null
@@ -381,7 +394,9 @@ object YtDirect {
         val tried = mutableListOf<String>()
         // 0.9.39: refused clients are left out (their links pass the 1-byte check and are refused again while playing),
         // so the song reaches its other sources (JioSaavn).
-        for (c in clients.filterNot { clientBad(it.name) }) {
+        slow.remove(videoId)
+        var late = false
+        for (c in clients.filterNot { clientBad(it.name) || refusedFor(it.name, videoId) }) {
             if (blocked()) break
             val left = deadline - System.currentTimeMillis()
             if (left < 1_000L) { tried += "15 s used up"; break }
@@ -395,9 +410,11 @@ object YtDirect {
                 ActLog.add("MUSIC", "$videoId · ${c.name} · ${if (m.hi != null) "160" else "-"}/${if (m.lo != null) "128" else "-"} kbps · ${took} ms (lookup ${System.currentTimeMillis() - t0} ms)")
                 return@withContext m
             }
+            if (took >= minOf(CLIENT_MS, left) - 50) late = true
             tried += "${c.name} ${if (took >= minOf(CLIENT_MS, left) - 50) "timed out" else "no"} ${took} ms"
             if (videoId in removed) break
         }
+        if (late && !blocked() && videoId !in removed) slow.add(videoId)
         lastReason[videoId] = when {
             videoId in removed -> "YouTube says the song was removed"
             blocked() -> "YouTube asked to confirm it's not a bot"

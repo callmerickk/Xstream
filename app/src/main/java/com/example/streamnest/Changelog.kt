@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.61", "29 Dec 2026", "Fewer skipped songs", listOf(
+        "Music: when the internet is slow, the song waits and tries again instead of being skipped",
+        "Music: one song that YouTube refuses no longer slows down the others, and the backup answers faster",
+        "Music: the fade between songs no longer repeats a bit of the ending",
+    )),
     Release("0.9.60", "29 Dec 2026", "Songs that flow into each other", listOf(
         "Music: songs fade into each other, by themselves and when you skip. Set the length or turn it off in Sound",
         "Music: lyrics light up letter by letter and keep better time",
@@ -884,6 +889,11 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.61", "29 Dec 2026", "Music sources: slow internet is not a missing song (versionCode 123)", listOf(
+        "MusicChain.Unplayable.net: a timeout is retried (2-10 s, 8 times, new connections), never skipped; warmNext doesn't count it",
+        "YtDirect.streamRefused: per song; the client rests 30 min only after 2 songs in 10 min (was 6 h after one). JioSaavn before signed-in; SimpMusic audio left out",
+        "MusicFade: learned start lag and one alignment seek (was 684-709 ms behind)",
+    )),
     Release("0.9.60", "29 Dec 2026", "MusicFade, LetterWord, OpenRouter (versionCode 122)", listOf(
         "MusicFade.kt: second ExoPlayer plays the song's tail (same audio session), main player goes on with equal-power ramps; fallback fade-out; skip fades via MediaSession.Callback and MusicFade.skip; off in rooms, videos, repeat one",
         "MusicLyricsPro: LetterWord (per grapheme), clock read from MusicService.live and smoothed, lines come in 180 ms early; WordTiming.fill no longer runs past the line's end",

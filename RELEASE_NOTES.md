@@ -1,3 +1,12 @@
+Xstream 0.9.61
+
+Music:
+• When the internet is slow, the song waits and tries again instead of being skipped.
+• One song that YouTube refuses no longer slows down the others, and the backup answers faster.
+• The fade between songs no longer repeats a bit of the ending.
+
+---
+
 Xstream 0.9.60
 
 Music:
