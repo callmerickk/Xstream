@@ -53,6 +53,9 @@ object XpressSource {
         return null
     }
 
+    /** The video itself can't be watched (private, removed, only for adults, not here): another player wouldn't help. */
+    fun gone(videoId: String): Boolean { val r = YtDirect.playReason[videoId].orEmpty(); return !r.contains("bot", true) && listOf("private", "country", "unavailable", "removed", "deleted", "age").any { r.contains(it, true) } }
+
     /** Why nothing played, in plain words. */
     fun why(videoId: String): String {
         val r = YtDirect.playReason[videoId].orEmpty()

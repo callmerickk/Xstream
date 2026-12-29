@@ -317,6 +317,8 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
 
 @Composable
 private fun XpSurface(play: XpressPlayer) {
+    // The backup player (YouTube's own) takes the same place.
+    play.web?.let { w -> key(w) { AndroidView(factory = { w.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize()) }; return }
     AndroidView(
         factory = { c -> TextureView(c).also { play.attach(it) } },
         onRelease = { play.detach(it) },

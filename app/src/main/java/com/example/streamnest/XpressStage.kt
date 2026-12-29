@@ -81,7 +81,7 @@ private fun Modifier.stageLayer(st: XpState, g: StageGeo, wide: Boolean): Modifi
     val d = st.lift.value.coerceIn(0f, 1f)
     val s = 1f - 0.24f * d
     scaleX = s; scaleY = s; translationY = d * size.height * 0.30f
-    shape = RoundedCornerShape(30.dp * d); clip = d > 0f
+    shape = RoundedCornerShape(30.dp * d); clip = d > 0f && st.play.web == null
 } else graphicsLayer {
         val q = st.page.value
         val s = lerp(g.k, 1f, q).coerceAtLeast(0.05f)
@@ -92,8 +92,10 @@ private fun Modifier.stageLayer(st: XpState, g: StageGeo, wide: Boolean): Modifi
         val x0 = g.miniX + (g.miniW - g.pageW * g.k) / 2f; val y0 = g.miniY + (g.miniH - g.pageH * g.k) / 2f
         translationX = lerp(x0, g.pageX, q) - g.pageX - g.pageW * (z - s) / 2f
         translationY = lerp(y0, g.pageY, q) - g.pageY - up * 26.dp.toPx() + st.sink.value
-        alpha = st.sinkAlpha(density)
-        shape = RoundedCornerShape((lerp(15f, 26f, q.coerceIn(0f, 1f)).dp.toPx() / z)); clip = true
+        // A web page inside a see-through or rounded layer can draw black: it stays plain.
+        val page = st.play.web != null
+        alpha = if (page) 1f else st.sinkAlpha(density)
+        shape = RoundedCornerShape((lerp(15f, 26f, q.coerceIn(0f, 1f)).dp.toPx() / z)); clip = !page
     }
 
 private fun Modifier.layoutAt(x: Float, y: Float, w: Float, h: Float): Modifier = offset { IntOffset(x.roundToInt(), y.roundToInt()) }.layout { m, _ ->
@@ -182,7 +184,8 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
     val small = !wide && !st.big
     val pad8 = 8 * density()
     val area = if (wide) Modifier.fillMaxSize() else if (small) Modifier.layoutAt(g.miniX - pad8, g.miniY - pad8, g.pageW, g.miniH + 2 * pad8) else Modifier.layoutAt(g.pageX, g.pageY, g.pageW, g.pageH)
-    Box(area.pointerInput(v.id, wide, small, st.locked, zones, midW) {
+    val theirs = !small && p.web?.needsTouch == true   // YouTube's own player asks for the finger (an advert)
+    Box(if (theirs) area else area.pointerInput(v.id, wide, small, st.locked, zones, midW) {
         val slop = viewConfiguration.touchSlop
         val longMs = viewConfiguration.longPressTimeoutMillis
         var lastTapAt = 0L; var lastTapX = 0f
@@ -339,7 +342,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             err != null -> Column(Modifier.fillMaxSize().background(Color(0xD90B0809)).padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text(err, fontSize = 14.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { XpPill("Try again", true) { p.again() }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { XpPill("Try again", true) { p.again() }; if (!st.full) XpPill("Open YouTube", false) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/${v.id}"))) } }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
             }
             p.loading && !shown -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 3.dp)
         }
@@ -362,7 +365,7 @@ private fun BoxScope.SubLine(st: XpState, controls: Boolean) {
     val p = st.play
     if (p.cues.isEmpty() || (!st.full && !st.big)) return
     var now by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(p.cues) { while (true) { now = XpressSubs.at(p.cues, p.player.currentPosition); delay(80) } }
+    LaunchedEffect(p.cues) { while (true) { now = XpressSubs.at(p.cues, p.nowMs()); delay(80) } }
     val up by animateDpAsState(if (controls) (if (st.full) 118.dp else 52.dp) else (if (st.full) 26.dp else 10.dp), xpSpring(0.36f, 0.9f), label = "subs")
     now?.let {
         val s = st.subStyle
@@ -419,7 +422,7 @@ private fun PlayButton(p: XpressPlayer, size: Dp, onTouch: () -> Unit) {
 }
 private fun sizeName(s: Int) = if (s >= 4320) "8K" else if (s >= 2160) "4K" else "${s}p"
 internal fun openName(q: Int) = when (q) { XpressPlayer.MAX -> "Highest"; XpressPlayer.AUTO -> "Auto"; else -> sizeName(q) }
-private fun qualityName(p: XpressPlayer) = when { p.quality == XpressPlayer.AUTO -> if (p.size > 0) "Auto ${p.size}p" else "Auto"; p.size > 0 -> "${p.size}p"; else -> "Quality" }
+private fun qualityName(p: XpressPlayer) = when { p.web != null -> "YouTube"; p.quality == XpressPlayer.AUTO -> if (p.size > 0) "Auto ${p.size}p" else "Auto"; p.size > 0 -> "${p.size}p"; else -> "Quality" }
 
 /** On the video page: small set of controls, everything else under More. */
 @Composable
@@ -609,7 +612,7 @@ internal fun PanelContent(st: XpState, k: String) {
         }
         when (sub) {
             "q" -> {
-                if (p.sizes.isEmpty()) Text("The sizes show once the video starts.", Modifier.padding(10.dp), fontSize = 13.sp, lineHeight = 18.sp, color = XpSub)
+                if (p.sizes.isEmpty()) Text(if (p.web != null) "YouTube is limiting requests, so its own player shows this video and picks the quality." else "The sizes show once the video starts.", Modifier.padding(10.dp), fontSize = 13.sp, lineHeight = 18.sp, color = XpSub)
                 else Grid(3, 38.dp) {
                     if (p.autoWorks) tile(null, "Auto", "", p.quality == XpressPlayer.AUTO) { p.chooseQuality(XpressPlayer.AUTO); st.panel.close() }
                     p.sizes.forEach { s -> tile(null, sizeName(s), "", if (p.quality == XpressPlayer.MAX) p.size == s else p.quality == s) { p.chooseQuality(s); st.panel.close() } }
@@ -653,7 +656,7 @@ internal fun PanelContent(st: XpState, k: String) {
                         st.zoom.label = if (st.zoom.free) "Pinch anywhere, drag to move" else "Pinch to fill"; st.panel.close()
                     }
                     if (st.full) tile(Icons.Default.AspectRatio, "Picture", listOf("original", "fill", "cinematic")[st.zoom.step]) { st.zoom.free = false; st.zoom.step = (st.zoom.step + 1) % 3 }
-                    if (PipState.supported(ctx)) tile(Icons.Default.PictureInPictureAlt, "Small window", "") { st.panel.drop(); (ctx as? Activity)?.let { PipState.enter(it, p.player.videoSize) } }
+                    if (PipState.supported(ctx) && p.web == null) tile(Icons.Default.PictureInPictureAlt, "Small window", "") { st.panel.drop(); (ctx as? Activity)?.let { PipState.enter(it, p.player.videoSize) } }
                     tile(Icons.Default.Repeat, "Repeat", if (p.repeat) on else off) { p.chooseRepeat(!p.repeat) }
                     tile(Icons.Default.SkipNext, "Skip parts", if (p.skipKinds.isEmpty()) off else on) { sub = "sb" }
                     tile(Icons.Default.Info, "Info", "") { sub = "info" }
@@ -674,7 +677,8 @@ private fun AudioSubs(st: XpState) {
     when (tab) {
         0 -> {
             if (p.langs.size > 1) { Grid { p.langs.forEach { (l, n) -> tile(null, n, "", p.lang == l) { p.chooseLang(l) } } }; Spacer(Modifier.height(6.dp)) }
-            Grid {
+            if (p.web != null) Text("YouTube's own player is showing this video. Audio boost and Night mode work with Xpress' player.", Modifier.padding(10.dp), fontSize = 13.sp, lineHeight = 18.sp, color = XpSub)
+            else Grid {
                 tile(Icons.Default.VolumeUp, "Audio boost", if (p.boost) "on" else "off") { p.chooseSound(boost = !p.boost) }
                 if (android.os.Build.VERSION.SDK_INT >= 28) tile(Icons.Default.Hearing, "Night mode", if (p.night) "on" else "off") { p.chooseSound(night = !p.night) }
             }

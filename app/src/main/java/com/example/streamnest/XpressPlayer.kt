@@ -91,7 +91,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     private val screenMax: Int = ctx.resources.displayMetrics.let { max(1080, label(min(it.widthPixels, it.heightPixels), 0)) }
 
     private val listener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+        override fun onIsPlayingChanged(isPlaying: Boolean) { if (web == null) playing = isPlaying }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // We asked to play and Android refused the sound at once: play without asking for it.
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS && polite && System.currentTimeMillis() - askedAt < 1_200) {
@@ -100,6 +100,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             }
         }
         override fun onPlaybackStateChanged(state: Int) {
+            if (web != null) return
             loading = state == Player.STATE_BUFFERING
             ended = state == Player.STATE_ENDED
             if (state == Player.STATE_READY) sound()
@@ -127,8 +128,42 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             val offline = code == null && (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
             if (offline) { loading = false; error = "No internet connection."; return }
             failed += from
-            if (tries++ < 4) load(v, player.currentPosition, keepPicture = true) else { loading = false; error = XpressSource.why(v.id) }
+            if (tries++ < 4) load(v, player.currentPosition, keepPicture = true) else startWeb(v, player.currentPosition)
         }
+    }
+
+    // ── the backup: YouTube's own player ──
+    var web by mutableStateOf<XpressWeb?>(null); private set
+    private var webJob: Job? = null
+    /** Where the video is, whoever plays it. */
+    fun nowMs(): Long = web?.posMs ?: player.currentPosition
+    private fun longMs(): Long = web?.durMs ?: player.duration.coerceAtLeast(0)
+    private fun dropWeb() { webJob?.cancel(); web?.close(); web = null }
+    private fun startWeb(v: XpItem, at: Long) {
+        dropWeb(); player.stop(); player.clearMediaItems()
+        ActLog.add("XPRESS", "${v.id} · direct source got nothing · YouTube's own player instead")
+        loading = true; error = null; ended = false; firstFrame = false; from = "YouTube player"; how = ""; autoWorks = false
+        lateinit var w: XpressWeb
+        w = XpressWeb(ctx, v.id, at, object : XpressWeb.Events {
+            override fun playing() {
+                if (web !== w) return
+                if (!firstFrame) ActLog.add("XPRESS", "${v.id} · YouTube's own player · playing after ${System.currentTimeMillis() - openedAt} ms")
+                webJob?.cancel(); firstFrame = true; playing = true; loading = false; ended = false; error = null
+                if (speed != 1f) w.speed(speed)
+            }
+            override fun paused() { if (web === w) { playing = false; loading = false } }
+            override fun buffering() { if (web === w) { loading = true; firstFrame = true } }
+            override fun ended() { if (web !== w) return; if (loop || repeat) { w.seekTo(0); w.play() } else { playing = false; this@XpressPlayer.ended = true; savePlace() } }
+            override fun failed(code: Int) {
+                if (web !== w) return
+                ActLog.add("XPRESS", "${v.id} · YouTube's own player · error $code")
+                dropWeb(); playing = false; loading = false
+                error = if (code == 101 || code == 150) "The owner of this video lets it play only on YouTube." else XpressSource.why(v.id)
+            }
+        })
+        web = w
+        // It stays if it shows something (an advert, a question); only a page that never came is given up.
+        webJob = scope.launch { delay(20_000); if (web === w && w.durMs <= 0) { ActLog.add("XPRESS", "${v.id} · YouTube's own player didn't answer"); dropWeb(); loading = false; error = XpressSource.why(v.id) } else if (web === w) { firstFrame = true; loading = false } }
     }
 
     init {
@@ -140,7 +175,8 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
                 if (item == null) continue
                 skipNow()
                 if (besideCall && !onCall()) askSound()   // the call is over
-                posMs = player.currentPosition; bufMs = player.bufferedPosition
+                posMs = nowMs(); bufMs = if (web != null) 0 else player.bufferedPosition
+                web?.let { w -> if (w.durMs > 0 && w.durMs != durMs) { durMs = w.durMs; loadSkips() } }
                 if (playing && ++n % 20 == 0) savePlace()
             }
         }
@@ -159,7 +195,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         val want = !onCall(); besideCall = !want
         if (want != polite) { polite = want; player.setAudioAttributes(sounds, want); ActLog.add("XPRESS", if (want) "call over · sound shared as usual" else "on a call · playing beside it") }
     }
-    private fun go() { askSound(); askedAt = System.currentTimeMillis(); player.play() }
+    private fun go() { web?.let { it.play(); return }; askSound(); askedAt = System.currentTimeMillis(); player.play() }
 
     // ── skipping marked parts ──
     var skips by mutableStateOf<List<XpSkip>>(emptyList()); private set
@@ -178,14 +214,14 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     }
     private fun skipNow() {
         if (!playing || skipKinds.isEmpty()) return
-        val at = player.currentPosition
+        val at = nowMs()
         val s = skips.firstOrNull { it.kind in skipKinds && it !in kept && at >= it.from && at < it.to - 700 } ?: return
         skipped = s; seekTo(if (durMs > 0) s.to.coerceAtMost(durMs - 100) else s.to)
         scope.launch { delay(5_000); if (skipped === s) skipped = null }
     }
 
     fun open(v: XpItem, repeat: Boolean = false) {
-        if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) player.seekTo(0); go(); return }
+        if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) seekTo(0); go(); return }
         savePlace()
         item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; quality = store.quality; speed = 1f; lang = ""; held = null
         skipJob?.cancel(); skips = emptyList(); skipped = null; kept.clear()
@@ -194,16 +230,16 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
     }
 
-    fun again() { val v = item ?: return; failed.clear(); tries = 0; load(v, player.currentPosition, keepPicture = false) }
+    fun again() { val v = item ?: return; failed.clear(); tries = 0; load(v, posMs, keepPicture = false) }
 
     private fun load(v: XpItem, at: Long, keepPicture: Boolean) {
-        job?.cancel()
+        job?.cancel(); dropWeb()
         if (!keepPicture) { player.stop(); player.clearMediaItems(); firstFrame = false; sizes = emptyList(); size = 0; langs = emptyList(); posMs = at; durMs = 0; bufMs = 0; openedAt = System.currentTimeMillis() }
         loading = true; error = null; ended = false
         job = scope.launch {
             val f = XpressSource.find(v.id, failed.toSet())
             if (item?.id != v.id) return@launch
-            if (f == null) { loading = false; error = XpressSource.why(v.id); return@launch }
+            if (f == null) { if (XpressSource.gone(v.id)) { loading = false; error = XpressSource.why(v.id) } else startWeb(v, at); return@launch }
             from = f.from; how = f.how; autoWorks = f.adaptive; langs = f.langs.map { (l, n) -> norm(l) to n }
             YtDirect.extrasOf[v.id]?.let { x -> captions = x.captions; if (board == null) board = XpressBoard.of(x.storyboard) }
             // The language stays what it was: the chosen one, else the video's original (never a dub picked by itself).
@@ -258,12 +294,13 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     var opensIn by mutableIntStateOf(store.quality); private set
     fun chooseDefault(q: Int) { opensIn = q; store.quality = q; if (item != null) chooseQuality(q) }
     fun chooseQuality(q: Int) { quality = q; ActLog.add("XPRESS", "${item?.id} · quality ${when (q) { AUTO -> "Auto"; MAX -> "highest"; else -> "${q}p" }}"); apply() }
-    fun chooseSpeed(s: Float) { speed = s; player.setPlaybackSpeed(s) }
+    private fun rate(s: Float) { web?.speed(s) ?: player.setPlaybackSpeed(s) }
+    fun chooseSpeed(s: Float) { speed = s; rate(s) }
     /** Hold the picture for 2x; null = let go, the chosen speed comes back. */
-    fun hold(s: Float?) { held = s; player.setPlaybackSpeed(s ?: speed) }
+    fun hold(s: Float?) { held = s; rate(s ?: speed) }
     private var heldAt = 0L
     /** The number follows the finger at once, the video at most every 120 ms (faster made it stutter). */
-    fun holdTo(s: Float) { held = s; val t = System.currentTimeMillis(); if (t - heldAt > 120) { heldAt = t; player.setPlaybackSpeed(s) } }
+    fun holdTo(s: Float) { held = s; val t = System.currentTimeMillis(); if (t - heldAt > 120) { heldAt = t; rate(s) } }
     fun chooseCaption(c: YtDirect.Caption?) {
         subJob?.cancel(); caption = c; cues = emptyList()
         if (c != null) subJob = scope.launch {
@@ -276,23 +313,25 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     private fun sound() { if (boost || night || fxOn) { fxOn = boost || night; SoundFx.apply(player.audioSessionId, boost, night) } }
     private var fxOn = false
     fun chooseRepeat(on: Boolean) { repeat = on; player.repeatMode = if (on || loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF }
+    private fun vol(v: Float) { player.volume = v; web?.volume(v) }
     fun chooseSleep(min: Int) {
-        sleep = min; sleepJob?.cancel(); player.volume = 1f
+        sleep = min; sleepJob?.cancel(); vol(1f)
         if (min == 0) return
         val at = android.os.SystemClock.elapsedRealtime() + min * 60_000L
         val id = item?.id
         sleepJob = scope.launch {
             while (isActive) {
-                val left = if (min < 0) { if (item?.id != id) break; if (durMs > 0) ((durMs - player.currentPosition) / player.playbackParameters.speed).toLong() else Long.MAX_VALUE } else at - android.os.SystemClock.elapsedRealtime()
-                if (left <= 30_000) player.volume = (left / 30_000f).coerceIn(0f, 1f)
+                val left = if (min < 0) { if (item?.id != id) break; if (durMs > 0) ((durMs - nowMs()) / speed).toLong() else Long.MAX_VALUE } else at - android.os.SystemClock.elapsedRealtime()
+                if (left <= 30_000) vol((left / 30_000f).coerceIn(0f, 1f))
                 if (left <= 400) { pause(); Snack.show("Sleep timer: paused. Sleep well!"); break }
                 delay(if (left > 40_000) 5_000 else 250)
             }
-            player.volume = 1f; sleep = 0
+            vol(1f); sleep = 0
         }
     }
     /** What is really playing, for Info. */
     fun facts(): List<Pair<String, String>> = buildList {
+        if (web != null) { add("Player" to "YouTube's own (backup)"); add("Quality" to "chosen by YouTube"); return@buildList }
         val v = player.videoFormat; val a = player.audioFormat
         if (v != null && v.width > 0) add("Picture" to "${v.width} × ${v.height}" + if (v.frameRate > 0) " · ${v.frameRate.roundToInt()} fps" else "")
         if (size > 0) add("Quality" to "${size}p" + if (quality == AUTO) " (Auto)" else "")
@@ -306,23 +345,24 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     // ───────────── controls ─────────────
 
     fun toggle() {
+        if (web != null) { if (playing) web?.pause() else { if (ended) web?.seekTo(0); ended = false; web?.play() }; return }
         if (ended) { player.seekTo(0); go() }
         // Held back by another app's sound (a call that just started): the tap means "play".
         else if (player.playWhenReady && player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) { polite = false; player.setAudioAttributes(sounds, false); player.play() }
         else if (player.playWhenReady) player.pause() else go()
     }
-    fun seekTo(ms: Long) { posMs = ms; player.seekTo(ms) }
-    fun jump(ms: Long) = seekTo((player.currentPosition + ms).coerceIn(0, if (durMs > 0) durMs else Long.MAX_VALUE))
-    fun pause() { savePlace(); player.pause() }
+    fun seekTo(ms: Long) { posMs = ms; web?.seekTo(ms) ?: player.seekTo(ms) }
+    fun jump(ms: Long) = seekTo((nowMs() + ms).coerceIn(0, if (durMs > 0) durMs else Long.MAX_VALUE))
+    fun pause() { savePlace(); web?.pause(); player.pause() }
     fun attach(v: TextureView) = player.setVideoTextureView(v)
     fun detach(v: TextureView) = player.clearVideoTextureView(v)
-    fun close() { savePlace(); job?.cancel(); item = null; held = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false }
-    fun release() { savePlace(); job?.cancel(); sleepJob?.cancel(); subJob?.cancel(); if (fxOn) SoundFx.release(); player.removeListener(listener); player.release() }
+    fun close() { savePlace(); job?.cancel(); dropWeb(); playing = false; item = null; held = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false }
+    fun release() { savePlace(); dropWeb(); job?.cancel(); sleepJob?.cancel(); subJob?.cancel(); if (fxOn) SoundFx.release(); player.removeListener(listener); player.release() }
 
     private fun savePlace() {
         val v = item ?: return
         if (!firstFrame) return
-        store.seen(v, if (v.kind == XpKind.SHORT) 0 else player.currentPosition, player.duration.coerceAtLeast(0))
+        store.seen(v, if (v.kind == XpKind.SHORT) 0 else nowMs(), longMs())
     }
 }
 

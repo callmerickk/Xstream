@@ -28,7 +28,7 @@ D=$(adb shell wm density | grep -oE '[0-9]+' | tail -1); dp() { echo $(($1*D*83/
 adb shell input swipe $((W*70/100)) $((H*30/100)) $((W*20/100)) $((H*30/100)) 160 & sleep 0.1; shot 2-swiping; wait; sleep 2; shot 2-swiped
 adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*35/100)) 300; sleep 2; shot 2-lower
 adb shell input swipe $((W/2)) $((H*35/100)) $((W/2)) $((H*85/100)) 200; sleep 2
-adb shell input tap $((W*40/100)) $((H*30/100)); sleep 14; shot 3-watch
+adb shell input tap $((W*40/100)) $((H*30/100)); sleep 14; shot 3-watch; sleep 12; shot 3-web
 VY=$(($(dp 150))); adb shell input tap $((W/3)) $VY; sleep 1; shot 4-controls
 adb shell input tap $((W-$(dp 40))) $(dp 60); sleep 1; shot 4-more
 adb shell input swipe $((W/2)) $(dp 150) $((W/2)) $(dp 90) 1200 & sleep 0.9; shot 4-pull; wait; sleep 1; adb shell input keyevent BACK; sleep 1
@@ -50,7 +50,7 @@ adb shell input tap $((W*40/100)) $(dp 380); sleep 6; shot 9-channel
 adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*30/100)) 250; sleep 2; shot 9-channel2
 adb shell input swipe $((W/2)) $((H-$(dp 119))) $((W/2)) $((H-$(dp 30))) 250; sleep 2; shot 9-closed
 adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-profiles
-adb shell input tap $((W/2)) $((H-$(dp 90))); sleep 6; shot 9-remembered1
+adb shell input tap $((W*68/100)) $((H*81/100)); sleep 2; adb shell input tap $((W*68/100)) $((H*81/100)); sleep 6; shot 9-remembered1
 adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-remembered2
 adb devices | grep -q emulator || { echo "::warning title=Smoke::the emulator died"; exit 0; }
 adb logcat -d -s XPRESS > xpress.txt || true
