@@ -24,6 +24,18 @@ object MusicFix1 {
 object MusicImages {
     // i.ytimg.com, i1..i9.ytimg.com, /vi/ and /vi_webp/, with or without "?sqp=..."
     private val frame = Regex("^https?://i[1-9]?\\.ytimg\\.com/vi(?:_webp)?/([^/?#]+)/")
+    // 0.9.59: every Google picture server that takes a size after "=" (lh3-lh6, yt3 .googleusercontent.com, yt3.ggpht.com).
+    private val sized = Regex("^https?://[a-z0-9-]+\\.(?:googleusercontent|ggpht)\\.com/", RegexOption.IGNORE_CASE)
+    /** 0.9.59: YouTube Music moved covers to yt3.googleusercontent.com. Only lh3 and yt3.ggpht were sized up, so list covers stayed 60-226 px. */
+    fun canSize(url: String?): Boolean = url != null && sized.containsMatchIn(url)
+
+    /** "yt3.googleusercontent.com w1200-h1200-l90-rj": which picture a song really shows, for the log. */
+    fun tag(url: String?): String {
+        if (url.isNullOrBlank()) return "no picture"
+        val host = url.substringAfter("://").substringBefore('/')
+        return host + " " + (if (canSize(url)) url.substringAfter('=', "no size") else url.substringBefore('?').substringAfterLast('/')).take(30)
+    }
+
     /** Frame addresses that already answered "not found" (so a scrolled-back card doesn't ask again). */
     val bad: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -42,7 +54,7 @@ object MusicImages {
     fun hd(url: String?, wide: Boolean, px: Int): String? {
         if (url.isNullOrBlank()) return url
         frames(url)?.let { return it[1] }
-        if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com"))
+        if (canSize(url))
             return url.substringBefore("=") + if (wide) "=w1280-h720" else "=w$px-h$px-l90-rj"
         return url
     }

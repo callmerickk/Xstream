@@ -129,6 +129,8 @@ fun MusicHeroCard(
     onPlay: () -> Unit,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    coverTitle: String? = null,
+    coverArtist: String = "",
 ) {
     val look by MusicLook.current.collectAsStateWithLifecycle()
     val cover by rememberMusicCover(coverUrl)
@@ -191,7 +193,7 @@ fun MusicHeroCard(
                     .background(dark)
             ) {
                 if (coverUrl != null) {
-                    HdImage(coverUrl, null, Modifier.matchParentSize(), px = 1080)   // 0.9.16: sharp cover (was the small picture)
+                    HdImage(coverUrl, coverTitle, Modifier.matchParentSize(), px = 1080, artist = coverArtist)   // 0.9.16: sharp cover (was the small picture)
                 }
             }
         }

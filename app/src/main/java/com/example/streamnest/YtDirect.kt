@@ -163,16 +163,29 @@ object YtDirect {
             }
         }
         val win = kotlinx.coroutines.CompletableDeferred<String?>()
-        val jobs = cands.distinct().map { c -> launch(Dispatchers.IO) { if (probe(c, ua)) win.complete(c) } }
+        val jobs = cands.distinct().map { c -> launch { if (probe(c, ua)) win.complete(c) } }
         launch { jobs.joinAll(); win.complete(null) }
         val r = kotlinx.coroutines.withTimeoutOrNull(2_500) { win.await() }
         coroutineContext.cancelChildren()
         r
     }
 
-    private fun probe(url: String, ua: String): Boolean = runCatching {
-        probeHttp.newCall(Request.Builder().url(url).header("Range", "bytes=0-0").header("User-Agent", ua).build()).execute().use { it.code in 200..299 }
-    }.getOrDefault(false)
+    /**
+     * 0.9.59: really stopped when the caller gives up. The blocking version kept running past the 2.5 s and 6 s limits
+     * (seen: 20 s), used up the song's whole lookup time and the other clients were never asked.
+     */
+    private suspend fun probe(url: String, ua: String): Boolean = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        val call = runCatching { probeHttp.newCall(Request.Builder().url(url).header("Range", "bytes=0-0").header("User-Agent", ua).build()) }.getOrNull()
+        if (call == null) { cont.resumeWith(Result.success(false)); return@suspendCancellableCoroutine }
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (cont.isActive) cont.resumeWith(Result.success(false)) }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val ok = response.use { it.code in 200..299 }
+                if (cont.isActive) cont.resumeWith(Result.success(ok))
+            }
+        })
+    }
 
     /** The media source for a resolved trailer (video + audio merged, one muxed file, or HLS). */
     @OptIn(UnstableApi::class)

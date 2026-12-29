@@ -433,7 +433,9 @@ object MusicPlayer {
             try {
                 // 0.9.23: the whole chain (YouTube, signed-in, SimpMusic, JioSaavn), not just YouTube + SimpMusic.
                 var why: String? = null
-                val ok = try { MusicChain.audio(vid, force = false); true }
+                // 0.9.59: tries 2 and 3 really ask YouTube again. They fell inside the 40 s "just failed" memory, so one
+                // slow moment took a playable song out of the queue.
+                val ok = try { MusicChain.audio(vid, force = (warmFails[wid] ?: 0) > 0); true }
                     catch (e: MusicChain.Unplayable) { why = e.reason; false }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { why = e.javaClass.simpleName; false }
@@ -473,7 +475,7 @@ object MusicPlayer {
         if (!artReady.add(id)) return
         if (artReady.size > 400) artReady.clear()
         val ms = artStart.remove(id)?.let { android.os.SystemClock.elapsedRealtime() - it } ?: 0L
-        MusicLog.add("cover ready · $source · $ms ms · ${id.removePrefix("yt:")}")
+        MusicLog.add("cover ready · $source · $ms ms · ${id.removePrefix("yt:")} · ${MusicImages.tag(queue.value.firstOrNull { it.id == id }?.artworkURL)}")
     }
     fun upgradeArt(ctx: Context, around: Int, attempt: Int = 0) {
         val q = queue.value
@@ -531,7 +533,7 @@ object MusicPlayer {
 
     /** 0.9.25.1: a YouTube Music square cover (lh3 / ggpht) at 1200 px; other addresses as they are. */
     private fun sizeUp(u: String?): String? =
-        if (u != null && (u.contains("googleusercontent") || u.contains("ggpht"))) MusicImages.hd(u, false, 1200) else u
+        if (MusicImages.canSize(u)) MusicImages.hd(u, false, 1200) else u
 
     /** Put a better cover on a queued song (list, player item, notification, widget). */
     private fun applyArt(ctx: Context, id: String, art: String, source: String, was: String?) {

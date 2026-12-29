@@ -1,3 +1,11 @@
+Xstream 0.9.59
+
+Music:
+• Covers are sharp from the first song, also for songs you play from search.
+• A song is no longer skipped because of one slow moment.
+
+---
+
 Xstream 0.9.58
 
 Xconnect:

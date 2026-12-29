@@ -13,6 +13,10 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.59", "29 Dec 2026", "Sharp covers in Music", listOf(
+        "Music: covers are sharp from the first song, also for songs you play from search",
+        "Music: a song is no longer skipped because of one slow moment",
+    )),
     Release("0.9.58", "28 Dec 2026", "Phone control in calls", listOf(
         "Phone control: when a friend shares their screen in a call, tap the hand and use their phone from yours. A slim bar has back, home, recent, mute and end",
         "They allow you once, install a small add-on and turn on one switch in Android. A red sign with Stop stays on their screen the whole time",
@@ -871,6 +875,11 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.59", "29 Dec 2026", "Music: cover host fix, real lookup timeouts (versionCode 121)", listOf(
+        "MusicImages.canSize: *.googleusercontent.com and *.ggpht.com are sized up (yt3.googleusercontent.com was not, so list covers stayed at thumbnail size); songArt accepts it too; 'cover ready' logs host and size",
+        "YtDirect.probe cancellable (was blocking past the 2.5 s / 6 s limits); warmNext tries 2 and 3 use force = true (were inside the 40 s failed-memory)",
+        "MusicCover: leaving the page is not logged as a failure; hero card passes title and artist for the album-cover lookup",
+    )),
     Release("0.9.58", "28 Dec 2026", "XcControl: phone control over the call's data channel (versionCode 120)", listOf(
         "XcControl.kt (state, XcHand = line to the add-on), XcControlUi.kt (XcDrive, pill), module control/ (Hand: dispatchGesture, sign, covered apps; Link: Messenger, signature + package checked), Call.controlLine (negotiated channel 7)",
         "KeyFit: counted softInputMode for ConnectTab, WtSplit, LiquidChats and the composer",

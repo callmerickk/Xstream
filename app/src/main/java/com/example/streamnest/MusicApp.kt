@@ -515,7 +515,8 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
                 heroPick(MusicLibraryStore.active().history.filter { it.item.kind == YtmKind.SONG || it.item.kind == YtmKind.VIDEO }, { it.playedAt }, { it.item.id }, slot).map { it.item }
             }
             if (songs.isNotEmpty()) MusicHeroCard(slot, songs.first().thumb, heroArtistLine(songs.map { it.subtitle.substringBefore(" • ") }),
-                onPlay = { nav.open(songs.first(), songs, slot.title) }, onOpen = { nav.open(songs.first(), songs, slot.title) })
+                onPlay = { nav.open(songs.first(), songs, slot.title) }, onOpen = { nav.open(songs.first(), songs, slot.title) },
+                coverTitle = songs.first().title, coverArtist = songs.first().subtitle.substringBefore(" • "))   // 0.9.59: lets a deleted video's card find its album cover
         }
         // 0.9.26: Listen together right on Home.
         if (Feature.listenTogether && chip == null) item { ListenTogetherCard() }
