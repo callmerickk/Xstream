@@ -14,6 +14,13 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -449,4 +456,131 @@ private suspend fun shareWeekCard(ctx: Context, bmp: Bitmap, caption: String) {
     }
     MusicLog.add(if (uri != null) "Profile: sharing the week card as a picture" else "Profile: sharing the week as text (no picture on this Android version)")
     ctx.startActivity(Intent.createChooser(send, "Share my week").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+// ───────────────────────── Surf UI: You as a tab ─────────────────────────
+
+/** You, as a page under the bar: your card, your year as a story, the numbers, the week, account and look. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SurfYouTab(vm: AppViewModel, profileName: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val profile by vm.current.collectAsStateWithLifecycle()
+    val now by MusicPlayer.now.collectAsStateWithLifecycle()
+    val pid = profile?.id ?: "p1"; val name = profile?.name ?: profileName
+    val data by MusicStats.data.collectAsStateWithLifecycle()
+    val liked = remember(pid) { likedCount() }
+    val s = remember(data, liked) { summarize(data, liked) }
+    val scroll = rememberScrollState()
+    Box(Modifier.fillMaxSize().background(Color(0xFF0A080B))) {
+        Box(Modifier.fillMaxWidth().height(460.dp).graphicsLayer { translationY = -scroll.value * 0.45f; alpha = (0.8f - scroll.value / 1500f).coerceIn(0f, 1f) }) {
+            SurfMelt(now.track?.artworkURL ?: s.topSong?.thumb); Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color(0x59000000), 1f to Color(0xFF0A080B))))
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).statusBarsPadding().padding(horizontal = 16.dp).padding(bottom = 24.dp + LocalBarSpace.current)) {
+            Text("You", Modifier.padding(top = 10.dp, bottom = 12.dp), fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = (-0.7).sp)
+            // The card leans to the finger and sways a little by itself.
+            val rx = remember { androidx.compose.animation.core.Animatable(0f) }; val ry = remember { androidx.compose.animation.core.Animatable(0f) }
+            val sway by androidx.compose.animation.core.rememberInfiniteTransition(label = "id").animateFloat(0f, 6.2832f, androidx.compose.animation.core.infiniteRepeatable(tween(8_000, easing = androidx.compose.animation.core.LinearEasing)), label = "sway")
+            val shape = RoundedCornerShape(30.dp)
+            Box(Modifier.fillMaxWidth().height(196.dp).pointerInput(Unit) {
+                awaitEachGesture {
+                    val d = awaitFirstDown(requireUnconsumed = false)
+                    fun lean(x: Float, y: Float) { scope.launch { ry.animateTo(((x / size.width) - 0.5f) * 22f, surfSpring(0.3f, 0.8f)) }; scope.launch { rx.animateTo((0.5f - y / size.height) * 16f, surfSpring(0.3f, 0.8f)) } }
+                    lean(d.position.x, d.position.y)
+                    while (true) { val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break; if (!c.pressed) break; lean(c.position.x, c.position.y) }
+                    scope.launch { ry.animateTo(0f, surfSpring(0.6f, 0.5f)) }; scope.launch { rx.animateTo(0f, surfSpring(0.6f, 0.5f)) }
+                }
+            }.graphicsLayer { rotationX = rx.value + kotlin.math.sin(sway) * 1.6f; rotationY = ry.value + kotlin.math.cos(sway) * 2.4f; cameraDistance = 14f * density }.clip(shape)
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF5B1220), Color(0xFF1B1016), Color(0xFF241631)))).border(1.dp, androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0x80FFFFFF), Color(0x14FFFFFF), Color(0x40FFFFFF))), shape)) {
+                // A band of light that moves with the tilt.
+                Box(Modifier.fillMaxSize().graphicsLayer { translationX = (ry.value + kotlin.math.cos(sway) * 2.4f) / 12f * size.width }.background(androidx.compose.ui.graphics.Brush.linearGradient(0.36f to Color.Transparent, 0.5f to Color(0x24FFFFFF), 0.64f to Color.Transparent)))
+                Column(Modifier.fillMaxSize().padding(20.dp), Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ProfileAvatar(vm, profile, 66.dp, animate = true)
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Text(name, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (s.since > 0L) "Listening since " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(s.since)) else "Starts with your next song", fontSize = 12.5.sp, color = Color(0xB3FFFFFF))
+                        }
+                        XMusicMark(30.dp)
+                    }
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Column(Modifier.weight(1f)) { Text(s.total, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, letterSpacing = (-1).sp); Text("listened", fontSize = 12.5.sp, color = Color(0xB3FFFFFF)) }
+                        Text(s.chips.firstOrNull().orEmpty(), Modifier.clip(RoundedCornerShape(50)).background(Color(0x26FFFFFF)).padding(horizontal = 13.dp, vertical = 7.dp), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+            FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                s.chips.drop(1).forEach { c -> Text(c, Modifier.clip(RoundedCornerShape(50)).background(Color(0x1AFFFFFF)).padding(horizontal = 13.dp, vertical = 7.dp), color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold) }
+            }
+            SurfStory(s)
+            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("${s.finished}" to "finished", "${s.liked}" to "liked", (if (s.streak == 1) "1 day" else "${s.streak} days") to "in a row").forEach { (v, l) ->
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(Color(0x17FFFFFF)).border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(22.dp)).padding(14.dp)) { Text(v, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1); Text(l, fontSize = 12.sp, color = Color(0xB3FFFFFF)) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            MpCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your week", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Text(mpTime(s.weekMs), color = MpSub, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                val most = (s.week.maxOfOrNull { it.ms } ?: 0L).coerceAtLeast(10 * 60_000L)
+                Row(Modifier.fillMaxWidth().height(150.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { s.week.forEachIndexed { i, d -> MpBar(d, most, today = i == s.week.lastIndex) } }
+                Row(Modifier.padding(top = 14.dp).press(0.95f) {
+                    MusicLog.add("Profile: share my week tapped (profile $pid)")
+                    scope.launch { val bmp = withContext(Dispatchers.Default) { weekCard(name, s) }; shareWeekCard(ctx, bmp, "My week on ${Brand.NAME} Music: ${s.total} listened") }
+                }.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Share, null, Modifier.size(18.dp), tint = Color.Black); Text("Share my week", Modifier.padding(start = 8.dp), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                }
+            }
+            Text("On your home screen", Modifier.padding(top = 24.dp, bottom = 12.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = (-0.4).sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(Triple("Player", "Posters, lyrics, power button") { MusicWidget.pin(ctx) }, Triple("Recommended", "Songs for you, opens wide") { SurfRecs.pin(ctx) }).forEach { (n, u, go) ->
+                    Column(Modifier.weight(1f).press(0.95f, go).clip(RoundedCornerShape(22.dp)).background(Color(0x17FFFFFF)).border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(22.dp)).padding(15.dp)) {
+                        Text(n, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White); Text(u, Modifier.padding(top = 2.dp), fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xB3FFFFFF))
+                        Text("Add widget", Modifier.padding(top = 10.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
+                    }
+                }
+            }
+            if (Feature.musicOrbit) {
+                Spacer(Modifier.height(12.dp)); MusicAccountSettings(pid)
+                if (Feature.musicLook2) { Spacer(Modifier.height(12.dp)); MusicLookCard() }
+            }
+        }
+    }
+}
+
+/** This year, one page after another: they turn by themselves until you touch them. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SurfStory(s: MpSummary) {
+    val year = Calendar.getInstance().get(Calendar.YEAR)
+    class Page(val small: String, val big: String, val under: String, val art: String?, val a: Color)
+    val pages = remember(s) { buildList {
+        add(Page("Your $year", s.total, "of music so far", s.topSong?.thumb, Color(0xFFB3261E)))
+        s.topSong?.let { add(Page("Your song", it.title.ifBlank { "Unknown song" }, listOf(it.artist, mpTime(it.ms)).filter(String::isNotBlank).joinToString(" · "), it.thumb, Color(0xFF6A3FC4))) }
+        s.topArtist?.let { add(Page("Your artist", it.first, mpTime(it.second) + " together", s.topSong?.takeIf { t -> t.artist.contains(it.first) }?.thumb, Color(0xFF1C63C7))) }
+        if (s.streak > 1) add(Page("In a row", "${s.streak} days", "with music every day", null, Color(0xFF1F8A4C)))
+        if (s.finished > 0) add(Page("To the very end", "${s.finished} songs", "heard from start to finish", null, Color(0xFFC96A12)))
+    } }
+    val pager = androidx.compose.foundation.pager.rememberPagerState { pages.size }
+    val held by pager.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(held, pages.size) { if (!held && pages.size > 1) while (true) { delay(4_500); pager.animateScrollToPage((pager.currentPage + 1) % pages.size, animationSpec = surfSpring(0.7f, 0.9f)) } }
+    Text("Your $year", Modifier.padding(top = 24.dp, bottom = 12.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = (-0.4).sp)
+    androidx.compose.foundation.pager.HorizontalPager(pager, pageSpacing = 12.dp) { i ->
+        val p = pages[i]
+        Box(Modifier.graphicsLayer { val o = (pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(-1f, 1f); rotationY = o * 24f; cameraDistance = 14f * density; val k = 1f - 0.07f * kotlin.math.abs(o); scaleX = k; scaleY = k }.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(30.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(p.a, androidx.compose.ui.graphics.lerp(p.a, Color.Black, 0.72f))))) {
+            if (!p.art.isNullOrBlank()) SurfCover(p.art, null, "", p.a, Modifier.align(Alignment.CenterEnd).padding(end = 18.dp).graphicsLayer { val o = pager.currentPage - i + pager.currentPageOffsetFraction; translationX = -o * 90.dp.toPx(); rotationZ = 8f + o * 14f }.size(132.dp).clip(RoundedCornerShape(24.dp)), px = 544)
+            Column(Modifier.align(Alignment.BottomStart).padding(20.dp).fillMaxWidth(if (p.art.isNullOrBlank()) 1f else 0.6f)) {
+                Text(p.small, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xD9FFFFFF))
+                Text(p.big, fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(p.under, Modifier.padding(top = 4.dp), fontSize = 13.5.sp, color = Color(0xCCFFFFFF), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (pages.size > 1) Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.Center) {
+        repeat(pages.size) { i -> val on by animateFloatAsState(if (i == pager.currentPage) 1f else 0f, surfSpring(0.34f, 0.8f), label = "dot"); Box(Modifier.padding(horizontal = 3.dp).height(6.dp).width((6 + 14 * on).dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.3f + 0.7f * on.coerceIn(0f, 1f)))) }
+    }
 }

@@ -200,8 +200,9 @@ fun rememberLyricClock(): State<Long> {
         // and jumped. [LEAD_MS]: words start a hair early, which reads as "in time".
         fun real(): Double {
             val p = MusicService.live
-            if (p != null && p.currentMediaItem?.mediaId == n.track?.id) return (p.currentPosition + lead).toDouble()
-            return (n.posMs + lead + if (n.playing) SystemClock.elapsedRealtime() - n.atMs else 0L).toDouble()
+            val shift = SurfSync.shift(n.track?.id)   // Surf UI only: a music video whose words start later than the song's
+            if (p != null && p.currentMediaItem?.mediaId == n.track?.id) return (p.currentPosition + lead + shift).toDouble()
+            return (n.posMs + lead + shift + if (n.playing) SystemClock.elapsedRealtime() - n.atMs else 0L).toDouble()
         }
         var shown = real(); var last = SystemClock.elapsedRealtime()
         while (true) {
@@ -231,7 +232,7 @@ private fun lyricLead(ctx: android.content.Context): Long = runCatching {
     if (bt && am.isBluetoothA2dpOn) LEAD_MS + 180L else LEAD_MS
 }.getOrDefault(LEAD_MS)
 
-private fun relined(line: LyricLine, text: String): LyricLine {
+internal fun relined(line: LyricLine, text: String): LyricLine {
     if (text == line.text) return line
     val parts = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
     // 0.9.25.1: Roman words keep the source's own word timings when the word count is the same.
@@ -303,7 +304,7 @@ private fun FillWord(w: LyricWord, pos: () -> Long, fontSize: Float, glow: Boole
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LineWords(line: LyricLine, active: Boolean, pos: () -> Long, fontSize: Float, center: Boolean) {
+internal fun LineWords(line: LyricLine, active: Boolean, pos: () -> Long, fontSize: Float, center: Boolean) {
     FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy((fontSize * 0.28f).dp, if (center) Alignment.CenterHorizontally else Alignment.Start),

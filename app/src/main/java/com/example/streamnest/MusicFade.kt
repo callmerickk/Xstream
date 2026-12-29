@@ -54,7 +54,8 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
         override fun run() { if (main.isPlaying) h.postDelayed(this, runCatching { step() }.getOrDefault(500L)) }
     }
 
-    fun start() { sec.value = prefs(ctx).getInt("fadeSec", 5); lag = prefs(ctx).getLong("fadeLag", 650L).coerceIn(0L, 1_300L); live = this; main.addListener(this) }
+    private val BLEND = 2_400L
+    fun start() { SurfTune.load(ctx); sec.value = prefs(ctx).getInt("fadeSec", 5); lag = prefs(ctx).getLong("fadeLag", 650L).coerceIn(0L, 1_300L); live = this; main.addListener(this) }
     fun stop() { if (live === this) live = null; main.removeListener(this); h.removeCallbacksAndMessages(null); dropTail() }
 
     private fun room() = Feature.listenTogether && ListenRoom.isMusicRoom.value
@@ -85,11 +86,45 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
         val before = pending
         if (before != null) { pending = null; stopMainRamp(); before(); go(); return }   // tapped again: no waiting
         if (!on() || !main.isPlaying || phase == 3) { go(); return }
+        if (SurfTune.on) { blend(go); return }
         pending = go
         rampMain(0f, 260) { pending?.let { pending = null; it() } }
     }
 
-    private fun startIn() { needIn = false; rampMain(1f, if (phase == 3) sec.value * 600L else 750L) }
+    /**
+     * Surf UI: the song you leave plays on and fades slowly while the next one comes in under it (2.4 s together). The
+     * second player takes over the old song first; if it isn't ready in 0.45 s, the old one fades out a little faster.
+     */
+    private fun blend(go: () -> Unit) {
+        val item = main.currentMediaItem
+        if (item == null || main.duration - main.currentPosition < 4_000L) { pending = go; rampMain(0f, 420) { pending?.let { pending = null; it() } }; return }
+        dropTail(); phase = 0
+        val t = runCatching { make().apply {
+            audioSessionId = main.audioSessionId; playbackParameters = main.playbackParameters; volume = 0f
+            setMediaItem(item, main.currentPosition + 220L); playWhenReady = true; prepare()
+        } }.getOrNull()
+        tail = t
+        pending = go
+        val from = SystemClock.elapsedRealtime()
+        val r = object : Runnable { override fun run() {
+            if (pending == null) return   // tapped again meanwhile
+            when {
+                t != null && t.isPlaying && t.playbackState == Player.STATE_READY -> {
+                    pending = null; phase = 3; crossing = true
+                    t.volume = 1f; stopMainRamp(); main.volume = 0f
+                    go()
+                    ramp(1f, 0f, BLEND, { v -> tail?.volume = v }, { tailRamp = it }) { dropTail(); if (phase == 3) phase = 0 }
+                    // There was no next song after all: the old one stays.
+                    h.postDelayed({ if (crossing) { crossing = false; dropTail(); phase = 0; rampMain(1f, 300) } }, 1_800L)
+                }
+                SystemClock.elapsedRealtime() - from > 450L -> { dropTail(); rampMain(0f, 420) { pending?.let { pending = null; it() } } }
+                else -> h.postDelayed(this, 16)
+            }
+        } }
+        r.run()
+    }
+
+    private fun startIn() { needIn = false; rampMain(1f, if (phase == 3) (if (SurfTune.on) BLEND else sec.value * 600L) else if (SurfTune.on) 1_600L else 750L) }
 
     /** Looks where the song is; returns when to look again. */
     private fun step(): Long {

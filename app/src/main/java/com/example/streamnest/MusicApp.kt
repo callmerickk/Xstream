@@ -103,6 +103,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -122,7 +123,7 @@ private val MBg = Color(0xFF030303)
 private val MCard = Color(0xFF1D1D1D)
 private val MSub = Color(0xFFAAAAAA)
 
-private sealed interface MPage {
+internal sealed interface MPage {
     data class Browse(val id: String, val title: String, val item: YtmItem?, val params: String? = null) : MPage
     data object Search : MPage
     data class Explore(val which: String) : MPage
@@ -136,7 +137,7 @@ private tailrec fun Context.musicActivity(): Activity? = when (this) {
 }
 
 /** One song / album / artist row or card was tapped. */
-private class MusicNav(
+internal class MusicNav(
     val open: (YtmItem, List<YtmItem>, String?) -> Unit,
     val menu: (YtmItem) -> Unit,
     /** 0.9.59: a song held in Up next: its menu, with its place in the queue. */
@@ -192,6 +193,7 @@ fun MusicApp(
             open = { item, list, label ->
                 when (item.kind) {
                     YtmKind.SONG, YtmKind.VIDEO -> {
+                        SurfTune.view.intValue = SurfTune.SONG   // Surf UI: always sound first
                         if (label == null) MusicPlayer.startRadio(ctx, item) else MusicPlayer.playList(ctx, list, list.indexOf(item), label)
                         scope.launch { MusicLibraryStore.recordPlay(ctx, item); libVersion++ }
                         nowOpen = true   // 0.9.13: tapping any song or video opens Now playing
@@ -206,6 +208,8 @@ fun MusicApp(
         )
     }
 
+    val lifeNow = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifeNow) { lifeNow.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { SurfWant.item?.let { SurfWant.item = null; nowOpen = false; stack.add(MPage.Browse(it.id, it.title, it, it.params)) } } }
     val tappedNow = MusicPlayer.now.collectAsStateWithLifecycle().value.track?.id?.removePrefix("yt:")
     LaunchedEffect(tappedNow, openFor) {
         val want = openFor ?: return@LaunchedEffect
@@ -214,8 +218,12 @@ fun MusicApp(
             openFor = null
         }
     }
+    val surf = LocalSurf.current   // Surf UI: the tabs are in the app's own bar, and Music has its own pages and player
+    SideEffect { SurfTune.set(ctx, surf) }
+    LaunchedEffect(surf, profileId) { MusicWidget.look(ctx); if (surf) { SurfTune.profile(ctx, profileId); SurfRecs.offer(ctx) } }
     BackHandler {
         when {
+            surf && SurfTune.sound.value -> SurfTune.sound.value = false
             fullVideo -> { fullVideo = false; if (Feature.musicFix1) MusicLog.add("back: full-screen video closed, now playing stays") }
             menuFor != null -> menuFor = null
             Feature.musicFix1 && nowSheet.value != null -> { nowSheet.value = null; MusicLog.add("back: sheet closed, now playing stays") }
@@ -230,10 +238,10 @@ fun MusicApp(
     val theme = if (Feature.musicLook2) rememberMusicTheme(now.track?.artworkURL) else null
     val lookNow by MusicLook.current.collectAsStateWithLifecycle()
     val spatial = Spatial.on(lookNow)
-    val surf = LocalSurf.current   // Surf UI: the tabs are in the app's own bar
     val tilt = if (spatial) rememberSpatialTilt() else null
     Box(Modifier.fillMaxSize().background(if (spatial) SpatialColors.Void else theme?.bg ?: MBg)) {
-        if (spatial) SpatialRoom(theme?.accent?.copy(alpha = 1f)?.let { androidx.compose.ui.graphics.lerp(SpatialColors.Navy, it, 0.35f) } ?: SpatialColors.Navy)
+        if (surf) Box(Modifier.fillMaxSize().background(Color(0xFF0A080B)))   // Surf UI: one dark page everywhere
+        else if (spatial) SpatialRoom(theme?.accent?.copy(alpha = 1f)?.let { androidx.compose.ui.graphics.lerp(SpatialColors.Navy, it, 0.35f) } ?: SpatialColors.Navy)
         else if (theme?.glass == true) MusicGlassBackdrop(now.track?.artworkURL, theme.bg)
         CompositionLocalProvider(LocalSpatialTilt provides tilt) {
         Column(Modifier.fillMaxSize().then(if (tilt != null) Modifier.spatialTilt(tilt, 0.25f) else Modifier)) {
@@ -244,9 +252,11 @@ fun MusicApp(
                     // Back finds Home, a playlist or the search results as they were.
                     KeptTab(stack.isNotEmpty()) {
                         when (tab) {
-                            "explore" -> ExploreTab(nav)
-                            "library" -> LibraryTab(nav, libVersion) { libVersion++ }
-                            else -> HomeTab(profileName, nav, libVersion)
+                            "explore" -> if (surf) SurfExploreTab(nav) else ExploreTab(nav)
+                            "library" -> if (surf) SurfLibraryTab(nav, libVersion) { libVersion++ } else LibraryTab(nav, libVersion) { libVersion++ }
+                            "you" -> if (surf && profileVm != null) SurfYouTab(profileVm, profileName) else HomeTab(profileName, nav, libVersion)
+                            else -> if (surf) SurfHomeTab(profileName, nav, libVersion, { val sp = remember(libVersion) { MusicLibraryStore.speedDial().let { if (it.size > 9) it.take(it.size / 9 * 9) else it } }; if (sp.isNotEmpty()) Box(Modifier.padding(top = 22.dp)) { SpeedDial(profileName, sp, nav) } }) { ListenTogetherCard() }
+                                else HomeTab(profileName, nav, libVersion)
                         }
                     }
                     stack.forEachIndexed { i, p ->
@@ -287,8 +297,8 @@ fun MusicApp(
                     }
                 }
                 MusicStatsTracker(profileId)
-                if (surf) SurfPublish("music", if (profileOpen) 3 else listOf("home", "explore", "library").indexOf(tab).coerceAtLeast(0), hidden = nowOpen || fullVideo || menuFor != null, openNow = { nowOpen = true }) { i ->
-                    if (i == 3) profileOpen = true else { stack.clear(); profileOpen = false; tab = listOf("home", "explore", "library")[i] }
+                if (surf) SurfPublish("music", listOf("home", "explore", "library", "you").indexOf(tab).coerceAtLeast(0), hidden = nowOpen || menuFor != null, openNow = { nowOpen = true }) { i ->
+                    stack.clear(); tab = listOf("home", "explore", "library", "you")[i]
                 }
                 else MusicOrbitBar(
                     tab = tab, profileOpen = profileOpen, nowOpen = nowOpen, vm = profileVm,
@@ -310,28 +320,32 @@ fun MusicApp(
             if (spatial) listOf(Color(0x6605070C), Color.Transparent) else listOf(Color(0xF2000000), Color(0xB3000000)))))
         // 0.9.24: the player grows up out of the mini player with a spring, and settles back into it on close.
         AnimatedVisibility(nowOpen,
-            enter = if (!Feature.lyrics24) slideInVertically(tween(320)) { it } + fadeIn() else
+            // Surf UI: it comes up out of the bar and always goes all the way.
+            enter = if (surf) slideInVertically(surfSpring(0.50f, 0.92f)) { it } + androidx.compose.animation.scaleIn(surfSpring(0.50f, 0.92f), initialScale = 0.90f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)) + fadeIn(tween(120)) else if (!Feature.lyrics24) slideInVertically(tween(320)) { it } + fadeIn() else
                 slideInVertically(spring(dampingRatio = 0.88f, stiffness = 110f)) { it / 2 } +
                 androidx.compose.animation.scaleIn(spring(dampingRatio = 0.88f, stiffness = 110f), initialScale = 0.86f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)) +
                 fadeIn(tween(220, delayMillis = 60)),
-            exit = if (!Feature.lyrics24) slideOutVertically(tween(280)) { it } + fadeOut() else
+            exit = if (surf) slideOutVertically(surfSpring(0.44f)) { it } + androidx.compose.animation.scaleOut(surfSpring(0.44f), targetScale = 0.90f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)) else if (!Feature.lyrics24) slideOutVertically(tween(280)) { it } + fadeOut() else
                 slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 95f)) { it / 2 } +
                 androidx.compose.animation.scaleOut(spring(dampingRatio = 0.92f, stiffness = 95f), targetScale = 0.86f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)) +
                 fadeOut(tween(200))) {
-            NowPlaying(nav, onClose = { closeNow("closed on the page") }, onFull = { fullVideo = true }, sheetState = nowSheet, onArtist = { name ->
+            val toArtist: (String) -> Unit = { name ->
                 nowOpen = false
                 scope.launch {
                     val a = runCatching { YtMusic.search(name, "artists").items.firstOrNull { it.kind == YtmKind.ARTIST } }.getOrNull()
                     if (a != null) stack.add(MPage.Browse(a.id, a.title, a))
                 }
-            })
+            }
+            if (surf) SurfNowPlaying(nav, onClose = { closeNow("closed on the page") }, onArtist = toArtist, sheetState = nowSheet)
+            else NowPlaying(nav, onClose = { closeNow("closed on the page") }, onFull = { fullVideo = true }, sheetState = nowSheet, onArtist = toArtist)
         }
         if (fullVideo) FullVideo { fullVideo = false }
-        if (Feature.listenTogether) ListenRoomLayer(visible = nowOpen && !fullVideo)
+        if (Feature.listenTogether) ListenRoomLayer(visible = nowOpen && !fullVideo && !(surf && SurfTune.view.intValue >= SurfTune.WIDE))
         val menuLast = xcLast(menuFor)   // still there while the sheet moves away
         MusicSheet(menuFor != null, { menuFor = null }) {
             menuLast?.let { m -> key(m.id) { ItemMenu(m, menuAt, nav, onDone = { menuFor = null; libVersion++ }) } }
         }
+        if (surf) SoundSheet(SurfTune.sound.value) { SurfTune.sound.value = false }
         }   // LocalSpatialTilt
     }
 }
@@ -389,6 +403,7 @@ private fun SectionTitle(title: String, strap: String? = null, action: String? =
 /** One Home / Explore / Related shelf, drawn the way YouTube Music draws that kind of shelf. */
 @Composable
 private fun Shelf(shelf: YtmShelf, nav: MusicNav, currentId: String?) {
+    if (LocalSurf.current) { SurfShelf(shelf, nav, currentId); return }
     val songs = shelf.items.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }
     val ctx = LocalContext.current
     val ranked = shelf.style == YtmStyle.RANKED
@@ -1285,11 +1300,12 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
  * thin line, and the small dot moves forward. Drag anywhere to seek.
  */
 @Composable
-private fun HeartbeatBar(value: Float, playing: Boolean, modifier: Modifier = Modifier, onDrag: (Float) -> Unit, onDone: () -> Unit) {
+private fun HeartbeatBar(value: Float, playing: Boolean, modifier: Modifier = Modifier, flat: Boolean = false, onDrag: (Float) -> Unit, onDone: () -> Unit) {
     val inf = rememberInfiniteTransition(label = "beat")
     val beat by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "beat")
     // One beat a second: a quick swell, then rest.
-    val amp = if (!playing) 0.35f else (if (beat < 0.25f) 0.6f + 1.6f * beat else 1f - 0.4f * ((beat - 0.25f) / 0.75f)).coerceIn(0.35f, 1f)
+    val rest by androidx.compose.animation.core.animateFloatAsState(if (flat && !playing) 0f else 1f, tween(420), label = "rest")   // Surf UI: a paused song's line lies flat
+    val amp = rest * if (!playing) 0.35f else (if (beat < 0.25f) 0.6f + 1.6f * beat else 1f - 0.4f * ((beat - 0.25f) / 0.75f)).coerceIn(0.35f, 1f)
     val cur by rememberUpdatedState(onDrag)
     val done by rememberUpdatedState(onDone)
     Canvas(modifier.fillMaxWidth().height(34.dp).pointerInput(Unit) {
@@ -1418,6 +1434,18 @@ private fun NowSheet(tab: Int, vid: String?, t: LiveServer.Track?, color: Color,
             else -> Related(vid, nav)
         }
     }
+}
+
+/** The parts of this player that Surf UI's own player uses as they are. */
+internal object MusicBits {
+    @Composable fun Heartbeat(value: Float, playing: Boolean, modifier: Modifier, onDrag: (Float) -> Unit, onDone: () -> Unit) = HeartbeatBar(value, playing, modifier, flat = true, onDrag = onDrag, onDone = onDone)
+    @Composable fun Next(nav: MusicNav) = UpNext(nav)
+    @Composable fun Near(vid: String?, nav: MusicNav) = Related(vid, nav)
+    @Composable fun Picture(modifier: Modifier) = VideoSurface(modifier)
+    @Composable fun Row(item: YtmItem, current: Boolean, onMenu: (() -> Unit)?, number: Int? = null, onClick: () -> Unit) = SongRow(item, current, onMenu, number, onClick)
+    @Composable fun Mosaic(item: YtmItem, modifier: Modifier) = PlaylistMosaic(item, modifier)
+    @Composable fun Name(title: String, start: String, onDone: (String?) -> Unit) = NameDialog(title, start, onDone)
+    @Composable fun Wait() = Loading()
 }
 
 /** One line of Up next. [key] stays with the song while it moves (the same song can be in the list twice). */
@@ -1801,6 +1829,8 @@ private fun ColumnScope.ItemMenu(item: YtmItem, at: Int?, nav: MusicNav, onDone:
                         }
                     }
                 }
+                // Surf UI: the player's pill holds the lyrics again, so its sound settings are here.
+                if (LocalSurf.current && playingIt) MenuRow(Icons.Default.Equalizer, "Equaliser, song fade and speed") { onDone(); SurfTune.sound.value = true }
                 MenuRow(Icons.Default.PushPin, "Pin to speed dial") { io { MusicLibraryStore.togglePinned(ctx, item); Snack.show("Pinned to Speed dial") } }
                 MenuRow(Icons.Default.Bedtime, "Sleep timer") { sleep = true }
                 MenuRow(Icons.Default.ClearAll, "Dismiss queue") { MusicPlayer.dismissQueue(); onDone() }

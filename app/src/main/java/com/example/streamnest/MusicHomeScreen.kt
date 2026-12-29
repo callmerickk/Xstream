@@ -115,7 +115,10 @@ class MusicWidget : AppWidgetProvider() {
             return out
         }
 
-        private fun refresh(ctx: Context) = runCatching {
+        /** Surf UI on or off: the whole widget is drawn again in its look. */
+        fun look(ctx: Context) = runCatching { val m = AppWidgetManager.getInstance(ctx); m.getAppWidgetIds(ComponentName(ctx, MusicWidget::class.java)).forEach { m.updateAppWidget(it, views(ctx)) } }
+
+        private fun refresh(ctx: Context) = if (SurfTune.on) { android.os.Handler(android.os.Looper.getMainLooper()).post { SurfWidget.changed(ctx) }; Result.success(Unit) } else runCatching {
             val mgr = AppWidgetManager.getInstance(ctx)
             mgr.getAppWidgetIds(ComponentName(ctx, MusicWidget::class.java)).forEach { mgr.updateAppWidget(it, views(ctx)) }
         }
@@ -124,6 +127,8 @@ class MusicWidget : AppWidgetProvider() {
             Intent(ctx, MusicWidgetControl::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         private fun views(ctx: Context): RemoteViews {
+            SurfTune.load(ctx)
+            if (SurfTune.on) return SurfWidget.whole(ctx)
             val p = ctx.getSharedPreferences("music", Context.MODE_PRIVATE)
             val v = RemoteViews(ctx.packageName, R.layout.widget_music)
             v.setTextViewText(R.id.wm_title, p.getString("w_title", null) ?: "${Brand.NAME} Music")
@@ -152,6 +157,11 @@ class MusicWidget : AppWidgetProvider() {
 class MusicWidgetControl : android.content.BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val done = goAsync()
+        SurfTune.load(ctx)
+        when (intent.action) {
+            "power" -> { android.os.Handler(android.os.Looper.getMainLooper()).post { SurfWidget.power(ctx.applicationContext) { done.finish() } }; return }
+            "song" -> { intent.getStringExtra("song")?.let { SurfRecs.play(ctx.applicationContext, it) }; android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ done.finish() }, 2_500); return }
+        }
         MusicPlayer.control(ctx.applicationContext, intent.action.orEmpty()) { done.finish() }
     }
 }

@@ -5067,7 +5067,7 @@ fun PlayerScreen(
     }
 
     ProvideTextStyle(TextStyle(fontFamily = InterFont, color = Color.White)) {
-      WtSplitHost(wtSplit, share = if (surf) 0.55f else 0.65f, panel = { land -> WtSplitPanel(land, wtQueue) { WtSplit.set(false) } }) { wtPlayerMod ->
+      WtSplitHost(wtSplit, share = if (surf) 0.55f else 0.65f, panel = { land -> if (surf) SurfRoomPanel(land, wtQueue) { WtSplit.set(false) } else WtSplitPanel(land, wtQueue) { WtSplit.set(false) } }) { wtPlayerMod ->
         BoxWithConstraints(
             wtPlayerMod.background(Color.Black)
                 .onPreviewKeyEvent { onKey(it) }
@@ -6419,7 +6419,10 @@ fun PlayerScreen(
             val epScale by animateFloatAsState(if (showEpisodes) 1f else 0.08f, if (showEpisodes) spring(dampingRatio = 0.8f, stiffness = 380f) else tween(220), label = "epB")
             // ───── Episodes (series): premium pop-up grouped by season ─────
             var epMenu by remember { mutableStateOf<Video?>(null) }
-            Box(Modifier.fillMaxSize().graphicsLayer { if (!BuildConfig.IS_TV) { scaleX = epScale; scaleY = epScale; transformOrigin = originOf("episodes") } }) {
+            if (surf) SurfEpisodes(showEpisodes, btnRects["episodes"], episodes, p.key, meta?.name.orEmpty(),
+                { id -> (vm.progress.value.firstOrNull { it.key == id } ?: vm.epProgress.value[id])?.let { s -> if (s.durationMs > 0) (s.positionMs.toFloat() / s.durationMs).coerceIn(0f, 1f) else null } },
+                onClose = { showEpisodes = false }) { ep -> showEpisodes = false; if (ep.id != p.key) playEpisode(ep) }
+            else Box(Modifier.fillMaxSize().graphicsLayer { if (!BuildConfig.IS_TV) { scaleX = epScale; scaleY = epScale; transformOrigin = originOf("episodes") } }) {
             EpisodesPopup(
                 visible = showEpisodes, episodes = episodes, currentId = p.key, showName = meta?.name ?: "",
                 maxW = screenW, maxH = screenH, onClose = { showEpisodes = false },

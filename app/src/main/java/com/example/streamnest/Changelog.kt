@@ -13,6 +13,16 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.74", "30 Dec 2026", "Surf UI: the new Xstream Music", listOf(
+        "Surf UI: Xstream Music has a new player. The song's cover melts behind it, the sticks glow in its colour and turn with the posters, a flick deals several posters, and Up next · Lyrics · Related grow out of their pill with your finger. The equaliser, song fade and speed are under ⋮",
+        "Every song opens as sound. The round video button plays the music video upright over the whole phone with the words lighting up on it; Song | Video gives you the player from Xpress, with full screen, the edges for brightness and volume, hold for 2x and Up next",
+        "New Home, Explore, Library and You in Music: rows made from what you play, See all out of its own button, cards that rise and get sharp as you slide, your year as a story. You is a normal tab now, with the bar",
+        "Songs flow slowly into each other when you change them, and the lyrics keep better time, also with music videos that have their own subtitles",
+        "The bottom bar stands still while you switch, folds into a small circle and drops away when you scroll, and the small player follows your finger: left for the tabs, right to bring it back, down to close, up for the full player",
+        "Two widgets: the player with posters, lyrics and a power button that starts and fully stops Music, and Recommended with Expand for more sections. Add them from Music › You",
+        "Episodes and Watch together in the film player have the Surf UI look too",
+        "Every other theme stays exactly as it was",
+    )),
     Release("0.9.73", "30 Dec 2026", "Xpress: floating player, small window", listOf(
         "Xpress: the small player is a floating box now. Drag it anywhere, pull its corner to make it bigger or smaller, throw it down to close it, tap it to open the page",
         "Xpress: leave the app with a video playing and it goes on in the phone's small window by itself. Turn the screen off and the sound goes on. Switch it under You > Small window when you leave",

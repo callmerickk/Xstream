@@ -183,6 +183,7 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         fade?.stop(); fade = null; live = null
+        if (SurfTune.on) { SurfWidget.changed(applicationContext); SurfRecs.shown(applicationContext, false) }
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
@@ -925,6 +926,35 @@ object MusicPlayer {
                 }
                 timeout.removeCallbacksAndMessages(null); done()
             }
+        }
+    }
+
+    /**
+     * Surf UI's power button. On: the last songs play on from where they were, with no screen open. Off: the player, its
+     * notification and the service end; the songs are remembered for the next time.
+     */
+    fun power(ctx: Context, on: Boolean, done: () -> Unit) {
+        init(ctx); MusicLog.add("power button: ${if (on) "on" else "off"}")
+        var told = false
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        fun end() { if (!told) { told = true; main.removeCallbacksAndMessages(null); done() } }
+        main.postDelayed({ end() }, 8_000)
+        if (on) withController(ctx) { mc ->
+            if (mc.mediaItemCount == 0) {
+                val s = runCatching { sessionFile()?.takeIf { it.isFile }?.let { Api.json.decodeFromString(Session.serializer(), it.readText()) } }.getOrNull()
+                if (s != null && s.queue.isNotEmpty()) {
+                    val i = s.index.coerceIn(0, s.queue.lastIndex)
+                    queue.value = s.queue; radioLabel.value = s.label
+                    mc.setMediaItems(s.queue.map(::item), i, s.posMs.coerceAtLeast(0)); mc.prepare(); upgradeArt(ctx, i)
+                } else (SurfRecs.saved(ctx).firstOrNull() ?: MusicLibraryStore.active().history.firstOrNull()?.item)?.let { startRadio(ctx, it) } ?: Snack.show("Play a song in ${Brand.NAME} Music first")
+            } else if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
+            mc.play(); publish(); main.postDelayed({ end() }, 500)
+        } else {
+            saveSession(true)
+            controller?.let { it.pause(); it.clearMediaItems(); it.release() }; controller = null
+            queue.value = emptyList(); now.value = Now()
+            runCatching { ctx.stopService(android.content.Intent(ctx, MusicService::class.java)) }
+            main.postDelayed({ end() }, 350)
         }
     }
 

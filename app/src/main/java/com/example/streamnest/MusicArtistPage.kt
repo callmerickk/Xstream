@@ -216,12 +216,13 @@ fun MusicArtistPage(
                 }
                 Column(Modifier.padding(top = 14.dp)) {
                     if (label.isNotBlank()) ArTitle(label)
+                    val row = androidx.compose.foundation.lazy.rememberLazyListState()
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        state = row, contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(sh.items, key = { it.kind.name + it.id }) { it2 ->
-                            ArtistCard(it2, wide = sec == ArSec.VIDEOS, onOpen = { onOpen(it2) }, onMenu = { onMenu(it2) })
+                            Box(Modifier.surfIn(row, sh.items.indexOf(it2))) { ArtistCard(it2, wide = sec == ArSec.VIDEOS, onOpen = { onOpen(it2) }, onMenu = { onMenu(it2) }) }
                         }
                     }
                 }

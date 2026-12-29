@@ -19,13 +19,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -261,8 +260,9 @@ fun SurfBar(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit
     val mainW = remember(measurer, den) { words(main.map { it.look }) }
     val tabs = SurfSections.getValue(shown)
     val secW = remember(shown, measurer, den) { words(tabs) }
-    val mainPills = remember(mainW) { FloatArray(mainW.size) { mainW[it].size.width + 58f * d } }
-    val secPills = remember(secW) { FloatArray(secW.size) { secW[it].size.width + 58f * d } }
+    // One pill width for all tabs of a bar: the icons keep their places and their gaps while it slides.
+    val mainPills = remember(mainW) { val w = maxOf(118f * d, (mainW.maxOf { it.size.width }) + 54f * d); FloatArray(mainW.size) { w } }
+    val secPills = remember(secW) { val w = maxOf(106f * d, (secW.maxOf { it.size.width }) + 52f * d); FloatArray(secW.size) { w } }
     val glass = LocalLiquidBackdrop.current
     val light = remember { !Liquid.real(ctx) }
     val profile by vm.current.collectAsStateWithLifecycle()
@@ -279,12 +279,26 @@ fun SurfBar(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit
         info?.pick?.invoke(i)
     }
 
+    // Scrolling down folds the bar into a small circle round the icon you are on, and the circle drops away. Scrolling up
+    // unrolls it again. [hide] only says which way; the fold has its own spring, so it is always seen through to the end.
+    val fold = remember { Animatable(if (hide.value > 0.5f) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        var last = hide.value; var goal = if (last > 0.5f) 1f else 0f
+        snapshotFlow { hide.value }.collect { h ->
+            val to = when { h >= 0.99f -> 1f; h <= 0.01f -> 0f; h > last + 0.0005f -> 1f; h < last - 0.0005f -> 0f; else -> goal }
+            last = h
+            if (to != goal) { goal = to; launch { fold.animateTo(to, if (to == 1f) surfSpring(0.62f) else surfSpring(0.52f, 0.86f)) } }
+        }
+    }
+    fun z() = part(fold.value, 0f, 0.62f)          // 1 = a circle
+    fun fall() = part(fold.value, 0.52f, 0.48f)    // 1 = gone
+    var circle by remember { mutableFloatStateOf(0.5f) }   // where the circle is, across the bar
     BoxWithConstraints(
         modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp).height(60.dp).graphicsLayer {
-            // Scrolling down: the whole bar glides out of the screen, nothing of it stays.
-            val v = maxOf(hide.value, away)
-            translationY = v * 140.dp.toPx(); alpha = 1f - part(v, 0.45f, 0.5f)
-            val s = 1f - 0.05f * v.coerceIn(0f, 1f); scaleX = s; scaleY = s
+            val v = away; val q = fall()
+            translationY = v * 140.dp.toPx() + q * q * 110.dp.toPx(); alpha = (1f - part(v, 0.45f, 0.5f)) * (1f - part(q, 0.55f, 0.45f))
+            val s = (1f - 0.05f * v.coerceIn(0f, 1f)) * (1f - 0.45f * q); scaleX = s; scaleY = s
+            transformOrigin = TransformOrigin(circle, 0.5f)
         },
     ) {
         val full = constraints.maxWidth.toFloat()
@@ -294,7 +308,7 @@ fun SurfBar(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit
         val secWide = barW - round - gap
         fun mainWide() = lerp(barW, round, split.value.coerceIn(0f, 1f))
         fun secLeft() = edge + mainWide() + gap
-        fun disc() = if (hasSong) 50f * d else 0f
+        fun disc() = if (hasSong) 50f * d else 0f          // the turning cover sits before the section's tabs
         fun mainShape() = shapeOf(f.value, barW, mainPills, pad)
         fun secShape() = shapeOf(g.value, secWide - disc(), secPills, pad)
         fun Modifier.capsule(left: () -> Float, wide: () -> Float) = layout { m, _ ->
@@ -306,32 +320,48 @@ fun SurfBar(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit
             // Phones without real glass get the same dark bar, plain: nothing to blur, nothing that stutters.
             if (light) Modifier.background(Color(0xF2171214)).border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x1AFFFFFF))), RoundedCornerShape(30.dp))
             else Modifier.liquidGlass(glass, 30.dp, tint = Color(0xB8140F11), level = 0.5f, blur = 22.dp, chroma = 0.02f))
-        Box(Modifier.capsule({ edge }, ::mainWide)) { Box(Modifier.fillMaxSize().then(skin)) }
-        Box(Modifier.capsule(::secLeft) { (edge + barW - secLeft()).coerceAtLeast(0f) }) { Box(Modifier.fillMaxSize().then(skin)) }
+        /** The middle of the icon the bar folds round. */
+        fun heart(): Float = if (split.value < 0.5f) { val s = mainShape(); edge + s.left + s.pill / 2 }
+            else if (hasSong && song.value > 0.5f) secLeft() + 30f * d
+            else { val s = secShape(); edge + round + gap + disc() + s.left + s.pill / 2 }
+        LaunchedEffect(full, hasSong, shown, at) { snapshotFlow { heart() }.collect { circle = (it / full).coerceIn(0f, 1f) } }
+        val a1 = { lerp(edge, heart() - round / 2, z()) }; val w1 = { lerp(mainWide(), round, z()) }
+        val a2 = { lerp(secLeft(), heart() - round / 2, z()) }; val w2 = { lerp((edge + barW - secLeft()).coerceAtLeast(0f), if (split.value > 0.5f) round else 0f, z()) }
+        Box(Modifier.capsule(a1, w1).graphicsLayer { alpha = if (split.value > 0.5f) 1f - part(z(), 0.2f, 0.4f) else 1f }) { Box(Modifier.fillMaxSize().then(skin)) }
+        Box(Modifier.capsule(a2, w2)) { Box(Modifier.fillMaxSize().then(skin)) }
 
         val touch = rememberUpdatedState<(Offset, Boolean) -> Unit> { p, _ ->
             if (split.value < 0.5f) { val s = mainShape(); val i = s.x.indices.lastOrNull { p.x - edge >= s.x[it] } ?: 0; choose(i) }
             else if (p.x < edge + round + gap / 2) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); merged = true }
-            else if (hasSong && p.x > edge + barW - disc() - 3 * d) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); songSide = true }
-            else { val s = secShape(); val i = s.x.indices.lastOrNull { p.x - (edge + round + gap) >= s.x[it] } ?: 0; chooseSub(i) }
+            else if (hasSong && p.x < edge + round + gap + disc()) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); songSide = true }
+            else { val s = secShape(); val i = s.x.indices.lastOrNull { p.x - (edge + round + gap + disc()) >= s.x[it] } ?: 0; chooseSub(i) }
         }
         val pickAt = rememberUpdatedState<(Int, Boolean) -> Unit> { i, second -> if (second) chooseSub(i) else choose(i) }
         Canvas(Modifier.fillMaxSize().pointerInput(full, hasSong, shown) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val second = split.value > 0.5f
-                val x0 = if (second) edge + round + gap else edge
+                val x0 = if (second) edge + round + gap + disc() else edge
                 val wide = if (second) secWide - disc() else barW
                 val pills = if (second) secPills else mainPills
                 val pos = if (second) g else f
                 var moved = false
                 val canSlide = down.position.x >= x0 && down.position.x <= x0 + wide
+                val here = shapeOf(pos.value, wide, pills, pad)
+                // Music: a slide to the right that doesn't start on the white pill pulls the small player out of the cover.
+                val onPill = down.position.x - x0 in here.left..(here.left + here.pill)
+                val canPull = second && hasSong && shown == "music" && !onPill && down.position.x > edge + round + gap
+                val vt = androidx.compose.ui.input.pointer.util.VelocityTracker(); var pulling = false
                 while (true) {
                     val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    vt.addPosition(c.uptimeMillis, c.position)
                     if (!c.pressed) {
-                        if (moved) pickAt.value(pos.value.roundToInt().coerceIn(0, pills.size - 1), second) else touch.value(down.position, second)
+                        if (pulling) { val vx = vt.calculateVelocity().x; val yes = song.value > 0.35f || vx > 500 * d; songSide = yes; scope.launch { song.animateTo(if (yes) 1f else 0f, surfSpring(0.42f, 0.84f), (vx / secWide).coerceIn(-9f, 9f)) } }
+                        else if (moved) pickAt.value(pos.value.roundToInt().coerceIn(0, pills.size - 1), second) else touch.value(down.position, second)
                         break
                     }
+                    if (!moved && !pulling && canPull && c.position.x - down.position.x > viewConfiguration.touchSlop) pulling = true
+                    if (pulling) { c.consume(); val to = ((c.position.x - down.position.x) / (secWide * 0.7f)).coerceIn(0f, 1f); scope.launch { song.snapTo(to) }; continue }
                     if (!moved && canSlide && abs(c.position.x - down.position.x) > viewConfiguration.touchSlop) moved = true
                     if (moved) {
                         c.consume()
@@ -349,51 +379,82 @@ fun SurfBar(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit
             val m = song.value.coerceIn(0f, 1f)
             val rest = p < 0.002f; val opened = p > 0.985f
             val ms = mainShape(); val ss = secShape()
+            val k = z(); val hx = heart()
+            val sx = edge + round + gap + disc()
+            if (k > 0.001f) {
+                // Folding: the others fade, the one you are on stays in the middle of the circle.
+                val second = p > 0.5f
+                val l0 = if (second) sx + ss.left else edge + ms.left; val w0 = if (second) ss.pill else ms.pill
+                val gone = 1f - part(k, 0f, 0.5f)
+                val songUp = second && hasSong && m > 0.5f
+                clipRect(a1().coerceAtMost(a2()), 0f, maxOf(a1() + w1(), a2() + w2()), size.height) {
+                    if (second) row(tabs, secW, ss, g.value, sx, gone * (1f - m), 0f) else row(main.map { it.look }, mainW, ms, f.value, edge, gone, 0f)
+                    if (!songUp) {
+                        val wide = lerp(w0, 48f * d, k); val l = lerp(l0, hx - 24f * d, k)
+                        pillAt(l, wide, 1f)
+                        val i = (if (second) g.value else f.value).roundToInt().coerceIn(0, (if (second) tabs.size else main.size) - 1)
+                        val word = if (second) secW[i] else mainW[i]; val icon = if (second) tabs[i].icon else main[i].look.icon
+                        val x = lerp(l0 + firstOf(w0, word), hx, k)
+                        icon?.draw(this, Offset(x, size.height / 2), 24 * d, Ink, true, Color.White)
+                        val ta = 1f - part(k, 0f, 0.35f)
+                        if (ta > 0f) drawText(word, Ink.copy(alpha = ta), Offset(x + 18 * d, (size.height - word.size.height) / 2))
+                    }
+                }
+                return@Canvas
+            }
             clipRect(edge, 0f, edge + mainWide(), size.height) {
                 row(main.map { it.look }, mainW, ms, f.value, edge, 1f - part(p, 0f, 0.38f), if (rest) 1f else 0f)
                 val xa = part(p, 0.55f, 0.45f)
                 if (xa > 0f) {
                     val c = Offset(edge + round / 2, size.height / 2); val r = 7.5f * d
-                    for (k in listOf(-1f, 1f)) drawLine(Color.White.copy(alpha = xa), Offset(c.x - r * 0.86f, c.y - r * k), Offset(c.x + r * 0.86f, c.y + r * k), 5.2f * d, StrokeCap.Round)
+                    for (q in listOf(-1f, 1f)) drawLine(Color.White.copy(alpha = xa), Offset(c.x - r * 0.86f, c.y - r * q), Offset(c.x + r * 0.86f, c.y + r * q), 5.2f * d, StrokeCap.Round)
                 }
             }
-            val sx = edge + round + gap
             if (p > 0.05f) clipRect(secLeft(), 0f, edge + barW, size.height) {
-                row(tabs, secW, ss, g.value, sx, part(p, 0.5f, 0.5f) * (1f - part(m, 0f, 0.4f)), if (opened) 1f - part(m, 0f, 0.4f) else 0f)
+                // The small player pushes the tabs out to the right.
+                row(tabs, secW, ss, g.value, sx + m * 60f * d, part(p, 0.5f, 0.5f) * (1f - part(m, 0f, 0.5f)), if (opened) 1f - part(m, 0f, 0.5f) else 0f)
             }
-            // The white pill travels from the section's icon in the main bar to its first tab, and back.
+            // The white pill travels from the section's icon in the main bar to its first tab, and back. It is only seen
+            // inside the two capsules, never in the gap between them.
             if (!rest && !opened && m < 0.3f) {
                 val l = lerp(edge + ms.left, sx + ss.left, p); val w = lerp(ms.pill, ss.pill, p)
-                pillAt(l, w, 1f)
                 val a = 1f - part(p, 0f, 0.42f); val b = part(p, 0.58f, 0.42f)
-                val from = main[at]
-                if (a > 0f) from.look.icon?.draw(this, Offset(l + 25 * d, size.height / 2), 24 * d, Ink.copy(alpha = a), true, Color.White)
-                if (a > 0f) drawText(mainW[at], Ink.copy(alpha = a), Offset(l + 43 * d, (size.height - mainW[at].size.height) / 2))
-                val si = g.value.roundToInt().coerceIn(0, tabs.size - 1)
-                if (b > 0f) { tabs[si].icon?.draw(this, Offset(l + 25 * d, size.height / 2), 24 * d, Ink.copy(alpha = b), true, Color.White)
-                    drawText(secW[si], Ink.copy(alpha = b), Offset(l + 43 * d, (size.height - secW[si].size.height) / 2)) }
+                val from = main[at]; val si = g.value.roundToInt().coerceIn(0, tabs.size - 1)
+                fun travel() {
+                    pillAt(l, w, 1f)
+                    val x1 = l + firstOf(w, mainW[at]); val x2 = l + firstOf(w, secW[si])
+                    if (a > 0f) { from.look.icon?.draw(this, Offset(x1, size.height / 2), 24 * d, Ink.copy(alpha = a), true, Color.White); drawText(mainW[at], Ink.copy(alpha = a), Offset(x1 + 18 * d, (size.height - mainW[at].size.height) / 2)) }
+                    if (b > 0f) { tabs[si].icon?.draw(this, Offset(x2, size.height / 2), 24 * d, Ink.copy(alpha = b), true, Color.White); drawText(secW[si], Ink.copy(alpha = b), Offset(x2 + 18 * d, (size.height - secW[si].size.height) / 2)) }
+                }
+                clipRect(edge, 0f, edge + mainWide(), size.height) { travel() }
+                clipRect(secLeft(), 0f, edge + barW, size.height) { travel() }
             }
         }
         // Me: your own picture, still moving.
         val me = main.lastIndex
         Box(Modifier.graphicsLayer {
             val s = mainShape(); val near = (1f - abs(me - f.value)).coerceIn(0f, 1f)
-            translationX = edge + s.x[me] + lerp(s.w[me] / 2, 25f * d, near) - 14f * d; translationY = 16f * d
-            alpha = 1f - part(split.value, 0f, 0.3f)
+            val x = edge + s.x[me] + lerp(s.w[me] / 2, firstOf(s.pill, mainW[me]), near)
+            translationX = (if (near > 0.5f) lerp(x, heart(), z()) else x) - 14f * d; translationY = 16f * d
+            alpha = (1f - part(split.value, 0f, 0.3f)) * (if (near > 0.5f) 1f else 1f - part(z(), 0f, 0.5f))
         }.size(28.dp)) { ProfileAvatar(vm, profile, 28.dp, Modifier.border(1.5.dp, Color(0x66FFFFFF), CircleShape), animate = true) }
 
-        if (hasSong) SurfSong(now, song::value, { split.value }, { hide.value < 0.5f }, Modifier.padding(start = ((edge + round + gap) / d).dp).size((secWide / d).dp, 60.dp), secWide,
+        if (hasSong) SurfSong(now, song, { split.value }, { fold.value < 0.3f }, { z() }, { heart() - (edge + round + gap) }, Modifier.padding(start = ((edge + round + gap) / d).dp).size((secWide / d).dp, 60.dp), secWide,
             live = songSide && section == "music" && !merged, onTabs = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); songSide = false }, onOpen = { info?.openNow?.invoke() })
 
         // For screen readers and tests: the tabs as real buttons (no touch of their own).
         Row(Modifier.fillMaxSize().padding(horizontal = (edge / d).dp)) {
             if (section != null && !merged) {
                 Box(Modifier.width(68.dp).fillMaxHeight().semantics { contentDescription = "Back to Xstream's tabs"; role = Role.Button; onClick { merged = true; true } })
+                if (hasSong) Spacer(Modifier.width(50.dp))
                 tabs.forEachIndexed { i, t -> Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = t.name; role = Role.Tab; selected = i == (info?.on ?: 0); onClick { chooseSub(i); true } }) }
             } else main.forEachIndexed { i, t -> Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = t.look.name; role = Role.Tab; selected = i == at; onClick { choose(i); true } }) }
         }
     }
 }
+
+/** The icon's middle in a pill [wide], so that icon and word together sit in its middle. */
+private fun androidx.compose.ui.unit.Density.firstOf(wide: Float, word: TextLayoutResult) = (wide - 30.dp.toPx() - word.size.width) / 2f + 12.dp.toPx()
 
 private fun DrawScope.pillAt(left: Float, wide: Float, a: Float) =
     drawRoundRect(Color.White.copy(alpha = a.coerceIn(0f, 1f)), Offset(left, 6.dp.toPx()), Size(wide, size.height - 12.dp.toPx()), CornerRadius(24.dp.toPx()))
@@ -401,11 +462,11 @@ private fun DrawScope.pillAt(left: Float, wide: Float, a: Float) =
 /** One row of tabs: white line icons, and what is under the white pill drawn again in dark, cut to the pill. */
 private fun DrawScope.row(tabs: List<SurfTab>, words: List<TextLayoutResult>, s: BarShape, f: Float, ox: Float, a: Float, pa: Float) {
     if (a <= 0f && pa <= 0f) return
-    val y = size.height / 2; val ic = 24.dp.toPx(); val first = 25.dp.toPx()
+    val y = size.height / 2; val ic = 24.dp.toPx()
     tabs.forEachIndexed { i, t ->
         val near = (1f - abs(i - f)).coerceIn(0f, 1f)
         val aa = a * (1f - (near * 2.4f).coerceAtMost(1f))
-        if (aa > 0f) t.icon?.draw(this, Offset(ox + s.x[i] + lerp(s.w[i] / 2, first, near), y), ic, Grey.copy(alpha = aa), false, Color.White)
+        if (aa > 0f) t.icon?.draw(this, Offset(ox + s.x[i] + lerp(s.w[i] / 2, firstOf(s.pill, words[i]), near), y), ic, Grey.copy(alpha = aa), false, Color.White)
     }
     if (pa <= 0f) return
     val l = ox + s.left
@@ -415,7 +476,7 @@ private fun DrawScope.row(tabs: List<SurfTab>, words: List<TextLayoutResult>, s:
         tabs.forEachIndexed { i, t ->
             val near = (1f - abs(i - f)).coerceIn(0f, 1f)
             if (near > 0f) {
-                val x = ox + s.x[i] + lerp(s.w[i] / 2, first, near)
+                val x = ox + s.x[i] + lerp(s.w[i] / 2, firstOf(s.pill, words[i]), near)
                 val c = Ink.copy(alpha = pa * (near * 1.6f).coerceAtMost(1f))
                 t.icon?.draw(this, Offset(x, y), ic, c, true, Color.White)
                 drawText(words[i], c, Offset(x + 18.dp.toPx(), y - words[i].size.height / 2f))
@@ -424,9 +485,12 @@ private fun DrawScope.row(tabs: List<SurfTab>, words: List<TextLayoutResult>, s:
     }
 }
 
-/** Xstream Music's small player inside the bar. [m] 0 = only the turning cover at the end, 1 = the whole player. */
+/**
+ * Xstream Music's small player inside the bar. [m] 0 = only the turning cover, 1 = the whole player. It follows the finger:
+ * left = the tabs, a short pull down closes the music, a pull up opens the player, and every spring runs to its end.
+ */
 @Composable
-private fun SurfSong(now: MusicPlayer.Now, m: () -> Float, split: () -> Float, there: () -> Boolean, modifier: Modifier, wide: Float, live: Boolean, onTabs: () -> Unit, onOpen: () -> Unit) {
+private fun SurfSong(now: MusicPlayer.Now, m: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>, split: () -> Float, there: () -> Boolean, z: () -> Float, home: () -> Float, modifier: Modifier, wide: Float, live: Boolean, onTabs: () -> Unit, onOpen: () -> Unit) {
     val t = now.track ?: return
     val scope = rememberCoroutineScope()
     val d = LocalDensity.current.density
@@ -435,29 +499,44 @@ private fun SurfSong(now: MusicPlayer.Now, m: () -> Float, split: () -> Float, t
         if (now.playing) while (true) { val s = turn.value % 360f; turn.snapTo(s); turn.animateTo(s + 360f, tween(16_000, easing = LinearEasing)) }
     }
     val drop = remember { Animatable(0f) }
-    val open by rememberUpdatedState(onOpen)
+    val open by rememberUpdatedState(onOpen); val tabs by rememberUpdatedState(onTabs)
     Box(modifier.graphicsLayer { translationY = drop.value; alpha = (part(split(), 0.5f, 0.5f) * (1f - drop.value / (90f * d))).coerceIn(0f, 1f) }) {
-        // The cover rolls (it turns as far as it travels).
         Box(Modifier.graphicsLayer {
-            val x = lerp(wide - 52f * d, 8f * d, m())
-            translationX = x; translationY = 8f * d
-            rotationZ = turn.value + (x - (wide - 52f * d)) / (22f * d) * 57.3f
+            val k = z(); val mine = m.value > 0.5f
+            translationX = if (mine) lerp(8f * d, home() - 22f * d, k) else 8f * d; translationY = 8f * d
+            alpha = if (mine) 1f else 1f - part(k, 0f, 0.5f)
+            rotationZ = turn.value + m.value * 180f
         }.size(44.dp).clip(CircleShape).background(Color(0xFF232B3A)).border(1.dp, Color(0x40FFFFFF), CircleShape), Alignment.Center) {
             if (!t.artworkURL.isNullOrBlank()) HdImage(t.artworkURL, null, Modifier.fillMaxSize(), px = 226)
             Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF0F1014)))
         }
-        if (live) Row(Modifier.fillMaxSize().graphicsLayer { alpha = part(m(), 0.55f, 0.45f) }, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).fillMaxHeight()
-                .pointerInput(Unit) {
-                    var total = 0f
-                    detectVerticalDragGestures(onDragStart = { total = 0f }, onDragCancel = { scope.launch { drop.animateTo(0f, surfSpring(0.3f, 0.7f)) } }, onDragEnd = {
-                        when {
-                            total < -36.dp.toPx() -> { open(); scope.launch { drop.animateTo(0f, surfSpring(0.3f, 0.7f)) } }
-                            total > 36.dp.toPx() -> scope.launch { drop.animateTo(90f * d, tween(200)); MusicLog.add("Surf bar: swiped down, music closed"); MusicPlayer.stop(); drop.snapTo(0f) }
-                            else -> scope.launch { drop.animateTo(0f, surfSpring(0.3f, 0.7f)) }
-                        }
-                    }) { _, dy -> total += dy; if (total > 0f) { val to = total * 0.8f; scope.launch { drop.snapTo(to) } } }
+        if (live) Row(Modifier.fillMaxSize().graphicsLayer { alpha = part(m.value, 0.3f, 0.6f) * (1f - part(z(), 0f, 0.4f)); translationX = (m.value - 1f) * 46f * d }.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val vt = androidx.compose.ui.input.pointer.util.VelocityTracker(); vt.addPosition(down.uptimeMillis, down.position)
+                var way = 0   // 1 sideways · 2 up / down
+                var dx = 0f; var dy = 0f
+                while (true) {
+                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    vt.addPosition(c.uptimeMillis, c.position)
+                    dx = c.position.x - down.position.x; dy = c.position.y - down.position.y
+                    if (!c.pressed) { if (way != 0) c.consume(); break }
+                    if (way == 0) { if (abs(dx) > viewConfiguration.touchSlop && abs(dx) > abs(dy)) way = 1 else if (abs(dy) > viewConfiguration.touchSlop) way = 2 }
+                    if (way == 1) { c.consume(); val to = (1f + dx / (wide * 0.7f)).coerceIn(0f, 1f); scope.launch { m.snapTo(to) } }
+                    if (way == 2) { c.consume(); val to = if (dy > 0f) dy * 0.8f else -14f * d * (1f - 1f / (1f - dy / (40f * d))); scope.launch { drop.snapTo(to) } }
                 }
+                val v = vt.calculateVelocity()
+                when (way) {
+                    1 -> if (m.value < 0.72f || v.x < -500 * d) { tabs(); scope.launch { m.animateTo(0f, surfSpring(0.42f, 0.9f), (v.x / wide).coerceIn(-9f, 0f)) } } else scope.launch { m.animateTo(1f, surfSpring(0.4f, 0.8f)) }
+                    2 -> when {
+                        dy < -14 * d || v.y < -300 * d -> { open(); scope.launch { drop.animateTo(0f, surfSpring(0.3f, 0.7f)) } }
+                        dy > 26 * d || v.y > 450 * d -> scope.launch { drop.animateTo(90f * d, surfSpring(0.28f), v.y.coerceIn(0f, 3000f)); MusicLog.add("Surf bar: swiped down, music closed"); MusicPlayer.stop(); drop.snapTo(0f) }
+                        else -> scope.launch { drop.animateTo(0f, surfSpring(0.3f, 0.7f)) }
+                    }
+                }
+            }
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).fillMaxHeight()
                 .clickable(remember { MutableInteractionSource() }, null) { if (there()) open() }.padding(start = 62.dp, end = 6.dp),
                 verticalArrangement = Arrangement.Center) {
                 Text(t.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -474,7 +553,7 @@ private fun SurfSong(now: MusicPlayer.Now, m: () -> Float, split: () -> Float, t
                 else Icon(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (now.playing) "Pause" else "Play", Modifier.size(22.dp), tint = Color.White)
             }
             Box(Modifier.size(40.dp).clip(CircleShape).clickable { MusicPlayer.next() }, Alignment.Center) { Icon(Icons.Default.SkipNext, "Next song", Modifier.size(24.dp), tint = Color.White) }
-            Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onTabs), Alignment.Center) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Show tabs", Modifier.size(24.dp), tint = Color.White) }
+            Box(Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onTabs), Alignment.Center) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Show tabs", Modifier.size(24.dp), tint = Color.White) }
         }
     }
 }

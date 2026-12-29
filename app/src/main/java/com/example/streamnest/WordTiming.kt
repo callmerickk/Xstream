@@ -53,7 +53,10 @@ object WordTiming {
     // 0.9.60: done a moment before the next line starts. A fast line (under 120 ms a word) used to run past its own end,
     // so the lyrics fell behind and then jumped to the next line.
     val duration = if (whole > 1_200L) whole - 200L else whole
-    val cappedDuration = minOf(duration, count.toLong() * 900L)
+    // Surf UI: at the pace words are sung, not spread over the whole pause until the next line (the letters came late).
+    val pace = line.words.sumOf { syllables(it.text).toLong() } * 290L
+    val cappedDuration = if (SurfTune.on) minOf(pace.coerceIn(duration * 55 / 100, duration * 92 / 100), count.toLong() * 900L)
+    else minOf(duration, count.toLong() * 900L)
     val each = if (duration > 0L) minOf(120L, duration / count) else 120L
     val minimumDuration = count.toLong() * each
     val allocatedDuration = maxOf(cappedDuration, minimumDuration)

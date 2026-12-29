@@ -75,6 +75,16 @@
         </service>
         <!-- Xpress: the sound goes on when it is minimised (XpressBack.kt). -->
         <service android:name="com.example.streamnest.XpressService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <!-- Surf UI's second widget, Recommended (SurfMusicWidget.kt). Off until Surf UI is used the first time. -->
+        <receiver android:name="com.example.streamnest.SurfRecWidget" android:enabled="false" android:exported="false" android:label="${brandName} · Recommended">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_surf_rec_info" />
+        </receiver>
+        <service android:name="com.example.streamnest.SurfRecService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <activity android:name="com.example.streamnest.SurfExpandActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleInstance"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode" android:theme="@style/Theme.StreamX.OverHome" />
         <!-- Home screen widget: Music (MusicHomeScreen.kt). -->
         <receiver
             android:name="com.example.streamnest.MusicWidget"

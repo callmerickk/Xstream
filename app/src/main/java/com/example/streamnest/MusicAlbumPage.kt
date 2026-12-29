@@ -209,9 +209,10 @@ fun MusicAlbumPage(
         items(others, key = { "sh_" + it.title.orEmpty() + it.items.firstOrNull()?.id.orEmpty() }) { sh ->
             Column(Modifier.padding(top = 18.dp)) {
                 Text(sh.title.orEmpty(), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val row = androidx.compose.foundation.lazy.rememberLazyListState()
+                LazyRow(state = row, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(sh.items, key = { it.kind.name + it.id }) { it2 ->
-                        Column(Modifier.width(130.dp).clickable { onOpen(it2) }) {
+                        Column(Modifier.surfIn(row, sh.items.indexOf(it2)).width(130.dp).clickable { onOpen(it2) }) {
                             val shape = if (it2.kind == YtmKind.ARTIST) CircleShape else RoundedCornerShape(6.dp)
                             Box(Modifier.size(130.dp).clip(shape).background(AlbChip)) {
                                 HdImage(url = it2.thumb.orEmpty(), description = it2.title, modifier = Modifier.fillMaxSize())

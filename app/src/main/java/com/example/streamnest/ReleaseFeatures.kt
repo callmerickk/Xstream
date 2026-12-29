@@ -20,6 +20,7 @@ object ReleaseFeatures {
 
     // Xstream 0.9.37 (Xconnect calls v1 + X3): this version's new features.
     private val xstream = buildList {
+        if (Feature.surf) add(NewFeature("surfMusic74", "Surf UI: the new Music", "A new player, video over the whole phone with lyrics on it, new pages and two widgets with a power button. For the Surf UI theme.", Demo.MUSIC))
         if (Feature.surf) add(NewFeature("surf69", "Surf UI, a new theme", "One bar for the whole app, panels that follow your finger, and a new player. Turn it on in Settings › Layout › Theme.", Demo.GENERIC))
         if (Feature.xpress) add(NewFeature("xpress65", "Xpress: new look, new player", "Swipe big cards on Home, pull the video down to a small player, and use all of Xstream's player gestures in full screen.", Demo.GENERIC))
         if (Feature.xcCalls) add(NewFeature("xconnectCalls1", "Call your friends", "Voice and video calls in Xconnect: tap the phone or camera in a chat, or New call in Calls. Encrypted between the phones. Your friend's phone rings while the app is open on it.", Demo.GENERIC))
