@@ -283,15 +283,43 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, active: Bo
         val pager = androidx.compose.foundation.pager.rememberPagerState(first) { if (n == 1) 1 else n * 1000 }
         LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { onAt(it % n) } }
         val held by pager.interactionSource.collectIsDraggedAsState()
-        LaunchedEffect(active, held) {
-            if (!active || held || n < 2) return@LaunchedEffect
+        var down by remember { mutableStateOf(false) }
+        val spots = remember { HashMap<Int, XpSpot>() }
+        val hold1 by rememberUpdatedState(onHold)
+        val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+        LaunchedEffect(active, held, down) {
+            if (!active || held || down || n < 2) return@LaunchedEffect
             while (true) {
                 kotlinx.coroutines.delay(3_500)
                 try { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(820, easing = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.12f, 1f))) }
                 catch (e: kotlinx.coroutines.CancellationException) { currentCoroutineContext().ensureActive() }
             }
         }
-        Column {
+        // A finger on the deck stops it. If it was just moving, the pager takes that touch for itself: a hold is then counted here.
+        Column(Modifier.pointerInput(pager) {
+            awaitEachGesture {
+                val d = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val moving = pager.isScrollInProgress && d.position.y < size.width * 0.5f
+                down = true
+                try {
+                    if (moving) {
+                        var up = false
+                        val end = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) { val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == d.id }; if (c == null || !c.pressed) { up = true; break }; if ((c.position - d.position).getDistance() > viewConfiguration.touchSlop) break }
+                            true
+                        }
+                        val still = end == null
+                        if (up) return@awaitEachGesture
+                        if (still) scope.launch {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            pager.animateScrollToPage(pager.currentPage, animationSpec = xpSpring(0.2f, 1f))
+                            val i = pager.currentPage; spots[i]?.let { hold1(list[i % n], it) }
+                        }
+                    }
+                    while (true) { val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == d.id }; if (c == null || !c.pressed) break }
+                } finally { down = false }
+            }
+        }) {
             val side = 30.dp; val gap = 11.dp; val step = 15.dp
             androidx.compose.foundation.pager.HorizontalPager(
                 pager, Modifier.fillMaxWidth(), contentPadding = if (n == 1) PaddingValues(horizontal = 16.dp) else PaddingValues(start = side, end = 48.dp), pageSpacing = gap, verticalAlignment = Alignment.CenterVertically, beyondViewportPageCount = 3,
@@ -299,6 +327,7 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, active: Bo
             ) { i ->
                 val v = list[i % n]
                 val spot = rememberSpot()
+                DisposableEffect(i) { spots[i] = spot; onDispose { if (spots[i] === spot) spots.remove(i) } }
                 fun depth() = (i - pager.currentPage) - pager.currentPageOffsetFraction
                 Box(Modifier.zIndex((first - i).toFloat()).graphicsLayer {
                     val o = depth()
