@@ -300,6 +300,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
 
 @Composable
 private fun XpSurface(play: XpressPlayer) {
+    if (BuildConfig.SMOKE) { Box(Modifier.fillMaxSize()); return }
     AndroidView(
         factory = { c -> TextureView(c).also { play.attach(it) } },
         onRelease = { play.detach(it) },
@@ -503,7 +504,9 @@ private fun HomeTab(st: XpState) {
             Chips(listOf("All", "Music", "Live", "Movies", "Comedy", "Gaming", "Cricket", "News", "Tech", "Podcasts"), topic) { topic = it }
             FeedList(st, f, hide = hide) {
                 Column {
-                    if (front.isNotEmpty()) { Spacer(Modifier.height(6.dp)); XpDeck(front, st.deckAt, { st.deckAt = it }, { st.open(it) }) { FrontCard(st, it, going) } }
+                    Spacer(Modifier.height(6.dp))   // never empty: the list must start at the deck, also when it arrives later
+                    if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 46.dp).fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp)).background(XpHole))
+                    if (front.isNotEmpty()) { XpDeck(front, st.deckAt, { st.deckAt = it }, { st.open(it) }) { FrontCard(st, it, going) } }
                     if (topic == "All") {
                         if (going.isNotEmpty()) { XpSectionTitle("Continue watching"); VideoRow(st, going, 196.dp) }
                         if (mixes.isNotEmpty()) { XpSectionTitle("Your mixes"); LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(mixes, key = { it.id }) { MixCard(it) { st.open(it) } } } }
