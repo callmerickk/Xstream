@@ -68,7 +68,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         if (web != null || back || !playing || !firstFrame || item?.kind != XpKind.VIDEO || !v.isAvailable) return
         // Every 1.5 s for the first minute; after that only to notice a film that fills the frame for some scenes.
         looked++
-        if (looked % (if (looked < 120) 3 else 8) != 0 || (looked > 120 && cutX == 0f && cutY == 0f)) return
+        if (looked % (if (looked < 5) 1 else if (looked < 120) 3 else 8) != 0 || (looked > 120 && cutX == 0f && cutY == 0f)) return
         runCatching {
             val b = look ?: android.graphics.Bitmap.createBitmap(96, 180, android.graphics.Bitmap.Config.ARGB_8888).also { look = it }
             v.getBitmap(b)

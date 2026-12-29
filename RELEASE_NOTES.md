@@ -5,6 +5,7 @@ Xstream 0.9.72
 • Xpress video page: no more black bars. The frame takes the shape of the video, and bars inside the video itself are cut away.
 • Xpress Shorts fill the whole screen.
 • Xpress Home: the cards are stacked to the right edge and come towards the left, in line with the rows below.
+• Xpress videos start faster on networks where YouTube refuses the direct file.
 
 ---
 

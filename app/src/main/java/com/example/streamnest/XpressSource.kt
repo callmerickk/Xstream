@@ -31,6 +31,8 @@ object XpressSource {
 
     /** Clients whose links were refused while playing (403): left out for 30 minutes. */
     private val badUntil = ConcurrentHashMap<String, Long>()
+    /** On some networks YouTube refuses the files but not the playlist: known for 20 minutes, so the next videos start without asking again. */
+    private val cutUntil = ConcurrentHashMap<String, Long>()
     fun refused(from: String) { badUntil[from] = System.currentTimeMillis() + 30 * 60_000L; ActLog.add("XPRESS", "$from links refused while playing · left out for 30 min") }
 
     /** [avoid]: sources that already failed for this video. */
@@ -44,7 +46,7 @@ object XpressSource {
             if (YtDirect.blocked() || System.currentTimeMillis() - t0 > YtDirect.LOOKUP_MS) break
             val (ua, sd) = YtDirect.streamsFrom(name, videoId) ?: continue
             // "NAME file": only that client's files stood still, its playlist is still good.
-            val f = (if ("$name file" in avoid) null else dash(name, ua, sd, videoId)) ?: (if ("$name playlist" in avoid) null else hls(name, ua, sd))
+            val f = (if ("$name file" in avoid || ((cutUntil[name] ?: 0L) > now && sd.s("hlsManifestUrl") != null)) null else dash(name, ua, sd, videoId)) ?: (if ("$name playlist" in avoid) null else hls(name, ua, sd))
             if (f != null) { ActLog.add("XPRESS", "$videoId · $name · ${f.how} · ${if (f.adaptive) "all sizes" else "one size"} · ${System.currentTimeMillis() - t0} ms"); return f }
         }
         // Last: one fixed size, also from the public mirrors (the way trailers are found).
@@ -106,7 +108,7 @@ object XpressSource {
         val fixed = HashMap<String, String>()
         for (o in listOf(best, sound.getValue(original))) {
             val u = o.s("url")!!
-            fixed[u] = YtDirect.aliveLink(u, ua) ?: run { ActLog.add("XPRESS", "$videoId · $name · file is cut or didn't answer"); return null }
+            fixed[u] = YtDirect.aliveLink(u, ua) ?: run { cutUntil[name] = System.currentTimeMillis() + 20 * 60_000L; ActLog.add("XPRESS", "$videoId · $name · file is cut or didn't answer · playlist for 20 min"); return null }
         }
         val secs = (all.maxOf { it.n("approxDurationMs") }.coerceAtLeast(1000L)) / 1000.0
         fun esc(u: String) = u.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
