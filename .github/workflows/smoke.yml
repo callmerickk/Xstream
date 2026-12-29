@@ -35,7 +35,7 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swangle_indirect -noaudio -no-boot-anim
           script: bash tools/smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()
@@ -44,10 +44,10 @@ jobs:
           path: |
             shots/*
             report.txt
-      - name: Screenshots to the branch smoke-shots (one commit, replaced each time)
+      - name: Screenshots to the branch smoke-shots-a (one commit, replaced each time)
         if: always()
         run: |
           mkdir -p /tmp/s && cp -r shots report.txt xpress.txt /tmp/s/ 2>/dev/null || true
-          cd /tmp/s && git init -q -b smoke-shots && git config user.name "xstream-bot" && git config user.email "actions@users.noreply.github.com"
+          cd /tmp/s && git init -q -b smoke-shots-a && git config user.name "xstream-bot" && git config user.email "actions@users.noreply.github.com"
           git add -A && git commit -q -m "Emulator check ${{ github.run_number }}"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" smoke-shots
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" smoke-shots-a
