@@ -43,11 +43,15 @@ adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; 
 adb shell input tap $((W/2-$(dp 32))) $((H-$(dp 44))); sleep 12; shot 6-shorts
 adb shell input tap $((W/2+$(dp 95))) $((H-$(dp 44))); sleep 3; shot 7-you
 adb shell input tap $((W/2)) $(dp 226); sleep 2; shot 7-quality; adb shell input keyevent BACK; sleep 1
+adb shell input tap $((W/2)) $(dp 296); sleep 2; shot 7-skips; adb shell input keyevent BACK; sleep 1
 adb shell input tap $((W/2-$(dp 95))) $((H-$(dp 44))); sleep 3
 adb shell input tap $((W*40/100)) $((H*30/100)); sleep 8
 adb shell input tap $((W*40/100)) $(dp 380); sleep 6; shot 9-channel
 adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*30/100)) 250; sleep 2; shot 9-channel2
 adb shell input swipe $((W/2)) $((H-$(dp 119))) $((W/2)) $((H-$(dp 30))) 250; sleep 2; shot 9-closed
+adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-profiles
+adb shell input tap $((W/2)) $((H-$(dp 90))); sleep 6; shot 9-remembered1
+adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-remembered2
 adb devices | grep -q emulator || { echo "::warning title=Smoke::the emulator died"; exit 0; }
 adb logcat -d -s XPRESS > xpress.txt || true
 adb logcat -d -b crash > crash.txt || true

@@ -46,7 +46,7 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
     @androidx.compose.runtime.Composable
     private fun Content(gate: Boolean) {
         var opened by rememberSaveable { mutableStateOf(false) }
-        var picked by rememberSaveable { mutableStateOf(!gate) }
+        var picked by rememberSaveable { mutableStateOf(!gate && !(BuildConfig.SMOKE && intent.getBooleanExtra("pick", false))) }   // "pick": the emulator check looks at the profile page too
         var switching by rememberSaveable { mutableStateOf(false) }
         var start by androidx.compose.runtime.remember { mutableStateOf<XpItem?>(null) }
         Box(Modifier.fillMaxSize().background(XpBg)) {

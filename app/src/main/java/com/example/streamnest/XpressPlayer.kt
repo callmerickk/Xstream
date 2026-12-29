@@ -139,7 +139,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
                 delay(250); skipNow(); delay(250)
                 if (item == null) continue
                 skipNow()
-                if (!polite && !onCall()) askSound()   // the call is over
+                if (besideCall && !onCall()) askSound()   // the call is over
                 posMs = player.currentPosition; bufMs = player.bufferedPosition
                 if (playing && ++n % 20 == 0) savePlace()
             }
@@ -152,9 +152,11 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
     private var polite = true
     private var askedAt = 0L
+    /** Not asking because of a call (not because Android refused): the usual way returns when the call ends. */
+    private var besideCall = false
     private fun onCall() = audio.mode.let { it == android.media.AudioManager.MODE_IN_CALL || it == android.media.AudioManager.MODE_IN_COMMUNICATION }
     private fun askSound() {
-        val want = !onCall()
+        val want = !onCall(); besideCall = !want
         if (want != polite) { polite = want; player.setAudioAttributes(sounds, want); ActLog.add("XPRESS", if (want) "call over · sound shared as usual" else "on a call · playing beside it") }
     }
     private fun go() { askSound(); askedAt = System.currentTimeMillis(); player.play() }
