@@ -154,10 +154,22 @@ class XconnectActivity : ComponentActivity() {
                 var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ConnectOpen.chat.value != null) }   // from a notification: straight to the chat
                 var under by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val user by Cloud.user.collectAsStateWithLifecycle()
+                // Surf UI: the same bar as in Xstream. Whose bar: the last profile (one with a PIN is asked for in Xstream itself).
+                val vm = viewModel<AppViewModel>()
+                var known by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    ProfileLock.init(this@XconnectActivity)
+                    val last = vm.texts.value["lastProfile"]
+                    vm.profiles.value.let { l -> l.firstOrNull { it.id == last } ?: l.singleOrNull() }?.takeIf { !ProfileLock.hasPin(it.id) }?.let { if (vm.current.value == null) vm.showProfile(it) }
+                    known = true
+                }
+                val texts by vm.texts.collectAsStateWithLifecycle()
                 Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
                     // Drawn once the logo has landed, so its first frame never disturbs the opening.
-                    if (under || openingDone) {
-                        if (user == null) XconnectSignIn() else ConnectScreens(onExit = null, onTogether = { toXstream(room = true) }, onJoin = { toXstream(room = false) })
+                    if (known && (under || openingDone)) {
+                        val chats: @Composable () -> Unit = { ConnectScreens(onExit = null, onTogether = { OpenTab.carry(vm.current.value?.id); toXstream(room = true) }, onJoin = { OpenTab.carry(vm.current.value?.id); toXstream(room = false) }) }
+                        val surf = remember { Surf.on(texts) && vm.current.value != null }
+                        if (user == null) XconnectSignIn() else if (surf) WithBar(vm, 4, "xconnect", chats) else chats()
                     }
                     // 0.9.43: a sound shared to Xconnect: whose ringtone or message sound should it be?
                     val sound by XcTones.incoming.collectAsStateWithLifecycle()

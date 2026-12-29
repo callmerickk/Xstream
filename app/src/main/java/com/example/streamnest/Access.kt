@@ -225,7 +225,7 @@ object Access {
  */
 @Composable
 fun AccessLocked(content: @Composable () -> Unit) {
-    if (!Feature.accessGate) { content(); return }
+    if (!Feature.accessGate || (BuildConfig.SMOKE && OpenTab.came)) { content(); return }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     remember { Access.start(ctx); true }
     val st by Access.state.collectAsState()

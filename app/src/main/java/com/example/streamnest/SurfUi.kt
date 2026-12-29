@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -119,8 +120,13 @@ object SurfChrome { val sections = mutableStateMapOf<String, SurfSection>() }
 fun SurfPublish(key: String, on: Int, hidden: Boolean, openNow: (() -> Unit)? = null, pick: (Int) -> Unit) {
     val p by rememberUpdatedState(pick)
     val o by rememberUpdatedState(openNow)
-    LaunchedEffect(on, hidden) { SurfChrome.sections[key] = SurfSection(on, hidden, { p(it) }, { o?.invoke() }) }
-    DisposableEffect(Unit) { onDispose { SurfChrome.sections.remove(key) } }
+    // The same section can be open twice (its own app and the tab in Xstream): the one on the screen speaks to the bar.
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val mine = remember { arrayOfNulls<SurfSection>(1) }
+    LaunchedEffect(on, hidden, life) {
+        life.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { mine[0] = SurfSection(on, hidden, { p(it) }, { o?.invoke() }).also { SurfChrome.sections[key] = it } }
+    }
+    DisposableEffect(Unit) { onDispose { if (SurfChrome.sections[key] === mine[0]) SurfChrome.sections.remove(key) } }
 }
 
 // ───────────── icons: white line art, bold ─────────────

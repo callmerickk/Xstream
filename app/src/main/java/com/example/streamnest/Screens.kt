@@ -120,7 +120,9 @@ fun App(vm: AppViewModel = viewModel()) {
     // Kept in the ViewModel: if a phone rebuilds the screen (vivo turning to landscape for the player), the open
     // screen — the player — stays instead of falling back to the page underneath.
     val stack = vm.navStack
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Coming from another app of the family (the X in its bar): the profile is set before the first frame, so nothing asks for it.
+    val came = remember { if (BuildConfig.IS_TV) null else OpenTab.arrive(vm) }
+    var tab by rememberSaveable { mutableIntStateOf(came?.coerceAtLeast(0) ?: 0) }
     // 0.9.74: not saved across a screen rebuild (it re-opened the AI by itself after rotation / theme change / app restore).
     var voiceOpen by remember { mutableStateOf(false) }
     val pop = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex); Unit }
@@ -147,7 +149,7 @@ fun App(vm: AppViewModel = viewModel()) {
         ActLog.add("APP", "look: All Live set (once)")
     }
     // The bar in the Xpress app asked for one of the tabs here.
-    if (!BuildConfig.IS_TV) LaunchedEffect(profile?.id) { if (profile != null) OpenTab.want.collect { t -> if (t != null) { OpenTab.want.value = null; stack.clear(); tab = t } } }
+    if (!BuildConfig.IS_TV) LaunchedEffect(Unit) { OpenTab.want.collect { w -> if (w != null) OpenTab.arrive(vm)?.let { t -> if (t >= 0) { stack.clear(); tab = t } } } }
     // Activity log: which screen is open.
     LaunchedEffect(stack.lastOrNull(), tab, profile?.id) {
         val top = stack.lastOrNull()

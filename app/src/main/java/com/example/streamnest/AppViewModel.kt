@@ -289,6 +289,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
 
     /** Back to the "Who's watching?" screen. */
     fun leaveProfile() { current.value = null }
+    /** Xconnect's own app: whose settings and picture the bar shows. Nothing of Home is loaded for it. */
+    fun showProfile(p: Profile) { if (dataPid != p.id) loadProfileData(p.id); current.value = p }
 
     fun addProfile(name: String, kids: Boolean): Profile {
         val p = Profile("p" + System.currentTimeMillis(), name.trim().ifEmpty { "Profile" }, kids)

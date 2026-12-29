@@ -117,10 +117,13 @@ class MusicActivity : ComponentActivity() {
                         val current = profile
                         val gateId = current?.id ?: requestedProfile ?: "p1"
                         val gateName = current?.name ?: "Music"
-                        MusicSignInGate(gateId, gateName) {   // musicOrbit: first time per profile, "Bring your YouTube Music"
+                        val texts by vm.texts.collectAsState()
+                        val body: @Composable () -> Unit = { MusicSignInGate(gateId, gateName) {   // musicOrbit: first time per profile, "Bring your YouTube Music"
                             MusicApp(profileId = gateId, profileName = gateName, profileVm = vm,
                                 initiallyNowPlaying = startNow || (intent.getBooleanExtra("openNow", false) && MusicPlayer.now.value.track != null), onClose = { finish() })
-                        }
+                        } }
+                        // Surf UI: the same bar as in Xstream, with the X to go anywhere else.
+                        if (current != null && Surf.on(texts)) WithBar(vm, Surf.MUSIC, "music", body) else body()
                     }
                 }
                 SnackHost()   // 0.9.39: "Couldn't play …" is shown in Music too

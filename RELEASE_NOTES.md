@@ -4,6 +4,7 @@ Xstream 0.9.73
 • Xpress: leave the app with a video playing and it goes on in the phone's small window by itself. Turn the screen off and the sound goes on. Switch it under You > Small window when you leave.
 • Xpress full screen: every video fills the screen from edge to edge by itself. Pinch in for the whole picture.
 • Xpress: a Share button in the player for the video that is playing.
+• The bar with the X is the same in every app now (Surf UI): open Xpress, Music or Xconnect from its own icon, tap the X and go anywhere. The same profile goes with you, nothing asks who's watching.
 
 ---
 
