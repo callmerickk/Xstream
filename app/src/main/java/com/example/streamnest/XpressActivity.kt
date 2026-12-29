@@ -38,6 +38,11 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
+    override fun onPictureInPictureModeChanged(on: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(on, newConfig)
+        XpressPip.on.value = on
+    }
+
     @androidx.compose.runtime.Composable
     private fun Content(gate: Boolean) {
         var opened by rememberSaveable { mutableStateOf(false) }
@@ -58,6 +63,9 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 }
+
+/** Whether the system's small window shows Xpress now. */
+object XpressPip { val on = kotlinx.coroutines.flow.MutableStateFlow(false) }
 
 /** The ways into Xpress from Xstream: the Library tile and "Xpress" when the Xstream icon is held. */
 object XpressSetup {

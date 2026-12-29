@@ -13,6 +13,14 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.65", "29 Dec 2026", "Xpress: new look, new player", listOf(
+        "Xpress has a new look: big cards you swipe on Home, a page that takes the colour of the video in front, Continue watching, your mixes and a floating glass bar",
+        "Xpress: pull the video down and it becomes the small player, pull it up for full screen. Everything follows your finger",
+        "Xpress full screen has Xstream's gestures: brightness, volume, hold for 2x and slide for 0.5x to 4x, double-tap to skip, pinch to fill and Cinematic zoom, Free zoom, and swipe up in the middle for Up next",
+        "Xpress: panels open out of their own button. Quality, Audio & Subtitles, Up next, speed, sleep timer, repeat, audio boost, night mode, small window and Info",
+        "Xpress: a lock on the left, chapters on the timeline, likes, and comments to read under the video",
+        "Xpress: playlists and mixes have Play and Shuffle",
+    )),
     Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
         "Xpress: mixes open with their videos, load more as you scroll, and play one after another",
         "Xpress: playlists play on by themselves too, with the next video shown under the player",

@@ -21,11 +21,22 @@ for i in 1 2 3 4 5 6 7 8; do sleep 0.3; shot 0-opening-$i; done
 sleep 14; shot 2-home
 XPRESS="$(top)"
 SIZE=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}
-adb shell input tap $((W/2)) $((H*35/100)); sleep 25; shot 3-watch
-adb shell input tap $((W/2)) $((H*15/100)); sleep 1; shot 4-controls
-adb shell input keyevent BACK; sleep 3; shot 5-mini
-adb shell input tap $((W*37/100)) $((H*93/100)); sleep 22; shot 6-shorts
-adb shell input tap $((W*88/100)) $((H*93/100)); sleep 3; shot 7-you
+D=$(adb shell wm density | grep -oE '[0-9]+' | tail -1); dp() { echo $(($1*D/160)); }
+adb shell input swipe $((W*70/100)) $((H*38/100)) $((W*8/100)) $((H*38/100)) 160; sleep 2; shot 2-swiped
+adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*35/100)) 300; sleep 2; shot 2-lower
+adb shell input swipe $((W/2)) $((H*35/100)) $((W/2)) $((H*85/100)) 200; sleep 2
+adb shell input tap $((W*40/100)) $((H*38/100)); sleep 14; shot 3-watch
+VY=$(($(dp 150))); adb shell input tap $((W/3)) $VY; sleep 1; shot 4-controls
+adb shell input tap $((W-$(dp 40))) $(dp 60); sleep 1; shot 4-more
+adb shell input keyevent BACK; sleep 1
+adb shell input swipe $((W/2)) $VY $((W/2)) $((VY+$(dp 420))) 900 & sleep 0.6; shot 5-drag; wait; sleep 2; shot 5-mini
+adb shell input tap $((W/4)) $((H-$(dp 170))); sleep 3; shot 5-back
+adb shell input swipe $((W/2)) $VY $((W/2)) $(dp 40) 220; sleep 4; shot 8-full
+adb shell input tap $((H/3)) $((W/2)); sleep 1; shot 8-controls
+adb shell input swipe $((H/2)) $((W*70/100)) $((H/2)) $((W*20/100)) 250; sleep 2; shot 8-upnext
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; adb shell input keyevent BACK; sleep 2
+adb shell input tap $((W/2-$(dp 32))) $((H-$(dp 80))); sleep 12; shot 6-shorts
+adb shell input tap $((W/2+$(dp 95))) $((H-$(dp 80))); sleep 3; shot 7-you
 adb logcat -d -s XPRESS > xpress.txt || true
 adb logcat -d -b crash > crash.txt || true
 adb logcat -d | grep -E "AndroidRuntime|FATAL|Caused by|Exception|^.*\tat " | head -150 > logcat.txt || true
