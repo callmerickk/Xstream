@@ -127,7 +127,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             // No internet: the same source is kept and "Try again" continues from here.
             val offline = code == null && (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
             if (offline) { loading = false; error = "No internet connection."; return }
-            failed += from
+            failed += if (code != 401 && code != 403 && how == "file") "$from $how" else from
             if (tries++ < 4) load(v, player.currentPosition, keepPicture = true) else startWeb(v, player.currentPosition)
         }
     }
@@ -179,6 +179,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             while (isActive) {
                 delay(250); skipNow(); delay(250)
                 if (item == null) continue
+                watchWait()
                 skipNow()
                 if (besideCall && !onCall()) askSound()   // the call is over
                 posMs = nowMs(); bufMs = if (web != null) 0 else player.bufferedPosition
@@ -201,6 +202,34 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         val want = !onCall(); besideCall = !want
         if (want != polite) { polite = want; player.setAudioAttributes(sounds, want); ActLog.add("XPRESS", if (want) "call over · sound shared as usual" else "on a call · playing beside it") }
     }
+    // ── a picture that stands still ──
+    // After a jump far into a long film YouTube's server sometimes just stops sending, without an error. Then the player
+    // would wait for ever: Xpress takes another way to the same video and goes on from the same second.
+    private var waitFrom = 0L
+    private var waitMoved = 0L
+    private var waitBuf = 0L
+    private var rescues = 0
+    private fun watchWait() {
+        val v = item ?: return
+        val now = System.currentTimeMillis()
+        if (web != null || player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady || job?.isActive == true) { waitFrom = 0L; return }
+        val buf = player.bufferedPosition
+        if (waitFrom == 0L || buf < waitBuf) { if (waitFrom == 0L) waitFrom = now; waitMoved = now; waitBuf = buf; return }
+        if (buf > waitBuf + 200) { waitBuf = buf; waitMoved = now }
+        if (now - waitMoved > 7_000 && rescues < 4 && online()) {
+            rescues++; waitFrom = 0L
+            ActLog.add("XPRESS", "${v.id} · stood still at ${player.currentPosition / 1000} s for 7 s · $from $how · another way")
+            failed += if (how == "file" || how == "playlist") "$from $how" else from
+            load(v, player.currentPosition, keepPicture = true)
+        } else if (now - waitFrom > 12_000 && quality != AUTO && autoWorks) {
+            // It does come, only too slowly for this size.
+            waitFrom = now
+            ActLog.add("XPRESS", "${v.id} · too slow for ${size}p · Auto for this video")
+            quality = AUTO; apply()
+        }
+    }
+    private fun online() = runCatching { (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork != null }.getOrDefault(true)
+
     private fun go() { web?.let { it.play(); return }; askSound(); askedAt = System.currentTimeMillis(); player.play() }
 
     // ── skipping marked parts ──
@@ -229,14 +258,14 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     fun open(v: XpItem, repeat: Boolean = false) {
         if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) seekTo(0); go(); return }
         savePlace()
-        item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; quality = store.quality; speed = 1f; lang = ""; held = null
+        item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; rescues = 0; waitFrom = 0L; quality = store.quality; speed = 1f; lang = ""; held = null
         skipJob?.cancel(); skips = emptyList(); skipped = null; kept.clear()
         subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f
         MusicPlayer.pauseForVideo()
         load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
     }
 
-    fun again() { val v = item ?: return; failed.clear(); tries = 0; load(v, posMs, keepPicture = false) }
+    fun again() { val v = item ?: return; failed.clear(); tries = 0; rescues = 0; load(v, posMs, keepPicture = false) }
 
     private fun load(v: XpItem, at: Long, keepPicture: Boolean) {
         job?.cancel(); dropWeb()
@@ -357,7 +386,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         else if (player.playWhenReady && player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) { polite = false; player.setAudioAttributes(sounds, false); player.play() }
         else if (player.playWhenReady) player.pause() else go()
     }
-    fun seekTo(ms: Long) { posMs = ms; web?.seekTo(ms) ?: player.seekTo(ms) }
+    fun seekTo(ms: Long) { posMs = ms; if (web == null) { waitFrom = 0L; ActLog.add("XPRESS", "${item?.id} · jump to ${ms / 1000} s") }; web?.seekTo(ms) ?: player.seekTo(ms) }
     fun jump(ms: Long) = seekTo((nowMs() + ms).coerceIn(0, if (durMs > 0) durMs else Long.MAX_VALUE))
     fun pause() { savePlace(); web?.pause(); player.pause() }
     fun attach(v: TextureView) = player.setVideoTextureView(v)

@@ -146,6 +146,8 @@ fun App(vm: AppViewModel = viewModel()) {
         vm.setText("allLive0975", "1")
         ActLog.add("APP", "look: All Live set (once)")
     }
+    // The bar in the Xpress app asked for one of the tabs here.
+    if (!BuildConfig.IS_TV) LaunchedEffect(profile?.id) { if (profile != null) OpenTab.want.collect { t -> if (t != null) { OpenTab.want.value = null; stack.clear(); tab = t } } }
     // Activity log: which screen is open.
     LaunchedEffect(stack.lastOrNull(), tab, profile?.id) {
         val top = stack.lastOrNull()

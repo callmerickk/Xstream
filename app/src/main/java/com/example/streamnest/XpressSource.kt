@@ -41,7 +41,8 @@ object XpressSource {
             if (name in avoid || (badUntil[name] ?: 0L) > now) continue
             if (YtDirect.blocked() || System.currentTimeMillis() - t0 > YtDirect.LOOKUP_MS) break
             val (ua, sd) = YtDirect.streamsFrom(name, videoId) ?: continue
-            val f = dash(name, ua, sd, videoId) ?: hls(name, ua, sd)
+            // "NAME file": only that client's files stood still, its playlist is still good.
+            val f = (if ("$name file" in avoid) null else dash(name, ua, sd, videoId)) ?: (if ("$name playlist" in avoid) null else hls(name, ua, sd))
             if (f != null) { ActLog.add("XPRESS", "$videoId · $name · ${f.how} · ${if (f.adaptive) "all sizes" else "one size"} · ${System.currentTimeMillis() - t0} ms"); return f }
         }
         // Last: one fixed size, also from the public mirrors (the way trailers are found).
@@ -127,7 +128,7 @@ object XpressSource {
         val uri = android.net.Uri.parse("https://www.youtube.com/watch?v=$videoId")
         val manifest = runCatching { DashManifestParser().parse(uri, xml.byteInputStream()) }
             .onFailure { ActLog.add("XPRESS", "$videoId · $name · manifest: ${it.message?.take(80)}") }.getOrNull() ?: return null
-        val src = DashMediaSource.Factory(DefaultDashChunkSource.Factory(YtDirect.dataSource(ua)), null).setLoadErrorHandlingPolicy(NoRepeat)
+        val src = DashMediaSource.Factory(DefaultDashChunkSource.Factory(YtDirect.dataSource(ua, strict = true)), null).setLoadErrorHandlingPolicy(NoRepeat)
             .createMediaSource(manifest, MediaItem.fromUri(uri))
         val names = if (sound.size < 2) emptyList() else sound.map { (l, o) -> l to (track(o)?.s("displayName") ?: YtDirect.langName(l)) }
         return Found(src, name, true, if (sound.size < 2) "" else original, names)

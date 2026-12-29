@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -344,7 +343,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (p.needsSignIn) XpPill("Sign in", true) { st.go(XpRoute.SignIn) }; XpPill("Try again", !p.needsSignIn) { p.again() }; if (!st.full) XpPill("Open YouTube", false) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/${v.id}"))) } }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
             }
-            p.loading && !shown -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 3.dp)
+            p.loading && !shown -> XpWait(if (st.full) 54.dp else 44.dp, Modifier.align(Alignment.Center))
         }
         AnimatedVisibility(shown && err == null, Modifier.fillMaxSize(), enter = fadeIn(xpSpring(0.3f, 1f)), exit = fadeOut(xpSpring(0.3f, 1f))) {
             if (st.locked) Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) { GlassIcon(Icons.Default.Lock, "Unlock", Modifier.align(Alignment.CenterStart).padding(start = 26.dp), 48.dp) { st.locked = false; touch++ } }
@@ -415,8 +414,8 @@ internal fun speedName(s: Float) = (if (s % 1f == 0f) s.toInt().toString() else 
 
 @Composable
 private fun PlayButton(p: XpressPlayer, size: Dp, onTouch: () -> Unit) {
-    Box(Modifier.size(size).press(0.88f) { p.toggle(); onTouch() }.clip(CircleShape).background(XpPlay), Alignment.Center) {
-        if (p.loading) CircularProgressIndicator(Modifier.size(size * 0.46f), color = Color.White, strokeWidth = 3.dp)
+    Box(Modifier.size(size).press(0.88f) { p.toggle(); onTouch() }.clip(CircleShape).then(if (p.loading) Modifier.background(Color(0x990B0809)) else Modifier.background(XpPlay)), Alignment.Center) {
+        if (p.loading) XpWait(size * 0.62f)
         else Icon(when { p.ended -> Icons.Default.Replay; p.playing -> Icons.Default.Pause; else -> Icons.Default.PlayArrow }, "Play or pause", Modifier.size(size * 0.54f))
     }
 }
@@ -598,7 +597,7 @@ private fun Tray(st: XpState, v: XpItem) {
 
 // ───────────── what is inside the panels ─────────────
 
-internal fun panelWidth(k: String): Dp = when (k) { "q" -> 250.dp; "dq" -> 330.dp; "sb" -> 340.dp; "a" -> 390.dp; "n" -> 350.dp; else -> 396.dp }
+internal fun panelWidth(k: String): Dp = when (k) { "sc" -> 370.dp; "q" -> 250.dp; "dq" -> 330.dp; "sb" -> 340.dp; "a" -> 390.dp; "n" -> 350.dp; else -> 396.dp }
 
 @Composable
 internal fun PanelContent(st: XpState, k: String) {
@@ -611,6 +610,7 @@ internal fun PanelContent(st: XpState, k: String) {
             Text(when (sub) { "speed" -> "Speed"; "sleep" -> "Sleep timer"; "info" -> "Info"; "sb" -> "Skip parts"; else -> "Audio & Subtitles" }, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         when (sub) {
+            "sc" -> ShortComments(st)
             "q" -> {
                 if (p.sizes.isEmpty()) Text(if (p.web != null) "YouTube is limiting requests, so its own player shows this video and picks the quality." else "The sizes show once the video starts.", Modifier.padding(10.dp), fontSize = 13.sp, lineHeight = 18.sp, color = XpSub)
                 else Grid(3, 38.dp) {

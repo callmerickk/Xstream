@@ -213,9 +213,9 @@ object YtDirect {
 
     /** OkHttp (IPv4 first) with googlevideo links fetched in 10 MB "&range=" pieces (no throttling, no stalls). */
     @OptIn(UnstableApi::class)
-    fun dataSource(ua: String): androidx.media3.datasource.DataSource.Factory {
+    fun dataSource(ua: String, strict: Boolean = false): androidx.media3.datasource.DataSource.Factory {
         val up = OkHttpDataSource.Factory(http).setUserAgent(ua)
-        return androidx.media3.datasource.DataSource.Factory { YtChunked(up.createDataSource()) }
+        return androidx.media3.datasource.DataSource.Factory { YtChunked(up.createDataSource(), strict) }
     }
 
     /** For playlists (HLS): their pieces are whole small files, read as they are. */
@@ -689,7 +689,7 @@ object YtDirect {
  * cut). Other links pass straight through.
  */
 @OptIn(UnstableApi::class)
-internal class YtChunked(private val up: androidx.media3.datasource.DataSource) : androidx.media3.datasource.DataSource {
+internal class YtChunked(private val up: androidx.media3.datasource.DataSource, private val strict: Boolean = false) : androidx.media3.datasource.DataSource {
     private val chunk = 10L * 1024 * 1024
     private var yt = false
     private var spec: androidx.media3.datasource.DataSpec? = null
@@ -730,6 +730,8 @@ internal class YtChunked(private val up: androidx.media3.datasource.DataSource) 
         var n = up.read(buffer, offset, length)
         if (n == androidx.media3.common.C.RESULT_END_OF_INPUT) {
             up.close()
+            // Xpress: a piece that stops early in the middle of the file is an error. Taken for the end, the player waited for ever without a word.
+            if (strict && left > 0 && inChunk < chunkEnd - pos + 1) throw java.io.IOException("piece cut after $inChunk of ${chunkEnd - pos + 1} bytes")
             // A short piece means the file ended.
             if (inChunk < chunkEnd - pos + 1 || (left != unset && left <= 0)) return androidx.media3.common.C.RESULT_END_OF_INPUT
             pos += inChunk

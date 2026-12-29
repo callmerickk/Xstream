@@ -13,6 +13,17 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.71", "29 Dec 2026", "Xpress: deck, real Shorts, hold for options", listOf(
+        "Xpress app: the Surf UI bar. The round X brings back Xstream's tabs; tap one and Xstream opens there",
+        "Xpress Home: the big cards are a sliding deck again, with the whole picture showing. It moves by itself every few seconds and never ends",
+        "Xpress: pull Home down to refresh it",
+        "Xpress Shorts are YouTube's own Shorts feed now, with the channel, likes and comments, and one you've seen never comes back",
+        "Xpress: hold any poster for its options: Go to channel, Play next, Save to Watch later, Share, Not interested and more",
+        "Xpress search remembers your searches. Remove one, or Clear all",
+        "Xpress: Pick where you left off replaces Continue watching. The bin at the right opens them all: select several and delete, or clear all",
+        "Fixed: a long film could keep loading for ever after a jump. Xpress now finds another way and goes on from the same place",
+        "Xpress has its own loading ring",
+    )),
     Release("0.9.70", "29 Dec 2026", "Xpress: your profile, sponsor skipping, calls", listOf(
         "Xpress opens with your last profile by itself. Change it under You > Switch, on the same profile page as Xstream. Xstream keeps its own last profile",
         "Xpress skips sponsors, self promotion and like-and-subscribe reminders by itself, with Undo. Choose what to skip under You > Skip sponsors. Uses SponsorBlock data",

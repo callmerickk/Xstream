@@ -13,20 +13,47 @@ import java.io.File
 
 /** What one profile watched in Xpress (newest first, at most 200) and where it stopped. Kept on this phone only. */
 class XpressStore(ctx: Context, profileId: String) {
-    @Serializable private data class Data(val seen: List<XpSeen> = emptyList())
+    @Serializable private data class Data(val seen: List<XpSeen> = emptyList(),
+        /** Searches made here, newest first. */
+        val asked: List<String> = emptyList(),
+        /** Shorts already shown: they never come again. */
+        val shorts: List<String> = emptyList(),
+        /** "Not interested": ids of videos and channels. */
+        val hidden: List<String> = emptyList())
     private val file = File(File(ctx.filesDir, "xpress").apply { mkdirs() }, profileId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
-    val seen = MutableStateFlow(runCatching { Api.json.decodeFromString(Data.serializer(), file.readText()).seen }.getOrDefault(emptyList()))
+    private val start = runCatching { Api.json.decodeFromString(Data.serializer(), file.readText()) }.getOrDefault(Data())
+    val seen = MutableStateFlow(start.seen)
+    val asked = MutableStateFlow(start.asked)
+    val hidden = MutableStateFlow(start.hidden.toSet())
+    private val shorts = LinkedHashSet(start.shorts)
 
     fun seen(v: XpItem, pos: Long, dur: Long) {
-        val list = (listOf(XpSeen(v, pos, dur, System.currentTimeMillis())) + seen.value.filter { it.item.id != v.id }).take(200)
-        seen.value = list
+        seen.value = (listOf(XpSeen(v, pos, dur, System.currentTimeMillis())) + seen.value.filter { it.item.id != v.id }).take(200)
+        save()
+    }
+    private fun save() {
+        val d = Data(seen.value, asked.value, synchronized(shorts) { shorts.toList().takeLast(3_000) }, hidden.value.toList().takeLast(500))
         io.launch { synchronized(this@XpressStore) {
-            runCatching { val t = File(file.path + ".tmp"); t.writeText(Api.json.encodeToString(Data.serializer(), Data(seen.value))); if (!t.renameTo(file)) { file.delete(); t.renameTo(file) } }
+            runCatching { val t = File(file.path + ".tmp"); t.writeText(Api.json.encodeToString(Data.serializer(), d)); if (!t.renameTo(file)) { file.delete(); t.renameTo(file) } }
         } }
     }
+    /** Started and not finished, newest first: "Pick where you left off". */
+    fun going(l: List<XpSeen> = seen.value) = l.filter { it.item.kind == XpKind.VIDEO && it.dur > 0 && it.pos > 10_000 && it.pos < it.dur * 0.95 }
+    /** Taken out of "Pick where you left off"; they stay in "Watched in Xpress" and start from the beginning again. */
+    fun forgetPlace(ids: Set<String>) { seen.value = seen.value.map { if (it.item.id in ids) it.copy(pos = 0) else it }; save() }
+    fun drop(id: String) { seen.value = seen.value.filter { it.item.id != id }; save() }
+
+    fun ask(q: String) { val t = q.trim(); if (t.isEmpty()) return; asked.value = (listOf(t) + asked.value.filter { !it.equals(t, true) }).take(60); save() }
+    fun unask(q: String) { asked.value = asked.value - q; save() }
+    fun clearAsked() { asked.value = emptyList(); save() }
+
+    fun shortNew(id: String) = synchronized(shorts) { id !in shorts }
+    fun shortShown(id: String) { if (synchronized(shorts) { shorts.add(id) }) save() }
+    fun hide(id: String) { if (id.isNotEmpty()) { hidden.value = hidden.value + id; save() } }
+
     /** Where to continue: not for the first 10 s or the last part (95 %). */
     fun place(id: String): Long = seen.value.firstOrNull { it.item.id == id }?.let { if (it.pos < 10_000 || (it.dur > 0 && it.pos > it.dur * 0.95)) 0L else it.pos } ?: 0L
-    fun clear() { seen.value = emptyList(); io.launch { synchronized(this@XpressStore) { file.delete() } } }
+    fun clear() { seen.value = emptyList(); save() }
 
     /** How subtitles look: "size|yellow|box". */
     private val prefs = ctx.getSharedPreferences("xpress", Context.MODE_PRIVATE)

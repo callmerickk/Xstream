@@ -43,6 +43,8 @@ data class XpChannel(val title: String, val avatar: String, val banner: String, 
 data class XpInfo(val title: String, val views: String, val date: String, val channel: String, val channelId: String,
     val avatar: String, val subs: String, val about: String, val related: List<XpItem>,
     val likes: String = "", val chapters: List<XpChapter> = emptyList(), val talk: String? = null)
+/** What stands on a Short. [talk] asks for its comments. */
+data class XpShort(val title: String, val channel: String, val channelId: String, val avatar: String, val likes: String, val comments: String, val talk: String?)
 data class XpChapter(val at: Long, val title: String)
 data class XpComment(val id: String, val name: String, val avatar: String, val text: String, val date: String, val likes: String, val replies: String)
 data class XpTalk(val list: List<XpComment>, val next: String?, val count: String)
@@ -72,7 +74,7 @@ object XpressApi {
 
     // ───────────── requests ─────────────
 
-    private suspend fun call(endpoint: String, body: Map<String, String>): JsonObject? = withContext(Dispatchers.IO) {
+    private suspend fun call(endpoint: String, body: Map<String, String>, extra: Map<String, JsonElement> = emptyMap()): JsonObject? = withContext(Dispatchers.IO) {
         val cookie = MusicAccount.activeCookie()
         val hash = cookie?.let { YtmAuth.sapisidHash(it, origin = ORIGIN) }
         val json = buildJsonObject {
@@ -82,7 +84,7 @@ object XpressApi {
                     put("gl", Locale.getDefault().country.ifBlank { "IN" })
                 }
             }
-            body.forEach { (k, v) -> put(k, v) }
+            body.forEach { (k, v) -> put(k, v) }; extra.forEach { (k, v) -> put(k, v) }
         }
         val req = Request.Builder().url("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false")
             .header("User-Agent", UA).header("Origin", ORIGIN).header("Accept-Language", "en")
@@ -128,6 +130,62 @@ object XpressApi {
     /** Signed in: "FEwhat_to_watch" (Home), "FEsubscriptions", "FEhistory", "VLWL" (Watch later), "VLLL" (Liked), "FEplaylist_aggregation". */
     suspend fun browse(id: String): XpPage? = page(id.take(24), "browse", mapOf("browseId" to id))
     suspend fun playlist(id: String): XpPage? = if (id.startsWith("RD")) radio(id) else browse(if (id.startsWith("VL")) id else "VL$id")
+
+    // ───────────── Shorts ─────────────
+
+    /**
+     * YouTube's own Shorts feed, the one its app and site scroll through (signed in: the account's own). [from] = start with
+     * this Short and go on with what YouTube puts after it.
+     */
+    suspend fun shorts(from: XpItem? = null): XpPage? {
+        val first = ArrayList<XpItem>()
+        val token = if (from != null) { first += from; seed(from.id) } else {
+            val r = call("reel/reel_item_watch", mapOf("params" to "CA8%3D", "inputType" to "REEL_WATCH_INPUT_TYPE_SEEDLESS"), mapOf("disablePlayerResponse" to JsonPrimitive(true))) ?: return null
+            reel(r["replacementEndpoint"])?.let(first::add)
+            r.s("sequenceContinuation") ?: first.firstOrNull()?.let { seed(it.id) } ?: return null
+        }
+        val p = reels(mapOf("sequenceParams" to token)) ?: return if (first.isEmpty()) null else XpPage(first)
+        return p.copy(items = (first + p.items).distinctBy { it.id })
+    }
+    suspend fun moreShorts(token: String): XpPage? = reels(mapOf("continuation" to token))
+    /** "After this Short": its id as YouTube packs it. */
+    private fun seed(id: String) = android.util.Base64.encodeToString(byteArrayOf(0x0a, id.length.toByte()) + id.toByteArray(), android.util.Base64.NO_WRAP)
+    private fun reel(e: JsonElement?): XpItem? {
+        val o = find(e, "reelWatchEndpoint") as? JsonObject ?: return null
+        val id = o.s("videoId") ?: return null
+        return XpItem(XpKind.SHORT, id, "", picture(o["thumbnail"]).ifEmpty { "https://i.ytimg.com/vi/$id/oardefault.jpg" })
+    }
+    private suspend fun reels(body: Map<String, String>): XpPage? {
+        val root = call("reel/reel_watch_sequence", body) ?: return null
+        // Adverts between Shorts come without a video of their own and are left out.
+        val l = (root["entries"] as? JsonArray).orEmpty().mapNotNull { e -> (e as? JsonObject)?.get("command")?.takeIf { find(it, "adClientParams") == null }?.let(::reel) }
+        ActLog.add("XPRESS", "Shorts feed · ${l.size} more")
+        return XpPage(l, (find(root["continuationEndpoint"], "token") as? JsonPrimitive)?.contentOrNull)
+    }
+    /** Who made a Short, its words and numbers. */
+    suspend fun short(id: String): XpShort? {
+        val root = call("reel/reel_item_watch", mapOf("params" to "CAUwAg%3D%3D"), mapOf("disablePlayerResponse" to JsonPrimitive(true), "playerRequest" to buildJsonObject { put("videoId", id) })) ?: return null
+        return withContext(Dispatchers.Default) {
+            val over = root["overlay"]; val bar = find(over, "reelChannelBarViewModel") as? JsonObject
+            fun button(e: JsonElement?, icon: String): String {
+                when (e) {
+                    is JsonObject -> { if (e.s("iconName") == icon) return e.s("title").orEmpty(); for (v in e.values) button(v, icon).let { if (it.isNotEmpty()) return it } }
+                    is JsonArray -> for (v in e) button(v, icon).let { if (it.isNotEmpty()) return it }
+                    else -> {}
+                }
+                return ""
+            }
+            val talk = (root["engagementPanels"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.o("engagementPanelSectionListRenderer") }.firstOrNull { it.s("targetId")?.contains("comments") == true }
+            XpShort(text((find(over, "shortsVideoTitleViewModel") as? JsonObject)?.get("text")).trim(), text(bar?.get("channelName")), channelIn(bar).orEmpty(), picture(find(bar, "avatarViewModel")),
+                button(over, "EMPTY_HEART").takeIf { t -> t.any(Char::isDigit) }.orEmpty(), button(over, "SHORTS_COMMENT").takeIf { t -> t.any(Char::isDigit) }.orEmpty(), (find(talk, "token") as? JsonPrimitive)?.contentOrNull)
+        }
+    }
+
+    /** Signed in: puts a video into the account's own Watch later. true = YouTube said yes. */
+    suspend fun watchLater(id: String): Boolean {
+        val add = JsonArray(listOf(buildJsonObject { put("addedVideoId", id); put("action", "ACTION_ADD_VIDEO") }))
+        return call("browse/edit_playlist", mapOf("playlistId" to "WL"), mapOf("actions" to add))?.s("status") == "STATUS_SUCCEEDED"
+    }
 
     /** A mix ("My Mix", "Mix - …"): YouTube only gives it beside a video, about 25 at a time; [after] = the last one we have. */
     private suspend fun radio(id: String, after: String = ""): XpPage? {
@@ -280,8 +338,11 @@ object XpressApi {
      */
     private val general = listOf("trending songs", "official trailer", "comedy", "cricket highlights", "tech review", "vlog", "gaming", "street food", "news today", "documentary", "podcast", "science explained")
 
-    suspend fun mix(n: Int, watched: List<String>): XpPage? = coroutineScope {
-        val mine = watched.distinct().take(6)
+    /** [turn]: how often the page was pulled down to refresh; each turn mixes other topics. */
+    suspend fun mix(n: Int, watched: List<String>, turn: Int = 0): XpPage? = coroutineScope {
+        val dice = kotlin.random.Random(turn)
+        val mine = watched.distinct().let { if (turn == 0) it else it.take(15).shuffled(dice) }.take(6)
+        val general = if (turn == 0) XpressApi.general else XpressApi.general.shuffled(dice)
         val topics = (if (n == 0) mine.take(3) + general.take(3) else mine.drop(3 * n).take(2) + general.drop(3 * n).take(3))
         if (topics.isEmpty()) return@coroutineScope XpPage(emptyList())
         val shorts = async { if (n == 0) search("trending shorts", SHORTS)?.items.orEmpty().filter { it.kind == XpKind.SHORT }.take(12) else emptyList() }
