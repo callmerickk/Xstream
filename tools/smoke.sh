@@ -15,7 +15,5 @@ drag() { local n=$1 x=$2 y=$3 X=$4 Y=$5; adb shell "input motionevent DOWN $x $y
 go() { adb shell am force-stop $P; sleep 1; adb shell am start -n $P/$N.XconnectActivity --es ctl $1; sleep ${2:-6}; }
 waitshot() { for i in $(seq 1 90); do adb logcat -d -s DEMO | grep -q "SHOT $1" && break; sleep 0.5; done; shot $1; }
 start() { adb shell am force-stop $P; sleep 2; adb logcat -d -s DEMO; adb logcat -c; adb shell am start -n $P/$N.XconnectActivity --es ctl $1; }
-start ask; sleep 6; shot q1
-start in; waitshot i1; waitshot i2; waitshot iout; adb shell am start -n $P/$N.XconnectActivity --activity-reorder-to-front; waitshot i3; sleep 8; adb logcat -d -s DEMO; adb logcat -d | grep -E "XCALL|FATAL" | tail -20
 start cloud; for i in $(seq 1 100); do adb logcat -d -s DEMO | grep -q "CLOUD\|broke" && break; sleep 1; done; adb logcat -d -s DEMO; adb logcat -d | grep -E "XCALL|TOGETHER|  XC" | tail -30
 echo "== CRASHES"; adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |Process: com.example" | head -60
