@@ -76,14 +76,13 @@ internal class StageGeo(val pageX: Float, val pageY: Float, val pageW: Float, va
 }
 
 /** The picture's place for [XpState.page] (0 = small player, 1 = video page), or the whole screen with [XpState.lift]. */
-private fun Modifier.staged(st: XpState, g: StageGeo, wide: Boolean): Modifier = if (wide) fillMaxSize().graphicsLayer {
+private fun Modifier.staged(st: XpState, g: StageGeo, wide: Boolean): Modifier = (if (wide) fillMaxSize() else layoutAt(g.pageX, g.pageY, g.pageW, g.pageH)).stageLayer(st, g, wide)
+private fun Modifier.stageLayer(st: XpState, g: StageGeo, wide: Boolean): Modifier = if (wide) graphicsLayer {
     val d = st.lift.value.coerceIn(0f, 1f)
     val s = 1f - 0.24f * d
     scaleX = s; scaleY = s; translationY = d * size.height * 0.30f
     shape = RoundedCornerShape(30.dp * d); clip = d > 0f
-} else this
-    .layoutAt(g.pageX, g.pageY, g.pageW, g.pageH)
-    .graphicsLayer {
+} else graphicsLayer {
         val q = st.page.value
         val s = lerp(g.k, 1f, q).coerceAtLeast(0.05f)
         val up = (-st.lift.value).coerceIn(0f, 1f)
@@ -187,6 +186,9 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val start = down.position
+            // On a button: a tap is the button's, but a pull may start there too (the play button is where the thumb lands).
+            val onButton = down.isConsumed
+            if (st.locked && onButton) return@awaitEachGesture
             if (st.locked) {
                 while (true) { if (awaitPointerEvent().changes.none { it.pressed }) break }
                 shown = !shown; touch++; return@awaitEachGesture
@@ -209,7 +211,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                 val ev = withTimeoutOrNull(wait) { awaitPointerEvent() }
                 if (ev == null) {
                     if (mode == 0) {
-                        if (p.firstFrame && !v.live) { mode = 2; p.hold(2f); shown = false; haptics.performHapticFeedback(HapticFeedbackType.LongPress) } else mode = 4
+                        if (p.firstFrame && !v.live && !onButton) { mode = 2; p.hold(2f); shown = false; haptics.performHapticFeedback(HapticFeedbackType.LongPress) } else mode = 4
                     }
                     continue
                 }
@@ -234,6 +236,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                 val c = ev.changes.firstOrNull { it.id == down.id } ?: on.first()
                 vt.addPosition(c.uptimeMillis, c.position)
                 val d = c.position - start
+                if (mode == 0 && c.isConsumed && c.position != c.previousPosition) mode = 4   // the timeline has it
                 when (mode) {
                     0 -> {
                         val vertical = abs(d.y) > slop && abs(d.y) > abs(d.x)
@@ -276,7 +279,8 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             when (mode) {
                 0 -> {
                     val t = android.os.SystemClock.uptimeMillis()
-                    if (small) st.show(true)
+                    if (onButton) {}
+                    else if (small) st.show(true)
                     else if (t - lastTapAt < 300 && abs(start.x - lastTapX) < 120.dp.toPx()) {
                         tapJob?.cancel(); lastTapAt = 0L
                         when {
@@ -306,11 +310,9 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                 }
             }
         }
-    })
-
-    // 3 · what is written on it
-    Box(Modifier.staged(st, g, wide).graphicsLayer { alpha = ((st.page.value - 0.7f) / 0.3f).coerceIn(0f, 1f) * (1f - st.tray.value * 1.6f).coerceIn(0f, 1f) * (1f - st.lift.value.coerceAtLeast(0f) * 2f).coerceIn(0f, 1f) }) {
-        if (small) return@Box
+    }) {
+    // 3 · what is written on it (inside the touch layer, so a pull can also start on a button)
+    if (!small) Box(Modifier.fillMaxSize().stageLayer(st, g, wide).graphicsLayer { alpha = ((st.page.value - 0.7f) / 0.3f).coerceIn(0f, 1f) * (1f - st.tray.value * 1.6f).coerceIn(0f, 1f) * (1f - st.lift.value.coerceAtLeast(0f) * 2f).coerceIn(0f, 1f) }) {
         Bits(jumpSum, center, hud, p.held, zoom.label)
         val err = if (BuildConfig.SMOKE) null else p.error   // the emulator can't play: its check still needs to see the controls
         when {
@@ -326,6 +328,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             else if (st.full) FullControls(st, v, drag, { drag = it }) { touch++ }
             else PageControls(st, v, drag, { drag = it }) { touch++ }
         }
+    }
     }
     if (st.full) Tray(st, v)
 }

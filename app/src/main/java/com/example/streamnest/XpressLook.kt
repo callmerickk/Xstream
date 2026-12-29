@@ -286,7 +286,7 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, onOpen: (X
 }
 
 /** A round "thumb over the picture" shade, so white words read on any thumbnail. */
-internal val XpShade = Brush.verticalGradient(0f to Color(0x40000000), 0.3f to Color.Transparent, 0.45f to Color(0x14000000), 1f to Color(0xE6000000))
+internal val XpShade = Brush.verticalGradient(0f to Color(0x99000000), 0.34f to Color.Transparent, 0.45f to Color(0x14000000), 1f to Color(0xE6000000))
 
 @Composable
 internal fun XpSectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
