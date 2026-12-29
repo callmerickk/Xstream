@@ -19,6 +19,8 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -89,10 +91,33 @@ object XcWalls {
     fun forBoth(ctx: Context) = sp(ctx).getBoolean("both", true)
     fun setForBoth(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("both", on).apply(); changed.value++ }
 
+    private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val giving = kotlinx.coroutines.sync.Mutex()
+    private const val LATER = "Couldn't send it yet. It's sent by itself when the internet is back"
+    /** Work that goes on when the page that started it is left. */
+    fun go(work: suspend () -> Unit) { bg.launch(Dispatchers.Main) { runCatching { work() }.onFailure { ActLog.add("XC", "chat background: ${it.javaClass.simpleName}") } } }
+    /** Sends this chat's background to the others, whatever page is open. What can't go now is kept and sent later. */
+    fun give(ctx: Context, chat: String, preset: Int = -1, done: (String?) -> Unit = {}) {
+        val c = ctx.applicationContext; val mark = "$preset;${System.nanoTime()}"; sp(c).edit().putString("p_$chat", mark).apply()
+        bg.launch {
+            var told = false
+            for (wait in listOf(0L, 3_000L, 8_000L, 20_000L, 60_000L)) {
+                kotlinx.coroutines.delay(wait)
+                val why = giving.withLock { if (sp(c).getString("p_$chat", null) != mark) return@launch; share(c, chat, preset).also { if (it != LATER && sp(c).getString("p_$chat", null) == mark) sp(c).edit().remove("p_$chat").apply() } }
+                if (why != LATER) { if (!told || why == null) withContext(Dispatchers.Main) { done(why) }; return@launch }
+                if (!told) { told = true; withContext(Dispatchers.Main) { done(why) } }
+            }
+        }
+    }
+    /** Backgrounds that couldn't be sent last time. */
+    fun resume(ctx: Context) { bg.launch { kotlinx.coroutines.delay(12_000); sp(ctx).all.filterKeys { it.startsWith("p_") }.forEach { (k, v) -> give(ctx, k.drop(2), (v as? String)?.substringBefore(';')?.toIntOrNull() ?: -1) } } }
+
     /** Shows this phone's background to the others too ([preset] = one of the built-in ones, -1 = none). Null = done, else why not. */
     suspend fun share(ctx: Context, chat: String, preset: Int = -1): String? = withContext(Dispatchers.IO) {
         val me = Social.me; if (me.isBlank()) return@withContext "Sign in first"
-        val at = System.currentTimeMillis(); val kind = kind(ctx, chat); val f = file(ctx, chat)
+        // Always later than the one that's there: two phones' clocks can be minutes apart, and the newest wins.
+        val there = ((Social.get("imgs/$chat/wallv", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.substringBefore(';')?.toLongOrNull() ?: 0L).coerceAtMost(System.currentTimeMillis() + 80_000_000L)
+        val at = maxOf(System.currentTimeMillis(), there + 1); val kind = kind(ctx, chat); val f = file(ctx, chat)
         val link = sp(ctx).getString("l_$chat", null)
         val body = when {
             kind == null -> null
@@ -107,29 +132,49 @@ object XcWalls {
             f.length() > MAX_SHARE -> return@withContext "This file is over 4.5 MB, so only you see it"
             else -> android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
         }
-        val info = Social.chats.value.firstOrNull { it.id == chat } ?: return@withContext "Couldn't share it. Only you see it for now"
-        val shut = body?.let { XcE2e.sealValue(info, "wall", it) ?: return@withContext "Couldn't share it. Only you see it for now" }
-        val ok = (if (shut == null) Social.send("DELETE", "imgs/$chat/wall", quiet = true) else Social.send("PUT", "imgs/$chat/wall", kotlinx.serialization.json.JsonPrimitive(shut), quiet = true)) != null &&
+        val info = Social.chats.value.firstOrNull { it.id == chat } ?: Social.chat(chat) ?: return@withContext LATER
+        val shut = body?.let { XcE2e.sealValue(info, "wall", it) ?: run { ActLog.add("XC", "chat background: no chat key yet"); return@withContext LATER } }
+        val ok = (if (shut == null) Social.send("DELETE", "imgs/$chat/wall", quiet = true) else put(chat, shut)) != null &&
             Social.send("PUT", "imgs/$chat/wallv", kotlinx.serialization.json.JsonPrimitive("$at;$me;${dim(ctx, chat)};${kind ?: if (preset >= 0) "p$preset" else "none"}"), quiet = true) != null
-        if (!ok) { ActLog.add("XC", "chat background: couldn't be shared"); return@withContext "Couldn't share it. Only you see it for now" }
+        if (!ok) { ActLog.add("XC", "chat background: couldn't be sent (${Social.lastCode}, ${(shut?.length ?: 0) / 1024} KB)"); return@withContext LATER }
+        ActLog.add("XC", "chat background: sent (${kind ?: "preset"}, ${(shut?.length ?: 0) / 1024} KB)")
         sp(ctx).edit().putLong("a_$chat", at).apply()
         Social.chats.value.firstOrNull { it.id == chat }?.members?.keys?.filter { it != me }?.forEach { runCatching { Social.sendRaw(it, SocialMsg(t = "pic", item = chat, plan = "wall")) } }
         null
     }
+    private const val PIECE = 700_000
+    /** The picture in one go; when the cloud refuses its size, in pieces ("#count"). */
+    private suspend fun put(chat: String, s: String): String? {
+        fun p(v: String) = kotlinx.serialization.json.JsonPrimitive(v)
+        Social.send("PUT", "imgs/$chat/wall", p(s), quiet = true)?.let { return it }
+        if (s.length <= PIECE || Social.lastCode !in listOf(400, 401, 403, 413)) return null
+        ActLog.add("XC", "chat background: refused whole (${Social.lastCode}), sent in pieces")
+        s.chunked(PIECE).forEachIndexed { i, x -> Social.send("PUT", "imgs/$chat/wall$i", p(x), quiet = true) ?: return null }
+        return Social.send("PUT", "imgs/$chat/wall", p("#${(s.length + PIECE - 1) / PIECE}"), quiet = true)
+    }
+    private suspend fun take(chat: String): String? {
+        suspend fun g(k: String) = (Social.get("imgs/$chat/$k", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        val w = g("wall") ?: return null; if (!w.startsWith("#")) return w
+        return buildString { repeat(w.drop(1).toIntOrNull()?.takeIf { it in 1..12 } ?: return null) { append(g("wall$it") ?: return null) } }
+    }
+    /** Looks now and, when the picture or the chat's key isn't there yet, again a few times. */
+    fun seek(ctx: Context, chat: String) { val c = ctx.applicationContext; bg.launch { for (w in listOf(0L, 4_000L, 17_000L, 40_000L, 90_000L)) { kotlinx.coroutines.delay(w); if (runCatching { look(c, chat) }.getOrDefault(false)) break } } }
     private val looking = kotlinx.coroutines.sync.Mutex()
     /** Takes the background somebody in this chat set for everyone, when it is newer than this phone's. */
-    suspend fun look(ctx: Context, chat: String) = withContext(Dispatchers.IO) { looking.lock(); try {
-        val v = (Social.get("imgs/$chat/wallv", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.split(';') ?: return@withContext
-        val at = v.getOrNull(0)?.toLongOrNull() ?: return@withContext; val kind = v.getOrNull(3).orEmpty()
-        if (at <= sp(ctx).getLong("a_$chat", 0L) || at > System.currentTimeMillis() + 86_400_000L) return@withContext
+    suspend fun look(ctx: Context, chat: String): Boolean = withContext(Dispatchers.IO) { looking.lock(); try {
+        if (sp(ctx).contains("p_$chat")) return@withContext true   // yours is on its way
+        val v = (Social.get("imgs/$chat/wallv", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.split(';') ?: return@withContext Social.lastCode in 200..299
+        val at = v.getOrNull(0)?.toLongOrNull() ?: return@withContext true; val kind = v.getOrNull(3).orEmpty()
+        if (at <= sp(ctx).getLong("a_$chat", 0L) || at > System.currentTimeMillis() + 86_400_000L) return@withContext true
         if (kind == "none" || kind.startsWith("p")) { clear(ctx, chat); kind.drop(1).toIntOrNull()?.takeIf { kind.startsWith("p") }?.let { SocialXcStore.setWallpaper(chat, it) } }
         else {
-            val b = (Social.get("imgs/$chat/wall", quiet = true) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.let { w -> XcE2e.openValue(Social.chats.value.firstOrNull { it.id == chat } ?: return@withContext, v.getOrNull(1).orEmpty(), "wall", w) } ?: return@withContext
+            val shut = take(chat) ?: run { ActLog.add("XC", "shared background: not there yet (${Social.lastCode})"); return@withContext false }
+            val b = XcE2e.openValue(Social.chats.value.firstOrNull { it.id == chat } ?: Social.chat(chat) ?: return@withContext false, v.getOrNull(1).orEmpty(), "wall", shut) ?: run { ActLog.add("XC", "shared background: this phone has no key for it yet"); return@withContext false }
             val why = if (b.startsWith("https://")) { if (tenor.matches(b)) fromLink(ctx, chat, b) else "not a Tenor address" } else runCatching { android.util.Base64.decode(b, android.util.Base64.NO_WRAP).inputStream().use { take(ctx, chat, it) } }.getOrDefault("broken")
-            if (why != null) { ActLog.add("XC", "shared background: $why"); return@withContext }
+            if (why != null) { ActLog.add("XC", "shared background: $why"); return@withContext false }
             v.getOrNull(2)?.toFloatOrNull()?.let { setDim(ctx, chat, it.coerceIn(0f, 0.85f)) }
         }
-        sp(ctx).edit().putLong("a_$chat", at).apply(); changed.value++
+        sp(ctx).edit().putLong("a_$chat", at).apply(); changed.value++; ActLog.add("XC", "shared background: taken ($kind)"); true
     } finally { looking.unlock() } }
 }
 
@@ -138,7 +183,7 @@ object XcWalls {
 internal fun XcWallView(chat: String) {
     val ctx = LocalContext.current
     val n by XcWalls.changed.collectAsState()
-    LaunchedEffect(chat) { runCatching { XcWalls.look(ctx, chat) } }
+    LaunchedEffect(chat) { XcWalls.seek(ctx, chat) }
     val kind = remember(chat, n) { XcWalls.kind(ctx, chat) } ?: return
     val f = remember(chat) { XcWalls.file(ctx, chat) }
     val ver = remember(chat, n) { f.lastModified() }

@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -291,13 +292,18 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     // friend's, both or none at any time, and nobody is made to turn theirs on.
     var lastTrack by remember(c.id) { mutableStateOf<VideoTrack?>(null) }
     LaunchedEffect(videos[c.peer]) { videos[c.peer]?.let { lastTrack = it } }
-    val remote = (videos[c.peer] ?: lastTrack).takeIf { linked && friendCam }
-    val self = mine.takeIf { cam && !sharing && !c.phase.over }
+    val remote = (videos[c.peer] ?: lastTrack).takeIf { linked && friendCam && !sharing }   // 0.9.65: while one of you shares the screen, no faces
+    val self = mine.takeIf { cam && !sharing && !friendScreen && !c.phase.over }
     var selfBig by remember(c.id) { mutableStateOf(false) }
     var controls by remember(c.id) { mutableStateOf(true) }
     val both = remote != null && self != null
     LaunchedEffect(both) { if (!both) selfBig = false }
     LaunchedEffect(remote == null && self == null) { controls = true }
+    // 0.9.65: over a picture the bars go by themselves after 4 s; any touch keeps them for 4 more.
+    var touches by remember(c.id) { mutableStateOf(0) }
+    val reader = remember { (ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled == true }
+    var small by remember(c.id) { mutableStateOf(true) }   // the small window: thrown off the side = put away
+    LaunchedEffect(cam) { if (cam) small = true }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(c.phase) { while (true) { nowMs = System.currentTimeMillis(); delay(500) } }
 
@@ -306,7 +312,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     var hadFriendCam by remember(c.id) { mutableStateOf(c.video) }
     LaunchedEffect(friendCam, linked) {
         if (!linked) return@LaunchedEffect
-        if (friendCam && !hadFriendCam) { XcSound.camOn(ctx); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); if (!Call.camOn.value) { ask = true; controls = true } }
+        if (friendCam && !hadFriendCam && !friendScreen) { XcSound.camOn(ctx); haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); if (!Call.camOn.value) { ask = true; controls = true } }
         if (!friendCam && hadFriendCam && c.phase == XcCallPhase.Connected && nowMs - c.connectedAt > 4_000) XcSound.camOff(ctx)
         if (!friendCam) ask = false
         hadFriendCam = friendCam
@@ -317,6 +323,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
     // Reactions that float up, yours and your friend's.
     val floats = remember(c.id) { androidx.compose.runtime.mutableStateListOf<Floating>() }
     var pickReact by remember(c.id) { mutableStateOf(false) }
+    LaunchedEffect(controls, touches, remote != null, c.phase, ask, pickReact, tiny) { if (controls && remote != null && c.phase == XcCallPhase.Connected && !ask && !pickReact && !reader) { delay(4_000); controls = false } }
     fun float(e: String) { repeat(4) { floats += Floating(System.nanoTime() + it, e, 0.2f + 0.6f * Math.random().toFloat()) } }
     LaunchedEffect(c.id) { Call.callReacts.collect { float(it) } }
 
@@ -330,7 +337,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
 
     // Pulled down from the top, the whole call follows the finger and gets smaller; let go = the small window.
     val fall = remember { androidx.compose.animation.core.Animatable(0f) }; val fallScope = rememberCoroutineScope()
-    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { val f = fall.value; if (f > 0f) { translationY = f; val z = 1f - 0.3f * (f / size.height).coerceIn(0f, 1f); scaleX = z; scaleY = z; shape = RoundedCornerShape(28.dp); clip = true } }) {
+    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press || e.type == androidx.compose.ui.input.pointer.PointerEventType.Release) touches++ } } }.graphicsLayer { val f = fall.value; if (f > 0f) { translationY = f; val z = 1f - 0.3f * (f / size.height).coerceIn(0f, 1f); scaleX = z; scaleY = z; shape = RoundedCornerShape(28.dp); clip = true } }) {
         val W = maxWidth; val H = maxHeight
         // While it rings (or your friend has no picture and the call isn't connected yet) your own camera fills the screen.
         val selfFull = self != null && remote == null && !linked
@@ -347,10 +354,11 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
             }
         }
         // The two pictures. Each is one layer that moves and scales, so swapping never blinks or restarts the video.
-        if (remote != null) Picture(remote, false, big = !selfBig, tiny = tiny, W, H, whole = friendScreen, onBig = { controls = !controls; pickReact = false }) {
+        val selfSmall = self != null && !selfFull && !(both && selfBig); val friendSmall = remote != null && selfBig
+        if (remote != null && (small || !friendSmall)) Picture(remote, false, big = !selfBig, tiny = tiny, W, H, whole = friendScreen, onAway = { small = false }, onBig = { controls = !controls; pickReact = false }) {
             selfBig = !selfBig; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
         }
-        if (self != null && !(tiny && !selfFull)) Picture(self, front, big = selfFull || (both && selfBig), tiny = tiny, W, H, onBig = { controls = !controls; pickReact = false }) {
+        if (self != null && !(tiny && !selfFull) && (small || !selfSmall)) Picture(self, front, big = selfFull || (both && selfBig), tiny = tiny, W, H, onAway = { small = false }, onBig = { controls = !controls; pickReact = false }) {
             if (both) { selfBig = !selfBig; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
         }
 
@@ -358,6 +366,8 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
             Text(if (linked) statusLine(c, nowMs) else c.peerName, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).clip(CircleShape).background(Color(0x80000000)).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 12.sp, color = Color.White)
             return@BoxWithConstraints
         }
+
+        if (!small && both) Box(Modifier.align(Alignment.CenterEnd).offset(y = (-90).dp).xcPress { small = true }.clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)).background(Color(0x99000000)).padding(horizontal = 7.dp, vertical = 14.dp)) { Icon(Icons.Filled.Videocam, "Show the small window", Modifier.size(18.dp), tint = Color.White) }
 
         // ── Top: small window, name, time, encrypted, flip ──
         val show = androidx.compose.animation.core.animateFloatAsState(if (controls) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 420f), label = "callBars")
@@ -398,14 +408,18 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         if (sharing) Row(Modifier.align(Alignment.Center).padding(top = 150.dp).clip(CircleShape).background(XcColors.Accent).clickable { XcCalls.stopShare(ctx) }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.StopScreenShare, null, Modifier.size(20.dp), tint = Color.White); Text("  You're sharing your screen. Stop", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
-        // Their screen is here: the hand takes control of it.
-        if (friendScreen && remote != null && linked) Row(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).graphicsLayer { alpha = if (helper == XcControl.Helper.Off) show.value.coerceAtLeast(0.55f) else 1f }.xcPress { if (helper == XcControl.Helper.Off) XcControl.take(c.peer, c.peerName) else XcControl.leave() }
+        // Their screen is here: the hand takes control of it. Drag it anywhere.
+        var hand by remember(c.id) { mutableStateOf(Offset.Zero) }
+        if (friendScreen && remote != null && linked) Row(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).offset { androidx.compose.ui.unit.IntOffset(hand.x.toInt(), hand.y.toInt()) }
+            .pointerInput(W, H) { val w = W.toPx(); val h = H.toPx(); val s = 54.dp.toPx(); val e = 14.dp.toPx()
+                detectDragGestures(onDragEnd = { hand = Offset(if (hand.x < -(w - s) / 2f + e) -(w - s - 2 * e) else 0f, hand.y) }) { ch, d -> ch.consume(); hand = Offset((hand.x + d.x).coerceIn(-(w - s - 2 * e), e), (hand.y + d.y).coerceIn(-h / 2f + 110.dp.toPx(), h / 2f - 60.dp.toPx())) } }
+            .graphicsLayer { alpha = if (helper == XcControl.Helper.Off) show.value.coerceAtLeast(0.55f) else 1f }.xcPress { if (helper == XcControl.Helper.Off) XcControl.take(c.peer, c.peerName) else XcControl.leave() }
             .clip(CircleShape).background(XcColors.Accent).padding(horizontal = if (helper == XcControl.Helper.Off) 14.dp else 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.TouchApp, if (helper == XcControl.Helper.Off) "Take control of ${c.peerName}'s phone" else "Stop asking", Modifier.size(26.dp), tint = Color.White)
+            Icon(Icons.Filled.TouchApp, if (helper == XcControl.Helper.Off) "Take control" else "Stop asking", Modifier.size(26.dp), tint = Color.White)
             if (helper != XcControl.Helper.Off) Text(if (helper == XcControl.Helper.Setup) "  ${c.peerName} is turning it on" else "  Waiting for ${c.peerName}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
         if (by != null) Row(Modifier.align(Alignment.Center).padding(top = 40.dp).clip(CircleShape).background(Color.White).clickable { XcControl.stop() }.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.TouchApp, null, Modifier.size(20.dp), tint = Color(0xFF9C1020)); Text("  ${c.peerName} controls this phone. Stop", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9C1020))
+            Icon(Icons.Filled.TouchApp, null, Modifier.size(20.dp), tint = Color(0xFF9C1020)); Text(if (XcControl.whole()) "  ${c.peerName} controls this phone. Stop" else "  ${c.peerName} is using your Xstream. Stop", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9C1020))
         }
 
         // ── Floating reactions ──
@@ -586,7 +600,7 @@ private class WindowCut(private val top: Float, private val r: Float) : androidx
  * side. Changing between them only moves and scales the layer (the video itself keeps running at full size).
  */
 @Composable
-private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Boolean, W: androidx.compose.ui.unit.Dp, H: androidx.compose.ui.unit.Dp, whole: Boolean = false, onBig: () -> Unit, onSmall: () -> Unit) {
+private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Boolean, W: androidx.compose.ui.unit.Dp, H: androidx.compose.ui.unit.Dp, whole: Boolean = false, onAway: () -> Unit = {}, onBig: () -> Unit, onSmall: () -> Unit) {
     val d = LocalDensity.current
     val w = with(d) { W.toPx() }; val h = with(d) { H.toPx() }
     val sw = with(d) { 108.dp.toPx() }; val sh = with(d) { 160.dp.toPx() }
@@ -600,6 +614,7 @@ private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Bool
     val isBig by androidx.compose.runtime.rememberUpdatedState(big || tiny)
     val tapBig by androidx.compose.runtime.rememberUpdatedState(onBig)
     val tapSmall by androidx.compose.runtime.rememberUpdatedState(onSmall)
+    val away by androidx.compose.runtime.rememberUpdatedState(onAway)
     Box(
         Modifier.zIndex(if (big || tiny) 0f else 1f).fillMaxSize()
             .graphicsLayer {
@@ -617,7 +632,10 @@ private fun Picture(track: VideoTrack, mirror: Boolean, big: Boolean, tiny: Bool
             }
             .pointerInput(W, H) {
                 detectDragGestures(
-                    onDragEnd = { if (!isBig) scope.launch { val p = pos.value; pos.animateTo(Offset(if (p.x + sw / 2f < w / 2f) edge else w - sw - edge, p.y.coerceIn(topMin, bottomMax)), androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 380f)) } },
+                    onDragEnd = { if (!isBig) scope.launch { val p = pos.value
+                        // Pulled a third of the way off the side: put away.
+                        if (p.x < -sw / 3f || p.x > w - sw * 2f / 3f) { pos.animateTo(Offset(if (p.x < 0f) -sw * 1.2f else w + sw * 0.2f, p.y), androidx.compose.animation.core.tween(160)); away(); return@launch }
+                        pos.animateTo(Offset(if (p.x + sw / 2f < w / 2f) edge else w - sw - edge, p.y.coerceIn(topMin, bottomMax)), androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 380f)) } },
                 ) { ch, dd -> if (!isBig) { ch.consume(); scope.launch { pos.snapTo(pos.value + dd * scale) } } }
             }
             .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = if (big) "Show or hide the buttons" else "Swap the two pictures") { if (isBig) tapBig() else tapSmall() }

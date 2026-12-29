@@ -229,6 +229,7 @@ object Call {
         var remoteAudio: AudioTrack? = null
         var remoteSet = false
         var again = false               // 0.9.41: a change waits for the last offer to finish
+        var snd: DataChannel? = null    // 0.9.65: the sound of a shared screen
         var ctl: DataChannel? = null    // 0.9.58: phone control, straight between the two phones
         val pendingIce = mutableListOf<IceCandidate>()
         val made = System.currentTimeMillis()
@@ -468,7 +469,7 @@ object Call {
         }) ?: return null
         peer = Peer(uid, pc, offerer)
         peers[uid] = peer
-        if (Together.callMode) peer?.ctl = controlLine(uid, pc)
+        if (Together.callMode) { peer?.ctl = controlLine(uid, pc); peer?.snd = soundLine(uid, pc) }
         return peer
     }
 
@@ -479,14 +480,40 @@ object Call {
         ch.registerObserver(object : DataChannel.Observer {
             override fun onBufferedAmountChange(n: Long) {}
             override fun onStateChange() {}
-            override fun onMessage(b: DataChannel.Buffer) { if (b.binary || b.data.remaining() > 64) return; val a = ByteArray(b.data.remaining()); b.data.get(a); XcControl.heard(uid, String(a, Charsets.US_ASCII)) }
+            override fun onMessage(b: DataChannel.Buffer) { if (b.binary || b.data.remaining() > 1024) return; val a = ByteArray(b.data.remaining()); b.data.get(a); XcControl.heard(uid, String(a, Charsets.UTF_8)) }
         })
         ch
     }.getOrNull()
-    fun control(uid: String, m: String) { scope.launch { peers[uid]?.ctl?.let { c -> runCatching { if (c.state() == DataChannel.State.OPEN) c.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(m.toByteArray(Charsets.US_ASCII)), false)) } } } }
+    fun control(uid: String, m: String) { scope.launch { peers[uid]?.ctl?.let { c -> runCatching { if (c.state() == DataChannel.State.OPEN) c.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(m.toByteArray(Charsets.UTF_8)), false)) } } } }
+    /** 0.9.65: a shared screen's media sound. A late piece is dropped, never waited for. */
+    private fun soundLine(uid: String, pc: PeerConnection): DataChannel? = runCatching {
+        val ch = pc.createDataChannel("xsnd", DataChannel.Init().apply { negotiated = true; id = 9; ordered = true; maxRetransmitTimeMs = 300 }) ?: return null
+        ch.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(n: Long) {}
+            override fun onStateChange() {}
+            override fun onMessage(b: DataChannel.Buffer) { if (!b.binary || b.data.remaining() > 4096 || uid !in friendScreens.value) return; val a = ByteArray(b.data.remaining()); b.data.get(a); XcMediaSound.play(a) }
+        })
+        ch
+    }.getOrNull()
+    private fun sendSound(b: ByteArray) { scope.launch { if (screenOn.value && !hidden) peers.values.forEach { p -> p.snd?.let { c -> runCatching { if (c.state() == DataChannel.State.OPEN && c.bufferedAmount() < 24_000) c.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(b), true)) } } } } }
+    @Volatile private var hidden = false
+    /** Someone talks now: a friend (from their sound) or you. */
+    fun someoneTalks() = loudest > 0.06 || meLoud > 0.06 && micOn.value
+    @Volatile private var loudest = 0.0; @Volatile private var meLoud = 0.0
+
+    /** 0.9.65: while a friend shares the screen nobody's face shows, so this phone's camera rests (its light goes off too). */
+    private var resting = false
+    private fun rest() { scope.launch {
+        val r = Together.callMode && friendScreens.value.isNotEmpty() && !screenOn.value
+        if (r == resting) return@launch
+        resting = r
+        peers.values.forEach { it.videoT?.sender?.setTrack(if (camOn.value && !r) videoTrack else null, false) }
+        if (!screenOn.value) (capturer as? CameraVideoCapturer)?.let { c -> runCatching { if (r) c.stopCapture() else c.startCapture(1280, 720, 30) }.onFailure { ActLog.add("ROOM", "call · camera rest: ${it.javaClass.simpleName}") } }
+    } }
+
     /** The shared picture's size, for placing touches; and black pictures while something must stay covered. */
     @Volatile var screenSize = 0 to 0
-    fun hideScreen(on: Boolean) { scope.launch { if (screenOn.value) runCatching { videoTrack?.setEnabled(!on) } } }
+    fun hideScreen(on: Boolean) { hidden = on; scope.launch { if (screenOn.value) runCatching { videoTrack?.setEnabled(!on) } } }
 
     /** Mic / camera off = this phone only receives (the mic isn't opened at all); on = sends too. */
     private fun dir(on: Boolean) = if (on) RtpTransceiver.RtpTransceiverDirection.SEND_RECV else RtpTransceiver.RtpTransceiverDirection.RECV_ONLY
@@ -496,7 +523,7 @@ object Call {
         runCatching { p.videoT?.direction = dir(camOn.value && videoTrack != null) }
         p.audioT?.sender?.setTrack(if (micOn.value) audioTrack else null, false)
         p.videoT?.sender?.let { s ->
-            s.setTrack(if (camOn.value) videoTrack else null, false)
+            s.setTrack(if (camOn.value && !resting) videoTrack else null, false)
             // 0.9.8: normal or lowered limits per friend; off = the old fixed limits.
             if (Feature.wt2) applySend(p)
             else runCatching { val prm = s.parameters; prm.encodings.forEach { it.maxBitrateBps = 450_000; it.maxFramerate = 24 }; s.parameters = prm }
@@ -652,7 +679,7 @@ object Call {
             // 0.9.41: a friend's reaction in a call (older apps ignore it).
             // 0.9.49: the friend's phone lost the way to us (older apps never send it).
             "heal" -> peers[from]?.takeIf { it.offerer }?.let { heal(it, true) }
-            "scr" -> friendScreens.value = if (msg["on"]?.jsonPrimitive?.contentOrNull == "true") friendScreens.value + from else friendScreens.value - from
+            "scr" -> { friendScreens.value = if (msg["on"]?.jsonPrimitive?.contentOrNull == "true") friendScreens.value + from else friendScreens.value - from; rest() }
             "react" -> msg["e"]?.jsonPrimitive?.contentOrNull?.take(8)?.let { callReacts.tryEmit(it) }
             "offer" -> {
                 val cid = msg["c"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -709,6 +736,7 @@ object Call {
         val p = peers.remove(uid) ?: return
         linked.value = linked.value - uid
         runCatching { p.ctl?.unregisterObserver(); p.ctl?.dispose() }; p.ctl = null
+        runCatching { p.snd?.unregisterObserver(); p.snd?.dispose() }; p.snd = null
         runCatching { p.pc.dispose() }
         if (Feature.wt2) quality.value = quality.value - uid
         refreshVideos()
@@ -738,6 +766,7 @@ object Call {
                         val lvl = rep.statsMap.values.filter { it.type == "inbound-rtp" && it.members["kind"] == "audio" }
                             .maxOfOrNull { (it.members["audioLevel"] as? Number)?.toDouble() ?: 0.0 } ?: 0.0
                         // 0.9.8: a muted friend doesn't light the ring or lower the movie.
+                        if (Together.callMode) { loudest = if (p.uid in _peerMuted.value) 0.0 else lvl; meLoud = rep.statsMap.values.firstOrNull { it.type == "media-source" && it.members["kind"] == "audio" }?.let { (it.members["audioLevel"] as? Number)?.toDouble() } ?: 0.0 }
                         if (lvl > 0.04 && !(Feature.wt2 && p.uid in _peerMuted.value)) synchronized(now) { now += p.uid }
                         if (Together.callMode) { runCatching { callStats(p, rep) }; scope.launch { runCatching { if (peers[p.uid] === p && p.lostAt == 0L) ladder(p, rep) } } }
                         if (Feature.wt2) runCatching { val q = rate(p, rep); synchronized(qs) { qs[p.uid] = q } }
@@ -814,6 +843,7 @@ object Call {
                 screenSize = ((b.first * k).toInt() and 1.inv()) to ((b.second * k).toInt() and 1.inv())
                 cap.startCapture(screenSize.first, screenSize.second, 20)
                 videoTrack = f.createVideoTrack("screen", src)
+                hidden = false; XcMediaSound.take(cap.mediaProjection) { sendSound(it) }
             }.onFailure { ActLog.add("ROOM", "call · the screen couldn't be shared: ${it.javaClass.simpleName} ${it.message}") }.isSuccess
             if (!ok) { stopCamera(); if (camBefore) startCamera() else camOn.value = false; renegotiate(); Together.announce(); return@launch }
             screenOn.value = true; camOn.value = true
@@ -826,7 +856,7 @@ object Call {
         scope.launch {
             if (!screenOn.value) return@launch
             screenOn.value = false
-            stopCamera()
+            XcMediaSound.stopTaking(); stopCamera()
             camOn.value = camera
             if (camera) startCamera()
             renegotiate(); Together.announce(); tellScreen()
@@ -856,7 +886,7 @@ object Call {
             val src = f.createVideoSource(false)
             cap.initialize(helper, ctx, src.capturerObserver)
             // 0.9.76: 480p at 15 fps — less memory and data during a film (a phone was closed at 580 MB with the camera on).
-            if (hdCamera) cap.startCapture(1280, 720, 30) else cap.startCapture(640, 480, 15)
+            if (resting) {} else if (hdCamera) cap.startCapture(1280, 720, 30) else cap.startCapture(640, 480, 15)
             capturer = cap; texHelper = helper; videoSrc = src
             videoTrack = f.createVideoTrack("cam", src)
             localVideo.value = videoTrack   // 0.9.8: for the "You" bubble
@@ -906,7 +936,7 @@ object Call {
             sigJob?.cancel(); sigJob = null
             statsJob?.cancel(); statsJob = null
             if (Feature.wt2) { saverJob?.cancel(); saverJob = null; dataSaver.value = false; quality.value = emptyMap() }
-            room = null; unwatchNet(); friendScreens.value = emptySet(); endToEnd.value = false
+            room = null; unwatchNet(); friendScreens.value = emptySet(); endToEnd.value = false; resting = false; loudest = 0.0; meLoud = 0.0; XcMediaSound.stop()
             peers.keys.toList().forEach { close(it) }
             stopCamera()
             runCatching { audioTrack?.dispose() }; audioTrack = null

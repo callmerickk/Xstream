@@ -155,7 +155,7 @@ object XcFaces {
 
     /** A friend changed their picture (told through the inbox). */
     internal suspend fun heard(ctx: Context, m: SocialMsg) {
-        if (m.plan == "wall") { if (Social.chats.value.any { it.id == m.item && m.from in it.members }) XcWalls.look(ctx, m.item); return }
+        if (m.plan == "wall") { if ((Social.chats.value.firstOrNull { it.id == m.item } ?: Social.chat(m.item))?.members?.containsKey(m.from) == true) XcWalls.seek(ctx, m.item); return }
         if (Social.approved(m.from) && m.item == dmOf(m.from)) fetch(ctx, m.item, m.from)
     }
     /** The id of your one-to-one chat with [uid] (as in Social.dm). */

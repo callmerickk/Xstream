@@ -13,6 +13,16 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.66", "29 Dec 2026", "Calls: use Xstream together", listOf(
+        "Take control without installing anything: when a friend shares their screen in a call, tap the hand, they tap Allow once, and you can use Xstream on their phone",
+        "Open a film or series there and the call turns into Watch together, with both of you still talking",
+        "While a screen is shared you hear its film or music in stereo. It gets quieter when one of you talks and comes back after (Android 10 or newer; some apps don't allow it)",
+        "No faces show while a screen is shared, on either phone",
+        "Fixed: the microphone went off when another app played sound",
+        "In video calls the name and buttons hide by themselves after 4 seconds. Pull the small window off the side to put it away, and drag the hand anywhere",
+        "Chat backgrounds reach your friend also when you leave the page at once, and are sent again when the internet comes back",
+        "Control of the whole phone is still there for your own phones: chat info, Take control",
+    )),
     Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
         "Xpress: mixes open with their videos, load more as you scroll, and play one after another",
         "Xpress: playlists play on by themselves too, with the next video shown under the player",
