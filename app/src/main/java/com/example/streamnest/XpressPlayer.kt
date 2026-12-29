@@ -135,16 +135,19 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     // ── the backup: YouTube's own player ──
     var web by mutableStateOf<XpressWeb?>(null); private set
     private var webJob: Job? = null
+    /** The way out of [error] is signing in. */
+    var needsSignIn by mutableStateOf(false); private set
     /** Where the video is, whoever plays it. */
     fun nowMs(): Long = web?.posMs ?: player.currentPosition
     private fun longMs(): Long = web?.durMs ?: player.duration.coerceAtLeast(0)
     private fun dropWeb() { webJob?.cancel(); web?.close(); web = null }
     private fun startWeb(v: XpItem, at: Long) {
         dropWeb(); player.stop(); player.clearMediaItems()
-        ActLog.add("XPRESS", "${v.id} · direct source got nothing · YouTube's own player instead")
+        ActLog.add("XPRESS", "${v.id} · direct source got nothing · YouTube's own player instead (${if (MusicAccount.activeCookie() != null) "signed in" else "not signed in"})")
+        needsSignIn = false
         loading = true; error = null; ended = false; firstFrame = false; from = "YouTube player"; how = ""; autoWorks = false
         lateinit var w: XpressWeb
-        w = XpressWeb(ctx, v.id, at, object : XpressWeb.Events {
+        w = XpressWeb(ctx, v.id, at, MusicAccount.activeCookie(), object : XpressWeb.Events {
             override fun playing() {
                 if (web !== w) return
                 if (!firstFrame) ActLog.add("XPRESS", "${v.id} · YouTube's own player · playing after ${System.currentTimeMillis() - openedAt} ms")
@@ -158,7 +161,10 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
                 if (web !== w) return
                 ActLog.add("XPRESS", "${v.id} · YouTube's own player · error $code")
                 dropWeb(); playing = false; loading = false
-                error = if (code == 101 || code == 150) "The owner of this video lets it play only on YouTube." else XpressSource.why(v.id)
+                // 150 also means "sign in to confirm you're not a bot" on a limited connection.
+                val limited = XpressSource.limited(v.id)
+                needsSignIn = limited && !w.signedIn
+                error = if (needsSignIn) "YouTube wants to see a signed-in person on this connection. Sign in with Google and it plays." else if (limited) XpressSource.why(v.id) else if (code == 101 || code == 150) "The owner of this video lets it play only on YouTube." else XpressSource.why(v.id)
             }
         })
         web = w
@@ -235,7 +241,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     private fun load(v: XpItem, at: Long, keepPicture: Boolean) {
         job?.cancel(); dropWeb()
         if (!keepPicture) { player.stop(); player.clearMediaItems(); firstFrame = false; sizes = emptyList(); size = 0; langs = emptyList(); posMs = at; durMs = 0; bufMs = 0; openedAt = System.currentTimeMillis() }
-        loading = true; error = null; ended = false
+        loading = true; error = null; ended = false; needsSignIn = false
         job = scope.launch {
             val f = XpressSource.find(v.id, failed.toSet())
             if (item?.id != v.id) return@launch

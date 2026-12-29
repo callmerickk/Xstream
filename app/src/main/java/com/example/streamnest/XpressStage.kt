@@ -342,7 +342,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             err != null -> Column(Modifier.fillMaxSize().background(Color(0xD90B0809)).padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text(err, fontSize = 14.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { XpPill("Try again", true) { p.again() }; if (!st.full) XpPill("Open YouTube", false) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/${v.id}"))) } }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (p.needsSignIn) XpPill("Sign in", true) { st.go(XpRoute.SignIn) }; XpPill("Try again", !p.needsSignIn) { p.again() }; if (!st.full) XpPill("Open YouTube", false) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/${v.id}"))) } }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
             }
             p.loading && !shown -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 3.dp)
         }
