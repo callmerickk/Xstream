@@ -300,7 +300,6 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
 
 @Composable
 private fun XpSurface(play: XpressPlayer) {
-    if (BuildConfig.SMOKE) { Box(Modifier.fillMaxSize()); return }
     AndroidView(
         factory = { c -> TextureView(c).also { play.attach(it) } },
         onRelease = { play.detach(it) },
@@ -809,7 +808,7 @@ private fun WatchPage(st: XpState, v: XpItem, g: StageGeo) {
     if (!seen) return
     val den = LocalDensity.current
     val info = st.info
-    Box(Modifier.fillMaxSize().graphicsLayer { val q = st.page.value; alpha = (q * 1.25f).coerceIn(0f, 1f); translationY = (1f - q).coerceAtLeast(0f) * 90.dp.toPx() }.background(XpBg)
+    Box(Modifier.fillMaxSize().graphicsLayer { val q = st.page.value; alpha = ((q - 0.2f) / 0.4f).coerceIn(0f, 1f); translationY = (1f - q).coerceAtLeast(0f) * 90.dp.toPx() }.background(XpBg)
         .then(if (st.big) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)) {
         Ambient(v.thumb, 0.72f)
         val list = remember(v.id) { LazyListState() }
@@ -884,7 +883,7 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
                     if (!info?.subs.isNullOrEmpty()) Text(info!!.subs, fontSize = 12.sp, color = XpSub, maxLines = 1)
                 }
             }
-            GlassPill("Share", Icons.Default.Share) {
+            GlassIcon(Icons.Default.Share, "Share") {
                 runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${v.id}"), "Share")) }
             }
         }

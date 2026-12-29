@@ -189,7 +189,7 @@ internal fun MorphHost(m: Morph, widthOf: (String) -> Dp, content: @Composable (
             }.graphicsLayer {
                 alpha = (m.p.value * 8f).coerceIn(0f, 1f)
                 shape = RoundedCornerShape(lerp(from.height / 2f, round, m.p.value.coerceIn(0f, 1f))); clip = true
-            }.xpGlass(RectangleShape, Color(0xF01B1215)),
+            }.xpGlass(RectangleShape, Color(0xFA1B1215)),
         ) {
             Box(Modifier.wrapContentSize(if (up) Alignment.BottomCenter else Alignment.TopCenter, unbounded = true)
                 .width(with(den) { w.toDp() }).heightIn(max = with(den) { (fh - pad * 2).toDp() }).onSizeChanged { h = it.height.toFloat() }
