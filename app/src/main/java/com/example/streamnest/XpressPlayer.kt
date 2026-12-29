@@ -42,6 +42,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(20_000, 50_000, 1_000, 2_000).build())
         .setAudioAttributes(sounds, true)
         .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_NETWORK)
         .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000)
         .build()
 
@@ -53,6 +54,42 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     var firstFrame by mutableStateOf(false); private set
     var ratio by mutableFloatStateOf(16f / 9f); private set
     var posMs by mutableStateOf(0L); private set
+    /** The picture without black bars that are part of the file: its shape, and the share cut off each side. */
+    var shape by mutableFloatStateOf(16f / 9f); private set
+    var cutX by mutableFloatStateOf(0f); private set
+    var cutY by mutableFloatStateOf(0f); private set
+    private val bars = XpressBars()
+    private var view: TextureView? = null
+    private var look: android.graphics.Bitmap? = null
+    private var looked = 0
+    private fun reshape() { cutX = bars.x; cutY = bars.y; shape = (ratio * (1f - 2f * cutX) / (1f - 2f * cutY)).coerceIn(0.3f, 3.5f) }
+    private fun lookForBars() {
+        val v = view ?: return
+        if (web != null || back || !playing || !firstFrame || item?.kind != XpKind.VIDEO || !v.isAvailable) return
+        // Every 1.5 s for the first minute; after that only to notice a film that fills the frame for some scenes.
+        looked++
+        if (looked % (if (looked < 120) 3 else 8) != 0 || (looked > 120 && cutX == 0f && cutY == 0f)) return
+        runCatching {
+            val b = look ?: android.graphics.Bitmap.createBitmap(96, 180, android.graphics.Bitmap.Config.ARGB_8888).also { look = it }
+            v.getBitmap(b)
+            if (bars.look(b)) { reshape(); ActLog.add("XPRESS", "${item?.id} · black bars in the file · sides ${(cutX * 100).roundToInt()} % · top ${(cutY * 100).roundToInt()} %") }
+        }
+    }
+
+    // ── for the page around it: these work with the screen off too ──
+    var onOpen: (XpItem) -> Unit = {}
+    var onEnd: () -> Unit = {}
+    var onPlaying: () -> Unit = {}
+    var onClose: () -> Unit = {}
+    /** Only the sound is wanted: nobody sees the picture. After 20 s its data is saved too. */
+    var back = false; private set
+    private var backJob: Job? = null
+    fun away(on: Boolean) {
+        if (back == on) return
+        back = on; backJob?.cancel()
+        fun video(off: Boolean) { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, off).build() }
+        if (on) { ActLog.add("XPRESS", "${item?.id} · goes on in the background"); backJob = scope.launch { delay(20_000); video(true) } } else video(false)
+    }
     var durMs by mutableStateOf(0L); private set
     var bufMs by mutableStateOf(0L); private set
     /** Sizes this video has and this phone can play, biggest first (1080, 720…). */
@@ -91,7 +128,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     private val screenMax: Int = ctx.resources.displayMetrics.let { max(1080, label(min(it.widthPixels, it.heightPixels), 0)) }
 
     private val listener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) { if (web == null) playing = isPlaying }
+        override fun onIsPlayingChanged(isPlaying: Boolean) { if (web == null) { playing = isPlaying; if (isPlaying) onPlaying() } }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // We asked to play and Android refused the sound at once: play without asking for it.
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS && polite && System.currentTimeMillis() - askedAt < 1_200) {
@@ -105,7 +142,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             ended = state == Player.STATE_ENDED
             if (state == Player.STATE_READY) sound()
             if (state == Player.STATE_READY) { durMs = player.duration.coerceAtLeast(0); loadSkips() }
-            if (state == Player.STATE_ENDED) savePlace()
+            if (state == Player.STATE_ENDED) { savePlace(); onEnd() }
         }
         override fun onRenderedFirstFrame() {
             if (!firstFrame) ActLog.add("XPRESS", "${item?.id} · first picture after ${System.currentTimeMillis() - openedAt} ms · ${size}p · $from $how")
@@ -113,7 +150,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         }
         override fun onVideoSizeChanged(v: VideoSize) {
             if (v.width <= 0 || v.height <= 0) return
-            ratio = v.width * v.pixelWidthHeightRatio / v.height
+            ratio = v.width * v.pixelWidthHeightRatio / v.height; reshape()
             val n = label(v.width, v.height)
             if (n != size && size != 0) ActLog.add("XPRESS", "${item?.id} · picture ${size}p → ${n}p (${if (quality == AUTO) "Auto" else "chosen"})")
             size = n
@@ -156,7 +193,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             }
             override fun paused() { if (web === w) { playing = false; loading = false } }
             override fun buffering() { if (web === w) { loading = true; firstFrame = true } }
-            override fun ended() { if (web !== w) return; if (loop || repeat) { w.seekTo(0); w.play() } else { playing = false; this@XpressPlayer.ended = true; savePlace() } }
+            override fun ended() { if (web !== w) return; if (loop || repeat) { w.seekTo(0); w.play() } else { playing = false; this@XpressPlayer.ended = true; savePlace(); onEnd() } }
             override fun failed(code: Int) {
                 if (web !== w) return
                 ActLog.add("XPRESS", "${v.id} · YouTube's own player · error $code")
@@ -179,7 +216,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             while (isActive) {
                 delay(250); skipNow(); delay(250)
                 if (item == null) continue
-                watchWait()
+                watchWait(); lookForBars()
                 skipNow()
                 if (besideCall && !onCall()) askSound()   // the call is over
                 posMs = nowMs(); bufMs = if (web != null) 0 else player.bufferedPosition
@@ -260,8 +297,8 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         savePlace()
         item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; rescues = 0; waitFrom = 0L; quality = store.quality; speed = 1f; lang = ""; held = null
         skipJob?.cancel(); skips = emptyList(); skipped = null; kept.clear()
-        subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f
-        MusicPlayer.pauseForVideo()
+        subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f; bars.reset(); looked = 0; reshape()
+        MusicPlayer.pauseForVideo(); onOpen(v)
         load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
     }
 
@@ -269,7 +306,8 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
 
     private fun load(v: XpItem, at: Long, keepPicture: Boolean) {
         job?.cancel(); dropWeb()
-        if (!keepPicture) { player.stop(); player.clearMediaItems(); firstFrame = false; sizes = emptyList(); size = 0; langs = emptyList(); posMs = at; durMs = 0; bufMs = 0; openedAt = System.currentTimeMillis() }
+        // In the background the old video stays loaded (silent) until the next one is found: an empty player would end the service.
+        if (!keepPicture) { if (back) player.pause() else { player.stop(); player.clearMediaItems() }; firstFrame = false; sizes = emptyList(); size = 0; langs = emptyList(); posMs = at; durMs = 0; bufMs = 0; openedAt = System.currentTimeMillis() }
         loading = true; error = null; ended = false; needsSignIn = false
         job = scope.launch {
             val f = XpressSource.find(v.id, failed.toSet())
@@ -283,6 +321,11 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                 .setForceHighestSupportedBitrate(quality != AUTO)
                 .setPreferredAudioLanguage(lang.ifEmpty { null }).build()
+            // What the phone's media card shows.
+            runCatching {
+                f.source.updateMediaItem(f.source.mediaItem.buildUpon().setMediaId(v.id).setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(v.title).setArtist(v.channel).setDisplayTitle(v.title)
+                    .setArtworkUri(android.net.Uri.parse(v.thumb.ifEmpty { "https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" })).build()).build())
+            }
             player.setMediaSource(f.source, at.coerceAtLeast(0))
             player.repeatMode = if (loop || repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             player.setPlaybackSpeed(speed)
@@ -389,14 +432,14 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     fun seekTo(ms: Long) { posMs = ms; if (web == null) { waitFrom = 0L; ActLog.add("XPRESS", "${item?.id} · jump to ${ms / 1000} s") }; web?.seekTo(ms) ?: player.seekTo(ms) }
     fun jump(ms: Long) = seekTo((nowMs() + ms).coerceIn(0, if (durMs > 0) durMs else Long.MAX_VALUE))
     fun pause() { savePlace(); web?.pause(); player.pause() }
-    fun attach(v: TextureView) = player.setVideoTextureView(v)
-    fun detach(v: TextureView) = player.clearVideoTextureView(v)
-    fun close() { savePlace(); job?.cancel(); dropWeb(); playing = false; item = null; held = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false }
+    fun attach(v: TextureView) { view = v; player.setVideoTextureView(v) }
+    fun detach(v: TextureView) { if (view === v) view = null; player.clearVideoTextureView(v) }
+    fun close() { onClose(); savePlace(); job?.cancel(); dropWeb(); playing = false; item = null; held = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false }
     fun release() { savePlace(); dropWeb(); job?.cancel(); sleepJob?.cancel(); subJob?.cancel(); if (fxOn) SoundFx.release(); player.removeListener(listener); player.release() }
 
     private fun savePlace() {
         val v = item ?: return
-        if (!firstFrame) return
+        if (!firstFrame && !back) return
         store.seen(v, if (v.kind == XpKind.SHORT) 0 else nowMs(), longMs())
     }
 }

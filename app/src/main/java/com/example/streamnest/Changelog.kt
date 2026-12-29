@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.72", "30 Dec 2026", "Xpress: background play and Autoplay", listOf(
+        "Xpress plays on in the background: minimise it or turn the screen off and the sound goes on, with play, back and next on the phone's media card. Turn it off under You > Background play",
+        "Xpress plays what's up next by itself, 5 seconds after a video ends, with Cancel. In the background it goes straight on. Turn it off under You > Autoplay",
+        "Xpress video page: no more black bars. The frame takes the shape of the video, and bars inside the video itself are cut away",
+        "Xpress Shorts fill the whole screen",
+        "Xpress Home: the cards are stacked to the right edge and come towards the left, in line with the rows below",
+    )),
     Release("0.9.71", "29 Dec 2026", "Xpress: deck, real Shorts, hold for options", listOf(
         "Xpress app: the Surf UI bar. The round X brings back Xstream's tabs; tap one and Xstream opens there",
         "Xpress Home: the big cards are a sliding deck again, with the whole picture showing. It moves by itself every few seconds and never ends",

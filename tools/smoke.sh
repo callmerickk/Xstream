@@ -60,6 +60,14 @@ adb shell input swipe $((W/2)) $((H-$(dp 119))) $((W/2)) $((H-$(dp 30))) 250; sl
 adb shell input keyevent BACK; sleep 2; adb shell input tap $((W-$(dp 38))) $(dp 60); sleep 2; adb shell input text cricket; sleep 2; adb shell input keyevent ENTER; sleep 5; shot 9-search
 adb shell input keyevent BACK; sleep 1; adb shell input tap $((W-$(dp 38))) $(dp 60); sleep 3; shot 9-asked
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1; adb shell input tap $(dp 44) $((H-$(dp 44))); sleep 0.15; shot 9-barmid; sleep 1; shot 9-bar
+# Background play and what comes next: a 40 s test film, minimised after 15 s.
+adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 15
+adb shell input tap $((W*40/100)) $((H*30/100)); sleep 13; shot 9a-bars
+adb shell input keyevent HOME; sleep 6
+card() { echo "$1: $(adb shell dumpsys activity services com.example.xstream/com.example.streamnest.XpressService | grep -oE 'isForeground=[a-z]+' | head -1) · $(adb shell dumpsys media_session | grep -A14 'xpress' | grep -oE 'state=PlaybackState \{state=[A-Z_0-9()]+|description=[^,]{0,40}' | head -2 | tr '\n' ' ')" | tee -a back.txt; }
+card "6 s after Home"; adb shell cmd statusbar expand-notifications; sleep 2; shot 9b-card; adb shell cmd statusbar collapse; sleep 30; card "40 s after Home"; sleep 10
+adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 4; shot 9c-return; sleep 14; for i in 1 2 3 4 5 6; do sleep 2; shot 9d-next$i; done
+echo "::warning title=Back::$(tr '\n' '|' < back.txt)"
 adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-profiles
 adb shell input tap $((W*68/100)) $((H*81/100)); sleep 2; adb shell input tap $((W*68/100)) $((H*81/100)); sleep 6; shot 9-remembered1
 adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-remembered2
@@ -69,6 +77,7 @@ adb logcat -d -b crash > crash.txt || true
 adb logcat -d | grep -E "AndroidRuntime|FATAL|Caused by|Exception|^.*\tat " | head -150 > logcat.txt || true
 adb shell pidof com.example.xstream > pid.txt || true
 { echo "running pid: $(cat pid.txt)"; echo "router -> $ROUTE"; echo "music -> $MUSIC"; echo "xpress -> $XPRESS"; echo "== causes:"; grep -E "Caused by|Exception:|Error:" crash.txt | head -12; grep -A3 "Caused by" crash.txt | grep "at com.example" | head -12; echo "== crash:"; cat crash.txt | head -40; echo "----"; grep -A40 "FATAL" logcat.txt | head -60; } > report.txt
+cat back.txt >> report.txt 2>/dev/null || true
 cat report.txt
 msg=$(head -70 report.txt | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}{print}')
 echo "::warning title=Smoke::$msg"

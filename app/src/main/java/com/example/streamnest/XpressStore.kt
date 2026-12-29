@@ -63,6 +63,11 @@ class XpressStore(ctx: Context, profileId: String) {
     /** The quality every video opens in: [XpressPlayer.MAX], [XpressPlayer.AUTO] or a size (720). */
     var quality: Int get() = prefs.getInt("quality", XpressPlayer.MAX); set(v) { prefs.edit().putInt("quality", v).apply() }
 
+    /** What's up next starts by itself. */
+    var autoplay: Boolean get() = prefs.getBoolean("autoplay", true); set(v) { prefs.edit().putBoolean("autoplay", v).apply() }
+    /** The sound goes on when Xpress is minimised. */
+    var background: Boolean get() = prefs.getBoolean("background", true); set(v) { prefs.edit().putBoolean("background", v).apply() }
+
     /** Which marked parts are skipped by themselves (see [XpressSkips.Kinds]); empty = none. */
     var skips: Set<String> get() = prefs.getStringSet("skips", null)?.toSet() ?: XpressSkips.Start; set(v) { prefs.edit().putStringSet("skips", HashSet(v)).apply() }
 

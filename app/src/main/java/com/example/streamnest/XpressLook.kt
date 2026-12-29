@@ -320,9 +320,11 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, active: Bo
                 } finally { down = false }
             }
         }) {
-            val side = 30.dp; val gap = 11.dp; val step = 15.dp
+            // In line with everything under it at the left; the waiting cards fan out to the right edge of the screen.
+            val side = 16.dp; val gap = 8.dp; val fan = 66.dp
+            val places = floatArrayOf(0f, 27f, 49f, 66f, 80f)
             androidx.compose.foundation.pager.HorizontalPager(
-                pager, Modifier.fillMaxWidth(), contentPadding = if (n == 1) PaddingValues(horizontal = 16.dp) else PaddingValues(start = side, end = 48.dp), pageSpacing = gap, verticalAlignment = Alignment.CenterVertically, beyondViewportPageCount = 3,
+                pager, Modifier.fillMaxWidth(), contentPadding = if (n == 1) PaddingValues(horizontal = 16.dp) else PaddingValues(start = side, end = fan), pageSpacing = gap, verticalAlignment = Alignment.CenterVertically, beyondViewportPageCount = 4,
                 flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(pager, snapAnimationSpec = xpSpring(0.42f, 0.86f), snapPositionalThreshold = 0.2f),
             ) { i ->
                 val v = list[i % n]
@@ -332,16 +334,16 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, active: Bo
                 Box(Modifier.zIndex((first - i).toFloat()).graphicsLayer {
                     val o = depth()
                     if (o > 0f) {
-                        val k = o.coerceAtMost(3f)
-                        translationX = -o * (size.width + gap.toPx()) + step.toPx() * k.coerceAtMost(2f)
+                        val k = o.coerceAtMost(4f); val a = k.toInt().coerceAtMost(3)
+                        translationX = -o * (size.width + gap.toPx()) + lerp(places[a], places[a + 1], k - a).dp.toPx()
                         val z = 1f - 0.075f * k; scaleX = z; scaleY = z; transformOrigin = TransformOrigin(1f, 0.5f)
-                        alpha = if (o > 3.2f) 0f else 1f
+                        alpha = if (o > 4.2f) 0f else 1f
                     } else { val z = 1f + 0.05f * o.coerceAtLeast(-1f); scaleX = z; scaleY = z; transformOrigin = TransformOrigin(1f, 0.5f) }
                 }.fillMaxWidth().aspectRatio(16f / 9f).spot(hold, spot).holds(0.98f, { if (i == pager.currentPage) onHold(v, spot) }) { if (i == pager.currentPage) onOpen(v) else scope.launch { pager.animateScrollToPage(i, animationSpec = xpSpring(0.46f, 0.9f)) } }) {
                     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).drawWithContent {
                         drawContent()
                         // Cards behind stand in the shade: nothing melts together.
-                        drawRect(XpBg.copy(alpha = (0.34f * abs(depth())).coerceIn(0f, 0.72f)))
+                        drawRect(XpBg.copy(alpha = depth().let { if (it > 0f) (0.15f * it).coerceAtMost(0.5f) else (-0.3f * it).coerceAtMost(0.3f) }))
                     }) { poster(v) }
                     // A dark edge around every card keeps it apart from the one behind.
                     Box(Modifier.fillMaxSize().drawBehind {
@@ -350,7 +352,7 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, active: Bo
                     })
                 }
             }
-            androidx.compose.animation.AnimatedContent(pager.currentPage % n, Modifier.padding(start = if (n == 1) 16.dp else side, end = if (n == 1) 16.dp else 24.dp), transitionSpec = {
+            androidx.compose.animation.AnimatedContent(pager.currentPage % n, Modifier.padding(start = if (n == 1) 16.dp else side, end = 16.dp), transitionSpec = {
                 (androidx.compose.animation.fadeIn(tween(300, 90)) + androidx.compose.animation.slideInHorizontally(xpSpring(0.5f, 0.95f)) { it / 10 }).togetherWith(androidx.compose.animation.fadeOut(tween(140)) + androidx.compose.animation.slideOutHorizontally(xpSpring(0.5f, 0.95f)) { -it / 10 })
             }, label = "words") { d -> words(list[d.coerceIn(0, n - 1)]) }
             if (n > 1) Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.Center) {

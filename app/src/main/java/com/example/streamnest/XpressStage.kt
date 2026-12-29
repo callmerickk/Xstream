@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -159,7 +160,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
     Box(Modifier.staged(st, g, wide).background(Color.Black)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
-            LaunchedEffect(p.ratio, w, h, zoom.step, zoom.free) { if (wide && !zoom.free) { launch { zoom.x.animateTo(0f, xpSpring()) }; launch { zoom.y.animateTo(0f, xpSpring()) }; zoom.scale.animateTo(zoom.target(zoom.step, p.ratio, w, h), xpSpring(0.36f, 0.82f)) } }
+            LaunchedEffect(p.shape, w, h, zoom.step, zoom.free) { if (wide && !zoom.free) { launch { zoom.x.animateTo(0f, xpSpring()) }; launch { zoom.y.animateTo(0f, xpSpring()) }; zoom.scale.animateTo(zoom.target(zoom.step, p.shape, w, h), xpSpring(0.36f, 0.82f)) } }
             Box(Modifier.fillMaxSize().graphicsLayer {
                 if (st.full && !st.pip) {
                     val t = st.tray.value
@@ -167,7 +168,10 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                     scaleX = k; scaleY = k; translationX = zoom.x.value; translationY = zoom.y.value - size.height * 0.10f * t
                 }
             }) {
-                FitVideo(p.ratio) { surface() }
+                FillVideo(p.shape, !wide) {
+                    // Bars that are part of the file are pushed out of the frame.
+                    if (p.web != null) surface() else Box(Modifier.fillMaxSize().clipToBounds()) { Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1f / (1f - 2f * p.cutX); scaleY = 1f / (1f - 2f * p.cutY) }) { surface() } }
+                }
                 if (!p.firstFrame) AsyncImage(v.thumb.ifEmpty { "https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" }, null, Modifier.fillMaxSize(), contentScale = if (wide) ContentScale.Fit else ContentScale.Crop)
             }
         }
@@ -227,7 +231,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                     if (mode != 3) { mode = 3; shown = false; pinch0 = d.coerceAtLeast(1f); pinch = 1f; scale0 = zoom.scale.value; zx0 = zoom.x.value; zy0 = zoom.y.value; c0 = cen }
                     else pinch = d / pinch0
                     if (wide) {
-                        val top = if (zoom.free) 5f else zoom.target(2, p.ratio, size.width.toFloat(), size.height.toFloat()) * 1.08f
+                        val top = if (zoom.free) 5f else zoom.target(2, p.shape, size.width.toFloat(), size.height.toFloat()) * 1.08f
                         val s = (scale0 * pinch).coerceIn(if (zoom.free) 0.9f else 0.86f, top)
                         val k = s / scale0
                         val cx = c0.x - size.width / 2f; val cy = c0.y - size.height / 2f
@@ -307,10 +311,10 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                 3 -> if (wide) {
                     if (zoom.free) { if (zoom.scale.value < 1.03f) scope.launch { launch { zoom.x.animateTo(0f, xpSpring()) }; launch { zoom.y.animateTo(0f, xpSpring()) }; zoom.scale.animateTo(1f, xpSpring(0.36f, 0.82f)) } }
                     else {
-                        val same = zoom.target(1, p.ratio, size.width.toFloat(), size.height.toFloat()) < 1.03f   // it already fills the screen
+                        val same = zoom.target(1, p.shape, size.width.toFloat(), size.height.toFloat()) < 1.03f   // it already fills the screen
                         val to = when { pinch > 1.12f -> if (zoom.step == 0) (if (same) 2 else 1) else 2; pinch < 0.9f -> if (zoom.step == 2) (if (same) 0 else 1) else 0; else -> zoom.step }
                         if (to != zoom.step) { zoom.label = when (to) { 0 -> "Original"; 1 -> "Zoomed to fill"; else -> "Cinematic zoom" }; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); zoom.step = to }
-                        else scope.launch { zoom.scale.animateTo(zoom.target(zoom.step, p.ratio, size.width.toFloat(), size.height.toFloat()), xpSpring(0.36f, 0.78f)) }
+                        else scope.launch { zoom.scale.animateTo(zoom.target(zoom.step, p.shape, size.width.toFloat(), size.height.toFloat()), xpSpring(0.36f, 0.78f)) }
                     }
                 }
                 5 -> { val open = st.tray.value > 0.3f || vel.y < -900.dp.toPx(); scope.launch { st.tray.animateTo(if (open) 1f else 0f, xpSpring(0.4f, 0.84f), -vel.y / (size.height * 0.55f)) } }
@@ -345,7 +349,8 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             }
             p.loading && !shown -> XpWait(if (st.full) 54.dp else 44.dp, Modifier.align(Alignment.Center))
         }
-        AnimatedVisibility(shown && err == null, Modifier.fillMaxSize(), enter = fadeIn(xpSpring(0.3f, 1f)), exit = fadeOut(xpSpring(0.3f, 1f))) {
+        NextCard(st, err == null)
+        AnimatedVisibility(shown && err == null && st.nextUp == null, Modifier.fillMaxSize(), enter = fadeIn(xpSpring(0.3f, 1f)), exit = fadeOut(xpSpring(0.3f, 1f))) {
             if (st.locked) Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) { GlassIcon(Icons.Default.Lock, "Unlock", Modifier.align(Alignment.CenterStart).padding(start = 26.dp), 48.dp) { st.locked = false; touch++ } }
             else if (st.full) FullControls(st, v, drag, { drag = it }) { touch++ }
             else PageControls(st, v, drag, { drag = it }) { touch++ }
@@ -357,6 +362,26 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
 
 @Composable private fun density(): Float = LocalDensity.current.density
 private fun part(p: XpressPlayer) = if (p.durMs > 0) (p.posMs.toFloat() / p.durMs).coerceIn(0f, 1f) else 0f
+
+/** The video is over: what comes next, and how long until it starts. */
+@Composable
+private fun BoxScope.NextCard(st: XpState, on: Boolean) {
+    var last by remember { mutableStateOf<XpItem?>(null) }; st.nextUp?.let { last = it }
+    AnimatedVisibility(on && st.nextUp != null, Modifier.fillMaxSize(), enter = fadeIn(xpSpring(0.3f, 1f)), exit = fadeOut(xpSpring(0.25f, 1f))) {
+        val n = last ?: return@AnimatedVisibility
+        Column(Modifier.fillMaxSize().background(Color(0xC70B0809)).padding(horizontal = 16.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Text("Up next in ${st.nextIn}", fontSize = 13.sp, color = Color(0xFFDDD2D4))
+            Row(Modifier.padding(top = 10.dp, bottom = 14.dp).widthIn(max = 420.dp), verticalAlignment = Alignment.CenterVertically) {
+                Thumb(st, n, Modifier.width(112.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(13.dp)))
+                Column(Modifier.weight(1f, fill = false).padding(start = 12.dp)) {
+                    Text(n.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(n.channel, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { XpPill("Cancel", false) { st.cancelNext() }; XpPill("Play now", true) { st.next() } }
+        }
+    }
+}
 
 /** Subtitles: over the picture, gliding up while the controls show. */
 @Composable
@@ -657,6 +682,7 @@ internal fun PanelContent(st: XpState, k: String) {
                     }
                     if (st.full) tile(Icons.Default.AspectRatio, "Picture", listOf("original", "fill", "cinematic")[st.zoom.step]) { st.zoom.free = false; st.zoom.step = (st.zoom.step + 1) % 3 }
                     if (PipState.supported(ctx) && p.web == null) tile(Icons.Default.PictureInPictureAlt, "Small window", "") { st.panel.drop(); (ctx as? Activity)?.let { PipState.enter(it, p.player.videoSize) } }
+                    tile(Icons.Default.PlaylistPlay, "Autoplay", if (st.autoplay) on else off) { st.autoplay = !st.autoplay }
                     tile(Icons.Default.Repeat, "Repeat", if (p.repeat) on else off) { p.chooseRepeat(!p.repeat) }
                     tile(Icons.Default.SkipNext, "Skip parts", if (p.skipKinds.isEmpty()) off else on) { sub = "sb" }
                     tile(Icons.Default.Info, "Info", "") { sub = "info" }

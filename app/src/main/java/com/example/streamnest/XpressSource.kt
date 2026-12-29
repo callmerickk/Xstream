@@ -35,6 +35,8 @@ object XpressSource {
 
     /** [avoid]: sources that already failed for this video. */
     suspend fun find(videoId: String, avoid: Set<String>): Found? {
+        // The emulator check: YouTube refuses its server, so a small test film of our own plays there.
+        if (BuildConfig.SMOKE) return Found(androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(YtDirect.plainSource("Xpress")).createMediaSource(MediaItem.fromUri("https://raw.githubusercontent.com/callmerickk/Xstream/smoke-media/test.mp4")), "test", false)
         val t0 = System.currentTimeMillis()
         val now = t0
         for (name in YtDirect.clientNames) {

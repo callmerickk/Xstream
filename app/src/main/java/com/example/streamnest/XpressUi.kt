@@ -33,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -211,6 +212,42 @@ internal class XpState(val scope: CoroutineScope, val store: XpressStore, val pl
     var queueName by mutableStateOf(""); private set
     fun openFrom(f: Feed, name: String, v: XpItem) { open(v); if (v.kind == XpKind.VIDEO) { queue = f; queueName = name } }
     fun upNext(): XpItem? { val l = queue?.items ?: return null; val i = l.indexOfFirst { it.id == play.item?.id }; return if (i < 0) null else l.drop(i + 1).firstOrNull { it.kind == XpKind.VIDEO } }
+    // ── what comes after this video ──
+    private var auto by mutableStateOf(store.autoplay)
+    var autoplay: Boolean get() = auto; set(v) { auto = v; store.autoplay = v; if (!v) cancelNext() }
+    private var behind by mutableStateOf(store.background)
+    var background: Boolean get() = behind; set(v) { behind = v; store.background = v; if (!v) XpressService.hide() }
+    /** Starts by itself in [nextIn] seconds. */
+    var nextUp by mutableStateOf<XpItem?>(null); private set
+    var nextIn by mutableIntStateOf(0); private set
+    private var nextJob: kotlinx.coroutines.Job? = null
+    /** Played one after another in this visit: Autoplay never goes round in circles, and Back knows the way. */
+    private val played = ArrayList<XpItem>()
+    private var infoJob: kotlinx.coroutines.Job? = null
+    var visible = true
+    fun cancelNext() { nextJob?.cancel(); nextUp = null }
+    private fun following(): XpItem? = upNext() ?: nextList().let { l -> l.firstOrNull { n -> !n.live && played.none { it.id == n.id } && n.id !in store.hidden.value && n.channelId !in store.hidden.value } }
+    /** The next video now (the button, headphones, the media card). */
+    fun next() { cancelNext(); if (upNext() != null) playNext() else following()?.let { play.open(it) } }
+    fun previous() { if (play.nowMs() > 5_000 || played.size < 2) play.seekTo(0) else { cancelNext(); played.removeAt(played.lastIndex); play.open(played.last()) } }
+    fun opened(v: XpItem) {
+        cancelNext(); info = null; infoTried = false; infoJob?.cancel()
+        if (v.kind != XpKind.VIDEO) { XpressService.hide(); return }
+        if (played.lastOrNull()?.id != v.id) { played += v; if (played.size > 100) played.removeAt(0) }
+        infoJob = scope.launch { val i = XpressApi.info(v.id); if (play.item?.id == v.id) { info = i; infoTried = true } }
+    }
+    fun over() {
+        val v = play.item ?: return
+        if (v.kind != XpKind.VIDEO || v.live || (!auto && queue == null)) return
+        nextJob?.cancel()
+        nextJob = scope.launch {
+            infoJob?.join()
+            val n = following() ?: return@launch
+            if (visible && !pip) { nextUp = n; for (s in (if (queue != null) 2 else 5) downTo 1) { nextIn = s; delay(1_000) }; nextUp = null }
+            if (play.item?.id == v.id && play.ended) { ActLog.add("XPRESS", "next by itself${if (visible) "" else " (in the background)"}"); if (upNext() != null) playNext() else play.open(n) }
+        }
+    }
+
     fun playNext() { val n = upNext() ?: return; play.open(n); queue?.let { q -> if (q.items.size - q.items.indexOfFirst { it.id == n.id } < 5) q.more() } }
 
     /** After this video: the rest of the mix or playlist, else what YouTube puts beside the video. */
@@ -250,25 +287,38 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
     LaunchedEffect(profileId) { MusicAccount.use(ctx.applicationContext, profileId); ready = true }
     if (!ready) { Box(Modifier.fillMaxSize().background(XpBg)); return }
     val st = remember(profileId) { XpressStore(ctx.applicationContext, profileId).let { XpState(scope, it, XpressPlayer(ctx.applicationContext, scope, it)) } }
-    DisposableEffect(st) { onDispose { st.play.release() } }
+    DisposableEffect(st) {
+        // Playing on in the background: the phone's media card drives the same player.
+        val act = generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
+        val session = runCatching { xpressSession(ctx.applicationContext, st.play.player, act?.javaClass ?: XpressActivity::class.java, { st.next() }, { st.previous() }) }.onFailure { ActLog.add("XPRESS", "media card: ${it.message?.take(80)}") }.getOrNull()
+        st.play.onOpen = { st.opened(it) }
+        st.play.onEnd = { st.over() }
+        st.play.onClose = { st.cancelNext(); XpressService.hide() }
+        st.play.onPlaying = { if (session != null && st.background && st.play.web == null && st.play.item?.kind == XpKind.VIDEO) XpressService.show(ctx.applicationContext, session) }
+        onDispose { XpressService.hide(); session?.release(); st.play.release() }
+    }
     LaunchedEffect(start) { if (start != null) { st.open(start); onStarted() } }   // a video tapped on the profile page
-    // Pressing Home pauses the video (background play isn't in this version).
+    // Minimised or screen off: a video goes on with its sound. A Short, the backup player and a closed small window stop.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, st) {
-        val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) st.play.pause() }
+        val o = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) {
+                st.visible = false
+                val go = st.background && !XpressPip.on.value && st.play.web == null && st.play.item?.kind == XpKind.VIDEO && (st.play.playing || st.play.loading || st.play.ended)
+                if (go) st.play.away(true) else st.play.pause()
+            } else if (e == Lifecycle.Event.ON_START) { st.visible = true; st.play.away(false) }
+        }
         owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
     }
     val act = ctx as? Activity
     LaunchedEffect(st.full) {
         act ?: return@LaunchedEffect
-        act.requestedOrientation = if (st.full && st.play.ratio > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        act.requestedOrientation = if (st.full && st.play.shape > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         WindowCompat.getInsetsController(act.window, act.window.decorView).run {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (st.full) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
         }
     }
-    // A mix or playlist goes on by itself.
-    LaunchedEffect(st.play.ended) { if (st.play.ended && st.queue != null) { delay(1_200); if (st.play.ended) st.playNext() } }
     val view = LocalView.current
     LaunchedEffect(st.play.playing) { view.keepScreenOn = st.play.playing }
     // ONE picture surface, moved between the watch page, the mini player and Shorts without a reload.
@@ -290,10 +340,8 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
         }
     }
 
-    // What the page says about the video (title, chapters, what's next).
-    LaunchedEffect(st.play.item?.id) { st.info = null; st.infoTried = false; st.play.item?.takeIf { it.kind == XpKind.VIDEO || !shortsOpen }?.let { v -> val i = XpressApi.info(v.id); if (st.play.item?.id == v.id) { st.info = i; st.infoTried = true } } }
     // Full screen, the end, and no mix: what's next comes up by itself.
-    LaunchedEffect(st.play.ended) { if (st.play.ended && st.full && st.queue == null && st.nextList().isNotEmpty()) st.tray.animateTo(1f, xpSpring(0.42f, 0.86f)) }
+    LaunchedEffect(st.play.ended) { if (st.play.ended && st.full && st.queue == null && !st.autoplay && st.nextList().isNotEmpty()) st.tray.animateTo(1f, xpSpring(0.42f, 0.86f)) }
     LaunchedEffect(st.play.item == null) { if (st.play.item == null) { st.full = false; if (st.big) st.big = false } }
     val pip by XpressPip.on.collectAsState()
     LaunchedEffect(pip) { if (pip) { st.panel.drop(); st.hold.drop(); st.pip = true } else st.pip = false }
@@ -309,7 +357,8 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
             val den = LocalDensity.current
             val fw = constraints.maxWidth.toFloat(); val fh = constraints.maxHeight.toFloat()
             val statusTop = WindowInsets.statusBars.getTop(den).toFloat(); val navLow = WindowInsets.navigationBars.getBottom(den).toFloat()
-            val ratio = st.play.ratio.coerceIn(0.8f, 16f / 9f)
+            // The frame takes the shape of the video, so nothing black stays around it.
+            val ratio by androidx.compose.animation.core.animateFloatAsState(st.play.shape.coerceIn(0.78f, 2.45f), xpSpring(0.42f, 1f), label = "shape")
             val geo = remember(fw, fh, statusTop, navLow, ratio) { with(den) {
                 val w = fw - 20.dp.toPx()
                 StageGeo(10.dp.toPx(), statusTop + 6.dp.toPx(), w, w / ratio, 20.dp.toPx(), fh - navLow - (14 + 60 + 8 + 74 - 8).dp.toPx(), 104.dp.toPx(), 58.dp.toPx())
@@ -574,7 +623,7 @@ private fun HomeTab(st: XpState) {
                 FeedList(st, f, hide = hide) {
                     Column {
                         Spacer(Modifier.height(6.dp))   // never empty: the list must start at the deck, also when it arrives later
-                        if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 30.dp, end = 48.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole))
+                        if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 66.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole))
                         val near by remember(f) { derivedStateOf { f.list.firstVisibleItemIndex == 0 && f.list.firstVisibleItemScrollOffset < 380 } }
                         if (front.isNotEmpty()) XpDeck(front, st.deckAt, { st.deckAt = it }, active = near && !st.big && !st.pip && st.hold.item == null && st.panel.key == null, onOpen = { st.open(it) },
                             onHold = { v, s -> st.hold.show(v, s, 24.dp) }, hold = st.hold, poster = { Thumb(st, it, Modifier.fillMaxSize()) }) { FrontWords(st, it, going) }
@@ -753,6 +802,8 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?, onSwitch: (() -
             }
             SettingRow(st, "dq", Icons.Default.HighQuality, "Default quality", openName(st.play.opensIn))
             SettingRow(st, "sb", Icons.Default.SkipNext, "Skip sponsors", if (st.play.skipKinds.isEmpty()) "Off" else "On")
+            FlipRow(Icons.Default.PlaylistPlay, "Autoplay", st.autoplay) { st.autoplay = !st.autoplay }
+            FlipRow(Icons.Default.Headphones, "Background play", st.background) { st.background = !st.background }
             if (!acct.signedIn) SignInCard(st, "Sign in to bring your Home, subscriptions, playlists, liked videos and history.")
             else {
                 Shelf(st, "History", st.feed("history") { XpressApi.browse("FEhistory") }, "FEhistory")
@@ -770,6 +821,18 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?, onSwitch: (() -
             Spacer(Modifier.height(190.dp))
         }
     } }
+}
+
+@Composable
+private fun FlipRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, on: Boolean, onFlip: () -> Unit) {
+    Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp).fillMaxWidth().height(60.dp).press(0.98f, onFlip).xpGlass(RoundedCornerShape(22.dp), Color(0x801A1214)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(24.dp))
+        Text(name, Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        val x by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, xpSpring(0.3f, 0.8f), label = "flip")
+        Box(Modifier.size(46.dp, 28.dp).clip(CircleShape).background(androidx.compose.ui.graphics.lerp(Color(0x33FFFFFF), XpRed, x.coerceIn(0f, 1f))).padding(3.dp)) {
+            Box(Modifier.size(22.dp).graphicsLayer { translationX = x * 18.dp.toPx() }.clip(CircleShape).background(Color.White))
+        }
+    }
 }
 
 /** A setting: its choices grow out of the row. */
@@ -790,6 +853,16 @@ private fun Shelf(st: XpState, title: String, f: Feed, all: String?) {
     XpSectionTitle(title, if (all != null) "See all" else null) { if (all != null) st.go(XpRoute.Playlist(all, title)) }
     if (f.failed) Text("Couldn't load. Tap to try again.", Modifier.clickable { f.reload() }.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, color = XpSub)
     VideoRow(st, f.items.take(20), 164.dp)
+}
+
+/** Like [FitVideo]; with [fill] it is enlarged until no edge stays empty (what sticks out is cut off by the frame around it). */
+@Composable
+internal fun FillVideo(ratio: Float, fill: Boolean, content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (fill) Modifier.clipToBounds() else Modifier), Alignment.Center) {
+        val own = maxWidth / maxHeight
+        val k = if (fill && ratio > 0f) maxOf(own / ratio, ratio / own) else 1f
+        Box(Modifier.fillMaxSize().graphicsLayer { scaleX = k; scaleY = k }) { FitVideo(ratio, content) }
+    }
 }
 
 /** The picture at its own shape, as big as fits. */
@@ -1038,7 +1111,7 @@ private fun WatchPage(st: XpState, v: XpItem, g: StageGeo) {
             }
             info?.talk?.let { t -> item(key = "talk") { Talk(st, v, t) } }
             if (info == null && !st.infoTried) items(2) { Skeleton() }
-            if (!info?.related.isNullOrEmpty()) item(key = "more") { XpSectionTitle("More like this") }
+            if (!info?.related.isNullOrEmpty()) item(key = "more") { XpSectionTitle("Up next", if (st.autoplay) "Autoplay on" else "Autoplay off") { st.autoplay = !st.autoplay } }
             blocks(info?.related.orEmpty()).forEachIndexed { i, b ->
                 item(key = "r$i") { when (b) { is Block.One -> if (b.v.kind == XpKind.VIDEO) BigCard(st, b.v) else SmallCard(b.v, st) { st.open(b.v) }; is Block.Shorts -> ShortsShelf(st, b.list) } }
             }

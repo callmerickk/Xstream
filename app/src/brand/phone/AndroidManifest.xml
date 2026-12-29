@@ -73,6 +73,8 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+        <!-- Xpress: the sound goes on when it is minimised (XpressBack.kt). -->
+        <service android:name="com.example.streamnest.XpressService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <!-- Home screen widget: Music (MusicHomeScreen.kt). -->
         <receiver
             android:name="com.example.streamnest.MusicWidget"
