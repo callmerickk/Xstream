@@ -2,6 +2,9 @@ Xstream 0.9.59
 
 Music:
 • Covers are sharp from the first song, also for songs you play from search.
+• The next two songs get ready one second into a song, also with the screen off.
+• Drag the handle in Up next to move a song. Hold a song for its menu: play next, remove, download, album, artist and more.
+• Up next, Lyrics, Related, Sound and the song menu open and close with one smooth movement and follow your finger.
 • A song is no longer skipped because of one slow moment.
 
 ---

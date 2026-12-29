@@ -109,15 +109,13 @@ object MusicSound {
     }
 }
 
-/** The Sound panel (smoky glass, like the Up next tray). */
+/** The Sound panel (smoky glass, like the Up next tray). 0.9.59: opens and closes like the tray and follows the finger. */
 @Composable
-fun SoundSheet(onClose: () -> Unit) {
+fun SoundSheet(open: Boolean, onClose: () -> Unit) = MusicSheet(open, onClose) {
     val ctx = LocalContext.current
     val s by MusicSound.state.collectAsState()
     fun set(n: MusicSound.State) = MusicSound.apply(ctx, n)
-    Box(Modifier.fillMaxSize().background(Color(0x66000000)).clickable(onClick = onClose), Alignment.BottomCenter) {
-        Column(Modifier.fillMaxWidth().padding(10.dp).smokyGlass(RoundedCornerShape(30.dp), MusicPerf.lightGlass(ctx))
-            .clickable(enabled = false) {}.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp)) {
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 20.dp)) {
             Text("Sound", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text("Shapes every song, downloads and rooms included", fontSize = 12.5.sp, color = Color(0x99FFFFFF))
             Label("Equaliser")
@@ -144,7 +142,6 @@ fun SoundSheet(onClose: () -> Unit) {
                 listOf(15, 30, 45, 60).forEach { m -> Chip("$m min", false) { MusicPlayer.sleepIn(m * 60_000L); Snack.show("Music stops in $m minutes") } }
             }
         }
-    }
 }
 
 @Composable private fun Label(t: String) = Text(t, Modifier.padding(top = 16.dp, bottom = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xCCFFFFFF))

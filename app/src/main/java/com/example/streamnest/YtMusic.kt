@@ -434,6 +434,22 @@ object YtMusic {
         YtmPage(extractShelves(r), extractItems(r), continuation(r), head?.title ?: browseId, header = head)
     }
 
+    /** 0.9.59: the album a song is from (the link in its own line of the queue answer), or null (e.g. a music video). */
+    suspend fun albumOf(song: YtmItem): YtmItem? = withContext(Dispatchers.IO) {
+        val vid = song.id.removePrefix("yt:")
+        val r = endpoint("next", buildJsonObject { put("videoId", vid); put("isAudioOnly", true) }) ?: return@withContext null
+        var id: String? = null; var name: String? = null
+        walk(r) { o ->
+            o.obj("playlistPanelVideoRenderer")?.takeIf { id == null && it.str("videoId") == vid }?.let { p ->
+                walk(p) { x ->
+                    val b = x.obj("navigationEndpoint")?.obj("browseEndpoint")?.str("browseId")
+                    if (b?.startsWith("MPREb") == true) { if (id == null) id = b; if (name == null) name = x.str("text") }
+                }
+            }
+        }
+        MusicLog.add("album of \"${song.title}\": ${if (id != null) "found" else "none"}")
+        id?.let { YtmItem(YtmKind.ALBUM, it, name ?: song.title, song.subtitle, song.thumb) }
+    }
     suspend fun next(videoId: String, playlistId: String? = null, params: String? = null): YtmNext = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("videoId", videoId); if (playlistId != null) put("playlistId", playlistId); if (params != null) put("params", params)

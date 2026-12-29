@@ -82,6 +82,8 @@ class MusicService : MediaSessionService() {
             .build()
         // 0.9.32: Sound (equaliser, bass, loudness, speed, skip silence) on the player's audio session.
         MusicSound.attach(ctx, player)
+        // 0.9.59: once this song has enough saved ahead, the first 10 s of the next one are loaded too.
+        player.setPreloadConfiguration(androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(10_000_000L))
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioSessionIdChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioSessionId: Int) { MusicSound.rebind(audioSessionId) }
         })
@@ -336,10 +338,11 @@ object MusicPlayer {
                 }
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                     if (mediaItem?.mediaId != retried) retried = null
+                    warmSoon()
                     val own = ownSkip; ownSkip = false
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && !own) { failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) }
                 }
-                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) } }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { warmSoon(); failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) } }
             })
             pending?.invoke(); pending = null
             publish()
@@ -402,31 +405,53 @@ object MusicPlayer {
     // 0.9.22: ~30 s before a song ends, get the NEXT song's audio ready (only that one). Our way first, then the
     // SimpMusic plugin; if both fail the song is quietly taken out of the queue and the one after is readied,
     // so a song that can't play is never seen.
-    private val warmed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var warming = false
     // 0.9.23: the next song is readied as soon as the current one is playing (was: only the last 30 s) and the one after
     // it in the last 90 s. A song is taken out of the queue only after 3 failed tries (10 s, 20 s apart) while YouTube is
     // not limiting; while it is limiting the song just waits and is tried again.
     private val warmFails = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val warmWaitUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** 0.9.59: the next two songs in playing order (shuffle and repeat included). */
+    private fun nextTwo(mc: MediaController): List<Int> {
+        val rep = if (mc.repeatMode == Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        val tl = mc.currentTimeline
+        val cur = mc.currentMediaItemIndex
+        if (tl.isEmpty || cur >= tl.windowCount) return emptyList()
+        val a = tl.getNextWindowIndex(cur, rep, mc.shuffleModeEnabled)
+        if (a == androidx.media3.common.C.INDEX_UNSET || a == cur) return emptyList()
+        val b = tl.getNextWindowIndex(a, rep, mc.shuffleModeEnabled)
+        return if (b == androidx.media3.common.C.INDEX_UNSET || b == cur || b == a) listOf(a) else listOf(a, b)
+    }
+    // 0.9.59: looks every 2 s while music plays, first 1 s into a song. It used to run only while a Music page was on
+    // the screen, so with the screen off the next song was not ready until 85 % of this one.
+    private val warmHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val warmTick = object : Runnable {
+        override fun run() {
+            val mc = controller ?: return
+            if (!mc.isPlaying) return
+            warmNext(mc)
+            warmHandler.postDelayed(this, 2_000L)
+        }
+    }
+    private fun warmSoon() { warmHandler.removeCallbacks(warmTick); warmHandler.postDelayed(warmTick, 1_100L) }
+
     private fun warmNext(mc: MediaController) {
         val dur = mc.duration; val pos = mc.currentPosition
-        if (dur <= 0 || pos < 3_000L || warming || YtDirect.blocked()) return
-        val cur = mc.currentMediaItemIndex
+        // 0.9.59: from the first second (was 3 s), and both of the next two songs (the 2nd was only for the last 90 s),
+        // one after the other so the song playing keeps its internet.
+        if (dur <= 0 || pos < 1_000L || warming || YtDirect.blocked()) return
         val nowMs = System.currentTimeMillis()
         var id: String? = null
-        for (k in 1..2) {
-            val ni = cur + k
+        for (ni in nextTwo(mc)) {
             if (ni >= mc.mediaItemCount) break
-            if (k == 2 && dur - pos > 90_000L) break
             val cand = mc.getMediaItemAt(ni).mediaId
-            if (!cand.startsWith("yt:") || cand in warmed) continue
-            if (YtDirect.cached(cand.removePrefix("yt:"))) { warmed.add(cand); continue }
+            if (!cand.startsWith("yt:")) continue
+            val v = cand.removePrefix("yt:")
+            if (YtDirect.cached(v) || MusicDownloads.saved(v) != null) continue
             if (nowMs < (warmWaitUntil[cand] ?: 0L)) continue
             id = cand; break
         }
         val wid = id ?: return
-        if (!warmed.add(wid)) return
         val vid = wid.removePrefix("yt:")
         warming = true
         scope.launch {
@@ -441,7 +466,6 @@ object MusicPlayer {
                     catch (e: Exception) { why = e.javaClass.simpleName; false }
                 if (ok) { warmFails.remove(wid); MusicLog.add("next song ready · $vid") }
                 else {
-                    warmed.remove(wid)   // 0.9.23: stays eligible; the wait below stops it from being asked again at once
                     if (YtDirect.blocked()) { warmWaitUntil[wid] = System.currentTimeMillis() + 5_000L }
                     else {
                         val n = (warmFails[wid] ?: 0) + 1
@@ -451,13 +475,13 @@ object MusicPlayer {
                             MusicLog.add("next song not ready · $vid · try $n of 3, asking again soon")
                         } else { warmWaitUntil[wid] = System.currentTimeMillis() + 30_000L; appCtx?.let { ctx -> withController(ctx) { c ->
                             val at = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == wid && it > c.currentMediaItemIndex } ?: return@withController
-                            c.removeMediaItem(at)
+                            val gone = c.getMediaItemAt(at).mediaMetadata.title?.toString()   // 0.9.59: read before it is taken out (it named the song after it)
                             queue.value = queue.value.filterIndexed { k, tr -> !(k == at && tr.id == wid) }
+                            c.removeMediaItem(at)
                             // 0.9.23: never silent: say which song was skipped and why.
-                            val title = c.getMediaItemAt(at).mediaMetadata.title?.toString() ?: "A song"
+                            val title = gone ?: "A song"
                             MusicLog.add("next song can't play · $vid · 3 tries failed · skipped · ${why ?: "no source has it"}")
                             android.widget.Toast.makeText(ctx, "Couldn't play \"$title\" — skipped · ${why ?: "no source has it"}", android.widget.Toast.LENGTH_LONG).show()
-                            warmed.add(wid)
                         } } }
                     }
                 }
@@ -690,7 +714,31 @@ object MusicPlayer {
             val t = ytTrack(i); handAdded.add(t.id); mc.addMediaItem(item(t)); queue.value = queue.value + t
         }
     }
-    fun removeAt(i: Int) { MusicLog.add("removed queue item ${i + 1}"); controller?.let { if (i in 0 until it.mediaItemCount && i != it.currentMediaItemIndex) { it.removeMediaItem(i); queue.value = queue.value.toMutableList().apply { if (i < size) removeAt(i) } } } }
+/** The list first, then the player: the player answers at once and reads the list. */
+    fun removeAt(i: Int) {
+        val mc = controller ?: return
+        if (i !in 0 until mc.mediaItemCount || i == mc.currentMediaItemIndex) return
+        MusicLog.add("removed queue item ${i + 1}")
+        queue.value = queue.value.filterIndexed { k, _ -> k != i }
+        mc.removeMediaItem(i)
+    }
+
+    /** 0.9.59: a song in Up next dragged to another place. The song playing goes on, also when it is the one moved. */
+    fun moveItem(from: Int, to: Int): Boolean {
+        val mc = controller ?: return false
+        val q = queue.value
+        if (from == to || from !in q.indices || to !in q.indices) return false
+        if (inRoom()) { Snack.show("The room keeps its own order"); return false }
+        if (q.size != mc.mediaItemCount) { MusicLog.add("up next: not moved, the list and the player differ (${q.size} / ${mc.mediaItemCount})"); return false }
+        MusicLog.add("up next: \"${q[from].title}\" moved ${from + 1} → ${to + 1}")
+        if (from != mc.currentMediaItemIndex) handAdded.add(q[from].id)   // a place chosen by hand is kept when the radio changes
+        queue.value = q.toMutableList().apply { add(to, removeAt(from)) }
+        mc.moveMediaItem(from, to)
+        publish()
+        return true
+    }
+    /** Up next menu: right after the song playing. */
+    fun moveToNext(i: Int) { val cur = controller?.currentMediaItemIndex ?: return; moveItem(i, if (i < cur) cur else cur + 1) }
     fun dismissQueue() { MusicLog.add("up next cleared"); controller?.let { mc -> val at = mc.currentMediaItemIndex; if (mc.mediaItemCount > at + 1) mc.removeMediaItems(at + 1, mc.mediaItemCount); queue.value = queue.value.take(at + 1) } }
 
     /**

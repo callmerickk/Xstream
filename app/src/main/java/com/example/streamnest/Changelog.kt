@@ -15,6 +15,9 @@ val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("
 private val UserReleases get() = listOf(
     Release("0.9.59", "29 Dec 2026", "Sharp covers in Music", listOf(
         "Music: covers are sharp from the first song, also for songs you play from search",
+        "Music: the next two songs get ready one second into a song, also with the screen off",
+        "Music: drag the handle in Up next to move a song. Hold a song for its menu: play next, remove, download, album, artist and more",
+        "Music: Up next, Lyrics, Related, Sound and the song menu open and close with one smooth movement and follow your finger",
         "Music: a song is no longer skipped because of one slow moment",
     )),
     Release("0.9.58", "28 Dec 2026", "Phone control in calls", listOf(
@@ -878,6 +881,8 @@ private val AllReleases get() = listOf(
     Release("0.9.59", "29 Dec 2026", "Music: cover host fix, real lookup timeouts (versionCode 121)", listOf(
         "MusicImages.canSize: *.googleusercontent.com and *.ggpht.com are sized up (yt3.googleusercontent.com was not, so list covers stayed at thumbnail size); songArt accepts it too; 'cover ready' logs host and size",
         "YtDirect.probe cancellable (was blocking past the 2.5 s / 6 s limits); warmNext tries 2 and 3 use force = true (were inside the 40 s failed-memory)",
+        "MusicSheet.kt: one position 0..1 for open, close, back gesture and finger; used by the tray, ItemMenu and SoundSheet. UpNext: own drag (stable keys, edge scroll), MusicPlayer.moveItem / moveToNext, queue set before the player",
+        "warmNext: next two in playing order from 1 s, own 2 s ticker in the background, ExoPlayer preload 10 s; YtMusic.albumOf",
         "MusicCover: leaving the page is not logged as a failure; hero card passes title and artist for the album-cover lookup",
     )),
     Release("0.9.58", "28 Dec 2026", "XcControl: phone control over the call's data channel (versionCode 120)", listOf(
