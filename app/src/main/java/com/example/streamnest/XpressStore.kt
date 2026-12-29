@@ -33,5 +33,8 @@ class XpressStore(ctx: Context, profileId: String) {
     internal fun subStyle(): SubStyle = runCatching { prefs.getString("subs", null)!!.split('|').let { SubStyle(it[0].toFloat(), it[1] == "1", it[2] == "1") } }.getOrDefault(SubStyle())
     internal fun subStyle(s: SubStyle) { prefs.edit().putString("subs", "${s.size}|${if (s.yellow) 1 else 0}|${if (s.box) 1 else 0}").apply() }
 
+    /** The quality every video opens in: [XpressPlayer.MAX], [XpressPlayer.AUTO] or a size (720). */
+    var quality: Int get() = prefs.getInt("quality", XpressPlayer.MAX); set(v) { prefs.edit().putInt("quality", v).apply() }
+
     private companion object { val io = CoroutineScope(SupervisorJob() + Dispatchers.IO) }
 }

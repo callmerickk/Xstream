@@ -139,7 +139,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     fun open(v: XpItem, repeat: Boolean = false) {
         if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) player.seekTo(0); player.play(); return }
         savePlace()
-        item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; quality = MAX; speed = 1f; lang = ""; held = null
+        item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; quality = store.quality; speed = 1f; lang = ""; held = null
         subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f
         MusicPlayer.pauseForVideo()
         load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
@@ -205,6 +205,9 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         player.trackSelectionParameters = now.buildUpon().setOverrideForType(o).setForceHighestSupportedBitrate(quality != AUTO).build()
     }
 
+    /** The quality videos open in from now on; the one playing follows too. */
+    var opensIn by mutableIntStateOf(store.quality); private set
+    fun chooseDefault(q: Int) { opensIn = q; store.quality = q; if (item != null) chooseQuality(q) }
     fun chooseQuality(q: Int) { quality = q; ActLog.add("XPRESS", "${item?.id} · quality ${when (q) { AUTO -> "Auto"; MAX -> "highest"; else -> "${q}p" }}"); apply() }
     fun chooseSpeed(s: Float) { speed = s; player.setPlaybackSpeed(s) }
     /** Hold the picture for 2x; null = let go, the chosen speed comes back. */

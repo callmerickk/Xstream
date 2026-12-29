@@ -13,6 +13,15 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.67", "29 Dec 2026", "Xpress: cards, panels and full channels", listOf(
+        "Xpress Home: each big card shows its whole picture with the title underneath, cards no longer cover each other, and swiping is smoother",
+        "Xpress: pull the small player down to close it",
+        "Xpress full screen starts at 50% brightness, the same setting as Xstream's player (Settings > Playback > Brightness)",
+        "Xpress: choose the quality videos open in, under You > Default quality",
+        "Xpress panels: smaller quality list, clean round edges, and a bar to hold: pull it and the panel folds into its button under your finger",
+        "Xpress: Audio boost and Night mode moved to Audio & Subtitles",
+        "Xpress channels show everything: Home with its rows, Videos, Shorts, Live, Releases, Podcasts, Courses, Playlists, Posts and a search inside the channel, sorted by Latest, Popular or Oldest",
+    )),
     Release("0.9.66", "29 Dec 2026", "Calls: use Xstream together", listOf(
         "Take control without installing anything: when a friend shares their screen in a call, tap the hand, they tap Allow once, and you can use Xstream on their phone",
         "Open a film or series there and the call turns into Watch together, with both of you still talking",

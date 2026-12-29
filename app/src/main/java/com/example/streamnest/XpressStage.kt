@@ -91,7 +91,8 @@ private fun Modifier.stageLayer(st: XpState, g: StageGeo, wide: Boolean): Modifi
         scaleX = z; scaleY = z
         val x0 = g.miniX + (g.miniW - g.pageW * g.k) / 2f; val y0 = g.miniY + (g.miniH - g.pageH * g.k) / 2f
         translationX = lerp(x0, g.pageX, q) - g.pageX - g.pageW * (z - s) / 2f
-        translationY = lerp(y0, g.pageY, q) - g.pageY - up * 26.dp.toPx()
+        translationY = lerp(y0, g.pageY, q) - g.pageY - up * 26.dp.toPx() + st.sink.value
+        alpha = st.sinkAlpha(density)
         shape = RoundedCornerShape((lerp(15f, 26f, q.coerceIn(0f, 1f)).dp.toPx() / z)); clip = true
     }
 
@@ -147,6 +148,8 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
     // The screen's own brightness comes back outside full screen.
     LaunchedEffect(st.full) {
         shown = false; panel.drop(); st.locked = false
+        // Xstream's starting brightness (Settings › Playback › Brightness), or what was set by hand in this visit.
+        if (st.full) (st.bright ?: st.startBright())?.let { b -> act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = b } } }
         if (!st.full) { st.tray.snapTo(0f); act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = -1f } } }
         st.lift.animateTo(0f, xpSpring(0.42f, 0.9f))
     }
@@ -194,7 +197,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                 shown = !shown; touch++; return@awaitEachGesture
             }
             // Taking hold of the picture stops its spring: it can be caught halfway.
-            val page0 = st.page.value
+            val page0 = st.page.value; val sink0 = st.sink.value
             var mode = 0   // 1 brightness/volume · 2 hold speed · 3 pinch · 4 ignore · 5 up next · 6 move the zoomed picture · 7 page ⇄ small · 8 leave / enter full
             val zone = when { start.x < size.width * (0.5f - midW / 2f) -> zones.first; start.x > size.width * (0.5f + midW / 2f) -> zones.third; else -> zones.second }
             // Swipes from the top and bottom edge belong to the phone (status bar, home).
@@ -256,6 +259,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                     }
                     1 -> {
                         level = (level - (c.position.y - c.previousPosition.y) / (size.height * 0.8f)).coerceIn(0f, 1f)
+                        if (zone == "brightness") st.bright = level.coerceAtLeast(0.01f)
                         if (zone == "brightness") act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = level.coerceAtLeast(0.01f) } }
                         else runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (level * maxVol).roundToInt(), 0) }
                         hud = Hud(zone == "brightness", level); c.consume()
@@ -271,7 +275,12 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                         val nx = (zoom.x.value + m.x).coerceIn(-clampX(s), clampX(s)); val ny = (zoom.y.value + m.y).coerceIn(-clampY(s), clampY(s))
                         scope.launch { zoom.x.snapTo(nx); zoom.y.snapTo(ny) }; c.consume()
                     }
-                    7 -> { val to = (page0 - d.y / (g.miniY - g.pageY)).coerceIn(-0.06f, 1.04f); scope.launch { st.page.snapTo(to) }; c.consume() }
+                    7 -> {
+                        // The small player: up opens the page, down takes it away. One pull can do both.
+                        val low = if (small) (sink0 + d.y).coerceAtLeast(0f) else 0f
+                        val to = (page0 - d.y / (g.miniY - g.pageY)).coerceIn(if (small) 0f else -0.06f, 1.04f)
+                        scope.launch { st.sink.snapTo(low); st.page.snapTo(to) }; c.consume()
+                    }
                     8 -> { val to = if (wide) (d.y / (size.height * 0.7f)).coerceIn(0f, 1f) else (d.y / 180.dp.toPx()).coerceIn(-1f, 0f); scope.launch { st.lift.snapTo(to) }; c.consume() }
                 }
             }
@@ -303,7 +312,9 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                     }
                 }
                 5 -> { val open = st.tray.value > 0.3f || vel.y < -900.dp.toPx(); scope.launch { st.tray.animateTo(if (open) 1f else 0f, xpSpring(0.4f, 0.84f), -vel.y / (size.height * 0.55f)) } }
-                7 -> { val v0 = -vel.y / (g.miniY - g.pageY); st.show(st.page.value + v0 * 0.18f > 0.5f, v0) }
+                7 -> if (small && st.sink.value > 0f) {
+                    if (st.sink.value > 44.dp.toPx() || vel.y > 500.dp.toPx()) st.closeSmall(160.dp.toPx(), vel.y) else scope.launch { st.sink.animateTo(0f, xpSpring(0.36f, 0.7f), vel.y) }
+                } else { val v0 = -vel.y / (g.miniY - g.pageY); st.show(st.page.value + v0 * 0.18f > 0.5f, v0) }
                 8 -> {
                     val go = if (wide) st.lift.value > 0.28f || vel.y > 900.dp.toPx() else st.lift.value < -0.3f || vel.y < -700.dp.toPx()
                     if (go) { st.full = !wide } else scope.launch { st.lift.animateTo(0f, xpSpring(0.38f, 0.8f)) }
@@ -312,7 +323,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
         }
     }) {
     // 3 · what is written on it (inside the touch layer, so a pull can also start on a button)
-    if (!small) Box(Modifier.fillMaxSize().stageLayer(st, g, wide).graphicsLayer { alpha = ((st.page.value - 0.7f) / 0.3f).coerceIn(0f, 1f) * (1f - st.tray.value * 1.6f).coerceIn(0f, 1f) * (1f - st.lift.value.coerceAtLeast(0f) * 2f).coerceIn(0f, 1f) }) {
+    if (!small) Box(Modifier.fillMaxSize().stageLayer(st, g, wide).graphicsLayer { alpha = ((st.page.value - 0.7f) / 0.3f).coerceIn(0f, 1f) * (1f - st.tray.value * 1.6f).coerceIn(0f, 1f) * (1f - st.lift.value.coerceAtLeast(0f) * 2f).coerceIn(0f, 1f) * (if (panel.key != null) (1f - panel.p.value * 1.4f).coerceIn(0f, 1f) else 1f) }) {
         Bits(jumpSum, center, hud, p.held, zoom.label)
         val err = if (BuildConfig.SMOKE) null else p.error   // the emulator can't play: its check still needs to see the controls
         when {
@@ -397,6 +408,8 @@ private fun PlayButton(p: XpressPlayer, size: Dp, onTouch: () -> Unit) {
         else Icon(when { p.ended -> Icons.Default.Replay; p.playing -> Icons.Default.Pause; else -> Icons.Default.PlayArrow }, "Play or pause", Modifier.size(size * 0.54f))
     }
 }
+private fun sizeName(s: Int) = if (s >= 4320) "8K" else if (s >= 2160) "4K" else "${s}p"
+internal fun openName(q: Int) = when (q) { XpressPlayer.MAX -> "Highest"; XpressPlayer.AUTO -> "Auto"; else -> sizeName(q) }
 private fun qualityName(p: XpressPlayer) = when { p.quality == XpressPlayer.AUTO -> if (p.size > 0) "Auto ${p.size}p" else "Auto"; p.size > 0 -> "${p.size}p"; else -> "Quality" }
 
 /** On the video page: small set of controls, everything else under More. */
@@ -443,7 +456,7 @@ private fun FullControls(st: XpState, v: XpItem, drag: Float?, onDrag: (Float?) 
                 Text(v.title, fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
                 Text(v.channel, Modifier.padding(top = 2.dp), fontSize = 13.sp, color = Color(0xCCFFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            GlassPill(qualityName(p), Icons.Default.KeyboardArrowDown, Modifier.grows(st.panel, "q")) { st.panel.toggle("q"); onTouch() }
+            GlassPill(qualityName(p), null, Modifier.grows(st.panel, "q"), after = Icons.Default.KeyboardArrowDown) { st.panel.toggle("q"); onTouch() }
             GlassIcon(Icons.Default.Close, "Leave full screen") { st.full = false }
         }
         GlassIcon(Icons.Default.LockOpen, "Lock", Modifier.align(Alignment.CenterStart).padding(start = if (tall) 18.dp else 26.dp), 48.dp) { st.panel.close(); st.locked = true; onTouch() }
@@ -571,14 +584,14 @@ private fun Tray(st: XpState, v: XpItem) {
 
 // ───────────── what is inside the panels ─────────────
 
-internal fun panelWidth(k: String): Dp = when (k) { "q" -> 214.dp; "a" -> 390.dp; "n" -> 350.dp; else -> 396.dp }
+internal fun panelWidth(k: String): Dp = when (k) { "q" -> 250.dp; "dq" -> 330.dp; "a" -> 390.dp; "n" -> 350.dp; else -> 396.dp }
 
 @Composable
 internal fun PanelContent(st: XpState, k: String) {
     val p = st.play
     var sub by remember(k) { mutableStateOf(k) }
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = if (k == "q" || k == "m") 10.dp else 4.dp, bottom = 10.dp)) {
         if (sub != k) Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             XpRoundIcon(Icons.Default.KeyboardArrowLeft, "Back", 26.dp) { sub = k }
             Text(when (sub) { "speed" -> "Speed"; "sleep" -> "Sleep timer"; "info" -> "Info"; else -> "Audio & Subtitles" }, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -586,8 +599,17 @@ internal fun PanelContent(st: XpState, k: String) {
         when (sub) {
             "q" -> {
                 if (p.sizes.isEmpty()) Text("The sizes show once the video starts.", Modifier.padding(10.dp), fontSize = 13.sp, lineHeight = 18.sp, color = XpSub)
-                if (p.autoWorks) Opt("Auto", "follows internet", p.quality == XpressPlayer.AUTO) { p.chooseQuality(XpressPlayer.AUTO); st.panel.close() }
-                p.sizes.forEach { s -> Opt("${s}p", if (s >= 2160) "4K" else "", if (p.quality == XpressPlayer.MAX) p.size == s else p.quality == s) { p.chooseQuality(s); st.panel.close() } }
+                else Grid(3, 38.dp) {
+                    if (p.autoWorks) tile(null, "Auto", "", p.quality == XpressPlayer.AUTO) { p.chooseQuality(XpressPlayer.AUTO); st.panel.close() }
+                    p.sizes.forEach { s -> tile(null, sizeName(s), "", if (p.quality == XpressPlayer.MAX) p.size == s else p.quality == s) { p.chooseQuality(s); st.panel.close() } }
+                }
+            }
+            "dq" -> {
+                Text("Videos open in", Modifier.padding(start = 6.dp, bottom = 8.dp), fontSize = 13.sp, color = XpSub)
+                Grid(3, 40.dp) {
+                    (listOf(XpressPlayer.MAX, XpressPlayer.AUTO) + listOf(2160, 1440, 1080, 720, 480, 360, 240)).forEach { q -> tile(null, openName(q), "", p.opensIn == q) { p.chooseDefault(q); st.panel.close() } }
+                }
+                Text("Auto follows your internet. If a video doesn't have the size, the next lower one opens.", Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp), fontSize = 12.sp, lineHeight = 16.sp, color = XpSub)
             }
             "a" -> AudioSubs(st)
             "n" -> {
@@ -616,8 +638,6 @@ internal fun PanelContent(st: XpState, k: String) {
                     }
                     if (st.full) tile(Icons.Default.AspectRatio, "Picture", listOf("original", "fill", "cinematic")[st.zoom.step]) { st.zoom.free = false; st.zoom.step = (st.zoom.step + 1) % 3 }
                     if (PipState.supported(ctx)) tile(Icons.Default.PictureInPictureAlt, "Small window", "") { st.panel.drop(); (ctx as? Activity)?.let { PipState.enter(it, p.player.videoSize) } }
-                    tile(Icons.Default.VolumeUp, "Audio boost", if (p.boost) on else off) { p.chooseSound(boost = !p.boost) }
-                    if (android.os.Build.VERSION.SDK_INT >= 28) tile(Icons.Default.Hearing, "Night mode", if (p.night) on else off) { p.chooseSound(night = !p.night) }
                     tile(Icons.Default.Repeat, "Repeat", if (p.repeat) on else off) { p.chooseRepeat(!p.repeat) }
                     tile(Icons.Default.Info, "Info", "") { sub = "info" }
                 }
@@ -635,7 +655,13 @@ private fun AudioSubs(st: XpState) {
     var tab by remember { mutableIntStateOf(0) }
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(6.dp)) { listOf("Audio", "Subtitles", "Style").forEachIndexed { i, n -> Box(Modifier.weight(1f)) { Opt(n, "", tab == i, center = true) { tab = i } } } }
     when (tab) {
-        0 -> if (p.langs.size < 2) Text("This video has one soundtrack.", Modifier.padding(10.dp), fontSize = 13.sp, color = XpSub) else Grid { p.langs.forEach { (l, n) -> tile(null, n, "", p.lang == l) { p.chooseLang(l) } } }
+        0 -> {
+            if (p.langs.size > 1) { Grid { p.langs.forEach { (l, n) -> tile(null, n, "", p.lang == l) { p.chooseLang(l) } } }; Spacer(Modifier.height(6.dp)) }
+            Grid {
+                tile(Icons.Default.VolumeUp, "Audio boost", if (p.boost) "on" else "off") { p.chooseSound(boost = !p.boost) }
+                if (android.os.Build.VERSION.SDK_INT >= 28) tile(Icons.Default.Hearing, "Night mode", if (p.night) "on" else "off") { p.chooseSound(night = !p.night) }
+            }
+        }
         1 -> if (p.captions.isEmpty()) Text("This video has no subtitles.", Modifier.padding(10.dp), fontSize = 13.sp, color = XpSub) else Grid {
             tile(null, "Off", "", p.caption == null) { p.chooseCaption(null) }
             p.captions.forEach { c -> tile(null, c.name.substringBefore(" (auto"), if (c.auto) "auto" else "", p.caption == c) { p.chooseCaption(c) } }
@@ -655,11 +681,11 @@ private fun AudioSubs(st: XpState) {
 private class Cell(val icon: ImageVector?, val name: String, val note: String, val on: Boolean, val go: () -> Unit)
 private class Cells { val l = ArrayList<Cell>(); fun tile(icon: ImageVector?, name: String, note: String, on: Boolean = false, go: () -> Unit) { l += Cell(icon, name, note, on, go) } }
 @Composable
-private fun Grid(across: Int = 2, build: Cells.() -> Unit) {
+private fun Grid(across: Int = 2, tall: Dp = 46.dp, build: Cells.() -> Unit) {
     val l = Cells().apply(build).l
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         l.chunked(across).forEach { r -> Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-            r.forEach { c -> Row(Modifier.weight(1f).heightIn(min = 46.dp).press(0.96f, c.go).clip(RoundedCornerShape(14.dp)).background(if (c.on || c.note == "on") Color(0x4DFFFFFF) else Color(0x17FFFFFF)).padding(horizontal = 11.dp, vertical = 6.dp), if (across > 2) Arrangement.Center else Arrangement.Start, Alignment.CenterVertically) {
+            r.forEach { c -> Row(Modifier.weight(1f).heightIn(min = tall).press(0.96f, c.go).clip(RoundedCornerShape(14.dp)).background(if (c.on || c.note == "on") Color(0x4DFFFFFF) else Color(0x17FFFFFF)).padding(horizontal = 11.dp, vertical = 6.dp), if (across > 2) Arrangement.Center else Arrangement.Start, Alignment.CenterVertically) {
                 if (c.icon != null) { Icon(c.icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(9.dp)) }
                 Text(c.name, if (across > 2) Modifier else Modifier.weight(1f), fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (c.note.isNotEmpty()) Text(c.note, Modifier.padding(start = 6.dp), fontSize = 12.sp, color = Color(0xB8FFFFFF), maxLines = 1)
@@ -683,7 +709,7 @@ internal fun MiniBar(st: XpState, v: XpItem, g: StageGeo) {
     val pad = with(den) { 8.dp.toPx() }
     val w = with(den) { (g.pageX * 2 + g.pageW).toDp() - 24.dp }
     Box(Modifier.offset { IntOffset((g.miniX - pad).roundToInt(), (g.miniY - pad).roundToInt()) }.width(w).height(74.dp)
-        .graphicsLayer { alpha = (1f - st.page.value * 2.4f).coerceIn(0f, 1f); translationY = st.page.value.coerceIn(0f, 1f) * -60.dp.toPx() }
+        .graphicsLayer { alpha = (1f - st.page.value * 2.4f).coerceIn(0f, 1f) * st.sinkAlpha(density); translationY = st.page.value.coerceIn(0f, 1f) * -60.dp.toPx() + st.sink.value }
         .xpGlass(RoundedCornerShape(24.dp), Color(0xF01A1214)))
 }
 @Composable
@@ -692,12 +718,12 @@ internal fun MiniText(st: XpState, v: XpItem, g: StageGeo) {
     val w = with(den) { (g.pageX * 2 + g.pageW - g.miniX * 2 - g.miniW).toDp() }
     val seen by remember { derivedStateOf { st.page.value < 0.4f } }
     if (!seen) return
-    Row(Modifier.offset { IntOffset((g.miniX + g.miniW).roundToInt(), g.miniY.roundToInt()) }.width(w).height(with(den) { g.miniH.toDp() }).graphicsLayer { alpha = (1f - st.page.value * 2.4f).coerceIn(0f, 1f) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.offset { IntOffset((g.miniX + g.miniW).roundToInt(), g.miniY.roundToInt()) }.width(w).height(with(den) { g.miniH.toDp() }).graphicsLayer { alpha = (1f - st.page.value * 2.4f).coerceIn(0f, 1f) * st.sinkAlpha(density); translationY = st.sink.value }, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(v.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(st.play.error ?: v.channel, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         XpRoundIcon(if (st.play.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", 26.dp) { st.play.toggle() }
-        XpRoundIcon(Icons.Default.Close, "Close", 22.dp) { st.play.close() }
+        XpRoundIcon(Icons.Default.Close, "Close", 22.dp) { st.closeSmall(160 * den.density, 0f) }
     }
 }

@@ -23,15 +23,22 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-@Serializable enum class XpKind { VIDEO, SHORT, CHANNEL, PLAYLIST }
+@Serializable enum class XpKind { VIDEO, SHORT, CHANNEL, PLAYLIST, POST }
 
 /** One thing on a page: a video, a Short, a channel or a playlist. [meta] = "1.3M views · 2 days ago". */
 @Serializable data class XpItem(
     val kind: XpKind, val id: String, val title: String, val thumb: String = "",
     val channel: String = "", val channelId: String = "", val avatar: String = "",
     val meta: String = "", val badge: String = "", val live: Boolean = false,
+    /** A channel's post: its pictures, a poll's answers, the video or playlist it shows. */
+    val pics: List<String> = emptyList(), val choices: List<String> = emptyList(), val link: XpItem? = null,
 )
-data class XpPage(val items: List<XpItem>, val next: String? = null, val title: String = "", val avatar: String = "")
+/** [sorts]: ways to sort this page (Latest, Popular, Oldest) with the token that asks for each. */
+data class XpPage(val items: List<XpItem>, val next: String? = null, val title: String = "", val avatar: String = "", val sorts: List<Pair<String, String>> = emptyList())
+/** One row of a channel's own Home. [list] = the playlist behind it, if any. */
+data class XpShelf(val title: String, val items: List<XpItem>, val list: String = "")
+/** A channel: who it is, the tabs it really has (name, what to ask for) and its Home. */
+data class XpChannel(val title: String, val avatar: String, val banner: String, val facts: String, val about: String, val tabs: List<Pair<String, String>>, val featured: XpItem?, val shelves: List<XpShelf>)
 /** What the watch page shows under the video. */
 data class XpInfo(val title: String, val views: String, val date: String, val channel: String, val channelId: String,
     val avatar: String, val subs: String, val about: String, val related: List<XpItem>,
@@ -60,8 +67,8 @@ object XpressApi {
     const val LIVE = "EgJAAQ=="
     /** This week's videos, most watched first. */
     private const val WEEK_TOP = "CAMSBAgDEAE="
-    private const val CHANNEL_VIDEOS = "EgZ2aWRlb3PyBgQKAjoA"
-    private const val CHANNEL_SHORTS = "EgZzaG9ydHPyBgUKA5oBAA=="
+    const val CHANNEL_VIDEOS = "EgZ2aWRlb3PyBgQKAjoA"
+    const val CHANNEL_SHORTS = "EgZzaG9ydHPyBgUKA5oBAA=="
 
     // ───────────── requests ─────────────
 
@@ -104,7 +111,7 @@ object XpressApi {
         val out = withContext(Dispatchers.Default) {
             val items = ArrayList<XpItem>()
             collect(root, items)
-            XpPage(items.distinctBy { it.kind.name + it.id }, nextToken(root)?.let { "$endpoint|$it" }, pageTitle(root), pageAvatar(root))
+            XpPage(items.distinctBy { it.kind.name + it.id }, nextToken(root)?.let { "$endpoint|$it" }, pageTitle(root), pageAvatar(root), sorts(root).map { (n, t) -> n to "$endpoint|$t" })
         }
         ActLog.add("XPRESS", "$what · ${out.items.size} items${if (out.next != null) " · more" else ""} · ${System.currentTimeMillis() - t0} ms")
         return out
@@ -131,11 +138,58 @@ object XpressApi {
         ActLog.add("XPRESS", "mix · ${items.size} videos${if (after.isEmpty()) "" else " (more)"}")
         return XpPage(items.distinctBy { it.id }, items.lastOrNull()?.takeIf { it.id != after }?.let { "radio|$id|${it.id}" }, list?.s("title").orEmpty())
     }
-    suspend fun channel(id: String, shorts: Boolean = false): XpPage? =
-        page("channel", "browse", mapOf("browseId" to id, "params" to if (shorts) CHANNEL_SHORTS else CHANNEL_VIDEOS))?.let { p ->
-            // A channel's own videos don't repeat its name and picture on every card.
-            p.copy(items = p.items.map { if (it.channel.isEmpty()) it.copy(channel = p.title, channelId = id, avatar = p.avatar) else it })
+    /** The tabs Xpress can show. The rest (Store, Playables) has nothing to watch. */
+    private val known = setOf("Videos", "Shorts", "Live", "Releases", "Podcasts", "Courses", "Playlists", "Posts", "Search")
+
+    suspend fun about(id: String): XpChannel? {
+        val root = call("browse", mapOf("browseId" to id)) ?: return null
+        return withContext(Dispatchers.Default) {
+            val head = find(root["header"], "pageHeaderViewModel") as? JsonObject
+            val meta = root.o("metadata")?.o("channelMetadataRenderer")
+            val name = meta?.s("title") ?: pageTitle(root); val face = pageAvatar(root)
+            val tabs = (find(root["contents"], "tabs") as? JsonArray).orEmpty().mapNotNull { e -> (e as? JsonObject)?.let { it.o("tabRenderer") ?: it.o("expandableTabRenderer") } }
+            fun mine(l: List<XpItem>) = l.map { if (it.channel.isEmpty()) it.copy(channel = name, channelId = id, avatar = face) else it }.distinctBy { it.kind.name + it.id }
+            var star: XpItem? = null
+            val rows = ArrayList<XpShelf>()
+            fun walk(e: JsonElement) {
+                when (e) {
+                    is JsonArray -> e.forEach(::walk)
+                    is JsonObject -> for ((k, v) in e) {
+                        val o = v as? JsonObject
+                        when {
+                            o == null -> walk(v)
+                            k == "channelVideoPlayerRenderer" -> o.s("videoId")?.let { vid -> star = XpItem(XpKind.VIDEO, vid, text(o["title"]), "https://i.ytimg.com/vi/$vid/hq720.jpg", name, id, face, listOf(text(o["viewCountText"]), text(o["publishedTimeText"])).filter { it.isNotEmpty() }.joinToString(" · ")) }
+                            k == "shelfRenderer" || k == "reelShelfRenderer" || k == "richShelfRenderer" -> {
+                                val l = ArrayList<XpItem>(); (o["content"] ?: o["contents"] ?: o["items"])?.let { collect(it, l) }
+                                val to = (find(o["title"], "browseId") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                                if (l.isNotEmpty()) rows += XpShelf(text(o["title"]), mine(l), to.takeIf { it.startsWith("VL") }.orEmpty())
+                            }
+                            else -> walk(o)
+                        }
+                    }
+                    else -> {}
+                }
+            }
+            tabs.firstOrNull { it.s("title") == "Home" }?.get("content")?.let(::walk)
+            val facts = (find(head?.get("metadata"), "metadataRows") as? JsonArray).orEmpty().flatMap { r -> ((r as? JsonObject)?.get("metadataParts") as? JsonArray).orEmpty().map { text((it as? JsonObject)?.get("text")).trim() } }.filter { it.isNotEmpty() }.joinToString(" · ")
+            XpChannel(name, face, picture(head?.get("banner")), facts, meta?.s("description").orEmpty().trim(),
+                tabs.mapNotNull { t -> val n = t.s("title").orEmpty(); val ask = t.o("endpoint")?.o("browseEndpoint")?.s("params"); if (n in known && ask != null) n to ask else null }, star, rows)
+                .also { ActLog.add("XPRESS", "channel · ${it.tabs.size} tabs · ${it.shelves.size} rows") }
         }
+    }
+
+    /** One tab of a channel; [query] = search inside it. Its own videos carry its name and picture, for the player. */
+    suspend fun channelTab(id: String, ask: String, c: XpChannel?, query: String = ""): XpPage? =
+        page("channel tab", "browse", mapOf("browseId" to id, "params" to ask) + if (query.isEmpty()) emptyMap() else mapOf("query" to query))?.let { p -> own(p, id, c?.title ?: p.title, c?.avatar ?: p.avatar) }
+    fun own(p: XpPage, id: String, name: String, face: String) = p.copy(items = p.items.map { if (it.channel.isEmpty()) it.copy(channel = name, channelId = id, avatar = face) else it })
+
+    private fun sorts(root: JsonObject): List<Pair<String, String>> {
+        val bar = find(root["contents"], "chipBarViewModel") ?: return emptyList()
+        return ((bar as? JsonObject)?.get("chips") as? JsonArray).orEmpty().mapNotNull { e ->
+            val c = (e as? JsonObject)?.o("chipViewModel") ?: return@mapNotNull null
+            (text(c["text"]).ifEmpty { return@mapNotNull null }) to ((find(c, "token") as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null)
+        }.let { if (it.size < 2) emptyList() else it }
+    }
 
     suspend fun suggestions(q: String): List<String> = withContext(Dispatchers.IO) {
         try {
@@ -287,6 +341,8 @@ object XpressApi {
                     k == "lockupViewModel" -> lockup(o)?.let(out::add)
                     k == "shortsLockupViewModel" -> short(o)?.let(out::add)
                     k == "channelRenderer" -> channelCard(o)?.let(out::add)
+                    k == "playlistRenderer" || k == "gridPlaylistRenderer" -> list(o)?.let(out::add)
+                    k == "backstagePostRenderer" -> post(o)?.let(out::add)
                     else -> collect(o, out)
                 }
             }
@@ -321,8 +377,12 @@ object XpressApi {
                 XpItem(XpKind.VIDEO, id, title, thumb, if (named) rows[0].joinToString(" · ") else "", channelIn(meta).orEmpty(), picture(meta["image"]),
                     (if (named) rows.drop(1) else rows).flatten().joinToString(" · "), badge, badge.equals("LIVE", true))
             }
-            type.endsWith("_PLAYLIST") || type.endsWith("_PODCAST") -> XpItem(XpKind.PLAYLIST, id, title, thumb, rows.firstOrNull()?.firstOrNull().orEmpty(), meta = if (id.startsWith("RD")) "Mix for you" else "Playlist", badge = badge)
-            else -> null   // mixes ("radio"), albums, posts: not in this version
+            type.endsWith("_SHORT") -> XpItem(XpKind.SHORT, id, title, thumb, meta = rows.flatten().joinToString(" · "))
+            // Playlists, albums, podcasts, courses, shows: all are lists of videos.
+            listOf("PL", "OL", "RD", "UU", "LL", "WL", "FL").any { id.startsWith(it) } || type.endsWith("_PLAYLIST") || type.endsWith("_PODCAST") -> XpItem(XpKind.PLAYLIST, id, title, thumb,
+                rows.firstOrNull()?.firstOrNull().orEmpty().takeIf { r -> r != "Playlist" && r != "Podcast" && r != "Album" && !r.startsWith("View full") }.orEmpty(),
+                meta = if (id.startsWith("RD")) "Mix for you" else type.substringAfterLast('_').lowercase().replaceFirstChar { it.uppercase() }, badge = badge)
+            else -> null
         }
     }
 
@@ -331,6 +391,23 @@ object XpressApi {
         val over = o.o("overlayMetadata")
         val title = text(over?.get("primaryText")).ifEmpty { o.s("accessibilityText").orEmpty() }
         return XpItem(XpKind.SHORT, id, title, picture(o["thumbnailViewModel"] ?: o["thumbnail"]).ifEmpty { "https://i.ytimg.com/vi/$id/hqdefault.jpg" }, meta = text(over?.get("secondaryText")))
+    }
+
+    private fun list(o: JsonObject): XpItem? {
+        val id = o.s("playlistId") ?: return null
+        val n = o.s("videoCount") ?: text(o["videoCountText"]).filter { it.isDigit() }
+        return XpItem(XpKind.PLAYLIST, id, text(o["title"]).ifEmpty { return null }, picture(o["thumbnailRenderer"] ?: o["thumbnails"] ?: o["thumbnail"]), text(o["shortBylineText"]), meta = if (id.startsWith("OL")) "Album" else "Playlist", badge = if (n.isEmpty()) "" else if (n == "1") "1 video" else "$n videos")
+    }
+
+    private fun post(o: JsonObject): XpItem? {
+        val id = o.s("postId") ?: return null
+        val a = o.o("backstageAttachment")
+        val pics = (a?.o("postMultiImageRenderer")?.get("images") as? JsonArray)?.map { picture(it) } ?: listOfNotNull(a?.o("backstageImageRenderer")?.let { picture(it) })
+        val asks = ((a?.o("pollRenderer") ?: a?.o("quizRenderer"))?.get("choices") as? JsonArray).orEmpty().map { text((it as? JsonObject)?.get("text")) }.filter { it.isNotEmpty() }
+        val inside = ArrayList<XpItem>(); if (a != null) collect(a, inside)
+        val likes = text(o["voteCount"])
+        return XpItem(XpKind.POST, id, text(o["contentText"]), channel = text(o["authorText"]), avatar = picture(o["authorThumbnail"]),
+            meta = listOf(text(o["publishedTimeText"]), if (likes.isEmpty() || likes == "0") "" else "$likes likes").filter { it.isNotEmpty() }.joinToString(" · "), pics = pics.filter { it.isNotEmpty() }, choices = asks, link = inside.firstOrNull())
     }
 
     private fun channelCard(o: JsonObject): XpItem? {

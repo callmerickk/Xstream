@@ -11,7 +11,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -31,13 +33,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -48,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -58,7 +65,6 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sign
 
 // Xpress' look (approved 29 Dec 2026): a nearly black page lit by the video in front, big round pictures, light glass on top,
 // red only for play, progress and the chosen tab. Everything moves on springs and can be caught halfway.
@@ -98,10 +104,11 @@ internal fun GlassIcon(icon: ImageVector, what: String, modifier: Modifier = Mod
 }
 
 @Composable
-internal fun GlassPill(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier, height: Dp = 42.dp, onClick: () -> Unit) {
+internal fun GlassPill(text: String, icon: ImageVector? = null, modifier: Modifier = Modifier, height: Dp = 42.dp, after: ImageVector? = null, onClick: () -> Unit) {
     Row(modifier.height(height).press(0.93f, onClick).xpGlass().padding(horizontal = 15.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         if (icon != null) Icon(icon, null, Modifier.size(20.dp))
         Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (after != null) Icon(after, null, Modifier.size(18.dp))
     }
 }
 
@@ -157,6 +164,19 @@ internal class Morph(private val scope: CoroutineScope) {
         job = scope.launch { p.animateTo(0f, xpSpring(0.30f, 1f)); key = null }
     }
     fun drop() { job?.cancel(); going = false; key = null }
+
+    // Under the finger: [room] = how far the panel travels between open and button, in px.
+    internal var room = 1f
+    /** [d] px towards the button folds the panel, away from it opens it again. */
+    fun pull(d: Float) { if (!going) return; val to = (p.value - d / room).coerceIn(0f, 1.03f); job?.cancel(); scope.launch { p.snapTo(to) } }
+    /** Let go: with [speed] px/s towards the button it closes, else it springs back open. */
+    fun letGo(speed: Float) {
+        if (!going) return
+        if (p.value < 0.74f || (speed > 1_100f && p.value < 0.995f)) {
+            going = false; job?.cancel()
+            job = scope.launch { p.animateTo(0f, xpSpring(0.32f, 0.95f), (-speed / room).coerceIn(-12f, 0f)); key = null }
+        } else { job?.cancel(); job = scope.launch { p.animateTo(1f, xpSpring(0.34f, 0.78f), (-speed / room).coerceIn(-6f, 6f)) } }
+    }
 }
 
 /** The button panel [k] grows out of. It hides while its panel is open: the panel IS the button. */
@@ -178,10 +198,28 @@ internal fun MorphHost(m: Morph, widthOf: (String) -> Dp, content: @Composable (
         val up = from.center.y > fh / 2
         val left = if (from.center.x < fw / 2) from.left.coerceIn(pad, (fw - w - pad).coerceAtLeast(pad)) else (from.right - w).coerceIn(pad, (fw - w - pad).coerceAtLeast(pad))
         val round = with(den) { 26.dp.toPx() }
+        val toward = if (up) 1f else -1f   // the way to the button
+        val hOpen = (if (hNow > 0f) hNow else from.height).coerceAtMost(fh - pad * 2)
+        SideEffect { m.room = (hOpen - from.height).coerceAtLeast(with(den) { 90.dp.toPx() }) }
+        // Pulling anywhere on the panel moves it, once its own list can't scroll further that way.
+        val pull = remember(m, toward) { object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (m.p.value >= 0.999f || source != NestedScrollSource.UserInput) return Offset.Zero
+                m.pull(available.y * toward); return Offset(0f, available.y)
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y * toward <= 0f) return Offset.Zero
+                m.pull(available.y * toward); return Offset(0f, available.y)
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (m.p.value >= 0.999f) return Velocity.Zero
+                m.letGo(available.y * toward); return available
+            }
+        } }
         Box(
             Modifier.layout { measurable, _ ->
                 val p = m.p.value
-                val hh = (if (hNow > 0f) hNow else from.height).coerceAtMost(fh - pad * 2)
+                val hh = hOpen
                 val top = if (up) (from.bottom - hh).coerceAtLeast(pad) else from.top.coerceAtMost(fh - hh - pad).coerceAtLeast(pad)
                 val cw = lerp(from.width, w, p).roundToInt().coerceAtLeast(1); val ch = lerp(from.height, hh, p).roundToInt().coerceAtLeast(1)
                 val pl = measurable.measure(Constraints.fixed(cw, ch))
@@ -189,13 +227,30 @@ internal fun MorphHost(m: Morph, widthOf: (String) -> Dp, content: @Composable (
             }.graphicsLayer {
                 alpha = (m.p.value * 8f).coerceIn(0f, 1f)
                 shape = RoundedCornerShape(lerp(from.height / 2f, round, m.p.value.coerceIn(0f, 1f))); clip = true
-            }.xpGlass(RectangleShape, Color(0xFA1B1215)),
+            }.drawWithContent {
+                // The rim follows the round corners all the way (a square rim was cut off there).
+                drawRect(Color(0xFA1B1215)); drawRect(Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x12FFFFFF))))
+                drawContent()
+                val s = 1.dp.toPx(); val r = lerp(from.height / 2f, round, m.p.value.coerceIn(0f, 1f)).coerceAtMost(size.minDimension / 2f)
+                drawRoundRect(Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color(0x2EFFFFFF), Color(0x38FFFFFF))), Offset(s / 2f, s / 2f), Size(size.width - s, size.height - s), CornerRadius(r - s / 2f), Stroke(s))
+            }.nestedScroll(pull),
         ) {
-            Box(Modifier.wrapContentSize(if (up) Alignment.BottomCenter else Alignment.TopCenter, unbounded = true)
+            Column(Modifier.wrapContentSize(if (up) Alignment.BottomCenter else Alignment.TopCenter, unbounded = true)
                 .width(with(den) { w.toDp() }).heightIn(max = with(den) { (fh - pad * 2).toDp() }).onSizeChanged { h = it.height.toFloat() }
                 .graphicsLayer { alpha = ((m.p.value - 0.35f) / 0.5f).coerceIn(0f, 1f) }
-                .pointerInput(Unit) { detectTapGestures { } }) { content(k) }
+                .pointerInput(Unit) { detectTapGestures { } }) {
+                if (up) Handle(m, toward)
+                Box(Modifier.weight(1f, fill = false)) { content(k) }
+                if (!up) Handle(m, toward)
+            }
         }
+    }
+}
+/** The bar to hold: the panel follows the finger and folds into its button. */
+@Composable
+private fun Handle(m: Morph, toward: Float) {
+    Box(Modifier.fillMaxWidth().height(24.dp).draggable(rememberDraggableState { m.pull(it * toward) }, Orientation.Vertical, startDragImmediately = true, onDragStopped = { v -> m.letGo(v * toward) }), Alignment.Center) {
+        Box(Modifier.size(38.dp, 4.dp).clip(CircleShape).background(Color(0x73FFFFFF)))
     }
 }
 private fun constraints0(v: Float) = v.roundToInt().coerceAtLeast(0)
@@ -236,50 +291,35 @@ internal fun GlassNav(icons: List<Pair<ImageVector, String>>, on: Int, modifier:
 
 // ───────────── the deck on Home ─────────────
 
-/** Big cards on top of each other. The front one follows the finger and flies off with its own speed; the rest move up. */
+/**
+ * Home's big cards, side by side: each shows its whole picture and keeps its own space, the next one peeks in.
+ * A pager carries them (it shares the touch with the page's own scrolling), endless in both directions.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, onOpen: (XpItem) -> Unit, card: @Composable BoxScope.(XpItem) -> Unit) {
+internal fun XpCards(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, card: @Composable (XpItem) -> Unit) {
     if (list.isEmpty()) return
-    val scope = rememberCoroutineScope()
-    val dx = remember { Animatable(0f) }
     val n = list.size
-    val front by rememberUpdatedState(at.mod(n))
-    val setAt by rememberUpdatedState(onAt)
-    val den = LocalDensity.current.density
-    var leaving by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(300.dp).pointerInput(n) {
-        val vt = VelocityTracker()
-        detectHorizontalDragGestures(
-            onDragStart = { vt.resetTracking(); scope.launch { if (leaving) { leaving = false; dx.snapTo(0f); setAt((front + 1) % n) } else dx.stop() } },
-            onDragCancel = { scope.launch { dx.animateTo(0f, xpSpring(0.38f, 0.75f)) } },
-            onDragEnd = {
-                val v = vt.calculateVelocity().x
-                val end = dx.value + v * 0.2f
-                scope.launch {
-                    if (n > 1 && abs(end) > 110 * den) {
-                        leaving = true
-                        dx.animateTo(sign(end) * size.width * 1.25f, xpSpring(0.42f, 1f), v)
-                        if (leaving) { leaving = false; dx.snapTo(0f); setAt((front + 1) % n) }
-                    } else dx.animateTo(0f, xpSpring(0.38f, 0.75f), v)
+    key(n) {
+        val pager = androidx.compose.foundation.pager.rememberPagerState(if (n == 1) 0 else n * 500 + at.mod(n)) { if (n == 1) 1 else n * 1000 }
+        LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { onAt(it % n) } }
+        Column {
+            androidx.compose.foundation.pager.HorizontalPager(
+                pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = if (n == 1) 16.dp else 44.dp), pageSpacing = 14.dp, verticalAlignment = Alignment.Top, beyondViewportPageCount = 1,
+                flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(pager, snapAnimationSpec = xpSpring(0.42f, 0.82f), snapPositionalThreshold = 0.22f),
+            ) { i ->
+                Box(Modifier.graphicsLayer {
+                    // Cards at the side stand a little further back.
+                    val away = abs((pager.currentPage - i) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    val k = 1f - 0.05f * away
+                    scaleX = k; scaleY = k; transformOrigin = TransformOrigin(if (i > pager.currentPage) 0f else 1f, 0.35f)
+                }) { card(list[i % n]) }
+            }
+            if (n > 1) Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.Center) {
+                repeat(n) { d ->
+                    val on by animateFloatAsState(if (pager.currentPage % n == d) 1f else 0f, xpSpring(0.34f, 0.8f), label = "dot")
+                    Box(Modifier.padding(horizontal = 3.dp).height(6.dp).width((6 + 14 * on).dp).clip(CircleShape).background(androidx.compose.ui.graphics.lerp(Color(0x40FFFFFF), XpRed, on.coerceIn(0f, 1f))))
                 }
-            },
-        ) { c, d -> c.consume(); vt.addPosition(c.uptimeMillis, c.position); val to = dx.value + d; scope.launch { dx.snapTo(to) } }
-    }) {
-        for (k in (minOf(n, 3) - 1) downTo 0) {
-            val v = list[(front + k) % n]
-            key(v.id) {
-                Box(Modifier.fillMaxSize().padding(end = 30.dp).graphicsLayer {
-                    if (k == 0) { translationX = dx.value; rotationZ = dx.value / den / 40f }
-                    else {
-                        val q = (k - (abs(dx.value) / (300 * den)).coerceIn(0f, 1f)).coerceAtLeast(0f)
-                        transformOrigin = TransformOrigin(1f, 0.5f)
-                        translationX = q * 14 * den; scaleX = 1f - q * 0.07f; scaleY = scaleX
-                    }
-                }.press(0.985f) { if (k == 0) onOpen(v) }.clip(RoundedCornerShape(28.dp)).background(XpHole).drawWithContent {
-                    // Depth is a plain shade, not see-through layers: light on every phone.
-                    drawContent()
-                    if (k > 0) drawRect(Color.Black.copy(alpha = ((k - (abs(dx.value) / (300 * den)).coerceIn(0f, 1f)) * 0.2f).coerceIn(0f, 0.7f)))
-                }) { card(v) }
             }
         }
     }

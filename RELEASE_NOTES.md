@@ -1,3 +1,15 @@
+Xstream 0.9.67
+
+• Xpress Home: each big card shows its whole picture with the title underneath, cards no longer cover each other, and swiping is smoother.
+• Xpress: pull the small player down to close it.
+• Xpress full screen starts at 50% brightness, the same setting as Xstream's player (Settings > Playback > Brightness).
+• Xpress: choose the quality videos open in, under You > Default quality.
+• Xpress panels: smaller quality list, clean round edges, and a bar to hold: pull it and the panel folds into its button under your finger.
+• Xpress: Audio boost and Night mode moved to Audio & Subtitles.
+• Xpress channels show everything: Home with its rows, Videos, Shorts, Live, Releases, Podcasts, Courses, Playlists, Posts and a search inside the channel, sorted by Latest, Popular or Oldest.
+
+---
+
 Xstream 0.9.65
 
 • Xpress has a new look: big cards you swipe on Home, a page that takes the colour of the video in front, Continue watching, your mixes and a floating glass bar.
