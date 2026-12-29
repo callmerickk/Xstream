@@ -96,6 +96,7 @@ object ActLog {
 
     /** One line: [type] TAP, KEY, SCREEN, NET, PLAY, ROOM, SYNC, VPN, ERROR, APP. */
     fun add(type: String, msg: String) {
+        android.util.Log.i("DEMO", "LOG $type $msg")
         if (BuildConfig.SMOKE && (type == "XPRESS" || type == "MUSIC")) android.util.Log.i("XPRESS", msg)   // emulator check only
         if (app == null) return
         if (!detailed && type in verboseTypes && !importantRx.containsMatchIn(msg)) return

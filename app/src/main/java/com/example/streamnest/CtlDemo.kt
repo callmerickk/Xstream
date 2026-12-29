@@ -17,7 +17,7 @@ object CtlDemo {
     var n = 0; var good = 0
     fun t(what: String, ok: Boolean) { n++; if (ok) good++; Log.i("DEMO", "CTL ${if (ok) "ok" else "FAIL"} $what") }
     var taps = 0; var held = 0; var rows: LazyListState? = null; var text = ""; var sent = 0; var backs = 0; var dialogTaps = 0
-    val dialog = mutableStateOf(false); val sheet = mutableStateOf(false)
+    val dialog = mutableStateOf(false); val pass = mutableStateOf(false); val sheet = mutableStateOf(false)
     fun run(a: ComponentActivity, k: String) {
         when (k) {
             "in" -> { page(a); Thread { runCatching { inside(a) }.onFailure { Log.i("DEMO", "CTL broke $it") } }.start() }
@@ -36,7 +36,7 @@ object CtlDemo {
         Column(Modifier.fillMaxSize().background2().padding(top = 110.dp, start = 24.dp, end = 24.dp)) {
             Button({ taps++ }, Modifier.mark("button")) { Text("Tap me") }
             TextField(v, { v = it; text = it }, Modifier.mark("box"), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send), keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { sent++ }))
-            TextField(p, { p = it }, Modifier.mark("pass"), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+            if (pass.value) TextField(p, { p = it }, Modifier.mark("pass"), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
             LazyColumn(state = rows!!, modifier = Modifier.mark("list").height(260.dp)) { items(200) { Text("Film $it", Modifier.padding(14.dp)) } }
         }
         if (dialog.value) AlertDialog({ dialog.value = false }, { Button({ dialogTaps++; dialog.value = false }, Modifier.mark("yes")) { Text("Yes") } }, text = { Text("A dialog") })
@@ -60,7 +60,7 @@ object CtlDemo {
         a.runOnUiThread { dialog.value = true }; Thread.sleep(1000); h("back"); Thread.sleep(700); t("back closes a dialog", !dialog.value && backs == 0)
         h("back"); Thread.sleep(500); t("back on the page", backs == 1)
         tap("box"); Thread.sleep(1800); h("t 0 Hello wörld 😀"); Thread.sleep(500); t("typing '$text'", text == "Hello wörld 😀"); h("t 1 x"); Thread.sleep(400); t("delete '$text'", text == "Hello wörld x"); h("enter"); Thread.sleep(400); t("send key", sent == 1); Log.i("DEMO", "CTL SHOT i2"); Thread.sleep(2500)
-        tap("pass"); Thread.sleep(1500); t("password covered ${XcControl.covers.value}", XcControl.covers.value == "secret"); val was = taps; tap("button"); t("no taps while covered", taps == was)
+        h("back"); Thread.sleep(800); a.runOnUiThread { pass.value = true }; Thread.sleep(800); tap("pass"); Thread.sleep(1500); t("password covered ${XcControl.covers.value}", XcControl.covers.value == "secret"); val was = taps; tap("button"); t("no taps while covered", taps == was)
         h("back"); Thread.sleep(1500); t("uncovered ${XcControl.covers.value}", XcControl.covers.value == "")
         a.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); Thread.sleep(3500); t("outside: ${XcControl.covers.value}", XcControl.covers.value == "out"); tap("button"); Thread.sleep(300); t("no taps outside", taps == was)
         Log.i("DEMO", "CTL SHOT iout"); for (i in 1..40) { if (XcControl.covers.value == "") break; Thread.sleep(500) }; t("back inside '${XcControl.covers.value}'", XcControl.covers.value == "")
@@ -77,7 +77,7 @@ object CtlDemo {
         am("bob"); XcE2e.key(c); am("ann"); XcE2e.key(c); am("bob"); XcE2e.key(c); am("ann"); t("chat has a key", XcE2e.on(c.id))
         val f = java.io.File(a.cacheDir, "w.jpg"); val bm = android.graphics.Bitmap.createBitmap(900, 1600, android.graphics.Bitmap.Config.ARGB_8888); for (y in 0 until 1600 step 2) for (x in 0 until 900) bm.setPixel(x, y, (x * 7919 xor y * 104729) or (255 shl 24)); f.outputStream().use { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
         var said: String? = "?"; a.runOnUiThread { XcWalls.go { val w = XcWalls.fromUri(a, c.id, android.net.Uri.fromFile(f)); if (w == null) XcWalls.give(a, c.id) { said = it } else said = w } }
-        t("background sent: $said", wait(15) { said != "?" } && said == null); t("sealed in the cloud", FakeCloud.get("imgs/${c.id}/wall").toString().startsWith("\"e:"))
+        wait(15) { said != "?" }; t("background sent: $said", said == null); t("sealed in the cloud", FakeCloud.get("imgs/${c.id}/wall").toString().startsWith("\"e:"))
         val note = FakeCloud.get("inbox/bob").toString(); t("bob is told", note.contains("wall"))
         val p = a.getSharedPreferences("xcWalls", 0); p.edit().clear().commit(); XcWalls.file(a, c.id).delete(); am("bob"); Social.chats.value = emptyList(); FakeCloud.send("PUT", "chats/${c.id}", Api.json.parseToJsonElement("{\"members\":{\"ann\":{\"n\":\"Ann\"},\"bob\":{\"n\":\"Bob\"}},\"ttl\":72}"))
         XcFaces.heard(a, SocialMsg(t = "pic", item = c.id, plan = "wall", from = "ann")); t("bob gets it", wait(12) { XcWalls.kind(a, c.id) == "img" })
