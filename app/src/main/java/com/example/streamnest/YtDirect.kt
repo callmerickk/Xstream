@@ -311,6 +311,26 @@ object YtDirect {
             .post(body.toString().toRequestBody(JSONT)).build()
     }
 
+    /** What else a player answer says about a video (Xpress): its subtitles and the small pictures for the timeline. */
+    class Caption(val lang: String, val name: String, val url: String, val auto: Boolean)
+    class Extras(val captions: List<Caption>, val storyboard: String)
+    val extrasOf = java.util.concurrent.ConcurrentHashMap<String, Extras>()
+    private fun extras(videoId: String, root: JsonObject) {
+        runCatching {
+            fun words(e: kotlinx.serialization.json.JsonElement?): String { val o = e as? JsonObject ?: return ""; return (o["simpleText"] as? JsonPrimitive)?.contentOrNull ?: (o["runs"] as? JsonArray)?.joinToString("") { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull.orEmpty() }.orEmpty() }
+            val caps = (((root["captions"] as? JsonObject)?.get("playerCaptionsTracklistRenderer") as? JsonObject)?.get("captionTracks") as? JsonArray).orEmpty().mapNotNull { e ->
+                val o = e as? JsonObject ?: return@mapNotNull null
+                val url = (o["baseUrl"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val lang = (o["languageCode"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                Caption(lang, words(o["name"]).ifEmpty { langName(lang.substringBefore('-')) }, if (url.startsWith("/")) "https://www.youtube.com$url" else url, (o["kind"] as? JsonPrimitive)?.contentOrNull == "asr")
+            }
+            val spec = (((root["storyboards"] as? JsonObject)?.get("playerStoryboardSpecRenderer") as? JsonObject)?.get("spec") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val old = extrasOf[videoId]
+            if (extrasOf.size > 200) extrasOf.clear()
+            extrasOf[videoId] = Extras(caps.ifEmpty { old?.captions.orEmpty() }, spec.ifEmpty { old?.storyboard.orEmpty() })
+        }
+    }
+
     /** The "streamingData" of a player answer, or null when YouTube refuses (the reason goes to the log). */
     private fun playerAnswer(text: String, c: Client, videoId: String, tag: String = ""): JsonObject? {
         val root = Api.json.parseToJsonElement(text).jsonObject
@@ -327,6 +347,7 @@ object YtDirect {
             return null
         }
         val sd = root["streamingData"] as? JsonObject
+        extras(videoId, root)
         (sd?.get("hlsManifestUrl") as? JsonPrimitive)?.contentOrNull?.let { if (hlsOf.size > 300) hlsOf.clear(); hlsOf[videoId] = Triple(System.currentTimeMillis(), it, c.ua) }
         return sd
     }

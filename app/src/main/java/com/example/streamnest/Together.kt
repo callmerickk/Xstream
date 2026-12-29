@@ -224,6 +224,7 @@ object Together {
     internal fun base(c: String) = "${CloudConfig.DB_URL}/rooms/$c"
 
     internal suspend fun call(method: String, path: String, body: String? = null): String? = withContext(Dispatchers.IO) {
+        if (FakeCloud.db != null) { val p = path.removePrefix(CloudConfig.DB_URL + "/"); val b = body?.replace("{\".sv\":\"timestamp\"}", System.currentTimeMillis().toString()); return@withContext synchronized(FakeCloud) { if (method == "GET") FakeCloud.get(p).toString() else { FakeCloud.send(method, p, b?.let { Api.json.parseToJsonElement(it) }); b ?: "null" } } }
         val t = Cloud.token() ?: return@withContext null
         runCatching {
             val b = Request.Builder().url("$path.json?auth=$t")

@@ -16,13 +16,14 @@ go() { adb shell am force-stop $P; sleep 1; adb shell am start -n $P/$N.Xconnect
 waitshot() { for i in $(seq 1 90); do adb logcat -d -s DEMO | grep -q "SHOT $1" && break; sleep 0.5; done; shot $1; }
 start() { adb shell am force-stop $P; sleep 2; adb logcat -d -s DEMO; adb logcat -c; adb shell am start -n $P/$N.XconnectActivity --es ctl $1; }
 start ask; sleep 6; shot q1
-start in; waitshot i1; waitshot i2; waitshot i3; sleep 8; adb logcat -d -s DEMO; adb logcat -d | grep -E "XCALL|FATAL" | tail -20
+start in; waitshot i1; waitshot i2; waitshot iout; adb shell am start -n $P/$N.XconnectActivity --activity-reorder-to-front; waitshot i3; sleep 8; adb logcat -d -s DEMO; adb logcat -d | grep -E "XCALL|FATAL" | tail -20
+start cloud; for i in $(seq 1 100); do adb logcat -d -s DEMO | grep -q "CLOUD\|broke" && break; sleep 1; done; adb logcat -d -s DEMO; adb logcat -d | grep -E "XCALL|TOGETHER|  XC" | tail -30
 start snd; sleep 22; adb logcat -d -s DEMO
 start call; sleep 5; goo() { adb shell "run-as $P touch files/go_$1 || touch /data/data/$P/files/go_$1; chmod 666 /data/data/$P/files/go_$1"; }
 goo v1; waitshot v1; sleep 6; goo v2; waitshot v2
-adb shell input swipe $((W-150)) 520 $((W+60)) 560 400; sleep 1; adb shell input swipe $((W-160)) 560 $((W-10)) 560 500; sleep 1; goo v3; waitshot v3
-adb shell input tap $((W-15)) $((H/2-240)); sleep 1; goo v4; waitshot v4
-goo v5; waitshot v5; adb shell input swipe $((W-100)) $((H/2)) 200 $((H/2+500)) 900; goo v6; waitshot v6
+adb shell input swipe $((W-60)) 200 $((W-2)) 210 500; sleep 1; goo v3; waitshot v3
+adb shell input tap $((W-14)) $((H/2-90)); sleep 1; goo v4; waitshot v4
+goo v5; waitshot v5; adb shell input swipe $((W-37)) $((H/2)) 60 $((H/2+120)) 900; goo v6; waitshot v6
 goo v7; waitshot v7
 adb logcat -d -s DEMO
 echo "== CRASHES"; adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |Process: com.example" | head -60

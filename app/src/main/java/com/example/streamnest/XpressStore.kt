@@ -28,5 +28,10 @@ class XpressStore(ctx: Context, profileId: String) {
     fun place(id: String): Long = seen.value.firstOrNull { it.item.id == id }?.let { if (it.pos < 10_000 || (it.dur > 0 && it.pos > it.dur * 0.95)) 0L else it.pos } ?: 0L
     fun clear() { seen.value = emptyList(); io.launch { synchronized(this@XpressStore) { file.delete() } } }
 
+    /** How subtitles look: "size|yellow|box". */
+    private val prefs = ctx.getSharedPreferences("xpress", Context.MODE_PRIVATE)
+    internal fun subStyle(): SubStyle = runCatching { prefs.getString("subs", null)!!.split('|').let { SubStyle(it[0].toFloat(), it[1] == "1", it[2] == "1") } }.getOrDefault(SubStyle())
+    internal fun subStyle(s: SubStyle) { prefs.edit().putString("subs", "${s.size}|${if (s.yellow) 1 else 0}|${if (s.box) 1 else 0}").apply() }
+
     private companion object { val io = CoroutineScope(SupervisorJob() + Dispatchers.IO) }
 }

@@ -34,7 +34,11 @@ import java.util.concurrent.TimeUnit
 data class XpPage(val items: List<XpItem>, val next: String? = null, val title: String = "", val avatar: String = "")
 /** What the watch page shows under the video. */
 data class XpInfo(val title: String, val views: String, val date: String, val channel: String, val channelId: String,
-    val avatar: String, val subs: String, val about: String, val related: List<XpItem>)
+    val avatar: String, val subs: String, val about: String, val related: List<XpItem>,
+    val likes: String = "", val chapters: List<XpChapter> = emptyList(), val talk: String? = null)
+data class XpChapter(val at: Long, val title: String)
+data class XpComment(val id: String, val name: String, val avatar: String, val text: String, val date: String, val likes: String, val replies: String)
+data class XpTalk(val list: List<XpComment>, val next: String?, val count: String)
 
 /**
  * Xpress: YouTube's own pages (home, search, channels, playlists, the watch page) read as data and turned into [XpItem]s.
@@ -161,7 +165,56 @@ object XpressApi {
                 avatar = picture(owner?.get("thumbnail")), subs = text(owner?.get("subscriberCountText")),
                 about = text(sec?.get("attributedDescription")).ifEmpty { text(sec?.get("description")) },
                 related = related.filter { it.id != videoId }.distinctBy { it.kind.name + it.id },
+                likes = ((find(find(root, "segmentedLikeDislikeButtonViewModel"), "defaultButtonViewModel") as? JsonObject)?.o("buttonViewModel")?.s("title")).orEmpty().takeIf { t -> t.any(Char::isDigit) }.orEmpty(),
+                chapters = chapters(root), talk = talkToken(two),
             )
+        }
+    }
+
+    private fun chapters(root: JsonObject): List<XpChapter> {
+        val maps = (find(root, "markersMap") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val m = maps.firstOrNull { it.s("key")?.contains("DESCRIPTION") == true && it.o("value")?.get("chapters") != null } ?: maps.firstOrNull { it.o("value")?.get("chapters") != null }
+        return (m?.o("value")?.get("chapters") as? JsonArray).orEmpty().mapNotNull { e ->
+            val c = (e as? JsonObject)?.o("chapterRenderer") ?: return@mapNotNull null
+            XpChapter(c.s("timeRangeStartMillis")?.toLongOrNull() ?: return@mapNotNull null, text(c["title"]))
+        }.distinctBy { it.at }.sortedBy { it.at }.let { if (it.size < 2) emptyList() else it }
+    }
+
+    // ───────────── comments (reading) ─────────────
+
+    private fun talkToken(e: JsonElement?): String? {
+        when (e) {
+            is JsonObject -> {
+                if (e.s("sectionIdentifier") == "comment-item-section") (find(e, "token") as? JsonPrimitive)?.contentOrNull?.let { return it }
+                for (v in e.values) talkToken(v)?.let { return it }
+            }
+            is JsonArray -> for (v in e) talkToken(v)?.let { return it }
+            else -> {}
+        }
+        return null
+    }
+
+    suspend fun talk(token: String): XpTalk? {
+        val root = call("next", mapOf("continuation" to token)) ?: return null
+        return withContext(Dispatchers.Default) {
+            val out = ArrayList<XpComment>()
+            fun walk(e: JsonElement) {
+                when (e) {
+                    is JsonObject -> for ((k, v) in e) {
+                        val o = v as? JsonObject
+                        if (k == "commentEntityPayload" && o != null) {
+                            val p = o.o("properties"); val a = o.o("author"); val t = o.o("toolbar")
+                            val words = text(p?.get("content"))
+                            if (words.isNotEmpty()) out += XpComment(p?.s("commentId") ?: "${out.size}", a?.s("displayName").orEmpty(), a?.s("avatarThumbnailUrl").orEmpty(), words, p?.s("publishedTime").orEmpty(),
+                                t?.s("likeCountNotliked").orEmpty().trim(), t?.s("replyCount").orEmpty().trim())
+                        } else walk(v)
+                    }
+                    is JsonArray -> e.forEach(::walk)
+                    else -> {}
+                }
+            }
+            root["frameworkUpdates"]?.let(::walk)
+            XpTalk(out.distinctBy { it.id }, nextToken(root), text(find(root, "countText")).filter { it.isDigit() || it == ',' || it == '.' })
         }
     }
 

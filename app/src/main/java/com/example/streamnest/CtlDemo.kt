@@ -23,6 +23,7 @@ object CtlDemo {
             "in" -> { page(a); Thread { runCatching { inside(a) }.onFailure { Log.i("DEMO", "CTL broke $it") } }.start() }
             "snd" -> Thread { runCatching { sound() }.onFailure { Log.i("DEMO", "CTL broke $it") } }.start()
             "call" -> Thread { runCatching { call(a) }.onFailure { Log.i("DEMO", "CTL broke $it") } }.start()
+            "cloud" -> { XcControl.init(a); a.setContent { StreamNestTheme { Text("cloud") } }; Thread { kotlinx.coroutines.runBlocking { runCatching { cloud(a) }.onFailure { Log.i("DEMO", "CTL broke $it ${it.stackTrace.take(4)}") } } }.start() }
             "ask" -> { XcControl.init(a); XcControl.asked.value = "rick" to "Rick"; a.setContent { StreamNestTheme { Box(Modifier.fillMaxSize()) { XcControlAsk() } } } }
         }
     }
@@ -62,12 +63,36 @@ object CtlDemo {
         tap("pass"); Thread.sleep(1500); t("password covered ${XcControl.covers.value}", XcControl.covers.value == "secret"); val was = taps; tap("button"); t("no taps while covered", taps == was)
         h("back"); Thread.sleep(1500); t("uncovered ${XcControl.covers.value}", XcControl.covers.value == "")
         a.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); Thread.sleep(3500); t("outside: ${XcControl.covers.value}", XcControl.covers.value == "out"); tap("button"); Thread.sleep(300); t("no taps outside", taps == was)
-        a.startActivity(Intent(a, a.javaClass).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); Thread.sleep(2500); t("back inside '${XcControl.covers.value}'", XcControl.covers.value == "")
+        Log.i("DEMO", "CTL SHOT iout"); for (i in 1..40) { if (XcControl.covers.value == "") break; Thread.sleep(500) }; t("back inside '${XcControl.covers.value}'", XcControl.covers.value == "")
         Log.i("DEMO", "CTL SHOT i3"); Thread.sleep(2500)
         a.runOnUiThread { Call.screenOn.value = false }; Thread.sleep(700); t("share ended = control ended", XcControl.by.value == null); tap("button"); t("nothing after the end", taps == was)
         val m = XcInside.map(0.5f, 0.5f, 720f, 1600f, 2400f, 1080f)!!; t("turned phone, middle", kotlin.math.abs(m.first - 1200) < 2 && kotlin.math.abs(m.second - 540) < 2); t("turned phone, black edge", XcInside.map(0.5f, 0.05f, 720f, 1600f, 2400f, 1080f) == null)
         t("typed", typed("ab", "abc") == (0 to "c") && typed("teh", "the ") == (2 to "he ") && typed("a😀", "a😁") == (1 to "😁") && typed("a😀", "a") == (1 to ""))
         Log.i("DEMO", "CTL INSIDE $good of $n")
+    }
+    private suspend fun cloud(a: ComponentActivity) {
+        fun am(u: String) { Cloud.user.value = CloudUser(u, "$u@t.t", true, false) }
+        suspend fun wait(s: Int, ok: () -> Boolean): Boolean { for (i in 1..s * 5) { if (ok()) return true; kotlinx.coroutines.delay(200) }; return ok() }
+        FakeCloud.db = java.util.TreeMap(); XcE2e.init(a); val c = ChatInfo("dm_ann_bob", mapOf("ann" to "Ann", "bob" to "Bob"), false, "", 72, "ann"); Social.chats.value = listOf(c)
+        am("bob"); XcE2e.key(c); am("ann"); XcE2e.key(c); am("bob"); XcE2e.key(c); am("ann"); t("chat has a key", XcE2e.on(c.id))
+        val f = java.io.File(a.cacheDir, "w.jpg"); val bm = android.graphics.Bitmap.createBitmap(900, 1600, android.graphics.Bitmap.Config.ARGB_8888); for (y in 0 until 1600 step 2) for (x in 0 until 900) bm.setPixel(x, y, (x * 7919 xor y * 104729) or (255 shl 24)); f.outputStream().use { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        var said: String? = "?"; a.runOnUiThread { XcWalls.go { val w = XcWalls.fromUri(a, c.id, android.net.Uri.fromFile(f)); if (w == null) XcWalls.give(a, c.id) { said = it } else said = w } }
+        t("background sent: $said", wait(15) { said != "?" } && said == null); t("sealed in the cloud", FakeCloud.get("imgs/${c.id}/wall").toString().startsWith("\"e:"))
+        val note = FakeCloud.get("inbox/bob").toString(); t("bob is told", note.contains("wall"))
+        val p = a.getSharedPreferences("xcWalls", 0); p.edit().clear().commit(); XcWalls.file(a, c.id).delete(); am("bob"); Social.chats.value = emptyList(); FakeCloud.send("PUT", "chats/${c.id}", Api.json.parseToJsonElement("{\"members\":{\"ann\":{\"n\":\"Ann\"},\"bob\":{\"n\":\"Bob\"}},\"ttl\":72}"))
+        XcFaces.heard(a, SocialMsg(t = "pic", item = c.id, plan = "wall", from = "ann")); t("bob gets it", wait(12) { XcWalls.kind(a, c.id) == "img" })
+        Social.chats.value = listOf(c); FakeCloud.send("PUT", "imgs/${c.id}/wallv", kotlinx.serialization.json.JsonPrimitive("${System.currentTimeMillis() + 300_000};ann;0.3;img")); XcWalls.look(a, c.id)   // Ann's clock runs 5 minutes ahead
+        a.runOnUiThread { XcWalls.clear(a, c.id); XcWalls.give(a, c.id, 3) }; t("a slow clock still wins", wait(10) { FakeCloud.get("imgs/${c.id}/wallv").toString().endsWith("bob;0.35;p3\"") }); Log.i("DEMO", "CTL WALL ${FakeCloud.get("imgs/${c.id}/wallv")}")
+        // The owner's phone: a film under control becomes a room.
+        am("ann"); Together.myName = "Ann"; val code = Together.createCall(); t("call room", code != null && Together.callMode)
+        XcCalls.state.value = null; a.runOnUiThread { Call.linked.value = setOf("bob"); Call.endToEnd.value = true; Call.screenOn.value = true }; kotlinx.coroutines.delay(300)
+        a.runOnUiThread { XcControl.asked.value = "bob" to "Bob"; XcControl.yes() }; t("control on", wait(5) { XcControl.by.value == "bob" })
+        a.runOnUiThread { XcControl.toWatch { RoomState(url = "https://x.test/a.mp4", title = "A film", type = "movie", pos = 5000, playing = true) } }; kotlinx.coroutines.delay(1500); if (Together.callMode) Together.leave()   // no real call here to hang up
+        t("control ended", XcControl.by.value == null); t("watch room open", wait(12) { Together.active() && !Together.callMode }); Log.i("DEMO", "CTL ROOM ${FakeCloud.get("rooms/${Together.code.value}/state")}")
+        // The friend's phone.
+        val room = Together.code.value!!; val st = FakeCloud.get("rooms/$room"); Together.leave(); kotlinx.coroutines.delay(2500); FakeCloud.send("PUT", "rooms/$room", st); am("bob")
+        a.runOnUiThread { Call.endToEnd.value = true; XcControl.take("ann", "Ann"); XcControl.heard("ann", "on in"); XcControl.heard("ann", "watch $room") }; t("friend goes to the room", wait(12) { JoinIntent.code.value == room }); val (js, je) = Together.join(room); t("friend is in: $je", js?.title == "A film")
+        Log.i("DEMO", "CTL CLOUD $good of $n")
     }
     private fun sound() {
         val got = ArrayList<ByteArray>(); val s = XcMediaSound.Sender(XcMediaSound.encoder()) { got += it }
@@ -81,6 +106,7 @@ object CtlDemo {
     private fun call(a: ComponentActivity) {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a).createInitializationOptions()); val f = PeerConnectionFactory.builder().createPeerConnectionFactory()
         fun tr(id: String, y: Int, u: Int, w: Int, h: Int): VideoTrack { val s = f.createVideoSource(false); val v = f.createVideoTrack(id, s); Thread { while (true) { val b = JavaI420Buffer.allocate(w, h); fun fill(p: java.nio.ByteBuffer, c: Int) { while (p.hasRemaining()) p.put(c.toByte()) }; fill(b.dataY, y); fill(b.dataU, u); fill(b.dataV, 120); s.capturerObserver.onFrameCaptured(VideoFrame(b, 0, System.nanoTime()).also { }); Thread.sleep(100) } }.start(); return v }
+        Call::class.java.getDeclaredField("egl").apply { isAccessible = true }.set(Call, EglBase.create())
         val his = tr("his", 120, 160, 720, 1280); val mine = tr("mine", 170, 90, 720, 1280)
         val now = System.currentTimeMillis(); XcControl.init(a)
         a.startActivity(Intent(a, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); 

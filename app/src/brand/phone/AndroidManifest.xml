@@ -166,6 +166,7 @@
             android:icon="@mipmap/ic_xpress"
             android:roundIcon="@mipmap/ic_xpress_round"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density|fontScale|keyboard|navigation"
             android:windowSoftInputMode="adjustResize"
             android:exported="true"

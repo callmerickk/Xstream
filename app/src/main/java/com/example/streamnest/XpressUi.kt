@@ -5,17 +5,13 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -35,26 +31,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -77,15 +68,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal val XpBg = Color(0xFF0F0F0F)
-private val XpCard = Color(0xFF272727)
-private val XpSub = Color(0xFFAAAAAA)
-private val XpRed = Color(0xFFE50914)
-
 // ───────────── state ─────────────
 
 /** One scrolling list and what it has loaded; it outlives its screen, so Back returns to the same place. */
-private class Feed(private val scope: CoroutineScope, private val first: suspend () -> XpPage?, private val moreOf: suspend (String) -> XpPage?) {
+internal class Feed(private val scope: CoroutineScope, private val first: suspend () -> XpPage?, private val moreOf: suspend (String) -> XpPage?) {
     val list = LazyListState()
     var items by mutableStateOf<List<XpItem>>(emptyList()); private set
     var title by mutableStateOf(""); private set
@@ -123,25 +109,54 @@ private class Feed(private val scope: CoroutineScope, private val first: suspend
         }
     }
     val hasMore get() = next != null
+    fun fill(list: List<XpItem>, name: String) { items = list; title = name; loaded = true }
 }
 
-private sealed interface Page {
-    data class Search(val q: String) : Page
-    data class Channel(val id: String, val name: String) : Page
-    data class Playlist(val id: String, val name: String) : Page
-    data object Find : Page
-    data object SignIn : Page
+internal sealed interface XpRoute {
+    data class Search(val q: String) : XpRoute
+    data class Channel(val id: String, val name: String) : XpRoute
+    data class Playlist(val id: String, val name: String) : XpRoute
+    data object Find : XpRoute
+    data object SignIn : XpRoute
 }
 
-private class XpState(val scope: CoroutineScope, val store: XpressStore, val play: XpressPlayer) {
+@Stable
+internal class XpState(val scope: CoroutineScope, val store: XpressStore, val play: XpressPlayer) {
     var tab by mutableIntStateOf(0)
-    val pages = mutableStateListOf<Page>()
-    var big by mutableStateOf(false)     // the watch page is open (false + a video = mini player)
+    val pages = mutableStateListOf<XpRoute>()
+    private var bigNow by mutableStateOf(false)
+    /** The video page is open (false + a video = small player). Setting it springs the picture there. */
+    var big: Boolean get() = bigNow; set(v) { if (v != bigNow || page.targetValue != (if (v) 1f else 0f)) show(v) }
     var full by mutableStateOf(false)
+    var locked by mutableStateOf(false)
+    /** The system's small window (picture in picture) is showing the video. */
+    var pip by mutableStateOf(false)
+    /** 0 = small player, 1 = video page; between = under the finger. */
+    val page = Animatable(0f)
+    /** Full screen being pulled down (above 0) or the page's picture being pulled up into it (below 0). */
+    val lift = Animatable(0f)
+    /** Up next over a full screen video: 0 = away, 1 = open. */
+    val tray = Animatable(0f)
+    val zoom = XpZoom()
+    val panel = Morph(scope)
+    private var style by mutableStateOf(store.subStyle())
+    var subStyle: SubStyle get() = style; set(v) { style = v; store.subStyle(v) }
+    var deckAt by mutableIntStateOf(0)
+    /** What the video page knows about the video playing now. */
+    var info by mutableStateOf<XpInfo?>(null)
+    var infoTried by mutableStateOf(false)
+
+    fun show(open: Boolean, speed: Float = 0f) {
+        bigNow = open
+        if (!open) { full = false; panel.close() }
+        scope.launch { page.animateTo(if (open) 1f else 0f, xpSpring(0.40f, 0.85f), speed) }
+    }
     private val feeds = HashMap<String, Feed>()
 
     fun feed(key: String, moreOf: suspend (String) -> XpPage? = { XpressApi.more(it) }, first: suspend () -> XpPage?): Feed = feeds.getOrPut(key) { Feed(scope, first, moreOf) }
     fun forget() { feeds.clear() }
+    /** A finished list (a shuffled playlist). */
+    fun feedOf(title: String, items: List<XpItem>): Feed = Feed(scope, { XpPage(items, null, title) }, { null }).also { it.fill(items, title) }
 
     /** The mix or playlist being played: its videos follow each other by themselves. */
     var queue by mutableStateOf<Feed?>(null); private set
@@ -150,15 +165,23 @@ private class XpState(val scope: CoroutineScope, val store: XpressStore, val pla
     fun upNext(): XpItem? { val l = queue?.items ?: return null; val i = l.indexOfFirst { it.id == play.item?.id }; return if (i < 0) null else l.drop(i + 1).firstOrNull { it.kind == XpKind.VIDEO } }
     fun playNext() { val n = upNext() ?: return; play.open(n); queue?.let { q -> if (q.items.size - q.items.indexOfFirst { it.id == n.id } < 5) q.more() } }
 
+    /** After this video: the rest of the mix or playlist, else what YouTube puts beside the video. */
+    fun nextList(): List<XpItem> {
+        val q = queue?.items
+        if (q != null) { val i = q.indexOfFirst { it.id == play.item?.id }; return q.drop(i + 1).filter { it.kind == XpKind.VIDEO }.take(30) }
+        return info?.related.orEmpty().filter { it.kind == XpKind.VIDEO }
+    }
+    fun playFrom(v: XpItem) { val q = queue; if (q != null && q.items.any { it.id == v.id }) { openFrom(q, queueName, v); if (q.items.size - q.items.indexOfFirst { it.id == v.id } < 5) q.more() } else open(v) }
+
     fun open(v: XpItem) {
         if (v.kind == XpKind.VIDEO || v.kind == XpKind.SHORT) queue = null
         when (v.kind) {
-            XpKind.CHANNEL -> go(Page.Channel(v.id, v.title))
-            XpKind.PLAYLIST -> go(Page.Playlist(v.id, v.title))
+            XpKind.CHANNEL -> go(XpRoute.Channel(v.id, v.title))
+            XpKind.PLAYLIST -> go(XpRoute.Playlist(v.id, v.title))
             else -> { play.open(v); big = true }
         }
     }
-    fun go(p: Page) { if (pages.lastOrNull() != p) pages.add(p); big = false; full = false }
+    fun go(p: XpRoute) { if (pages.lastOrNull() != p) pages.add(p); big = false; full = false }
     fun watchedChannels(): List<String> = store.seen.value.map { it.item.channel }.filter { it.isNotBlank() }.distinct()
 
     fun home(topic: String): Feed = if (topic == "All") feed("home", moreOf = { t -> if (t.startsWith("mix|")) XpressApi.mix(t.substringAfter('|').toInt(), watchedChannels()) else XpressApi.more(t) }) {
@@ -203,6 +226,9 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
 
     BackHandler(enabled = true) {
         when {
+            st.locked -> Snack.show("Tap the lock to unlock the screen")
+            st.panel.key != null -> st.panel.close()
+            st.tray.value > 0.01f -> st.scope.launch { st.tray.animateTo(0f, xpSpring(0.36f, 0.95f)) }
             st.full -> st.full = false
             st.big -> st.big = false
             st.pages.isNotEmpty() -> st.pages.removeAt(st.pages.lastIndex)
@@ -211,36 +237,66 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
         }
     }
 
-    Box(Modifier.fillMaxSize().background(XpBg)) {
-        if (!st.full) Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (val p = st.pages.lastOrNull()) {
-                    null -> when (st.tab) {
-                        0 -> HomeTab(st)
-                        1 -> ShortsTab(st, active = !st.big, surface = surface)
-                        2 -> SubsTab(st)
-                        else -> YouTab(st, profileName, vm)
+    // What the page says about the video (title, chapters, what's next).
+    LaunchedEffect(st.play.item?.id) { st.info = null; st.infoTried = false; st.play.item?.takeIf { it.kind == XpKind.VIDEO || !shortsOpen }?.let { v -> val i = XpressApi.info(v.id); if (st.play.item?.id == v.id) { st.info = i; st.infoTried = true } } }
+    // Full screen, the end, and no mix: what's next comes up by itself.
+    LaunchedEffect(st.play.ended) { if (st.play.ended && st.full && st.queue == null && st.nextList().isNotEmpty()) st.tray.animateTo(1f, xpSpring(0.42f, 0.86f)) }
+    LaunchedEffect(st.play.item == null) { if (st.play.item == null) { st.full = false; if (st.big) st.big = false } }
+    val pip by XpressPip.on.collectAsState()
+    LaunchedEffect(pip) { if (pip) { st.panel.drop(); st.pip = true } else st.pip = false }
+    val texts = vm?.texts?.collectAsState()?.value.orEmpty()
+
+    CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontFamily = InterFont)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(if (st.full || st.pip) Color.Black else XpBg)) {
+            val den = LocalDensity.current
+            val fw = constraints.maxWidth.toFloat(); val fh = constraints.maxHeight.toFloat()
+            val statusTop = WindowInsets.statusBars.getTop(den).toFloat(); val navLow = WindowInsets.navigationBars.getBottom(den).toFloat()
+            val ratio = st.play.ratio.coerceIn(0.8f, 16f / 9f)
+            val geo = remember(fw, fh, statusTop, navLow, ratio) { with(den) {
+                val w = fw - 20.dp.toPx()
+                StageGeo(10.dp.toPx(), statusTop + 6.dp.toPx(), w, w / ratio, 20.dp.toPx(), fh - navLow - (14 + 60 + 8 + 74 - 8).dp.toPx(), 104.dp.toPx(), 58.dp.toPx())
+            } }
+            val signIn = st.pages.lastOrNull() == XpRoute.SignIn
+            val v = st.play.item
+            val stage = v != null && !shortsOpen && (st.big || !signIn)
+            if (!st.full && !st.pip) {
+                val covered by remember { derivedStateOf { st.page.value > 0.995f } }
+                // Nothing under a fully open video page is drawn.
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (covered && stage) 0f else 1f }) {
+                    when (val p = st.pages.lastOrNull()) {
+                        null -> when (st.tab) {
+                            0 -> HomeTab(st)
+                            1 -> ShortsTab(st, active = !st.big, surface = surface)
+                            2 -> SubsTab(st)
+                            else -> YouTab(st, profileName, vm)
+                        }
+                        is XpRoute.Search -> SearchPage(st, p.q)
+                        is XpRoute.Channel -> ChannelPage(st, p)
+                        is XpRoute.Playlist -> PlaylistPage(st, p)
+                        XpRoute.Find -> FindPage(st)
+                        XpRoute.SignIn -> SignInPage(st, profileId)
                     }
-                    is Page.Search -> SearchPage(st, p.q)
-                    is Page.Channel -> ChannelPage(st, p)
-                    is Page.Playlist -> PlaylistPage(st, p)
-                    Page.Find -> FindPage(st)
-                    Page.SignIn -> SignInPage(st, profileId)
+                }
+                val typing = WindowInsets.ime.getBottom(den) > 0
+                if (!signIn && !typing) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(150.dp).graphicsLayer { alpha = 1f - st.page.value.coerceIn(0f, 1f) }.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xD90B0809)))))
+                    GlassNav(listOf(Icons.Default.Home to "Home", Icons.Default.Bolt to "Shorts", Icons.Default.Subscriptions to "Subscriptions", Icons.Default.Person to "You"), if (st.pages.isEmpty()) st.tab else -1,
+                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp).graphicsLayer { translationY = (if (stage) st.page.value else 0f).coerceIn(0f, 1f) * 140.dp.toPx() }) { i ->
+                        if (st.tab == i && st.pages.isEmpty()) { if (i == 0) st.scope.launch { st.home("All").list.animateScrollToItem(0) } }
+                        else { if (st.tab == 1 && !st.big) st.play.close(); st.pages.clear(); st.tab = i }
+                    }
+                }
+                if (stage) {
+                    WatchPage(st, v!!, geo)
+                    MiniBar(st, v, geo)
                 }
             }
-            if (st.pages.lastOrNull() != Page.SignIn) {
-                val v = st.play.item
-                if (v != null && !st.big && !shortsOpen) MiniPlayer(st, v, surface)
-                BottomBar(st)
-            }
-        }
-        AnimatedVisibility(st.big && st.play.item != null, enter = fadeIn(), exit = fadeOut()) {
-            st.play.item?.let { WatchPage(st, it, if (st.big) surface else XpNoSurface) }
+            if (stage) Stage(st, v!!, geo, texts, surface)
+            if (stage && !st.full && !st.pip) MiniText(st, v!!, geo)
+            if (!st.pip) MorphHost(st.panel, ::panelWidth) { PanelContent(st, it) }
         }
     }
 }
-
-private val XpNoSurface: @Composable () -> Unit = {}
 
 @Composable
 private fun XpSurface(play: XpressPlayer) {
@@ -251,59 +307,32 @@ private fun XpSurface(play: XpressPlayer) {
     )
 }
 
-/** A tap that answers: the thing shrinks a little under the finger (springs back). */
-private fun Modifier.press(scaleTo: Float = 0.97f, onClick: () -> Unit): Modifier = composed {
-    val src = remember { MutableInteractionSource() }
-    val down by src.collectIsPressedAsState()
-    val k by animateFloatAsState(if (down) scaleTo else 1f, spring(dampingRatio = 0.6f, stiffness = 700f), label = "press")
-    graphicsLayer { scaleX = k; scaleY = k }.clickable(src, null, onClick = onClick)
-}
-
-@Composable
-private fun RoundIcon(icon: ImageVector, what: String, size: Dp = 24.dp, tint: Color = Color.White, onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).press(0.85f, onClick), Alignment.Center) { Icon(icon, what, Modifier.size(size), tint = tint) }
-}
-
 // ───────────── bars ─────────────
 
 @Composable
-private fun TopBar(st: XpState) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().height(54.dp).padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        XpressLogo(32.dp)
-        Spacer(Modifier.width(8.dp))
-        Text(androidx.compose.ui.text.buildAnnotatedString {
-            pushStyle(androidx.compose.ui.text.SpanStyle(color = XpRed)); append("X"); pop(); append("press")
-        }, Modifier.weight(1f), fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = (-0.8).sp)
-        RoundIcon(Icons.Default.Search, "Search") { st.go(Page.Find) }
+private fun TopBar(st: XpState, title: String? = null) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        if (title != null) Text(title, Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp, maxLines = 1)
+        else {
+            XpressLogo(34.dp)
+            Text(androidx.compose.ui.text.buildAnnotatedString {
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = XpRed)); append("X"); pop(); append("press")
+            }, Modifier.weight(1f), fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 25.sp, letterSpacing = (-1.1).sp)
+        }
+        GlassIcon(Icons.Default.Search, "Search") { st.go(XpRoute.Find) }
     }
 }
 
 @Composable
 private fun BackBar(st: XpState, title: String, onTitle: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { st.pages.removeLastOrNull2() }
+    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlassIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { st.pages.removeLastOrNull2() }
         Text(title, Modifier.weight(1f).padding(horizontal = 6.dp).then(if (onTitle != null) Modifier.clickable(onClick = onTitle) else Modifier), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        RoundIcon(Icons.Default.Search, "Search") { st.go(Page.Find) }
+        GlassIcon(Icons.Default.Search, "Search") { st.go(XpRoute.Find) }
     }
 }
 /** Kotlin's removeLastOrNull on old Androids. */
 private fun <T> MutableList<T>.removeLastOrNull2() { if (isNotEmpty()) removeAt(lastIndex) }
-
-@Composable
-private fun BottomBar(st: XpState) {
-    Row(Modifier.fillMaxWidth().background(XpBg).navigationBarsPadding().height(54.dp)) {
-        listOf("Home" to Icons.Default.Home, "Shorts" to Icons.Default.Bolt, "Subscriptions" to Icons.Default.Subscriptions, "You" to Icons.Default.AccountCircle).forEachIndexed { i, (name, icon) ->
-            val on = st.tab == i && st.pages.isEmpty()
-            Column(Modifier.weight(1f).fillMaxHeight().press(0.9f) {
-                if (on) { if (i == 0) st.scope.launch { st.home("All").list.animateScrollToItem(0) } }
-                else { if (st.tab == 1 && !st.big) st.play.close(); st.pages.clear(); st.tab = i }
-            }, Arrangement.Center, Alignment.CenterHorizontally) {
-                Icon(icon, name, Modifier.size(24.dp), tint = if (on) Color.White else XpSub)
-                Text(name, fontSize = 10.sp, color = if (on) Color.White else XpSub, maxLines = 1)
-            }
-        }
-    }
-}
 
 // ───────────── lists ─────────────
 
@@ -318,12 +347,12 @@ private fun blocks(items: List<XpItem>): List<Block> {
 }
 
 @Composable
-private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: String? = null, empty: String = "Nothing here yet.", header: (@Composable () -> Unit)? = null) {
+private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: String? = null, empty: String = "Nothing here yet.", hide: Set<String> = emptySet(), header: (@Composable () -> Unit)? = null) {
     LaunchedEffect(f) { f.start() }
-    val rows = remember(f.items) { blocks(f.items) }
+    val rows = remember(f.items, hide) { blocks(if (hide.isEmpty()) f.items else f.items.filter { it.id !in hide }) }
     val nearEnd by remember(f) { derivedStateOf { val i = f.list.layoutInfo; (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 5 } }
     LaunchedEffect(f, nearEnd, f.items.size) { if (nearEnd && f.loaded) f.more() }
-    LazyColumn(Modifier.fillMaxSize(), state = f.list, contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = f.list, contentPadding = PaddingValues(bottom = 190.dp)) {
         if (header != null) item(key = "header") { header() }
         itemsIndexed(rows, key = { i, b -> when (b) { is Block.One -> b.v.kind.name + b.v.id; is Block.Shorts -> "shorts$i" + b.list[0].id } }) { _, b ->
             when (b) {
@@ -339,7 +368,7 @@ private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: Str
             f.failed && rows.isEmpty() -> item { Message("Couldn't load this page.", "Try again") { f.reload() } }
             f.loading && rows.isEmpty() -> items(4) { Skeleton() }
             f.loading || (f.hasMore && rows.isNotEmpty()) -> item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), color = XpRed, strokeWidth = 2.5.dp) } }
-            f.loaded && rows.isEmpty() -> item { Message(empty) }
+            f.loaded && rows.isEmpty() && f.items.isEmpty() -> item { Message(empty) }
         }
     }
 }
@@ -348,13 +377,13 @@ private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: Str
 private fun Message(text: String, button: String? = null, onClick: () -> Unit = {}) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text, fontSize = 15.sp, color = XpSub, textAlign = TextAlign.Center)
-        if (button != null) { Spacer(Modifier.height(18.dp)); Pill(button, true, onClick) }
+        if (button != null) { Spacer(Modifier.height(18.dp)); XpPill(button, true, onClick) }
     }
 }
 
 @Composable
-private fun Pill(text: String, strong: Boolean, onClick: () -> Unit) {
-    Box(Modifier.press(0.94f, onClick).clip(CircleShape).background(if (strong) Color.White else XpCard).padding(horizontal = 18.dp, vertical = 10.dp)) {
+internal fun XpPill(text: String, strong: Boolean, onClick: () -> Unit) {
+    Box(Modifier.press(0.94f, onClick).clip(CircleShape).background(if (strong) XpInk else Color(0x2EFFFFFF)).padding(horizontal = 18.dp, vertical = 11.dp)) {
         Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (strong) Color.Black else Color.White, maxLines = 1)
     }
 }
@@ -362,37 +391,37 @@ private fun Pill(text: String, strong: Boolean, onClick: () -> Unit) {
 @Composable
 private fun Skeleton() {
     Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF1C1C1C)))
+        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole))
         Row(Modifier.padding(12.dp)) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0xFF1C1C1C)))
+            Box(Modifier.size(38.dp).clip(CircleShape).background(XpHole))
             Column(Modifier.padding(start = 12.dp)) {
-                Box(Modifier.fillMaxWidth(0.9f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF1C1C1C)))
-                Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.55f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF1C1C1C)))
+                Box(Modifier.fillMaxWidth(0.9f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(XpHole))
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.55f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(XpHole))
             }
         }
     }
 }
 
 @Composable
-private fun Thumb(st: XpState?, v: XpItem, modifier: Modifier) {
-    Box(modifier.background(Color(0xFF1C1C1C))) {
+internal fun Thumb(st: XpState?, v: XpItem, modifier: Modifier) {
+    Box(modifier.background(XpHole)) {
         AsyncImage(v.thumb.ifEmpty { "https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (v.badge.isNotEmpty()) Text(v.badge, Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(if (v.live) XpRed else Color(0xCC000000)).padding(horizontal = 5.dp, vertical = 2.dp),
+        if (v.badge.isNotEmpty()) Text(v.badge, Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 13.dp).clip(RoundedCornerShape(9.dp)).background(if (v.live) XpRed else Color(0xCC0B0809)).padding(horizontal = 7.dp, vertical = 2.dp),
             fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         val seen = st?.store?.seen?.collectAsState()?.value?.firstOrNull { it.item.id == v.id }
-        if (seen != null && seen.dur > 0 && seen.pos > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth((seen.pos.toFloat() / seen.dur).coerceIn(0.02f, 1f)).height(3.dp).background(XpRed))
+        if (seen != null && seen.dur > 0 && seen.pos > 0) Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 6.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x4DFFFFFF))) { Box(Modifier.fillMaxWidth((seen.pos.toFloat() / seen.dur).coerceIn(0.02f, 1f)).fillMaxHeight().clip(CircleShape).background(XpRed)) }
     }
 }
 
 @Composable
 private fun BigCard(st: XpState, v: XpItem) {
-    Column(Modifier.fillMaxWidth().press(0.985f) { st.open(v) }.padding(bottom = 14.dp)) {
-        Thumb(st, v, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-        Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).press(0.975f) { st.open(v) }.padding(bottom = 20.dp)) {
+        Thumb(st, v, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)))
+        Row(Modifier.padding(start = 2.dp, end = 2.dp, top = 10.dp)) {
             if (v.avatar.isNotEmpty()) AsyncImage(v.avatar, v.channel, Modifier.padding(end = 12.dp).size(38.dp).clip(CircleShape).background(XpCard)
-                .clickable(enabled = v.channelId.isNotEmpty()) { st.go(Page.Channel(v.channelId, v.channel)) }, contentScale = ContentScale.Crop)
+                .clickable(enabled = v.channelId.isNotEmpty()) { st.go(XpRoute.Channel(v.channelId, v.channel)) }, contentScale = ContentScale.Crop)
             Column {
-                Text(v.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(v.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(listOf(v.channel, v.meta).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.padding(top = 3.dp), fontSize = 12.sp, lineHeight = 16.sp, color = XpSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -401,10 +430,11 @@ private fun BigCard(st: XpState, v: XpItem) {
 
 @Composable
 private fun SmallCard(v: XpItem, st: XpState? = null, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().press(0.98f, onClick).padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Thumb(st, v, Modifier.width(158.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
+    val now = st?.play?.item?.id == v.id
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).press(0.98f, onClick).clip(RoundedCornerShape(22.dp)).background(if (now) Color(0x24FFFFFF) else Color.Transparent).padding(6.dp)) {
+        Thumb(st, v, Modifier.width(150.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
         Column(Modifier.padding(start = 12.dp, top = 2.dp)) {
-            Text(v.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(v.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = if (now) Color(0xFFFF6B73) else Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (v.channel.isNotEmpty()) Text(v.channel, Modifier.padding(top = 3.dp), fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (v.meta.isNotEmpty()) Text(v.meta, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -425,13 +455,13 @@ private fun ChannelRow(v: XpItem, onClick: () -> Unit) {
 @Composable
 private fun ShortsShelf(st: XpState, list: List<XpItem>) {
     Column(Modifier.padding(bottom = 18.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Bolt, null, Modifier.size(22.dp), tint = XpRed)
             Text("Shorts", Modifier.padding(start = 6.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list, key = { it.id }) { v ->
-                Box(Modifier.width(152.dp).aspectRatio(9f / 16f).press { st.open(v) }.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C1C1C))) {
+                Box(Modifier.width(152.dp).aspectRatio(9f / 16f).press { st.open(v) }.clip(RoundedCornerShape(20.dp)).background(XpHole)) {
                     AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(8.dp)) {
                         Text(v.title, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -445,10 +475,10 @@ private fun ShortsShelf(st: XpState, list: List<XpItem>) {
 
 @Composable
 private fun Chips(names: List<String>, on: String, onPick: (String) -> Unit) {
-    LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(names) { n ->
-            Box(Modifier.press(0.92f) { onPick(n) }.clip(RoundedCornerShape(8.dp)).background(if (n == on) Color.White else XpCard).padding(horizontal = 12.dp, vertical = 7.dp)) {
-                Text(n, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (n == on) Color.Black else Color.White)
+            Box(Modifier.height(36.dp).press(0.92f) { onPick(n) }.then(if (n == on) Modifier.clip(CircleShape).background(XpInk) else Modifier.xpGlass()).padding(horizontal = 14.dp), Alignment.Center) {
+                Text(n, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (n == on) Color(0xFF17090B) else Color.White)
             }
         }
     }
@@ -459,12 +489,79 @@ private fun Chips(names: List<String>, on: String, onPick: (String) -> Unit) {
 @Composable
 private fun HomeTab(st: XpState) {
     var topic by rememberSaveableTopic()
-    Column {
-        TopBar(st)
-        Chips(listOf("All", "Music", "Live", "Movies", "Comedy", "Gaming", "Cricket", "News", "Tech", "Podcasts"), topic) { topic = it }
-        FeedList(st, st.home(topic))
+    val f = st.home(topic)
+    val seen by st.store.seen.collectAsState()
+    val front = remember(f.items) { f.items.filter { it.kind == XpKind.VIDEO }.take(6) }
+    val mixes = remember(f.items) { f.items.filter { it.kind == XpKind.PLAYLIST && it.id.startsWith("RD") } }
+    val hide = remember(front, mixes) { (front + mixes).mapTo(HashSet()) { it.id } }
+    val going = remember(seen) { seen.filter { it.item.kind == XpKind.VIDEO && it.dur > 0 && it.pos > 10_000 && it.pos < it.dur * 0.95 }.take(12).map { it.item } }
+    LaunchedEffect(topic) { st.deckAt = 0 }
+    Box {
+        Ambient((front.getOrNull(if (front.isEmpty()) 0 else st.deckAt.mod(front.size)))?.thumb)
+        Column {
+            TopBar(st)
+            Chips(listOf("All", "Music", "Live", "Movies", "Comedy", "Gaming", "Cricket", "News", "Tech", "Podcasts"), topic) { topic = it }
+            FeedList(st, f, hide = hide) {
+                Column {
+                    Spacer(Modifier.height(6.dp))   // never empty: the list must start at the deck, also when it arrives later
+                    if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 46.dp).fillMaxWidth().height(300.dp).clip(RoundedCornerShape(28.dp)).background(XpHole))
+                    if (front.isNotEmpty()) { XpDeck(front, st.deckAt, { st.deckAt = it }, { st.open(it) }) { FrontCard(st, it, going) } }
+                    if (topic == "All") {
+                        if (going.isNotEmpty()) { XpSectionTitle("Continue watching"); VideoRow(st, going, 196.dp) }
+                        if (mixes.isNotEmpty()) { XpSectionTitle("Your mixes"); LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(mixes, key = { it.id }) { MixCard(it) { st.open(it) } } } }
+                    }
+                    if (front.isNotEmpty()) XpSectionTitle(if (topic == "All") "For you" else topic)
+                }
+            }
+        }
     }
 }
+
+/** A card of the deck: the picture fills it, the words stand on its shade. */
+@Composable
+private fun BoxScope.FrontCard(st: XpState, v: XpItem, going: List<XpItem>) {
+    AsyncImage(v.thumb.ifEmpty { "https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    Box(Modifier.fillMaxSize().background(XpShade))
+    val tag = if (v.live) "Live now" else if (going.any { it.id == v.id }) "Carry on watching" else null
+    if (tag != null) Text(tag, Modifier.padding(14.dp).then(if (v.live) Modifier.clip(CircleShape).background(XpRed) else Modifier.xpGlass()).padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 82.dp, bottom = 18.dp)) {
+        Text(v.title, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(listOf(v.channel, if (v.live) "" else v.badge).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.padding(top = 4.dp), fontSize = 13.sp, color = Color(0xCCFFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 18.dp).size(52.dp).clip(CircleShape).background(XpPlay), Alignment.Center) { Icon(Icons.Default.PlayArrow, null, Modifier.size(29.dp)) }
+}
+
+/** A mix holds many videos: two cards peek out behind it, in its own colour. */
+@Composable
+private fun MixCard(v: XpItem, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    var c by remember(v.thumb) { mutableStateOf(XpCard) }
+    LaunchedEffect(v.thumb) { XpTint.of(ctx, v.thumb)?.let { c = it } }
+    Box(Modifier.width(168.dp).height(130.dp).press(0.96f, onClick)) {
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(0.82f).height(40.dp).clip(RoundedCornerShape(16.dp)).background(c.copy(alpha = 0.5f)))
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).fillMaxWidth(0.91f).height(40.dp).clip(RoundedCornerShape(18.dp)).background(c))
+        Box(Modifier.padding(top = 11.dp).fillMaxSize().clip(RoundedCornerShape(20.dp)).background(XpHole)) {
+            AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(XpShade))
+            Text(v.title, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 50.dp, bottom = 11.dp), fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.align(Alignment.BottomEnd).padding(9.dp).size(34.dp).clip(CircleShape).background(XpPlay), Alignment.Center) { Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun VideoRow(st: XpState, list: List<XpItem>, w: Dp) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(list, key = { it.kind.name + it.id }) { v ->
+            Column(Modifier.width(w).press { st.open(v) }) {
+                Thumb(st, v, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp)))
+                Text(v.title, Modifier.padding(top = 8.dp), fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(v.channel.ifEmpty { v.meta }, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 @Composable private fun rememberSaveableTopic() = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
 
 @Composable
@@ -472,17 +569,32 @@ private fun SignInCard(st: XpState, text: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text, fontSize = 16.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
         Text("Your sign-in stays on this phone. Xstream Music uses the same one.", Modifier.padding(top = 8.dp, bottom = 20.dp), fontSize = 13.sp, color = XpSub, textAlign = TextAlign.Center)
-        Pill("Sign in with Google", true) { st.go(Page.SignIn) }
+        XpPill("Sign in with Google", true) { st.go(XpRoute.SignIn) }
     }
 }
 
 @Composable
 private fun SubsTab(st: XpState) {
     val acct by MusicAccount.current.collectAsState()
-    Column {
-        TopBar(st)
-        if (!acct.signedIn) SignInCard(st, "Sign in to see new videos from the channels you follow.")
-        else FeedList(st, st.feed("subs") { XpressApi.browse("FEsubscriptions") }, empty = "No new videos from your channels.")
+    val f = st.feed("subs") { XpressApi.browse("FEsubscriptions") }
+    Box {
+        Ambient(if (acct.signedIn) f.items.firstOrNull { it.kind == XpKind.VIDEO }?.thumb else null, 0.42f)
+        Column {
+            TopBar(st, "Subscriptions")
+            if (!acct.signedIn) SignInCard(st, "Sign in to see new videos from the channels you follow.")
+            else FeedList(st, f, empty = "No new videos from your channels.") {
+                // The channels with something new, newest first.
+                val who = remember(f.items) { f.items.filter { it.channelId.isNotEmpty() && it.avatar.isNotEmpty() }.distinctBy { it.channelId }.take(24) }
+                LazyRow(Modifier.padding(top = 6.dp, bottom = 20.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(who, key = { it.channelId }) { c ->
+                        Column(Modifier.width(64.dp).press(0.92f) { st.go(XpRoute.Channel(c.channelId, c.channel)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(64.dp).border(2.dp, XpRed, CircleShape), Alignment.Center) { AsyncImage(c.avatar, null, Modifier.size(56.dp).clip(CircleShape).background(XpCard), contentScale = ContentScale.Crop) }
+                            Text(c.channel, Modifier.padding(top = 6.dp), fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -491,10 +603,11 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?) {
     val acct by MusicAccount.current.collectAsState()
     val seen by st.store.seen.collectAsState()
     val ctx = LocalContext.current
+    Box { Ambient(seen.firstOrNull()?.item?.thumb, 0.42f)
     Column(Modifier.fillMaxSize()) {
-        TopBar(st)
+        TopBar(st, "You")
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(16.dp).fillMaxWidth().xpGlass(RoundedCornerShape(26.dp), Color(0x801A1214)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 val p = vm?.current?.collectAsState()?.value
                 if (vm != null && p != null) ProfileAvatar(vm, p, 64.dp) else Icon(Icons.Default.AccountCircle, null, Modifier.size(64.dp), tint = XpSub)
                 Column(Modifier.padding(start = 14.dp)) {
@@ -510,39 +623,24 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?) {
                 Shelf(st, "Liked videos", st.feed("liked") { XpressApi.browse("VLLL") }, "VLLL")
             }
             if (seen.isNotEmpty()) {
-                Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Watched in Xpress", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("Clear", Modifier.press { st.store.clear() }.padding(8.dp), fontSize = 13.sp, color = XpSub)
-                }
+                XpSectionTitle("Watched in Xpress", "Clear") { st.store.clear() }
                 seen.take(30).forEach { s -> SmallCard(s.item, st) { st.open(s.item) } }
             }
             if (acct.signedIn) Box(Modifier.padding(16.dp)) {
-                Pill("Sign out", false) { st.scope.launch { st.play.close(); MusicAccount.activeId?.let { MusicAccount.signOut(ctx.applicationContext, it) }; YtMusic.clearCache(); st.forget() } }
+                XpPill("Sign out", false) { st.scope.launch { st.play.close(); MusicAccount.activeId?.let { MusicAccount.signOut(ctx.applicationContext, it) }; YtMusic.clearCache(); st.forget() } }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(190.dp))
         }
-    }
+    } }
 }
 
 @Composable
 private fun Shelf(st: XpState, title: String, f: Feed, all: String?) {
     LaunchedEffect(f) { f.start() }
     if (f.loaded && f.items.isEmpty()) return
-    Row(Modifier.fillMaxWidth().then(if (all != null) Modifier.press { st.go(Page.Playlist(all, title)) } else Modifier).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-        if (all != null) Text("View all", fontSize = 13.sp, color = XpSub)
-    }
+    XpSectionTitle(title, if (all != null) "See all" else null) { if (all != null) st.go(XpRoute.Playlist(all, title)) }
     if (f.failed) Text("Couldn't load. Tap to try again.", Modifier.clickable { f.reload() }.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, color = XpSub)
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(f.items.take(20), key = { it.kind.name + it.id }) { v ->
-            Column(Modifier.width(156.dp).press { st.open(v) }) {
-                Thumb(st, v, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)))
-                Text(v.title, Modifier.padding(top = 6.dp), fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(v.channel.ifEmpty { v.meta }, fontSize = 11.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-    Spacer(Modifier.height(10.dp))
+    VideoRow(st, f.items.take(20), 164.dp)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -571,7 +669,7 @@ private fun ShortsTab(st: XpState, active: Boolean, surface: @Composable () -> U
                 if (!st.play.playing && !st.play.loading && st.play.firstFrame) Icon(Icons.Default.PlayArrow, "Play", Modifier.size(72.dp), tint = Color(0xCCFFFFFF))
                 st.play.error?.let { e -> Box(Modifier.background(Color(0xB3000000))) { Message(e, "Try again") { st.play.again() } } }
             }
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)))).padding(16.dp)) {
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))).padding(start = 18.dp, end = 80.dp, top = 40.dp, bottom = 16.dp).navigationBarsPadding().padding(bottom = 84.dp)) {
                 Text(v.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(v.meta, fontSize = 12.sp, color = Color(0xFFDDDDDD))
             }
@@ -581,7 +679,7 @@ private fun ShortsTab(st: XpState, active: Boolean, surface: @Composable () -> U
 
 /** The picture at its own shape, as big as fits. */
 @Composable
-private fun FitVideo(ratio: Float, content: @Composable () -> Unit) {
+internal fun FitVideo(ratio: Float, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize(), Alignment.Center) {
         val wide = maxWidth / maxHeight > ratio
         Box(if (wide) Modifier.fillMaxHeight().width(maxHeight * ratio) else Modifier.fillMaxWidth().height(maxWidth / ratio)) { content() }
@@ -592,26 +690,26 @@ private fun FitVideo(ratio: Float, content: @Composable () -> Unit) {
 
 @Composable
 private fun FindPage(st: XpState) {
-    var q by remember { mutableStateOf((st.pages.getOrNull(st.pages.lastIndex - 1) as? Page.Search)?.q.orEmpty()) }
+    var q by remember { mutableStateOf((st.pages.getOrNull(st.pages.lastIndex - 1) as? XpRoute.Search)?.q.orEmpty()) }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
     val focus = remember { FocusRequester() }
     val fm = LocalFocusManager.current
     fun go(text: String) {
         val t = text.trim(); if (t.isEmpty()) return
-        fm.clearFocus(); st.pages.removeLastOrNull2(); if (st.pages.lastOrNull() is Page.Search) st.pages.removeLastOrNull2(); st.go(Page.Search(t))
+        fm.clearFocus(); st.pages.removeLastOrNull2(); if (st.pages.lastOrNull() is XpRoute.Search) st.pages.removeLastOrNull2(); st.go(XpRoute.Search(t))
     }
     LaunchedEffect(Unit) { delay(80); runCatching { focus.requestFocus() } }
     LaunchedEffect(q) { if (q.isBlank()) { hints = emptyList(); return@LaunchedEffect }; delay(180); hints = XpressApi.suggestions(q) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(end = 12.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { st.pages.removeLastOrNull2() }
-            Row(Modifier.weight(1f).height(42.dp).clip(CircleShape).background(XpCard).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.padding(start = 16.dp, end = 10.dp)) { GlassIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back") { st.pages.removeLastOrNull2() } }
+            Row(Modifier.weight(1f).height(46.dp).xpGlass().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     if (q.isEmpty()) Text("Search Xpress", fontSize = 15.sp, color = XpSub)
-                    BasicTextField(q, { q = it }, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Color.White, fontSize = 15.sp), singleLine = true, cursorBrush = SolidColor(XpRed),
+                    BasicTextField(q, { q = it }, Modifier.fillMaxWidth().focusRequester(focus), textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontFamily = InterFont), singleLine = true, cursorBrush = SolidColor(XpRed),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { go(q) }))
                 }
-                if (q.isNotEmpty()) RoundIcon(Icons.Default.Close, "Clear", 20.dp) { q = "" }
+                if (q.isNotEmpty()) XpRoundIcon(Icons.Default.Close, "Clear", 20.dp) { q = "" }
             }
         }
         LazyColumn { items(hints) { h ->
@@ -629,16 +727,17 @@ private val SearchFilters = listOf("All" to "", "Videos" to XpressApi.VIDEOS, "S
 private fun SearchPage(st: XpState, q: String) {
     var filter by androidx.compose.runtime.saveable.rememberSaveable(q) { mutableStateOf("All") }
     Column {
-        BackBar(st, q) { st.go(Page.Find) }
+        BackBar(st, q) { st.go(XpRoute.Find) }
         Chips(SearchFilters.map { it.first }, filter) { filter = it }
         FeedList(st, st.feed("search:$filter:$q") { XpressApi.search(q, SearchFilters.first { it.first == filter }.second) }, empty = "No results for \"$q\".")
     }
 }
 
 @Composable
-private fun ChannelPage(st: XpState, p: Page.Channel) {
+private fun ChannelPage(st: XpState, p: XpRoute.Channel) {
     var tab by androidx.compose.runtime.saveable.rememberSaveable(p.id) { mutableStateOf("Videos") }
     val videos = st.feed("channel:${p.id}") { XpressApi.channel(p.id) }
+    Box { Ambient(videos.avatar, 0.6f)
     Column {
         BackBar(st, p.name.ifEmpty { videos.title })
         FeedList(st, if (tab == "Videos") videos else st.feed("channel-shorts:${p.id}") { XpressApi.channel(p.id, shorts = true) }, empty = "This channel has none.") {
@@ -650,14 +749,39 @@ private fun ChannelPage(st: XpState, p: Page.Channel) {
                 Chips(listOf("Videos", "Shorts"), tab) { tab = it }
             }
         }
-    }
+    } }
 }
 
 @Composable
-private fun PlaylistPage(st: XpState, p: Page.Playlist) {
-    Column {
-        BackBar(st, p.name)
-        FeedList(st, st.feed("list:${p.id}") { if (p.id.startsWith("FE")) XpressApi.browse(p.id) else XpressApi.playlist(p.id) }, small = true, listName = p.name, empty = "This playlist is empty.")
+private fun PlaylistPage(st: XpState, p: XpRoute.Playlist) {
+    val f = st.feed("list:${p.id}") { if (p.id.startsWith("FE")) XpressApi.browse(p.id) else XpressApi.playlist(p.id) }
+    val videos = f.items.filter { it.kind == XpKind.VIDEO }
+    val cover = videos.firstOrNull()?.thumb
+    Box {
+        Ambient(cover)
+        Column {
+            BackBar(st, "")
+            FeedList(st, f, small = true, listName = p.name, empty = "This playlist is empty.") {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)) {
+                    if (cover != null) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(28.dp)).background(XpHole)) {
+                        AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Box(Modifier.fillMaxSize().background(XpShade))
+                    }
+                    Text(p.name.ifEmpty { f.title }, Modifier.padding(top = 16.dp), fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (videos.isNotEmpty()) {
+                        Text(if (p.id.startsWith("RD")) "Mix for you" else if (f.hasMore) "${videos.size}+ videos" else if (videos.size == 1) "1 video" else "${videos.size} videos", Modifier.padding(top = 4.dp, bottom = 14.dp), fontSize = 13.sp, color = XpSub)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.height(46.dp).press(0.95f) { st.openFrom(f, p.name, videos.first()) }.clip(CircleShape).background(XpPlay).padding(start = 16.dp, end = 22.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) { Icon(Icons.Default.PlayArrow, null, Modifier.size(24.dp)); Text("Play", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                            if (videos.size > 2) GlassPill("Shuffle", Icons.Default.Shuffle, height = 46.dp) {
+                                // A shuffled copy of what is loaded: the page itself keeps its order.
+                                val mixed = videos.shuffled()
+                                st.openFrom(st.feedOf(p.name, mixed), p.name, mixed.first())
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -679,44 +803,61 @@ private fun SignInPage(st: XpState, profileId: String) {
 // ───────────── watching ─────────────
 
 @Composable
-private fun MiniPlayer(st: XpState, v: XpItem, surface: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFF212121))) {
-        Row(Modifier.height(60.dp).press(0.985f) { st.big = true }, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(107.dp).fillMaxHeight().background(Color.Black), Alignment.Center) {
-                FitVideo(st.play.ratio) { surface() }
-                if (!st.play.firstFrame) AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+private fun WatchPage(st: XpState, v: XpItem, g: StageGeo) {
+    val seen by remember { derivedStateOf { st.page.value > 0.02f } }
+    if (!seen) return
+    val den = LocalDensity.current
+    val info = st.info
+    Box(Modifier.fillMaxSize().graphicsLayer { val q = st.page.value; alpha = ((q - 0.2f) / 0.4f).coerceIn(0f, 1f); translationY = (1f - q).coerceAtLeast(0f) * 90.dp.toPx() }.background(XpBg)
+        .then(if (st.big) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)) {
+        Ambient(v.thumb, 0.72f)
+        val list = remember(v.id) { LazyListState() }
+        LazyColumn(Modifier.fillMaxSize().padding(top = with(den) { (g.pageY + g.pageH).toDp() } + 4.dp), state = list, contentPadding = PaddingValues(bottom = 60.dp)) {
+            item { About(st, v, info) }
+            if (st.queue != null) item(key = "queue") {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().xpGlass(RoundedCornerShape(24.dp), Color(0x801A1214)).padding(vertical = 10.dp)) {
+                    Text("Next in ${st.queueName}", Modifier.padding(horizontal = 16.dp, vertical = 3.dp), fontSize = 13.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    st.upNext()?.let { n -> SmallCard(n, st) { st.playNext() } } ?: Text("That was the last one.", Modifier.padding(16.dp), fontSize = 14.sp)
+                }
             }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(v.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(v.channel, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            info?.talk?.let { t -> item(key = "talk") { Talk(st, v, t) } }
+            if (info == null && !st.infoTried) items(2) { Skeleton() }
+            if (!info?.related.isNullOrEmpty()) item(key = "more") { XpSectionTitle("More like this") }
+            blocks(info?.related.orEmpty()).forEachIndexed { i, b ->
+                item(key = "r$i") { when (b) { is Block.One -> if (b.v.kind == XpKind.VIDEO) BigCard(st, b.v) else SmallCard(b.v) { st.open(b.v) }; is Block.Shorts -> ShortsShelf(st, b.list) } }
             }
-            RoundIcon(if (st.play.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause") { st.play.toggle() }
-            RoundIcon(Icons.Default.Close, "Close") { st.play.close() }
         }
-        val p = if (st.play.durMs > 0) st.play.posMs.toFloat() / st.play.durMs else 0f
-        Box(Modifier.fillMaxWidth().height(2.dp).background(Color(0x33FFFFFF))) { Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).fillMaxHeight().background(XpRed)) }
     }
 }
 
+/** Comments: the first one on the card; tap it to read them all in place. */
 @Composable
-private fun WatchPage(st: XpState, v: XpItem, surface: @Composable () -> Unit) {
-    var info by remember(v.id) { mutableStateOf<XpInfo?>(null) }
-    var triedInfo by remember(v.id) { mutableStateOf(false) }
-    LaunchedEffect(v.id) { info = XpressApi.info(v.id); triedInfo = true }
-    Column(Modifier.fillMaxSize().background(if (st.full) Color.Black else XpBg).pointerInput(Unit) { detectTapGestures { } }) {
-        if (!st.full) Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Color.Black))
-        VideoBox(st, v, if (st.full) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(st.play.ratio.coerceIn(0.8f, 16f / 9f)), surface)
-        if (!st.full) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
-            item { About(st, v, info) }
-            if (st.queue != null) item(key = "queue") {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(XpCard).padding(vertical = 8.dp)) {
-                    Text("Next in ${st.queueName}", Modifier.padding(horizontal = 14.dp, vertical = 4.dp), fontSize = 13.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    st.upNext()?.let { n -> SmallCard(n, st) { st.playNext() } } ?: Text("That was the last one.", Modifier.padding(14.dp), fontSize = 14.sp)
+private fun Talk(st: XpState, v: XpItem, token: String) {
+    var talk by remember(v.id) { mutableStateOf<XpTalk?>(null) }
+    var open by remember(v.id) { mutableStateOf(false) }
+    var busy by remember(v.id) { mutableStateOf(false) }
+    LaunchedEffect(v.id) { talk = XpressApi.talk(token) }
+    val t = talk ?: return
+    if (t.list.isEmpty()) return
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().animateContentSize(xpSpring(0.38f, 0.9f)).xpGlass(RoundedCornerShape(24.dp), Color(0x801A1214))) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Comments", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(t.count, Modifier.weight(1f).padding(start = 7.dp), fontSize = 13.sp, color = XpSub)
+            Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, if (open) "Close comments" else "Read comments", Modifier.size(24.dp), tint = XpSub)
+        }
+        (if (open) t.list else t.list.take(1)).forEach { c ->
+            Row(Modifier.fillMaxWidth().then(if (open) Modifier else Modifier.clickable { open = true }).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
+                AsyncImage(c.avatar, null, Modifier.size(30.dp).clip(CircleShape).background(XpCard), contentScale = ContentScale.Crop)
+                Column(Modifier.padding(start = 11.dp)) {
+                    if (open) Text(listOf(c.name, c.date).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(c.text, fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (open) 12 else 2, overflow = TextOverflow.Ellipsis)
+                    if (open && c.likes.isNotEmpty() && c.likes != "0") Text("${c.likes} likes", Modifier.padding(top = 3.dp), fontSize = 12.sp, color = XpSub)
                 }
             }
-            if (info == null && !triedInfo) items(2) { Skeleton() }
-            blocks(info?.related.orEmpty()).forEachIndexed { i, b ->
-                item(key = "r$i") { when (b) { is Block.One -> if (b.v.kind == XpKind.VIDEO) BigCard(st, b.v) else SmallCard(b.v) { st.open(b.v) }; is Block.Shorts -> ShortsShelf(st, b.list) } }
+        }
+        if (open && t.next != null) Box(Modifier.fillMaxWidth().padding(bottom = 14.dp), Alignment.Center) {
+            XpPill(if (busy) "Loading…" else "More comments", false) {
+                if (!busy) { busy = true; st.scope.launch { val m = XpressApi.talk(t.next); busy = false; if (m != null) talk = XpTalk((t.list + m.list).distinctBy { it.id }, m.next.takeIf { m.list.isNotEmpty() }, t.count) } }
             }
         }
     }
@@ -726,115 +867,37 @@ private fun WatchPage(st: XpState, v: XpItem, surface: @Composable () -> Unit) {
 private fun About(st: XpState, v: XpItem, info: XpInfo?) {
     val ctx = LocalContext.current
     var more by remember(v.id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-        Column(Modifier.fillMaxWidth().clickable { more = !more }.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(info?.title?.ifEmpty { null } ?: v.title, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = if (more) 6 else 2, overflow = TextOverflow.Ellipsis)
-            Text((info?.let { listOf(it.views, it.date).filter { s -> s.isNotEmpty() }.joinToString(" · ") } ?: v.meta) + if (more) "" else "  …more", Modifier.padding(top = 5.dp), fontSize = 12.sp, color = XpSub)
-            if (more && !info?.about.isNullOrBlank()) Text(info!!.about, Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = Color(0xFFE0E0E0))
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Column(Modifier.fillMaxWidth().animateContentSize(xpSpring(0.36f, 0.9f)).clickable { more = !more }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(info?.title?.ifEmpty { null } ?: v.title, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = if (more) 6 else 2, overflow = TextOverflow.Ellipsis)
+            Text((info?.let { listOf(it.views, it.date, if (it.likes.isEmpty()) "" else "${it.likes} likes").filter { s -> s.isNotEmpty() }.joinToString(" · ") } ?: v.meta) + if (more) "" else "  …more", Modifier.padding(top = 5.dp), fontSize = 13.sp, color = XpSub)
+            if (more && !info?.about.isNullOrBlank()) Text(info!!.about, Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = Color(0xFFE6DCDD))
         }
         val name = info?.channel?.ifEmpty { null } ?: v.channel
         val id = info?.channelId?.ifEmpty { null } ?: v.channelId
-        if (name.isNotEmpty()) Row(Modifier.fillMaxWidth().press(0.985f) { if (id.isNotEmpty()) st.go(Page.Channel(id, name)) }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(info?.avatar?.ifEmpty { null } ?: v.avatar, null, Modifier.size(38.dp).clip(CircleShape).background(XpCard), contentScale = ContentScale.Crop)
-            Text(name, Modifier.padding(start = 12.dp).weight(1f, fill = false), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(info?.subs.orEmpty().substringBefore(' '), Modifier.padding(start = 8.dp), fontSize = 12.sp, color = XpSub)
-        }
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-            Pill("Share", false) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).press(0.985f) { if (id.isNotEmpty()) st.go(XpRoute.Channel(id, name)) }, verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(info?.avatar?.ifEmpty { null } ?: v.avatar, null, Modifier.size(42.dp).clip(CircleShape).background(XpCard), contentScale = ContentScale.Crop)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(name, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!info?.subs.isNullOrEmpty()) Text(info!!.subs, fontSize = 12.sp, color = XpSub, maxLines = 1)
+                }
+            }
+            GlassIcon(Icons.Default.Share, "Share") {
                 runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${v.id}"), "Share")) }
             }
         }
-    }
-}
-
-private fun clock(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
-
-@Composable
-private fun VideoBox(st: XpState, v: XpItem, modifier: Modifier, surface: @Composable () -> Unit) {
-    val p = st.play
-    var shown by remember(v.id) { mutableStateOf(false) }
-    var touch by remember { mutableIntStateOf(0) }
-    var drag by remember { mutableStateOf<Float?>(null) }
-    var menu by remember { mutableStateOf(false) }
-    var jumped by remember { mutableIntStateOf(0) }
-    LaunchedEffect(shown, touch, p.playing, drag != null) { if (shown && p.playing && drag == null) { delay(3_000); shown = false } }
-    LaunchedEffect(jumped) { if (jumped != 0) { delay(600); jumped = 0 } }
-    Box(modifier.background(Color.Black)) {
-        FitVideo(p.ratio) { surface() }
-        if (!p.firstFrame) AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        Box(Modifier.fillMaxSize().pointerInput(v.id) {
-            detectTapGestures(onTap = { shown = !shown }, onDoubleTap = { o -> val back = o.x < size.width / 2; p.jump(if (back) -10_000 else 10_000); jumped = if (back) -1 else 1 })
-        })
-        if (jumped != 0) Text(if (jumped < 0) "−10 s" else "+10 s", Modifier.align(if (jumped < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 40.dp).clip(CircleShape).background(Color(0x99000000)).padding(12.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        val err = p.error
-        if (err != null) Column(Modifier.fillMaxSize().background(Color(0xD9000000)).padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text(err, fontSize = 14.sp, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(14.dp)); Pill("Try again", true) { p.again() }
-        }
-        else if (p.loading && !shown) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 3.dp)
-        AnimatedVisibility(shown && err == null, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxSize().background(Color(0x73000000)).then(if (st.full) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier)) {
-                Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RoundIcon(Icons.Default.KeyboardArrowDown, "Close", 30.dp) { if (st.full) st.full = false else st.big = false }
-                    if (st.full) Text(v.title, Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) else Spacer(Modifier.weight(1f))
-                    RoundIcon(Icons.Default.Settings, "Quality and speed") { menu = true; touch++ }
-                }
-                Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(34.dp), Alignment.CenterVertically) {
-                    RoundIcon(Icons.Default.Replay10, "Back 10 seconds", 32.dp) { p.jump(-10_000); touch++ }
-                    Box(Modifier.size(64.dp).press(0.88f) { p.toggle(); touch++ }.clip(CircleShape).background(Color(0x66000000)), Alignment.Center) {
-                        if (p.loading) CircularProgressIndicator(Modifier.size(40.dp), color = Color.White, strokeWidth = 3.dp)
-                        else Icon(when { p.ended -> Icons.Default.Replay; p.playing -> Icons.Default.Pause; else -> Icons.Default.PlayArrow }, "Play or pause", Modifier.size(44.dp))
-                    }
-                    RoundIcon(Icons.Default.Forward10, "Forward 10 seconds", 32.dp) { p.jump(10_000); touch++ }
-                }
-                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val at = drag?.let { (it * p.durMs).toLong() } ?: p.posMs
-                        Text(if (v.live) "LIVE" else "${clock(at)} / ${clock(p.durMs)}", Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        if (p.size > 0) Text(if (p.quality == XpressPlayer.AUTO) "Auto ${p.size}p" else "${p.size}p", Modifier.press { menu = true }.padding(8.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        RoundIcon(if (st.full) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Full screen", 26.dp) { st.full = !st.full; touch++ }
-                    }
-                    if (!v.live) XpSlider(drag ?: if (p.durMs > 0) p.posMs.toFloat() / p.durMs else 0f, { drag = it }) { drag?.let { p.seekTo((it * p.durMs).toLong()) }; drag = null; touch++ }
+        // Chapters: tap one to go there.
+        val ch = info?.chapters.orEmpty()
+        if (ch.isNotEmpty()) LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(ch) { i, c ->
+                val on = st.play.posMs >= c.at && (ch.getOrNull(i + 1)?.let { st.play.posMs < it.at } ?: true)
+                Column(Modifier.widthIn(max = 190.dp).press(0.95f) { st.play.seekTo(c.at) }.xpGlass(RoundedCornerShape(16.dp), if (on) Color(0xCC5A1219) else Color(0x801A1214)).padding(horizontal = 13.dp, vertical = 8.dp)) {
+                    Text(xpClock(c.at), fontSize = 12.sp, color = Color(0xCCFFFFFF)); Text(c.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
-    if (menu) PlayMenu(p) { menu = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun XpSlider(value: Float, onChange: (Float) -> Unit, onDone: () -> Unit) {
-    Slider(value.coerceIn(0f, 1f), onChange, Modifier.fillMaxWidth().height(28.dp), onValueChangeFinished = onDone,
-        thumb = { Box(Modifier.size(20.dp), Alignment.Center) { Box(Modifier.size(13.dp).clip(CircleShape).background(XpRed)) } },
-        track = { s -> Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0x59FFFFFF))) { Box(Modifier.fillMaxWidth(s.value.coerceIn(0f, 1f)).fillMaxHeight().background(XpRed)) } },
-        colors = SliderDefaults.colors(thumbColor = XpRed))
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlayMenu(p: XpressPlayer, onClose: () -> Unit) {
-    ModalBottomSheet(onClose, containerColor = Color(0xFF212121)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Head("Quality")
-            if (p.autoWorks) Choice("Auto", "Follows your internet speed", p.quality == XpressPlayer.AUTO) { p.chooseQuality(XpressPlayer.AUTO); onClose() }
-            Choice("Highest", "The best your screen can show", p.quality == XpressPlayer.MAX) { p.chooseQuality(XpressPlayer.MAX); onClose() }
-            p.sizes.forEach { s -> Choice("${s}p", if (s >= 2160) "4K" else "", p.quality == s) { p.chooseQuality(s); onClose() } }
-            if (p.langs.size > 1) { Head("Audio language"); p.langs.forEach { (l, n) -> Choice(n, "", p.lang == l) { p.chooseLang(l); onClose() } } }
-            Head("Speed")
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)) { s -> Pill(if (s == 1f) "Normal" else "${s}x", p.speed == s) { p.chooseSpeed(s) } }
-            }
-        }
-    }
-}
-@Composable private fun Head(t: String) = Text(t, Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp), fontSize = 13.sp, color = XpSub)
-@Composable
-private fun Choice(name: String, note: String, on: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().press(0.98f, onClick).padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, fontSize = 16.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
-        if (note.isNotEmpty()) Text(note, Modifier.padding(start = 10.dp), fontSize = 12.sp, color = XpSub)
-        Spacer(Modifier.weight(1f))
-        if (on) Icon(Icons.Default.Check, "Chosen", tint = XpRed)
-    }
-}
+internal fun xpClock(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
