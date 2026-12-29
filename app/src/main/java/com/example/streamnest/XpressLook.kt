@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -264,17 +265,21 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, onOpen: (X
             },
         ) { c, d -> c.consume(); vt.addPosition(c.uptimeMillis, c.position); val to = dx.value + d; scope.launch { dx.snapTo(to) } }
     }) {
-        for (k in (minOf(n, 4) - 1) downTo 0) {
+        for (k in (minOf(n, 3) - 1) downTo 0) {
             val v = list[(front + k) % n]
             key(v.id) {
                 Box(Modifier.fillMaxSize().padding(end = 30.dp).graphicsLayer {
-                    if (k == 0) { translationX = dx.value; rotationZ = dx.value / den / 40f; alpha = (1f - abs(dx.value) / (size.width * 1.4f)).coerceIn(0f, 1f) }
+                    if (k == 0) { translationX = dx.value; rotationZ = dx.value / den / 40f }
                     else {
                         val q = (k - (abs(dx.value) / (300 * den)).coerceIn(0f, 1f)).coerceAtLeast(0f)
                         transformOrigin = TransformOrigin(1f, 0.5f)
-                        translationX = q * 14 * den; scaleX = 1f - q * 0.07f; scaleY = scaleX; alpha = if (q > 2.5f) 0f else 1f - q * 0.14f
+                        translationX = q * 14 * den; scaleX = 1f - q * 0.07f; scaleY = scaleX
                     }
-                }.press(0.985f) { if (k == 0) onOpen(v) }.clip(RoundedCornerShape(28.dp)).background(XpHole)) { card(v) }
+                }.press(0.985f) { if (k == 0) onOpen(v) }.clip(RoundedCornerShape(28.dp)).background(XpHole).drawWithContent {
+                    // Depth is a plain shade, not see-through layers: light on every phone.
+                    drawContent()
+                    if (k > 0) drawRect(Color.Black.copy(alpha = ((k - (abs(dx.value) / (300 * den)).coerceIn(0f, 1f)) * 0.2f).coerceIn(0f, 0.7f)))
+                }) { card(v) }
             }
         }
     }
