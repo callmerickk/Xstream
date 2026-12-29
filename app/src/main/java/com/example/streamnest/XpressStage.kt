@@ -591,7 +591,7 @@ internal fun PanelContent(st: XpState, k: String) {
     val p = st.play
     var sub by remember(k) { mutableStateOf(k) }
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = if (k == "q" || k == "m") 10.dp else 4.dp, bottom = 10.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = if (k == "q" || k == "m" || k == "dq") 12.dp else 4.dp, bottom = 10.dp)) {
         if (sub != k) Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             XpRoundIcon(Icons.Default.KeyboardArrowLeft, "Back", 26.dp) { sub = k }
             Text(when (sub) { "speed" -> "Speed"; "sleep" -> "Sleep timer"; "info" -> "Info"; else -> "Audio & Subtitles" }, fontSize = 15.sp, fontWeight = FontWeight.Bold)

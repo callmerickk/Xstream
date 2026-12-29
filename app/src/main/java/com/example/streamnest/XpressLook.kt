@@ -305,7 +305,7 @@ internal fun XpCards(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, card: @Co
         LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { onAt(it % n) } }
         Column {
             androidx.compose.foundation.pager.HorizontalPager(
-                pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = if (n == 1) 16.dp else 44.dp), pageSpacing = 14.dp, verticalAlignment = Alignment.Top, beyondViewportPageCount = 1,
+                pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, end = if (n == 1) 16.dp else 44.dp), pageSpacing = 18.dp, verticalAlignment = Alignment.Top, beyondViewportPageCount = 1,
                 flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(pager, snapAnimationSpec = xpSpring(0.42f, 0.82f), snapPositionalThreshold = 0.22f),
             ) { i ->
                 Box(Modifier.graphicsLayer {
