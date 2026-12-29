@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Password Vault</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0b0e14;
+  --panel: #121822;
+  --panel2: #0f141d;
+  --border: #243043;
+  --text: #d8dee9;
+  --muted: #8b98ad;
+  --accent: #6ea8fe;
+  --danger: #e06c75;
+  --ok: #98c379;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, #101622, #0b0e14);
+}
+h1 { font-size: 18px; margin: 0; letter-spacing: .2px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+main {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 22px;
+  display: grid;
+  gap: 18px;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}
+.card h2 {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--muted);
+  margin: 0 0 12px;
+}
+form.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+label { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+label.full { grid-column: 1 / -1; }
+input, textarea {
+  width: 100%;
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 9px 10px;
+  font: inherit;
+}
+textarea { min-height: 64px; resize: vertical; }
+.row { display: flex; gap: 8px; align-items: center; }
+.full { grid-column: 1 / -1; }
+button {
+  background: #1b2638;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 11px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover { border-color: #3b5577; background: #223049; }
+button.primary { background: #234a7a; border-color: #3568a8; }
+button.danger { color: var(--danger); }
+button.small { padding: 4px 7px; font-size: 12px; }
+table { width: 100%; border-collapse: collapse; }
+th, td {
+  text-align: left;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--muted);
+  font-weight: 600;
+}
+td.actions { white-space: nowrap; }
+td.site { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mask {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--muted);
+}
+.secret {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+  max-width: 260px;
+  display: inline-block;
+}
+.note {
+  color: var(--muted);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.empty { color: var(--muted); padding: 18px 8px; }
+.status { min-height: 20px; color: var(--muted); font-size: 12px; }
+.status.error { color: var(--danger); }
+.status.ok { color: var(--ok); }
+@media (max-width: 760px) {
+  form.grid { grid-template-columns: 1fr; }
+  th.note-col, td.note { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Password Vault</h1>
+  <a href="/">← Dashboard</a>
+</header>
+
+<main>
+  <section class="card">
+    <h2 id="formTitle">Add entry</h2>
+    <form id="entryForm" class="grid" autocomplete="off">
+      <input type="hidden" id="entryId">
+      <label>Label
+        <input id="label" maxlength="200" required placeholder="e.g. GitHub">
+      </label>
+      <label>Site
+        <input id="site" maxlength="500" placeholder="https://github.com">
+      </label>
+      <label>Login / username
+        <input id="login" maxlength="500" placeholder="me@example.com">
+      </label>
+      <label>Password
+        <div class="row">
+          <input id="password" type="text" autocomplete="new-password" placeholder="Leave empty to generate on create">
+          <button type="button" id="generateBtn">Generate</button>
+        </div>
+      </label>
+      <label class="full">Note
+        <textarea id="note" maxlength="2000" placeholder="Optional note"></textarea>
+      </label>
+      <div class="row full">
+        <button class="primary" type="submit" id="saveBtn">Save</button>
+        <button type="button" id="cancelBtn" hidden>Cancel edit</button>
+        <span id="status" class="status" role="status"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Entries</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Label</th>
+          <th>Site</th>
+          <th>Login</th>
+          <th>Password</th>
+          <th class="note-col">Note</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden>No entries yet.</div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const rows = $('rows');
+  const empty = $('empty');
+  const status = $('status');
+  const form = $('entryForm');
+  const entryId = $('entryId');
+  const label = $('label');
+  const site = $('site');
+  const login = $('login');
+  const password = $('password');
+  const note = $('note');
+  const formTitle = $('formTitle');
+  const cancelBtn = $('cancelBtn');
+  const saveBtn = $('saveBtn');
+  const generateBtn = $('generateBtn');
+
+  let entries = [];
+  let saveInFlight = false;
+
+  function setStatus(text, kind = '') {
+    status.textContent = text;
+    status.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  async function api(path, options = {}) {
+    const res = await fetch(path, {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    });
+    if (res.status === 401) {
+      location.href = '/';
+      throw new Error('unauthorized');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  }
+
+  function textCell(value) {
+    const td = document.createElement('td');
+    td.textContent = value || '';
+    return td;
+  }
+
+  function siteCell(value) {
+    const td = textCell(value);
+    if (value) {
+      td.className = 'site';
+      td.title = value;
+    }
+    return td;
+  }
+
+  function noteCell(value) {
+    const td = document.createElement('td');
+    td.className = 'note';
+    td.textContent = value || '';
+    td.title = value || '';
+    return td;
+  }
+
+  async function writeClipboard(value) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+
+  function passwordCell(entry) {
+    const td = document.createElement('td');
+    td.className = 'actions';
+
+    const secret = document.createElement('span');
+    secret.className = 'mask';
+    secret.textContent = '••••••••';
+
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.className = 'small';
+    reveal.textContent = 'Reveal';
+
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'small';
+    copy.textContent = 'Copy';
+
+    // Reveal and Copy are plain buttons (no form), so type=button is enough,
+    // but stop bubbling so a future inline handler cannot double-fire.
+    reveal.addEventListener('click', (ev) => ev.stopPropagation());
+    copy.addEventListener('click', (ev) => ev.stopPropagation());
+
+    reveal.addEventListener('click', async () => {
+      if (td.dataset.revealed === '1') {
+        secret.className = 'mask';
+        secret.textContent = '••••••••';
+        secret.removeAttribute('title');
+        reveal.textContent = 'Reveal';
+        td.dataset.revealed = '0';
+        return;
+      }
+      try {
+        const data = await api('/api/vault/' + encodeURIComponent(entry.id) + '/reveal');
+        secret.className = 'secret';
+        secret.textContent = data.password;
+        secret.title = data.password;
+        reveal.textContent = 'Hide';
+        td.dataset.revealed = '1';
+      } catch (err) {
+        setStatus('Reveal failed: ' + err.message, 'error');
+      }
+    });
+
+    copy.addEventListener('click', async () => {
+      try {
+        const data = await api('/api/vault/' + encodeURIComponent(entry.id) + '/reveal');
+        await writeClipboard(data.password);
+        setStatus('Password copied.', 'ok');
+        setTimeout(() => setStatus(''), 1500);
+      } catch (err) {
+        setStatus('Copy failed: ' + err.message, 'error');
+      }
+    });
+
+    const wrap = document.createElement('div');
+    wrap.className = 'row';
+    wrap.append(secret, reveal, copy);
+    td.append(wrap);
+    return td;
+  }
+
+  function actionCell(entry) {
+    const td = document.createElement('td');
+    td.className = 'actions';
+
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'small';
+    edit.textContent = 'Edit';
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'small danger';
+    del.textContent = 'Delete';
+
+    edit.addEventListener('click', () => startEdit(entry));
+
+    del.addEventListener('click', async () => {
+      if (!confirm('Delete "' + (entry.label || 'this entry') + '"?')) return;
+      try {
+        await api('/api/vault/' + encodeURIComponent(entry.id), { method: 'DELETE' });
+        setStatus('Entry deleted.', 'ok');
+        if (entryId.value === String(entry.id)) resetForm();
+        await load();
+      } catch (err) {
+        setStatus('Delete failed: ' + err.message, 'error');
+      }
+    });
+
+    td.append(edit, del);
+    return td;
+  }
+
+  function render() {
+    // Remove old rows before adding new ones so re-renders do not accumulate.
+    rows.replaceChildren();
+    empty.hidden = entries.length > 0;
+
+    for (const entry of entries) {
+      const tr = document.createElement('tr');
+      tr.append(
+        textCell(entry.label),
+        siteCell(entry.site),
+        textCell(entry.login),
+        passwordCell(entry),
+        noteCell(entry.note),
+        actionCell(entry),
+      );
+      rows.append(tr);
+    }
+  }
+
+  async function load() {
+    try {
+      const data = await api('/api/vault');
+      entries = Array.isArray(data.entries) ? data.entries : [];
+      render();
+    } catch (err) {
+      setStatus('Load failed: ' + err.message, 'error');
+    }
+  }
+
+  function resetForm() {
+    entryId.value = '';
+    label.value = '';
+    site.value = '';
+    login.value = '';
+    password.value = '';
+    password.placeholder = 'Leave empty to generate on create';
+    note.value = '';
+    formTitle.textContent = 'Add entry';
+    saveBtn.textContent = 'Save';
+    cancelBtn.hidden = true;
+  }
+
+  function startEdit(entry) {
+    entryId.value = String(entry.id);
+    label.value = entry.label || '';
+    site.value = entry.site || '';
+    login.value = entry.login || '';
+    password.value = '';
+    password.placeholder = 'Leave empty to keep the current password';
+    note.value = entry.note || '';
+    formTitle.textContent = 'Edit entry';
+    saveBtn.textContent = 'Update';
+    cancelBtn.hidden = false;
+    label.focus();
+  }
+
+  generateBtn.addEventListener('click', async () => {
+    const prevDisabled = generateBtn.disabled;
+    generateBtn.disabled = true;
+    try {
+      const data = await api('/api/vault/generate?len=20');
+      password.value = data.password;
+      setStatus('Password generated.', 'ok');
+      setTimeout(() => setStatus(''), 1500);
+    } catch (err) {
+      setStatus('Generate failed: ' + err.message, 'error');
+    } finally {
+      generateBtn.disabled = prevDisabled;
+    }
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    resetForm();
+    setStatus('');
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (saveInFlight) return;
+
+    const id = entryId.value;
+    const body = {
+      label: label.value.trim(),
+      site: site.value.trim(),
+      login: login.value.trim(),
+      note: note.value.trim(),
+    };
+
+    if (!body.label) {
+      setStatus('Label is required.', 'error');
+      label.focus();
+      return;
+    }
+    if (password.value) body.password = password.value;
+
+    saveInFlight = true;
+    const prevDisabled = saveBtn.disabled;
+    saveBtn.disabled = true;
+    try {
+      if (id) {
+        await api('/api/vault/' + encodeURIComponent(id), {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        });
+        setStatus('Entry updated.', 'ok');
+      } else {
+        await api('/api/vault', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        setStatus('Entry added.', 'ok');
+      }
+      resetForm();
+      await load();
+      // Give a clear confirmation even when the status was set before load().
+      setStatus(id ? 'Entry updated.' : 'Entry added.', 'ok');
+      setTimeout(() => setStatus(''), 1500);
+    } catch (err) {
+      setStatus('Save failed: ' + err.message, 'error');
+    } finally {
+      saveInFlight = false;
+      saveBtn.disabled = prevDisabled;
+    }
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>
