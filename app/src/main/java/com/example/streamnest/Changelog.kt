@@ -13,7 +13,6 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-<<<<<<< HEAD
     Release("0.9.66", "29 Dec 2026", "Calls: use Xstream together", listOf(
         "Take control without installing anything: when a friend shares their screen in a call, tap the hand, they tap Allow once, and you can use Xstream on their phone",
         "Open a film or series there and the call turns into Watch together, with both of you still talking",
@@ -23,7 +22,7 @@ private val UserReleases get() = listOf(
         "In video calls the name and buttons hide by themselves after 4 seconds. Pull the small window off the side to put it away, and drag the hand anywhere",
         "Chat backgrounds reach your friend also when you leave the page at once, and are sent again when the internet comes back",
         "Control of the whole phone is still there for your own phones: chat info, Take control",
-=======
+    )),
     Release("0.9.65", "29 Dec 2026", "Xpress: new look, new player", listOf(
         "Xpress has a new look: big cards you swipe on Home, a page that takes the colour of the video in front, Continue watching, your mixes and a floating glass bar",
         "Xpress: pull the video down and it becomes the small player, pull it up for full screen. Everything follows your finger",
@@ -31,7 +30,6 @@ private val UserReleases get() = listOf(
         "Xpress: panels open out of their own button. Quality, Audio & Subtitles, Up next, speed, sleep timer, repeat, audio boost, night mode, small window and Info",
         "Xpress: a lock on the left, chapters on the timeline, likes, and comments to read under the video",
         "Xpress: playlists and mixes have Play and Shuffle",
->>>>>>> origin/main
     )),
     Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
         "Xpress: mixes open with their videos, load more as you scroll, and play one after another",
@@ -926,6 +924,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.66", "29 Dec 2026", "XcInside: control inside this app's own windows (versionCode 128)", listOf(
+        "XcInside.kt: touches, back and typing go to the front Activity's window roots (WindowInspector); private space, passwords, call screen and lock screen take none. XcControl: 'on in' mode, whole() = the add-on",
+        "XcControl.toWatch / follow: a film under control turns the call room into a watch room with a code told over the call's channel; hook in PlayerScreen next to appliedRev, Home in Screens.kt",
+        "XcMediaSound.kt: AudioPlaybackCapture, AAC 160 kbps over the negotiated data channel 9, ducked on the listener's side. Call.rest: the camera rests while a friend shares",
+        "XcAudio: only MODE_IN_CALL holds a call, not the loss of audio focus. XcWalls.give / seek: sending outlives the page, retries, pieces, always later than the last one",
+    )),
     Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
         "Browse answers 'This playlist type is unviewable' for RD… ids: XpressApi.radio reads them from next (playlistPanelVideoRenderer), 25 at a time after the last video",
         "XpState.queue / playNext: a mix or playlist goes on at the end of a video",
