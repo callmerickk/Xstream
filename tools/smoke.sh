@@ -13,9 +13,16 @@ adb shell cmd overlay enable com.android.internal.systemui.navbar.gestural; slee
 # a slow finger: from x y to x y; a picture halfway; the finger lets go at the end ("back" = goes back first, so nothing should close)
 drag() { local n=$1 x=$2 y=$3 X=$4 Y=$5; adb shell "input motionevent DOWN $x $y; for i in 1 2 3 4 5 6 7 8; do input motionevent MOVE \$(($x+($X-$x)*i/8)) \$(($y+($Y-$y)*i/8)); done"; shot $n; if [ "$6" = back ]; then adb shell "for i in 7 5 3 1; do input motionevent MOVE \$(($x+($X-$x)*i/8)) \$(($y+($Y-$y)*i/8)); done; sleep 0.2; input motionevent UP $x $y"; else adb shell "sleep 0.2; input motionevent UP $X $Y"; fi; sleep 1.6; }
 go() { adb shell am force-stop $P; sleep 1; adb shell am start -n $P/$N.XconnectActivity --es ctl $1; sleep ${2:-6}; }
-adb shell settings put secure enabled_accessibility_services $P.control/com.example.xcontrol.Hand; adb shell settings put secure accessibility_enabled 1; sleep 3
-adb shell am force-stop $P; sleep 2; adb logcat -c; adb shell am start -n $P/$N.XconnectActivity --es ctl pw
-for s in p1 p2; do for i in $(seq 1 60); do adb logcat -d -s DEMO | grep -q "SHOT $s" && break; sleep 0.5; done; shot k_$s; done
-echo "SIGN BEFORE $(adb shell dumpsys window windows | grep -c 'Xconnect phone control')"; adb shell am force-stop $P; sleep 2; echo "SIGN AFTER $(adb shell dumpsys window windows | grep -c 'Xconnect phone control')"
+waitshot() { for i in $(seq 1 90); do adb logcat -d -s DEMO | grep -q "SHOT $1" && break; sleep 0.5; done; shot $1; }
+start() { adb shell am force-stop $P; sleep 2; adb logcat -d -s DEMO; adb logcat -c; adb shell am start -n $P/$N.XconnectActivity --es ctl $1; }
+start ask; sleep 6; shot q1
+start in; waitshot i1; waitshot i2; waitshot i3; sleep 8; adb logcat -d -s DEMO; adb logcat -d | grep -E "XCALL|FATAL" | tail -20
+start snd; sleep 22; adb logcat -d -s DEMO
+start call; sleep 5; goo() { adb shell "run-as $P touch files/go_$1 || touch /data/data/$P/files/go_$1; chmod 666 /data/data/$P/files/go_$1"; }
+goo v1; waitshot v1; sleep 6; goo v2; waitshot v2
+adb shell input swipe $((W-150)) 520 $((W+60)) 560 400; sleep 1; adb shell input swipe $((W-160)) 560 $((W-10)) 560 500; sleep 1; goo v3; waitshot v3
+adb shell input tap $((W-15)) $((H/2-240)); sleep 1; goo v4; waitshot v4
+goo v5; waitshot v5; adb shell input swipe $((W-100)) $((H/2)) 200 $((H/2+500)) 900; goo v6; waitshot v6
+goo v7; waitshot v7
 adb logcat -d -s DEMO
-echo "== CRASHES"; adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |Process: com.example|XcControl" | head -60
+echo "== CRASHES"; adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |Process: com.example" | head -60

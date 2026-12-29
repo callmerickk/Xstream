@@ -4,74 +4,89 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import com.example.streamnest.xconnect.*
 import org.webrtc.*
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 object CtlDemo {
     var n = 0; var good = 0
-    fun t(what: String, ok: Boolean) { n++; if (ok) good++ else Log.i("DEMO", "CTL FAIL $what") }
-    fun why() = XcControl.covers.value
+    fun t(what: String, ok: Boolean) { n++; if (ok) good++; Log.i("DEMO", "CTL ${if (ok) "ok" else "FAIL"} $what") }
+    var taps = 0; var held = 0; var rows: LazyListState? = null; var text = ""; var sent = 0; var backs = 0; var dialogTaps = 0
+    val dialog = mutableStateOf(false); val sheet = mutableStateOf(false)
     fun run(a: ComponentActivity, k: String) {
-        XcControl.init(a)
         when (k) {
-            "drive" -> { XcControl.helper.value = XcControl.Helper.On; a.setContent { StreamNestTheme { XcDrive(null, "Sky") } } }
-            "cover" -> { XcControl.helper.value = XcControl.Helper.On; XcControl.cover.value = "money"; a.setContent { StreamNestTheme { XcDrive(null, "Sky") } } }
-            "ask", "setup", "addon" -> { XcControl.asked.value = "rick" to "Rick"; XcControl.setup.value = when (k) { "setup" -> 2; "addon" -> 1; else -> 0 }; a.setContent { StreamNestTheme { Box(Modifier.fillMaxSize()) { XcControlAsk() } } } }
-            "pw" -> { XcControl.asked.value = null; a.setContent { StreamNestTheme { val f = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
-                Column(Modifier.padding(80.dp)) { androidx.compose.material3.TextField("", {}, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password), modifier = Modifier.focusRequester(f)) }
-                androidx.compose.runtime.LaunchedEffect(Unit) { f.requestFocus() } } }
-                Thread { var ok = false; for (i in 1..30) { a.runOnUiThread { ok = XcHand.ready(a) }; if (ok) break; Thread.sleep(300) }; Call.screenSize = 320 to 640; a.runOnUiThread { XcControl.by.value = "rick"; XcHand.start("Rick") }; Thread.sleep(2500); Log.i("DEMO", "CTL SHOT p1"); Thread.sleep(2500); t("password covered", why() == "secret"); val c = XcControl.by.value; Log.i("DEMO", "CTL why ${why()} by $c"); a.runOnUiThread { XcControl.stop() }; Thread.sleep(600); Log.i("DEMO", "CTL $good of $n ok"); ok = false; for (i in 1..30) { a.runOnUiThread { ok = XcHand.ready(a) }; if (ok) break; Thread.sleep(300) }; a.runOnUiThread { XcControl.by.value = "rick"; XcHand.start("Rick") }; Thread.sleep(800); Log.i("DEMO", "CTL SHOT p2") }.start() }
-            "own" -> Thread { own(a) }.start()
-            // As in Xstream's own window (no resize in its settings), with two pages overlapping for a moment.
-            "kb" -> { val w = a.window; w.setSoftInputMode(3); androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false); val id = DemoStore.chats.value.first().id
-                a.setContent { StreamNestTheme { var two by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
-                    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(1000); two = 1; kotlinx.coroutines.delay(1000); two = 2 }
-                    if (two < 2) KeepKeyboardFit(); if (two >= 1) XcChatScreen(DemoStore, id) {} } }
-                Thread { Thread.sleep(4000); Log.i("DEMO", "CTL keyboard mode ${w.attributes.softInputMode}") }.start() }
-            "rtc" -> Thread { runCatching { rtc(a) }.onFailure { Log.i("DEMO", "CTL rtc ${it}") } }.start()
+            "in" -> { page(a); Thread { runCatching { inside(a) }.onFailure { Log.i("DEMO", "CTL broke $it") } }.start() }
+            "snd" -> Thread { runCatching { sound() }.onFailure { Log.i("DEMO", "CTL broke $it") } }.start()
+            "call" -> Thread { runCatching { call(a) }.onFailure { Log.i("DEMO", "CTL broke $it") } }.start()
+            "ask" -> { XcControl.init(a); XcControl.asked.value = "rick" to "Rick"; a.setContent { StreamNestTheme { Box(Modifier.fillMaxSize()) { XcControlAsk() } } } }
         }
     }
-    private fun own(a: ComponentActivity) {
-        var ok = false; for (i in 1..30) { a.runOnUiThread { ok = XcHand.ready(a) }; if (ok) break; Thread.sleep(300) }; t("add-on answers", ok)
-        val m = a.resources.displayMetrics; val b = (a.getSystemService("window") as android.view.WindowManager).maximumWindowMetrics.bounds; Call.screenSize = b.width() to b.height(); Log.i("DEMO", "CTL screen ${Call.screenSize} ${m.density}")
-        a.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); Thread.sleep(4000)
-        a.runOnUiThread { XcControl.by.value = "rick"; XcHand.start("Rick") }; Thread.sleep(1500); Log.i("DEMO", "CTL SHOT c1"); Thread.sleep(3000)
-        fun h(s: String) = XcControl.heard("rick", s)
-        XcControl.heard("eve", "home")   // someone else: nothing may happen
-        Thread.sleep(500)
-        // a slow scroll, 700 ms
-        h("d 0.5 0.8 0"); for (i in 1..40) { Thread.sleep(16); h("m 0.5 ${0.8f - 0.4f * i / 40} ${i * 17}") }; Thread.sleep(16); h("u 0.5 0.4 700"); Thread.sleep(1500); Log.i("DEMO", "CTL SHOT c2"); Thread.sleep(3000)
-        // a tap
-        h("d 0.4 0.5 0"); Thread.sleep(60); h("u 0.4 0.5 60"); Thread.sleep(2500); Log.i("DEMO", "CTL SHOT c3"); Thread.sleep(3000)
-        h("back"); Thread.sleep(1500); h("home"); Thread.sleep(1500); h("d 0.5 0.45 0"); Thread.sleep(1200); h("u 0.5 0.45 1200"); Thread.sleep(1500); Log.i("DEMO", "CTL SHOT c4"); Thread.sleep(3000)
-        h("recent"); Thread.sleep(2000); Log.i("DEMO", "CTL SHOT c5"); Thread.sleep(3000)
-        h("home"); Thread.sleep(2000); Log.i("DEMO", "CTL SHOT c6 why ${why()}"); Thread.sleep(3000)
-        Log.i("DEMO", "CTL $good of $n ok"); Log.i("DEMO", "CTL OWN DONE")
+    private val at = HashMap<String, FloatArray>()
+    private fun Modifier.mark(k: String) = this.then(Modifier.onPos { x, y -> at[k] = floatArrayOf(x, y) })
+    private fun Modifier.onPos(f: (Float, Float) -> Unit) = POS(this, f)
+    private fun page(a: ComponentActivity) { XcControl.init(a); a.setContent { StreamNestTheme {
+        rows = rememberLazyListState(); var v by remember { mutableStateOf("") }; var p by remember { mutableStateOf("") }
+        androidx.activity.compose.BackHandler { backs++ }
+        Column(Modifier.fillMaxSize().background2().padding(top = 110.dp, start = 24.dp, end = 24.dp)) {
+            Button({ taps++ }, Modifier.mark("button")) { Text("Tap me") }
+            TextField(v, { v = it; text = it }, Modifier.mark("box"), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send), keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { sent++ }))
+            TextField(p, { p = it }, Modifier.mark("pass"), visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+            LazyColumn(state = rows!!, modifier = Modifier.mark("list").height(260.dp)) { items(200) { Text("Film $it", Modifier.padding(14.dp)) } }
+        }
+        if (dialog.value) AlertDialog({ dialog.value = false }, { Button({ dialogTaps++; dialog.value = false }, Modifier.mark("yes")) { Text("Yes") } }, text = { Text("A dialog") })
+    } } }
+    private fun POS(m: Modifier, f: (Float, Float) -> Unit) = m.onGloballyPositioned { c -> val o = c.positionOnScreen(); f(o.x + c.size.width / 2f, o.y + c.size.height / 2f) }
+    @Composable private fun Modifier.background2() = this
+    private fun inside(a: ComponentActivity) {
+        Thread.sleep(2500)
+        val b = (a.getSystemService("window") as android.view.WindowManager).maximumWindowMetrics.bounds; val k = minOf(1.0, 1600.0 / maxOf(b.width(), b.height()))
+        Call.screenSize = ((b.width() * k).toInt() and 1.inv()) to ((b.height() * k).toInt() and 1.inv())
+        a.runOnUiThread { Call.linked.value = setOf("rick"); Call.endToEnd.value = true; Call.screenOn.value = true }; Thread.sleep(300)
+        fun h(s: String) { XcControl.heard("rick", s); Thread.sleep(12) }
+        fun tap(k: String) { val p = at[k]!!; val x = p[0] / b.width(); val y = p[1] / b.height(); h("d $x $y 0"); Thread.sleep(50); h("u $x $y 60"); Thread.sleep(500) }
+        tap("button"); t("nothing before Allow", taps == 0)
+        a.runOnUiThread { XcControl.asked.value = "rick" to "Rick"; XcControl.yes() }; Thread.sleep(1200); t("starts with one Allow", XcControl.by.value == "rick")
+        XcControl.heard("eve", "d 0.2 0.2 0"); XcControl.heard("eve", "u 0.2 0.2 50")
+        tap("button"); t("tap", taps == 1); Log.i("DEMO", "CTL SHOT i1"); Thread.sleep(2500)
+        val l = at["list"]!!; val x = l[0] / b.width(); var y = l[1] / b.height() + 0.08f; h("d $x $y 0"); for (i in 1..30) h("m $x ${y - 0.2f * i / 30} ${i * 14}"); h("u $x ${y - 0.2f} 440"); Thread.sleep(1200)
+        t("scroll (${rows!!.firstVisibleItemIndex})", rows!!.firstVisibleItemIndex > 2)
+        a.runOnUiThread { dialog.value = true }; Thread.sleep(1000); tap("yes"); t("tap in a dialog", dialogTaps == 1 && !dialog.value)
+        a.runOnUiThread { dialog.value = true }; Thread.sleep(1000); h("back"); Thread.sleep(700); t("back closes a dialog", !dialog.value && backs == 0)
+        h("back"); Thread.sleep(500); t("back on the page", backs == 1)
+        tap("box"); Thread.sleep(1800); h("t 0 Hello wörld 😀"); Thread.sleep(500); t("typing '$text'", text == "Hello wörld 😀"); h("t 1 x"); Thread.sleep(400); t("delete '$text'", text == "Hello wörld x"); h("enter"); Thread.sleep(400); t("send key", sent == 1); Log.i("DEMO", "CTL SHOT i2"); Thread.sleep(2500)
+        tap("pass"); Thread.sleep(1500); t("password covered ${XcControl.covers.value}", XcControl.covers.value == "secret"); val was = taps; tap("button"); t("no taps while covered", taps == was)
+        h("back"); Thread.sleep(1500); t("uncovered ${XcControl.covers.value}", XcControl.covers.value == "")
+        a.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); Thread.sleep(3500); t("outside: ${XcControl.covers.value}", XcControl.covers.value == "out"); tap("button"); Thread.sleep(300); t("no taps outside", taps == was)
+        a.startActivity(Intent(a, a.javaClass).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); Thread.sleep(2500); t("back inside '${XcControl.covers.value}'", XcControl.covers.value == "")
+        Log.i("DEMO", "CTL SHOT i3"); Thread.sleep(2500)
+        a.runOnUiThread { Call.screenOn.value = false }; Thread.sleep(700); t("share ended = control ended", XcControl.by.value == null); tap("button"); t("nothing after the end", taps == was)
+        val m = XcInside.map(0.5f, 0.5f, 720f, 1600f, 2400f, 1080f)!!; t("turned phone, middle", kotlin.math.abs(m.first - 1200) < 2 && kotlin.math.abs(m.second - 540) < 2); t("turned phone, black edge", XcInside.map(0.5f, 0.05f, 720f, 1600f, 2400f, 1080f) == null)
+        t("typed", typed("ab", "abc") == (0 to "c") && typed("teh", "the ") == (2 to "he ") && typed("a😀", "a😁") == (1 to "😁") && typed("a😀", "a") == (1 to ""))
+        Log.i("DEMO", "CTL INSIDE $good of $n")
     }
-    open class S : SdpObserver { override fun onCreateSuccess(d: SessionDescription) {}
-        override fun onSetSuccess() {}
-        override fun onCreateFailure(e: String?) { Log.i("DEMO", "CTL sdp $e") }
-        override fun onSetFailure(e: String?) { Log.i("DEMO", "CTL set $e") } }
-    private fun rtc(a: ComponentActivity) {
+    private fun sound() {
+        val got = ArrayList<ByteArray>(); val s = XcMediaSound.Sender(XcMediaSound.encoder()) { got += it }
+        for (f in 0 until 140) { val b = java.nio.ByteBuffer.allocate(4096).order(java.nio.ByteOrder.LITTLE_ENDIAN); for (i in 0 until 1024) { val v = (Math.sin((f * 1024 + i) * 2 * Math.PI * 440 / 48000) * 12000).toInt().toShort(); b.putShort(v); b.putShort(v) }; s.put(b.array()) }
+        t("encoded ${got.size} pieces, biggest ${got.maxOf { it.size }}", got.size > 120 && got.maxOf { it.size } < 1500)
+        val d = XcMediaSound.decoder(); val i = android.media.MediaCodec.BufferInfo(); var peak = 0; var out = 0
+        got.forEachIndexed { q, b -> val k = d.dequeueInputBuffer(50_000); if (k >= 0) { d.getInputBuffer(k)!!.apply { clear(); put(b) }; d.queueInputBuffer(k, 0, b.size, q * 21333L, 0) }; while (true) { val o = d.dequeueOutputBuffer(i, 3000); if (o < 0) { if (o == -2) continue; break }; val sh = d.getOutputBuffer(o)!!.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer(); out += sh.remaining(); while (sh.hasRemaining()) peak = maxOf(peak, sh.get().toInt()); d.releaseOutputBuffer(o, false) } }
+        t("decoded $out samples, peak $peak", out > 200_000 && peak in 10000..14000)
+        Call.hearOn.value = true; Thread { got.forEach { XcMediaSound.play(it); Thread.sleep(21) } }.start(); Thread.sleep(1500); t("plays", XcMediaSound.hearing); Thread.sleep(8500); t("stops by itself", !XcMediaSound.hearing); Log.i("DEMO", "CTL SOUND $good of $n")
+    }
+    private fun call(a: ComponentActivity) {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a).createInitializationOptions()); val f = PeerConnectionFactory.builder().createPeerConnectionFactory()
-        for ((case, na, nb) in listOf(Triple("both new", true, true), Triple("old answers", true, false), Triple("old calls", false, true))) {
-            var got = 0; val st = arrayOf("", ""); val pc = arrayOfNulls<PeerConnection>(2)
-            for (i in 0..1) pc[i] = f.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN; bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE }, object : PeerConnection.Observer {
-                override fun onIceCandidate(c: IceCandidate) { Thread { Thread.sleep(700); pc[1 - i]?.addIceCandidate(c) }.start() }
-                override fun onIceConnectionChange(s: PeerConnection.IceConnectionState) { st[i] = s.name }
-                override fun onSignalingChange(s: PeerConnection.SignalingState) {}; override fun onIceConnectionReceivingChange(b: Boolean) {}; override fun onIceGatheringChange(s: PeerConnection.IceGatheringState) {}; override fun onIceCandidatesRemoved(c: Array<out IceCandidate>) {}
-                override fun onAddStream(s: MediaStream) {}; override fun onRemoveStream(s: MediaStream) {}; override fun onDataChannel(d: DataChannel) { Log.i("DEMO", "CTL unexpected channel") }; override fun onRenegotiationNeeded() {}; override fun onAddTrack(r: RtpReceiver, s: Array<out MediaStream>) {} })
-            fun ch(i: Int) = pc[i]!!.createDataChannel("xctl", DataChannel.Init().apply { negotiated = true; id = 7; ordered = true }).also { c -> c.registerObserver(object : DataChannel.Observer { override fun onBufferedAmountChange(n: Long) {}; override fun onStateChange() {}; override fun onMessage(b: DataChannel.Buffer) { got++ } }) }
-            val ca = if (na) ch(0) else null; val cb = if (nb) ch(1) else null
-            pc[0]!!.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO); pc[0]!!.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO)
-            pc[0]!!.createOffer(object : S() { override fun onCreateSuccess(d: SessionDescription) { pc[0]!!.setLocalDescription(S(), d); pc[1]!!.setRemoteDescription(object : S() { override fun onSetSuccess() { pc[1]!!.createAnswer(object : S() { override fun onCreateSuccess(d: SessionDescription) { pc[1]!!.setLocalDescription(S(), d); pc[0]!!.setRemoteDescription(S(), d) } }, MediaConstraints()) } }, d) } }, MediaConstraints())
-            Thread.sleep(4000)
-            fun say(c: DataChannel?) { c?.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap("ask".toByteArray()), false)) }
-            say(ca); say(cb); Thread.sleep(800)
-            Log.i("DEMO", "CTL rtc $case: ${st[0]} ${st[1]} messages $got channel ${ca?.state()} ${cb?.state()}")
-        }
+        fun tr(id: String, y: Int, u: Int, w: Int, h: Int): VideoTrack { val s = f.createVideoSource(false); val v = f.createVideoTrack(id, s); Thread { while (true) { val b = JavaI420Buffer.allocate(w, h); fun fill(p: java.nio.ByteBuffer, c: Int) { while (p.hasRemaining()) p.put(c.toByte()) }; fill(b.dataY, y); fill(b.dataU, u); fill(b.dataV, 120); s.capturerObserver.onFrameCaptured(VideoFrame(b, 0, System.nanoTime()).also { }); Thread.sleep(100) } }.start(); return v }
+        val his = tr("his", 120, 160, 720, 1280); val mine = tr("mine", 170, 90, 720, 1280)
+        val now = System.currentTimeMillis(); XcControl.init(a)
+        a.startActivity(Intent(a, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); 
+        fun set() { XcCalls.state.value = XcCallInfo("x1", "rick", "Rick", true, true, XcCallPhase.Connected, now, "ABCD", now, now) ; Call.videos.value = mapOf("rick" to his); Call.localVideo.value = mine; Call.camOn.value = true; Together.members.value = mapOf("rick" to RoomMember("Rick", now, true, true, true)) }
+        a.runOnUiThread { set() }; Thread { while (true) { a.runOnUiThread { if (XcCalls.state.value == null) set() }; Thread.sleep(200) } }.start()
+        for (s in listOf("v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8")) { while (!java.io.File(a.filesDir, "go_$s").exists()) Thread.sleep(100); if (s == "v5") a.runOnUiThread { Call.friendScreens.value = setOf("rick") }; if (s == "v7") a.runOnUiThread { Call.friendScreens.value = emptySet(); Call.screenOn.value = true }; Thread.sleep(1500); Log.i("DEMO", "CTL SHOT $s ${Call.friendScreens.value} ${Call.screenOn.value}") }
     }
 }
+
