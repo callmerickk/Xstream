@@ -24,7 +24,7 @@ stat() { echo "$1: frames in 4 s: $(adb shell dumpsys gfxinfo $P | grep -m1 'Tot
 adb shell dumpsys gfxinfo $P reset > /dev/null; sleep 4; stat "Home at rest"; cat stats.txt; echo "::notice title=Rest::$(cat stats.txt)"
 XPRESS="$(top)"
 SIZE=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}
-D=$(adb shell wm density | grep -oE '[0-9]+' | tail -1); dp() { echo $(($1*D/160)); }
+D=$(adb shell wm density | grep -oE '[0-9]+' | tail -1); dp() { echo $(($1*D*83/16000)); }   # the app draws a little smaller on this narrow screen
 adb shell input swipe $((W*70/100)) $((H*38/100)) $((W*8/100)) $((H*38/100)) 160; sleep 2; shot 2-swiped
 adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*35/100)) 300; sleep 2; shot 2-lower
 adb shell input swipe $((W/2)) $((H*35/100)) $((W/2)) $((H*85/100)) 200; sleep 2
@@ -33,15 +33,15 @@ VY=$(($(dp 150))); adb shell input tap $((W/3)) $VY; sleep 1; shot 4-controls
 adb shell input tap $((W-$(dp 40))) $(dp 60); sleep 1; shot 4-more
 adb shell input keyevent BACK; sleep 1
 adb shell input swipe $((W/2)) $VY $((W/2)) $((VY+$(dp 420))) 900 & sleep 0.6; shot 5-drag; wait; sleep 2; shot 5-mini
-adb shell input tap $((W/4)) $((H-$(dp 145))); sleep 3; shot 5-back
+adb shell input tap $((W/4)) $((H-$(dp 119))); sleep 3; shot 5-back
 adb shell input swipe $((W/2)) $VY $((W/2)) $(dp 40) 220; sleep 4; shot 8-full
 adb shell input tap $((H/3)) $((W/2)); sleep 1; shot 8-controls
 adb shell input tap $(dp 170) $((W-$(dp 45))); sleep 1; shot 8-audio
 adb shell input keyevent BACK; sleep 5
 adb shell input swipe $((H/2)) $((W*70/100)) $((H/2)) $((W*20/100)) 250; sleep 2; shot 8-upnext
-adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; shot 8-out; adb shell input keyevent BACK; sleep 2
-adb shell input tap $((W/2-$(dp 32))) $((H-$(dp 80))); sleep 12; shot 6-shorts
-adb shell input tap $((W/2+$(dp 95))) $((H-$(dp 80))); sleep 3; shot 7-you
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; shot 8-out; adb shell input keyevent BACK; sleep 2; shot 8-small
+adb shell input tap $((W/2-$(dp 32))) $((H-$(dp 44))); sleep 12; shot 6-shorts
+adb shell input tap $((W/2+$(dp 95))) $((H-$(dp 44))); sleep 3; shot 7-you
 adb devices | grep -q emulator || { echo "::warning title=Smoke::the emulator died"; exit 0; }
 adb logcat -d -s XPRESS > xpress.txt || true
 adb logcat -d -b crash > crash.txt || true
