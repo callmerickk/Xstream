@@ -19,6 +19,9 @@ adb shell am force-stop com.example.xstream; sleep 2
 adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity
 for i in 1 2 3 4 5 6 7 8; do sleep 0.3; shot 0-opening-$i; done
 sleep 14; shot 2-home
+P=com.example.xstream
+stat() { echo "$1: frames in 4 s: $(adb shell dumpsys gfxinfo $P | grep -m1 'Total frames' | grep -oE '[0-9]+') · memory: $(adb shell dumpsys meminfo $P | grep -E 'TOTAL PSS|Graphics:' | tr -s ' ' | tr '\n' ' ')" | tr -d '\r' >> stats.txt; }
+adb shell dumpsys gfxinfo $P reset > /dev/null; sleep 4; stat "Home at rest"; cat stats.txt; echo "::notice title=Rest::$(cat stats.txt)"
 XPRESS="$(top)"
 SIZE=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}
 D=$(adb shell wm density | grep -oE '[0-9]+' | tail -1); dp() { echo $(($1*D/160)); }
