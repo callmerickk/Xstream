@@ -39,10 +39,10 @@ VY=$(($(dp 150))); adb shell input tap $((W/3)) $VY; sleep 1; shot 4-controls
 adb shell input tap $((W-$(dp 40))) $(dp 60); sleep 1; shot 4-more
 adb shell input swipe $((W/2)) $(dp 150) $((W/2)) $(dp 90) 1200 & sleep 0.9; shot 4-pull; wait; sleep 1; adb shell input keyevent BACK; sleep 1
 adb shell input swipe $((W/2)) $VY $((W/2)) $((VY+$(dp 420))) 900 & sleep 0.6; shot 5-drag; wait; sleep 2; shot 5-mini
-adb shell input tap $((W/4)) $((H-$(dp 119))); sleep 3; shot 5-back
+adb shell input tap $((W*62/100)) $((H-$(dp 140))); sleep 3; shot 5-back
 adb shell input swipe $((W/2)) $VY $((W/2)) $(dp 40) 220; sleep 4; shot 8-full
 adb shell input tap $((H/3)) $((W/2)); sleep 1; shot 8-controls
-adb shell input tap $(dp 170) $((W-$(dp 45))); sleep 1; shot 8-audio
+shot 8-controls2; adb shell input tap $(dp 170) $((W-$(dp 45))); sleep 1; shot 8-audio
 adb shell input keyevent BACK; sleep 5
 adb shell input swipe $((H/2)) $((W*70/100)) $((H/2)) $((W*20/100)) 250; sleep 2; shot 8-upnext
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; shot 8-out; adb shell input keyevent BACK; sleep 2; shot 8-small
@@ -56,16 +56,19 @@ adb shell input tap $(dp 120) $((H-$(dp 44))); sleep 3
 adb shell input tap $((W*40/100)) $((H*30/100)); sleep 8
 adb shell input tap $((W*40/100)) $(dp 380); sleep 6; shot 9-channel
 adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*30/100)) 250; sleep 2; shot 9-channel2
-adb shell input swipe $((W/2)) $((H-$(dp 119))) $((W/2)) $((H-$(dp 30))) 250; sleep 2; shot 9-closed
+adb shell input swipe $((W*70/100)) $((H-$(dp 150))) $((W*70/100)) $((H-$(dp 10))) 200; sleep 2; shot 9-closed
 adb shell input keyevent BACK; sleep 2; adb shell input tap $((W-$(dp 38))) $(dp 60); sleep 2; adb shell input text cricket; sleep 2; adb shell input keyevent ENTER; sleep 5; shot 9-search
 adb shell input keyevent BACK; sleep 1; adb shell input tap $((W-$(dp 38))) $(dp 60); sleep 3; shot 9-asked
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 1; adb shell input tap $(dp 44) $((H-$(dp 44))); sleep 0.15; shot 9-barmid; sleep 1; shot 9-bar
 # Background play and what comes next: a 40 s test film, minimised after 15 s.
 adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 15
 adb shell input tap $((W*40/100)) $((H*30/100)); sleep 13; shot 9a-bars
-adb shell input keyevent HOME; sleep 6
+# The floating box: made small, moved to the top left, pulled bigger, then Home = the phone's small window; screen off = sound only.
+adb shell input swipe $((W/2)) $VY $((W/2)) $((VY+$(dp 420))) 300; sleep 2; shot 9a-box
+adb shell input swipe $((W*70/100)) $((H-$(dp 150))) $((W*30/100)) $((H*30/100)) 500 & sleep 0.4; shot 9a-drag; wait; sleep 1.5; shot 9a-left
+adb shell input keyevent HOME; sleep 3; shot 9a-window; adb shell input keyevent SLEEP; sleep 4
 card() { echo "$1: $(adb shell dumpsys activity services com.example.xstream/com.example.streamnest.XpressService | grep -oE 'isForeground=[a-z]+' | head -1) · $(adb shell dumpsys media_session | grep -A14 'xpress' | grep -oE 'state=PlaybackState \{state=[A-Z_0-9()]+|description=[^,]{0,40}' | head -2 | tr '\n' ' ')" | tee -a back.txt; }
-card "6 s after Home"; adb shell cmd statusbar expand-notifications; sleep 2; shot 9b-card; adb shell cmd statusbar collapse; sleep 30; card "40 s after Home"; sleep 10
+card "screen off"; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 2; shot 9a-window2; adb shell cmd statusbar expand-notifications; sleep 2; shot 9b-card; adb shell cmd statusbar collapse; sleep 30; card "40 s after Home"; sleep 10
 adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 4; shot 9c-return; sleep 14; for i in 1 2 3 4 5 6; do sleep 2; shot 9d-next$i; done
 echo "::warning title=Back::$(tr '\n' '|' < back.txt)"
 adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity --ez pick true; sleep 9; shot 9-profiles

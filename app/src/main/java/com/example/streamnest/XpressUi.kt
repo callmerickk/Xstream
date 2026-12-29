@@ -125,7 +125,7 @@ internal sealed interface XpRoute {
 }
 
 @Stable
-internal class XpState(val scope: CoroutineScope, val store: XpressStore, val play: XpressPlayer) {
+internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, val store: XpressStore, val play: XpressPlayer) {
     var tab by mutableIntStateOf(0)
     val pages = mutableStateListOf<XpRoute>()
     private var bigNow by mutableStateOf(false)
@@ -141,10 +141,12 @@ internal class XpState(val scope: CoroutineScope, val store: XpressStore, val pl
     val lift = Animatable(0f)
     /** Up next over a full screen video: 0 = away, 1 = open. */
     val tray = Animatable(0f)
-    /** The small player being pulled down, in px; far enough = closed. */
+    /** The small player: a floating box. [sink] = how far it has faded away (1 = gone). */
+    val box = XpBox(scope, ctx)
     val sink = Animatable(0f)
-    fun sinkAlpha(density: Float) = (1f - sink.value / (150f * density)).coerceIn(0f, 1f)
-    fun closeSmall(far: Float, speed: Float) { scope.launch { sink.animateTo(far, xpSpring(0.30f, 1f), speed.coerceAtLeast(0f)); play.close(); sink.snapTo(0f) } }
+    fun sinkAlpha() = (1f - sink.value - (if (big) 0f else box.over() * 0.5f)).coerceIn(0f, 1f)
+/** Takes the floating box away: [v] = thrown down with that speed, null = it fades where it is. */
+    fun closeSmall(v: Float?) { scope.launch { if (v == null) sink.animateTo(1f, xpSpring(0.26f, 1f)) else box.fall(v); play.close(); sink.snapTo(0f); box.back() } }
     /** Brightness set by hand in full screen; null = Xstream's starting brightness. */
     var bright: Float? = null
     var startBright: () -> Float? = { null }
@@ -217,6 +219,9 @@ internal class XpState(val scope: CoroutineScope, val store: XpressStore, val pl
     var autoplay: Boolean get() = auto; set(v) { auto = v; store.autoplay = v; if (!v) cancelNext() }
     private var behind by mutableStateOf(store.background)
     var background: Boolean get() = behind; set(v) { behind = v; store.background = v; if (!v) XpressService.hide() }
+    private var window by mutableStateOf(store.smallWindow)
+    /** Leaving the app with a video playing: the phone's small window. */
+    var smallWindow: Boolean get() = window; set(v) { window = v; store.smallWindow = v }
     /** Starts by itself in [nextIn] seconds. */
     var nextUp by mutableStateOf<XpItem?>(null); private set
     var nextIn by mutableIntStateOf(0); private set
@@ -286,7 +291,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
     var ready by remember(profileId) { mutableStateOf(false) }
     LaunchedEffect(profileId) { MusicAccount.use(ctx.applicationContext, profileId); ready = true }
     if (!ready) { Box(Modifier.fillMaxSize().background(XpBg)); return }
-    val st = remember(profileId) { XpressStore(ctx.applicationContext, profileId).let { XpState(scope, it, XpressPlayer(ctx.applicationContext, scope, it)) } }
+    val st = remember(profileId) { XpressStore(ctx.applicationContext, profileId).let { XpState(ctx.applicationContext, scope, it, XpressPlayer(ctx.applicationContext, scope, it)) } }
     DisposableEffect(st) {
         // Playing on in the background: the phone's media card drives the same player.
         val act = generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
@@ -295,7 +300,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
         st.play.onEnd = { st.over() }
         st.play.onClose = { st.cancelNext(); XpressService.hide() }
         st.play.onPlaying = { if (session != null && st.background && st.play.web == null && st.play.item?.kind == XpKind.VIDEO) XpressService.show(ctx.applicationContext, session) }
-        onDispose { XpressService.hide(); session?.release(); st.play.release() }
+        onDispose { XpressPip.prepare(act, false, 1.78f, null); XpressService.hide(); session?.release(); st.play.release() }
     }
     LaunchedEffect(start) { if (start != null) { st.open(start); onStarted() } }   // a video tapped on the profile page
     // Minimised or screen off: a video goes on with its sound. A Short, the backup player and a closed small window stop.
@@ -304,7 +309,9 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
         val o = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_STOP) {
                 st.visible = false
-                val go = st.background && !XpressPip.on.value && st.play.web == null && st.play.item?.kind == XpKind.VIDEO && (st.play.playing || st.play.loading || st.play.ended)
+                // In the small window: the screen went off = go on with the sound; the window was closed = stop.
+                val awake = (ctx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+                val go = st.background && (!XpressPip.on.value || !awake) && st.play.web == null && st.play.item?.kind == XpKind.VIDEO && (st.play.playing || st.play.loading || st.play.ended)
                 if (go) st.play.away(true) else st.play.pause()
             } else if (e == Lifecycle.Event.ON_START) { st.visible = true; st.play.away(false) }
         }
@@ -359,10 +366,13 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
             val statusTop = WindowInsets.statusBars.getTop(den).toFloat(); val navLow = WindowInsets.navigationBars.getBottom(den).toFloat()
             // The frame takes the shape of the video, so nothing black stays around it.
             val ratio by androidx.compose.animation.core.animateFloatAsState(st.play.shape.coerceIn(0.78f, 2.45f), xpSpring(0.42f, 1f), label = "shape")
-            val geo = remember(fw, fh, statusTop, navLow, ratio) { with(den) {
+            val ime = WindowInsets.ime.getBottom(den).toFloat()   // the box moves up for the keyboard
+            val geo = remember(fw, fh, statusTop, navLow, ratio, ime) { with(den) {
                 val w = fw - 20.dp.toPx()
-                StageGeo(10.dp.toPx(), statusTop + 6.dp.toPx(), w, w / ratio, 20.dp.toPx(), fh - navLow - (14 + 60 + 8 + 74 - 8).dp.toPx(), 104.dp.toPx(), 58.dp.toPx())
+                StageGeo(10.dp.toPx(), statusTop + 6.dp.toPx(), w, w / ratio, 12.dp.toPx(), statusTop + 8.dp.toPx(), fw - 12.dp.toPx(), minOf(fh - navLow - (14 + 60 + 12).dp.toPx(), fh - ime - 10.dp.toPx()),
+                    150.dp.toPx(), fw * 0.56f, minOf(fw - 24.dp.toPx(), 360.dp.toPx()), 900.dp.toPx())
             } }
+            LaunchedEffect(geo, st.full, st.pip) { if (!st.full && !st.pip && fh > fw) st.box.settle(geo) }
             val signIn = st.pages.lastOrNull() == XpRoute.SignIn
             val v = st.play.item
             val stage = v != null && !shortsOpen && (st.big || !signIn)
@@ -394,11 +404,18 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
                 }
                 if (stage) {
                     WatchPage(st, v!!, geo)
-                    MiniBar(st, v, geo)
+                    BoxShadow(st, geo)
                 }
             }
             if (stage) Stage(st, v!!, geo, texts, surface)
-            if (stage && !st.full && !st.pip) MiniText(st, v!!, geo)
+            // Leaving the app with a video playing: the phone's own small window takes over, growing out of the picture.
+            val may = st.smallWindow && st.play.playing && st.play.web == null && v?.kind == XpKind.VIDEO
+            LaunchedEffect(may, st.play.shape, st.big, st.full, st.box.right, st.box.low, st.box.base, geo) {
+                fun rect(): android.graphics.Rect { val b = st.box
+                    return if (st.full || st.pip) android.graphics.Rect(0, 0, fw.toInt(), fh.toInt()) else if (st.big) android.graphics.Rect(geo.pageX.toInt(), geo.pageY.toInt(), (geo.pageX + geo.pageW).toInt(), (geo.pageY + geo.pageH).toInt())
+                    else android.graphics.Rect(b.x.value.toInt(), b.y.value.toInt(), (b.x.value + b.w(geo)).toInt(), (b.y.value + b.h(geo)).toInt()) }
+                XpressPip.prepare(act, may, st.play.shape, rect()); delay(700); XpressPip.prepare(act, may, st.play.shape, rect())
+            }
             if (!st.pip) MorphHost(st.panel, ::panelWidth) { PanelContent(st, it) }
             if (!st.pip) HoldHost(st)
         }
@@ -803,6 +820,7 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?, onSwitch: (() -
             SettingRow(st, "dq", Icons.Default.HighQuality, "Default quality", openName(st.play.opensIn))
             SettingRow(st, "sb", Icons.Default.SkipNext, "Skip sponsors", if (st.play.skipKinds.isEmpty()) "Off" else "On")
             FlipRow(Icons.Default.PlaylistPlay, "Autoplay", st.autoplay) { st.autoplay = !st.autoplay }
+            FlipRow(Icons.Default.PictureInPictureAlt, "Small window when you leave", st.smallWindow) { st.smallWindow = !st.smallWindow }
             FlipRow(Icons.Default.Headphones, "Background play", st.background) { st.background = !st.background }
             if (!acct.signedIn) SignInCard(st, "Sign in to bring your Home, subscriptions, playlists, liked videos and history.")
             else {

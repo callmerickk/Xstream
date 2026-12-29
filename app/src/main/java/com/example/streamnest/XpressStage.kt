@@ -70,10 +70,10 @@ import kotlin.math.roundToInt
 // screen are the same surface, moved and resized by springs that follow the finger.
 // Gestures are Xstream's own (PlayerScreen.kt), with the same settings (Settings › Gestures & controls).
 
-/** Places, in px: the video page's picture and the small player's. */
-internal class StageGeo(val pageX: Float, val pageY: Float, val pageW: Float, val pageH: Float, val miniX: Float, val miniY: Float, val miniW: Float, val miniH: Float) {
-    val k = minOf(miniW / pageW, miniH / pageH)
-}
+/** Places, in px: the video page's picture and the room for the small player ([XpBox]). */
+internal class StageGeo(val pageX: Float, val pageY: Float, val pageW: Float, val pageH: Float,
+    /** The room the floating box may use, its sizes (smallest, usual, biggest width) and how fast a throw is. */
+    val l: Float, val t: Float, val r: Float, val b: Float, val least: Float, val usual: Float, val most: Float, val fling: Float)
 
 /** The picture's place for [XpState.page] (0 = small player, 1 = video page), or the whole screen with [XpState.lift]. */
 private fun Modifier.staged(st: XpState, g: StageGeo, wide: Boolean): Modifier = (if (wide) fillMaxSize() else layoutAt(g.pageX, g.pageY, g.pageW, g.pageH)).stageLayer(st, g, wide)
@@ -84,18 +84,18 @@ private fun Modifier.stageLayer(st: XpState, g: StageGeo, wide: Boolean): Modifi
     shape = RoundedCornerShape(30.dp * d); clip = d > 0f && st.play.web == null
 } else graphicsLayer {
         val q = st.page.value
-        val s = lerp(g.k, 1f, q).coerceAtLeast(0.05f)
+        val s = lerp(st.box.w(g) / g.pageW, 1f, q).coerceAtLeast(0.05f)
         val up = (-st.lift.value).coerceIn(0f, 1f)
         val z = s * (1f + 0.05f * up)
         transformOrigin = TransformOrigin(0f, 0f)
         scaleX = z; scaleY = z
-        val x0 = g.miniX + (g.miniW - g.pageW * g.k) / 2f; val y0 = g.miniY + (g.miniH - g.pageH * g.k) / 2f
+        val x0 = st.box.x.value; val y0 = st.box.y.value
         translationX = lerp(x0, g.pageX, q) - g.pageX - g.pageW * (z - s) / 2f
-        translationY = lerp(y0, g.pageY, q) - g.pageY - up * 26.dp.toPx() + st.sink.value
+        translationY = lerp(y0, g.pageY, q) - g.pageY - up * 26.dp.toPx()
         // A web page inside a see-through or rounded layer can draw black: it stays plain.
         val page = st.play.web != null
-        alpha = if (page) 1f else st.sinkAlpha(density)
-        shape = RoundedCornerShape((lerp(15f, 26f, q.coerceIn(0f, 1f)).dp.toPx() / z)); clip = !page
+        alpha = if (page) 1f else st.sinkAlpha()
+        shape = RoundedCornerShape((lerp(18f, 26f, q.coerceIn(0f, 1f)).dp.toPx() / z)); clip = !page
     }
 
 private fun Modifier.layoutAt(x: Float, y: Float, w: Float, h: Float): Modifier = offset { IntOffset(x.roundToInt(), y.roundToInt()) }.layout { m, _ ->
@@ -106,7 +106,10 @@ private fun Modifier.layoutAt(x: Float, y: Float, w: Float, h: Float): Modifier 
 /** How the picture fills a full screen, as in Xstream: Original, Zoomed to fill, Cinematic zoom; or Free zoom to any size. */
 @Stable
 internal class XpZoom {
-    var step by mutableIntStateOf(0)
+    /** Every video starts zoomed until no edge stays empty; what you choose holds for that video. */
+    var step by mutableIntStateOf(1)
+    var seenFor: String? = null
+    var told = false
     var free by mutableStateOf(false)
     val scale = Animatable(1f)
     val x = Animatable(0f)
@@ -148,8 +151,14 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
     LaunchedEffect(center) { if (center != 0) { delay(450); center = 0 } }
     LaunchedEffect(zoom.label) { if (zoom.label != null) { delay(1_400); zoom.label = null } }
     // The screen's own brightness comes back outside full screen.
-    LaunchedEffect(st.full) {
+    LaunchedEffect(st.full, v.id) {
         shown = false; panel.drop(); st.locked = false
+        if (st.full && zoom.seenFor != v.id) {
+            zoom.seenFor = v.id; zoom.free = false
+            // YouTube's own player keeps its shape: its buttons would be cut off.
+            zoom.step = if (p.web == null) 1 else 0; zoom.scale.snapTo(1f)
+            if (p.web == null && !zoom.told) { zoom.told = true; zoom.label = "Fills the screen · pinch in for the whole picture" }
+        }
         // Xstream's starting brightness (Settings › Playback › Brightness), or what was set by hand in this visit.
         if (st.full) (st.bright ?: st.startBright())?.let { b -> act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = b } } }
         if (!st.full) { st.tray.snapTo(0f); act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = -1f } } }
@@ -168,7 +177,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                     scaleX = k; scaleY = k; translationX = zoom.x.value; translationY = zoom.y.value - size.height * 0.10f * t
                 }
             }) {
-                FillVideo(p.shape, !wide) {
+                FillVideo(p.shape, !wide || st.pip) {
                     // Bars that are part of the file are pushed out of the frame.
                     if (p.web != null) surface() else Box(Modifier.fillMaxSize().clipToBounds()) { Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1f / (1f - 2f * p.cutX); scaleY = 1f / (1f - 2f * p.cutY) }) { surface() } }
                 }
@@ -185,10 +194,10 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
     val zones = Triple(texts["gestLeft"].orEmpty().ifBlank { "brightness" }, texts["gestMiddle"].orEmpty().ifBlank { "watchnext" }, texts["gestRight"].orEmpty().ifBlank { "volume" })
     val midW = (texts["gestMidWidth"]?.toFloatOrNull() ?: 0.5f).coerceIn(0.2f, 0.8f)
     val small = !wide && !st.big
-    val pad8 = 8 * density()
-    val area = if (wide) Modifier.fillMaxSize() else if (small) Modifier.layoutAt(g.miniX - pad8, g.miniY - pad8, g.pageW, g.miniH + 2 * pad8) else Modifier.layoutAt(g.pageX, g.pageY, g.pageW, g.pageH)
+    val area = if (wide) Modifier.fillMaxSize() else Modifier.layoutAt(g.pageX, g.pageY, g.pageW, g.pageH)
     val theirs = !small && p.web?.needsTouch == true   // YouTube's own player asks for the finger (an advert)
-    Box(if (theirs) area else area.pointerInput(v.id, wide, small, st.locked, zones, midW) {
+    if (small) FloatBox(st, g)
+    else Box(if (theirs) area else area.pointerInput(v.id, wide, small, st.locked, zones, midW) {
         val slop = viewConfiguration.touchSlop
         val longMs = viewConfiguration.longPressTimeoutMillis
         var lastTapAt = 0L; var lastTapX = 0f
@@ -203,7 +212,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                 shown = !shown; touch++; return@awaitEachGesture
             }
             // Taking hold of the picture stops its spring: it can be caught halfway.
-            val page0 = st.page.value; val sink0 = st.sink.value
+            val page0 = st.page.value
             var mode = 0   // 1 brightness/volume · 2 hold speed · 3 pinch · 4 ignore · 5 up next · 6 move the zoomed picture · 7 page ⇄ small · 8 leave / enter full
             val zone = when { start.x < size.width * (0.5f - midW / 2f) -> zones.first; start.x > size.width * (0.5f + midW / 2f) -> zones.third; else -> zones.second }
             // Swipes from the top and bottom edge belong to the phone (status bar, home).
@@ -282,10 +291,9 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                         scope.launch { zoom.x.snapTo(nx); zoom.y.snapTo(ny) }; c.consume()
                     }
                     7 -> {
-                        // The small player: up opens the page, down takes it away. One pull can do both.
-                        val low = if (small) (sink0 + d.y).coerceAtLeast(0f) else 0f
-                        val to = (page0 - d.y / (g.miniY - g.pageY)).coerceIn(if (small) 0f else -0.06f, 1.04f)
-                        scope.launch { st.sink.snapTo(low); st.page.snapTo(to) }; c.consume()
+                        // Down: the page's picture becomes the floating box, wherever that sits.
+                        val to = (page0 - d.y / maxOf(st.box.y.value - g.pageY, size.height * 1.4f)).coerceIn(-0.03f, 1.04f)
+                        scope.launch { st.page.snapTo(to) }; c.consume()
                     }
                     8 -> { val to = if (wide) (d.y / (size.height * 0.7f)).coerceIn(0f, 1f) else (d.y / 180.dp.toPx()).coerceIn(-1f, 0f); scope.launch { st.lift.snapTo(to) }; c.consume() }
                 }
@@ -318,9 +326,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                     }
                 }
                 5 -> { val open = st.tray.value > 0.3f || vel.y < -900.dp.toPx(); scope.launch { st.tray.animateTo(if (open) 1f else 0f, xpSpring(0.4f, 0.84f), -vel.y / (size.height * 0.55f)) } }
-                7 -> if (small && st.sink.value > 0f) {
-                    if (st.sink.value > 44.dp.toPx() || vel.y > 500.dp.toPx()) st.closeSmall(160.dp.toPx(), vel.y) else scope.launch { st.sink.animateTo(0f, xpSpring(0.36f, 0.7f), vel.y) }
-                } else { val v0 = -vel.y / (g.miniY - g.pageY); st.show(st.page.value + v0 * 0.18f > 0.5f, v0) }
+                7 -> { val v0 = -vel.y / maxOf(st.box.y.value - g.pageY, size.height * 1.4f); st.show(st.page.value + v0 * 0.18f > 0.5f, v0) }
                 8 -> {
                     val go = if (wide) st.lift.value > 0.28f || vel.y > 900.dp.toPx() else st.lift.value < -0.3f || vel.y < -700.dp.toPx()
                     if (go) { st.full = !wide } else scope.launch { st.lift.animateTo(0f, xpSpring(0.38f, 0.8f)) }
@@ -454,7 +460,9 @@ private fun PageControls(st: XpState, v: XpItem, drag: Float?, onDrag: (Float?) 
     val p = st.play
     Box(Modifier.fillMaxSize().background(XpShade)) {
         GlassIcon(Icons.Default.KeyboardArrowDown, "Make small", Modifier.align(Alignment.TopStart).padding(10.dp), 40.dp) { st.show(false) }
+        val ctx = LocalContext.current
         Row(Modifier.align(Alignment.TopEnd).padding(10.dp), Arrangement.spacedBy(8.dp)) {
+            GlassIcon(Icons.Default.Share, "Share this video", size = 40.dp) { shareVideo(ctx, v); onTouch() }
             GlassPill(qualityName(p), null, Modifier.grows(st.panel, "q"), 40.dp) { st.panel.toggle("q"); onTouch() }
             GlassIcon(Icons.Default.MoreHoriz, "More", Modifier.grows(st.panel, "m"), 40.dp) { st.panel.toggle("m"); onTouch() }
         }
@@ -493,6 +501,8 @@ private fun FullControls(st: XpState, v: XpItem, drag: Float?, onDrag: (Float?) 
                 Text(v.channel, Modifier.padding(top = 2.dp), fontSize = 13.sp, color = Color(0xCCFFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             GlassPill(qualityName(p), null, Modifier.grows(st.panel, "q"), after = Icons.Default.KeyboardArrowDown) { st.panel.toggle("q"); onTouch() }
+            val ctx = LocalContext.current
+            GlassIcon(Icons.Default.Share, "Share this video") { shareVideo(ctx, v); onTouch() }
             GlassIcon(Icons.Default.Close, "Leave full screen") { st.full = false }
         }
         GlassIcon(Icons.Default.LockOpen, "Lock", Modifier.align(Alignment.CenterStart).padding(start = if (tall) 18.dp else 26.dp), 48.dp) { st.panel.close(); st.locked = true; onTouch() }
@@ -681,7 +691,7 @@ internal fun PanelContent(st: XpState, k: String) {
                         st.zoom.label = if (st.zoom.free) "Pinch anywhere, drag to move" else "Pinch to fill"; st.panel.close()
                     }
                     if (st.full) tile(Icons.Default.AspectRatio, "Picture", listOf("original", "fill", "cinematic")[st.zoom.step]) { st.zoom.free = false; st.zoom.step = (st.zoom.step + 1) % 3 }
-                    if (PipState.supported(ctx) && p.web == null) tile(Icons.Default.PictureInPictureAlt, "Small window", "") { st.panel.drop(); (ctx as? Activity)?.let { PipState.enter(it, p.player.videoSize) } }
+                    if (PipState.supported(ctx) && p.web == null) tile(Icons.Default.PictureInPictureAlt, "Small window", "") { st.panel.drop(); (ctx as? Activity)?.let { XpressPip.enter(it) } }
                     tile(Icons.Default.PlaylistPlay, "Autoplay", if (st.autoplay) on else off) { st.autoplay = !st.autoplay }
                     tile(Icons.Default.Repeat, "Repeat", if (p.repeat) on else off) { p.chooseRepeat(!p.repeat) }
                     tile(Icons.Default.SkipNext, "Skip parts", if (p.skipKinds.isEmpty()) off else on) { sub = "sb" }
@@ -746,31 +756,5 @@ private fun Opt(name: String, note: String, on: Boolean, center: Boolean = false
     Row(Modifier.fillMaxWidth().height(if (center) 38.dp else 44.dp).press(0.97f, onClick).clip(RoundedCornerShape(14.dp)).background(if (on) Color(0x3DFFFFFF) else Color.Transparent).padding(horizontal = 13.dp), if (center) Arrangement.Center else Arrangement.Start, Alignment.CenterVertically) {
         Text(name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (note.isNotEmpty()) { Spacer(Modifier.weight(1f)); Text(note, fontSize = 12.sp, color = Color(0xB8FFFFFF), maxLines = 1) }
-    }
-}
-
-/** The small player: glass above the tab bar. Its picture is the stage itself. */
-@Composable
-internal fun MiniBar(st: XpState, v: XpItem, g: StageGeo) {
-    val den = LocalDensity.current
-    val pad = with(den) { 8.dp.toPx() }
-    val w = with(den) { (g.pageX * 2 + g.pageW).toDp() - 24.dp }
-    Box(Modifier.offset { IntOffset((g.miniX - pad).roundToInt(), (g.miniY - pad).roundToInt()) }.width(w).height(74.dp)
-        .graphicsLayer { alpha = (1f - st.page.value * 2.4f).coerceIn(0f, 1f) * st.sinkAlpha(density); translationY = st.page.value.coerceIn(0f, 1f) * -60.dp.toPx() + st.sink.value }
-        .xpGlass(RoundedCornerShape(24.dp), Color(0xF01A1214)))
-}
-@Composable
-internal fun MiniText(st: XpState, v: XpItem, g: StageGeo) {
-    val den = LocalDensity.current
-    val w = with(den) { (g.pageX * 2 + g.pageW - g.miniX * 2 - g.miniW).toDp() }
-    val seen by remember { derivedStateOf { st.page.value < 0.4f } }
-    if (!seen) return
-    Row(Modifier.offset { IntOffset((g.miniX + g.miniW).roundToInt(), g.miniY.roundToInt()) }.width(w).height(with(den) { g.miniH.toDp() }).graphicsLayer { alpha = (1f - st.page.value * 2.4f).coerceIn(0f, 1f) * st.sinkAlpha(density); translationY = st.sink.value }, verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(v.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(st.play.error ?: v.channel, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        XpRoundIcon(if (st.play.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", 26.dp) { st.play.toggle() }
-        XpRoundIcon(Icons.Default.Close, "Close", 22.dp) { st.closeSmall(160 * den.density, 0f) }
     }
 }

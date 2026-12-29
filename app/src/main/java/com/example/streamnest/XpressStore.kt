@@ -65,6 +65,8 @@ class XpressStore(ctx: Context, profileId: String) {
 
     /** What's up next starts by itself. */
     var autoplay: Boolean get() = prefs.getBoolean("autoplay", true); set(v) { prefs.edit().putBoolean("autoplay", v).apply() }
+    /** Leaving with a video playing opens the phone's small window. */
+    var smallWindow: Boolean get() = prefs.getBoolean("window", true); set(v) { prefs.edit().putBoolean("window", v).apply() }
     /** The sound goes on when Xpress is minimised. */
     var background: Boolean get() = prefs.getBoolean("background", true); set(v) { prefs.edit().putBoolean("background", v).apply() }
 

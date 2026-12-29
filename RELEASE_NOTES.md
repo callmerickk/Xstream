@@ -1,3 +1,12 @@
+Xstream 0.9.73
+
+• Xpress: the small player is a floating box now. Drag it anywhere, pull its corner to make it bigger or smaller, throw it down to close it, tap it to open the page.
+• Xpress: leave the app with a video playing and it goes on in the phone's small window by itself. Turn the screen off and the sound goes on. Switch it under You > Small window when you leave.
+• Xpress full screen: every video fills the screen from edge to edge by itself. Pinch in for the whole picture.
+• Xpress: a Share button in the player for the video that is playing.
+
+---
+
 Xstream 0.9.72
 
 • Xpress plays on in the background: minimise it or turn the screen off and the sound goes on, with play, back and next on the phone's media card. Turn it off under You > Background play.

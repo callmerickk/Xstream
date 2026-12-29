@@ -223,6 +223,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         super.onUserLeaveHint()
         if (!BuildConfig.IS_TV && PipState.playerOpen && PipState.playing && PipState.supported(this) &&
             AutoPip.on(this)) PipState.enter(this)
+        else if (!BuildConfig.IS_TV) XpressPip.leave(this)
     }
 
     companion object {

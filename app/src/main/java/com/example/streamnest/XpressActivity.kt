@@ -39,6 +39,8 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
         }
     }
 
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); XpressPip.leave(this) }
+
     override fun onPictureInPictureModeChanged(on: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(on, newConfig)
         XpressPip.on.value = on
@@ -134,9 +136,6 @@ object XpressProfile {
     fun last(ctx: android.content.Context): String? = prefs(ctx).getString("profile", null)
     fun save(ctx: android.content.Context, id: String) { prefs(ctx).edit().putString("profile", id).apply() }
 }
-
-/** Whether the system's small window shows Xpress now. */
-object XpressPip { val on = kotlinx.coroutines.flow.MutableStateFlow(false) }
 
 /** The ways into Xpress from Xstream: the Library tile and "Xpress" when the Xstream icon is held. */
 object XpressSetup {
