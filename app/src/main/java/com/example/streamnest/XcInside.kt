@@ -24,6 +24,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -171,6 +172,9 @@ internal object XcInside {
         if (k != "back" || a == null || why.isNotEmpty() && why != "secret") return
         if (keyboard(a)) { (a.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(a.window.decorView.windowToken, 0); return }
         val v = tops(a).last { (((it.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0) and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0 }
+        // Pages and dialogs that know Android's newer way back are told directly; menus still take the key.
+        val b = runCatching { v.findViewTreeOnBackPressedDispatcherOwner() }.getOrNull() ?: (a as? androidx.activity.ComponentActivity)?.takeIf { v === a.window.decorView }
+        if (b != null) { runCatching { b.onBackPressedDispatcher.onBackPressed() }.onFailure { ActLog.add("XCALL", "control: back failed: ${it.javaClass.simpleName}") }; return }
         val t = SystemClock.uptimeMillis()
         runCatching { v.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0)); v.dispatchKeyEvent(KeyEvent(t, t + 20, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0)) }
             .onFailure { ActLog.add("XCALL", "control: back failed: ${it.javaClass.simpleName}") }
