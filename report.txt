@@ -1,0 +1,7 @@
+running pid: 5728
+router ->     topResumedActivity=ActivityRecord{d8f731e u0 com.example.xstream/com.example.streamnest.MainActivity t8}
+music ->     topResumedActivity=ActivityRecord{ab65ada u0 com.example.xstream/com.example.streamnest.MusicActivity t10}
+xpress ->     topResumedActivity=ActivityRecord{6592376 u0 com.example.xstream/com.example.streamnest.XpressActivity t11}
+== causes:
+== crash:
+----
