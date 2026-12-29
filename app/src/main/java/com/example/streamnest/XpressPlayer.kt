@@ -64,6 +64,21 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     var langs by mutableStateOf<List<Pair<String, String>>>(emptyList()); private set
     var lang by mutableStateOf(""); private set
 
+    // ── extras of the video on screen ──
+    var captions by mutableStateOf<List<YtDirect.Caption>>(emptyList()); private set
+    var caption by mutableStateOf<YtDirect.Caption?>(null); private set
+    var cues by mutableStateOf<List<XpCue>>(emptyList()); private set
+    var board by mutableStateOf<XpressBoard?>(null); private set
+    /** Speed while the picture is held (null = not held). */
+    var held by mutableStateOf<Float?>(null); private set
+    var boost by mutableStateOf(false); private set
+    var night by mutableStateOf(false); private set
+    var repeat by mutableStateOf(false); private set
+    /** Sleep timer: minutes chosen (0 = off, -1 = at the end of this video). */
+    var sleep by mutableIntStateOf(0); private set
+    private var sleepJob: Job? = null
+    private var subJob: Job? = null
+
     private var job: Job? = null
     private var from = ""
     private var how = ""
@@ -79,6 +94,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         override fun onPlaybackStateChanged(state: Int) {
             loading = state == Player.STATE_BUFFERING
             ended = state == Player.STATE_ENDED
+            if (state == Player.STATE_READY) sound()
             if (state == Player.STATE_READY) durMs = player.duration.coerceAtLeast(0)
             if (state == Player.STATE_ENDED) savePlace()
         }
@@ -123,7 +139,8 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     fun open(v: XpItem, repeat: Boolean = false) {
         if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) player.seekTo(0); player.play(); return }
         savePlace()
-        item = v; loop = repeat; failed.clear(); tries = 0; quality = MAX; speed = 1f; lang = ""; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f
+        item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; quality = MAX; speed = 1f; lang = ""; held = null
+        subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f
         MusicPlayer.pauseForVideo()
         load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
     }
@@ -139,6 +156,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             if (item?.id != v.id) return@launch
             if (f == null) { loading = false; error = XpressSource.why(v.id); return@launch }
             from = f.from; how = f.how; autoWorks = f.adaptive; langs = f.langs.map { (l, n) -> norm(l) to n }
+            YtDirect.extrasOf[v.id]?.let { x -> captions = x.captions; if (board == null) board = XpressBoard.of(x.storyboard) }
             // The language stays what it was: the chosen one, else the video's original (never a dub picked by itself).
             if (lang.isEmpty()) lang = norm(f.lang)
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -146,7 +164,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
                 .setForceHighestSupportedBitrate(quality != AUTO)
                 .setPreferredAudioLanguage(lang.ifEmpty { null }).build()
             player.setMediaSource(f.source, at.coerceAtLeast(0))
-            player.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            player.repeatMode = if (loop || repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             player.setPlaybackSpeed(speed)
             player.prepare(); player.play()
         }
@@ -189,6 +207,48 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
 
     fun chooseQuality(q: Int) { quality = q; ActLog.add("XPRESS", "${item?.id} · quality ${when (q) { AUTO -> "Auto"; MAX -> "highest"; else -> "${q}p" }}"); apply() }
     fun chooseSpeed(s: Float) { speed = s; player.setPlaybackSpeed(s) }
+    /** Hold the picture for 2x; null = let go, the chosen speed comes back. */
+    fun hold(s: Float?) { held = s; player.setPlaybackSpeed(s ?: speed) }
+    private var heldAt = 0L
+    /** The number follows the finger at once, the video at most every 120 ms (faster made it stutter). */
+    fun holdTo(s: Float) { held = s; val t = System.currentTimeMillis(); if (t - heldAt > 120) { heldAt = t; player.setPlaybackSpeed(s) } }
+    fun chooseCaption(c: YtDirect.Caption?) {
+        subJob?.cancel(); caption = c; cues = emptyList()
+        if (c != null) subJob = scope.launch {
+            val l = XpressSubs.load(c.url)
+            if (caption != c) return@launch
+            if (l == null) { caption = null; Snack.show("These subtitles didn't load") } else cues = l
+        }
+    }
+    fun chooseSound(boost: Boolean = this.boost, night: Boolean = this.night) { this.boost = boost; this.night = night; sound() }
+    private fun sound() { if (boost || night || fxOn) { fxOn = boost || night; SoundFx.apply(player.audioSessionId, boost, night) } }
+    private var fxOn = false
+    fun chooseRepeat(on: Boolean) { repeat = on; player.repeatMode = if (on || loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF }
+    fun chooseSleep(min: Int) {
+        sleep = min; sleepJob?.cancel(); player.volume = 1f
+        if (min == 0) return
+        val at = android.os.SystemClock.elapsedRealtime() + min * 60_000L
+        val id = item?.id
+        sleepJob = scope.launch {
+            while (isActive) {
+                val left = if (min < 0) { if (item?.id != id) break; if (durMs > 0) ((durMs - player.currentPosition) / player.playbackParameters.speed).toLong() else Long.MAX_VALUE } else at - android.os.SystemClock.elapsedRealtime()
+                if (left <= 30_000) player.volume = (left / 30_000f).coerceIn(0f, 1f)
+                if (left <= 400) { pause(); Snack.show("Sleep timer: paused. Sleep well!"); break }
+                delay(if (left > 40_000) 5_000 else 250)
+            }
+            player.volume = 1f; sleep = 0
+        }
+    }
+    /** What is really playing, for Info. */
+    fun facts(): List<Pair<String, String>> = buildList {
+        val v = player.videoFormat; val a = player.audioFormat
+        if (v != null && v.width > 0) add("Picture" to "${v.width} × ${v.height}" + if (v.frameRate > 0) " · ${v.frameRate.roundToInt()} fps" else "")
+        if (size > 0) add("Quality" to "${size}p" + if (quality == AUTO) " (Auto)" else "")
+        v?.codecs?.let { add("Video" to (if (it.startsWith("avc")) "H.264" else if (it.startsWith("vp9") || it.startsWith("vp09")) "VP9" else it)) }
+        if (v != null && v.bitrate > 0) add("Data" to "%.1f Mbps".format(v.bitrate / 1_000_000f))
+        a?.let { add("Sound" to listOf(if (it.sampleRate > 0) "${it.sampleRate / 1000} kHz" else "", if (it.channelCount == 2) "Stereo" else if (it.channelCount > 2) "Surround" else "").filter { s -> s.isNotEmpty() }.joinToString(" · ")) }
+        add("Loaded ahead" to "${((bufMs - posMs) / 1000).coerceAtLeast(0)} s")
+    }
     fun chooseLang(l: String) { lang = l; player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguage(l).build() }
 
     // ───────────── controls ─────────────
@@ -199,8 +259,8 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     fun pause() { savePlace(); player.pause() }
     fun attach(v: TextureView) = player.setVideoTextureView(v)
     fun detach(v: TextureView) = player.clearVideoTextureView(v)
-    fun close() { savePlace(); job?.cancel(); item = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false }
-    fun release() { savePlace(); job?.cancel(); player.removeListener(listener); player.release() }
+    fun close() { savePlace(); job?.cancel(); item = null; held = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false }
+    fun release() { savePlace(); job?.cancel(); sleepJob?.cancel(); subJob?.cancel(); if (fxOn) SoundFx.release(); player.removeListener(listener); player.release() }
 
     private fun savePlace() {
         val v = item ?: return
