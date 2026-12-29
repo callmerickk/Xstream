@@ -281,7 +281,7 @@ object Together {
     fun announce() { val c = roomCode.value ?: return; io.launch { if (Feature.wt2) putMember(c) else stamped("${base(c)}/members/$me", memberJson(), "seen") } }
 
     /** Starts a room with what is playing now. Null = done, else why not. */
-    suspend fun create(state: RoomState, fromTitle: Boolean = false): String? {
+    suspend fun create(state: RoomState, fromTitle: Boolean = false, want: String? = null): String? {
         if (Cloud.user.value == null) return "Sign in first (Settings › Account & Cloud Sync)."
         if (callMode) return IN_CALL
         // 0.9.8 (wt2): a room made on the title page has no video yet (url = ""); the host picks a stream afterwards.
@@ -290,7 +290,7 @@ object Together {
         if (!(Feature.wt2 && fromTitle) && !musicRoom && !state.url.startsWith("http")) return "Downloaded videos can't be shared — play it from a source."
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         repeat(5) {
-            val c = (1..4).map { alphabet.random() }.joinToString("")
+            val c = want ?: (1..4).map { alphabet.random() }.joinToString("")
             if (call("GET", "${base(c)}/state") == "null") {
                 val st = state.copy(rev = System.currentTimeMillis(), by = me, host = me)
                 stamped("${base(c)}/state", Api.json.encodeToJsonElement(RoomState.serializer(), st).jsonObject, "sat")
@@ -304,6 +304,10 @@ object Together {
         }
         return "Couldn't create a room, try again."
     }
+
+    /** 0.9.65: a code nobody uses now (null = the cloud can't be reached), and whether a room is there. */
+    suspend fun freeCode(): String? { repeat(5) { val c = (1..4).map { "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".random() }.joinToString(""); if (call("GET", "${base(c)}/state") == "null") return c }; return null }
+    suspend fun exists(c: String) = call("GET", "${base(c)}/state").let { it != null && it != "null" }
 
     const val IN_CALL = "You're in an Xconnect call — hang up first."
 

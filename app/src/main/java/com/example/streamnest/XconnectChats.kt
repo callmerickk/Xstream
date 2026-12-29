@@ -1439,9 +1439,11 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
     val walls by XcWalls.changed.collectAsState()
     var wallLink by remember { mutableStateOf<String?>(null) }
     var wallGif by remember { mutableStateOf(false) }
+    var pickCtl by remember { mutableStateOf(false) }
     var wallBusy by remember { mutableStateOf(false) }
-    fun wall(get: suspend () -> String?) { wallBusy = true; scope.launch { val why = get(); if (why == null && XcWalls.forBoth(ctx)) XcWalls.share(ctx, chat.id).let { XcToast.show(it ?: if (chat.group) "Everyone in the group sees it" else "You both see it now") }; wallBusy = false; if (why != null) XcToast.show(why) else wallLink = null } }
-    fun wallOff(preset: Int = -1) { XcWalls.clear(ctx, chat.id); if (preset >= 0) store.setWallpaper(chat.id, preset); if (XcWalls.forBoth(ctx)) scope.launch { XcWalls.share(ctx, chat.id, preset)?.let { XcToast.show(it) } } }
+    // 0.9.65: the sending doesn't belong to this page any more: leaving it at once used to stop it, and only you had the background.
+    fun wall(get: suspend () -> String?) { wallBusy = true; XcWalls.go { val why = get(); wallBusy = false; if (why != null) XcToast.show(why) else { wallLink = null; if (XcWalls.forBoth(ctx)) XcWalls.give(ctx, chat.id) { XcToast.show(it ?: if (chat.group) "Everyone in the group sees it" else "You both see it now") } } } }
+    fun wallOff(preset: Int = -1) { XcWalls.clear(ctx, chat.id); if (preset >= 0) store.setWallpaper(chat.id, preset); if (XcWalls.forBoth(ctx)) XcWalls.give(ctx, chat.id, preset) { w -> w?.let { XcToast.show(it) } } }
     val pickBack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) wall { XcWalls.fromUri(ctx, chat.id, u) } }
     if (wallGif) XcGifSearch(false, { wallGif = false }) { h -> wallGif = false; wall { XcWalls.fromLink(ctx, chat.id, h.full) } }
     val linkRe = remember { Regex("""https?://[^\s]+""") }
@@ -1475,7 +1477,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     }
                     InfoRow(Icons.Outlined.StarOutline, "Starred messages", "${starred.size}") { tab = 3 }
                     if (!chat.group && !store.encrypted && XcControl.can) { val cc by XcControl.changed.collectAsState(); val ok = remember(cc) { XcControl.allowed(chat.peer) }
-                        InfoRow(Icons.Outlined.PhoneAndroid, "Control of this phone", if (ok) "Allowed" else "Off") { if (ok) { XcControl.takeBack(chat.peer); XcToast.show("Taken back. ${chat.name} has to ask again") } else XcToast.show("${chat.name} can ask for it when you share your screen in a call") } }
+                        InfoRow(Icons.Outlined.PhoneAndroid, "Take control", if (!ok) "Off" else if (XcControl.whole()) "Whole phone" else "Xstream only") { pickCtl = true } }
                     if (store.encrypted) InfoRow(Icons.Outlined.Lock, "Encryption", "Safety number", onClick = onSafety)
                     else if (store.editable) { val kc by XcE2e.changed.collectAsState()
                         InfoRow(Icons.Outlined.Lock, "Encryption", remember(kc) { if (XcE2e.on(chat.id)) (if (XcE2e.checked(chat.id)) "End-to-end, checked" else "End-to-end") else XcE2e.waiting(chat.id).let { if (it.isEmpty()) "Getting ready" else "Waiting for $it to update" } }) { if (XcE2e.on(chat.id)) onSafety() else XcToast.show("It turns on by itself when everyone here has the new Xstream") } }
@@ -1521,6 +1523,16 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     }
                 }
             }
+        }
+        XcSheet(pickCtl, { pickCtl = false }) {
+            val cc by XcControl.changed.collectAsState(); val ok = remember(cc) { XcControl.allowed(chat.peer) }; val whole = remember(cc) { XcControl.whole() }
+            Text("Take control", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (ok) "${chat.name} may use ${if (whole) "this phone" else "your Xstream"} while you share your screen in a call." else "${chat.name} can ask for it when you share your screen in a call.", Modifier.padding(top = 6.dp, bottom = 10.dp), fontSize = 14.sp, color = XcColors.Sub)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("The whole phone", fontSize = 16.sp, color = Color.White); Text("For your own phones or family. Needs a small add-on and a switch in Android. Off: only Xstream.", fontSize = 13.sp, color = XcColors.Sub) }
+                androidx.compose.material3.Switch(whole, { XcControl.setWhole(it) }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
+            }
+            if (ok) Text("Take back what ${chat.name} may do", Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x1FFFFFFF)).clickable { XcControl.takeBack(chat.peer); pickCtl = false; XcToast.show("Taken back. ${chat.name} has to ask again") }.padding(14.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = XcColors.Accent)
         }
         XcSheet(pickWall, { pickWall = false }) {
             Text("Chat background", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)

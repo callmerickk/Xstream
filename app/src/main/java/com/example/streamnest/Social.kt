@@ -89,12 +89,15 @@ object Social {
 
     private fun url(path: String, t: String) = "${CloudConfig.DB_URL}/social/$path.json?auth=$t"
 
+    /** The cloud's last answer (for the log). */
+    @Volatile var lastCode = 0
     /** [quiet]: a refusal isn't shown to the user (extras like typing and pictures). */
     suspend fun get(path: String, quiet: Boolean = false, q: String = ""): JsonElement? = withContext(Dispatchers.IO) {
         FakeCloud.db?.let { return@withContext FakeCloud.get(path) }
         val t = Cloud.token() ?: return@withContext null
         runCatching {
             Api.http.newCall(Request.Builder().url(url(path, t) + q).build()).execute().use { r ->
+                lastCode = r.code
                 if (r.code == 401 || r.code == 403) { if (!quiet) error.value = "Watch together needs the new Firebase rules (social)."; null }
                 else if (!r.isSuccessful) null else r.body?.string()?.let { Api.json.parseToJsonElement(it) }
             }
@@ -109,6 +112,7 @@ object Social {
             val rb = (body ?: JsonNull).toString().toRequestBody(JSONT)
             when (method) { "PUT" -> b.put(rb); "PATCH" -> b.patch(rb); "POST" -> b.post(rb); "DELETE" -> b.delete(); else -> b.get() }
             Api.http.newCall(b.build()).execute().use { r ->
+                lastCode = r.code
                 if (!quiet && (r.code == 401 || r.code == 403)) error.value = "Watch together needs the new Firebase rules (social)."
                 if (r.isSuccessful) r.body?.string() ?: "" else null
             }

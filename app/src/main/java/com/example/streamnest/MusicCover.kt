@@ -33,7 +33,8 @@ object MusicCover {
         if (url.isNullOrBlank()) return@withContext MusicCoverColors.None
         cache[url]?.let { return@withContext it }
         val c = runCatching { sample(ctx, url) }
-            .onFailure { MusicLog.add("Music look: cover colour failed (${it.javaClass.simpleName})") }
+            // 0.9.59: leaving the page stops the work; that is not a failure.
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; MusicLog.add("Music look: cover colour failed (${it.javaClass.simpleName})") }
             .getOrNull() ?: return@withContext MusicCoverColors.None   // not cached: the picture may load next time
         if (cache.size > 60) cache.clear()
         cache[url] = c

@@ -77,7 +77,7 @@ object XcCalls {
         loadHistory()
         io.launch { for (list in effects) list.forEach { e -> runCatching { run(e) }.onFailure { ActLog.add("XCALL", "step failed: ${it.javaClass.simpleName} ${it.message}") } } }
         inbox = io.launch { listen() }
-        XcPush.register(ctx)
+        XcPush.register(ctx); XcWalls.resume(ctx)
         ConnectLocal.init(ctx); XcPriv.start(ctx)   // 0.9.45: alerts of the private space, when there is one
         io.launch { repeat(20) { if (Cloud.user.value != null) { Call.warmRelay(); return@launch }; delay(3000) } }   // 0.9.39: call servers ready before the first call
     }
@@ -400,15 +400,23 @@ object XcAudio {
 
     private val onFocus = AudioManager.OnAudioFocusChangeListener { f ->
         when (f) {
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> XcCalls.dispatch(XcCallEvent.Interrupted(true))
-            AudioManager.AUDIOFOCUS_GAIN -> XcCalls.dispatch(XcCallEvent.Interrupted(false))
+            // 0.9.65: a film or song in another app also takes the "sound focus". That must not mute anyone: only a real phone
+            // call holds this one (the loop below).
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS -> ActLog.add("XCALL", "another app plays sound, the call goes on")
         }
+    }
+    private val bg = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    private var phone: kotlinx.coroutines.Job? = null
+    private fun watchPhone(a: AudioManager) {
+        phone?.cancel(); phone = bg.launch { var was = false
+            while (true) { val now = runCatching { a.mode == AudioManager.MODE_IN_CALL }.getOrDefault(false); if (now != was) { was = now; XcCalls.dispatch(XcCallEvent.Interrupted(now)); if (!now) runCatching { a.mode = AudioManager.MODE_IN_COMMUNICATION } }; delay(700) } }
     }
 
     fun start(ctx: Context, video: Boolean) {
         val a = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         am = a
         runCatching { a.mode = AudioManager.MODE_IN_COMMUNICATION }
+        watchPhone(a)
         runCatching {
             if (Build.VERSION.SDK_INT >= 26) {
                 val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -469,6 +477,7 @@ object XcAudio {
     }
 
     fun stop(ctx: Context) {
+        phone?.cancel(); phone = null
         val a = am ?: return
         runCatching {
             if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice()

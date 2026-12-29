@@ -30,17 +30,26 @@
         <activity android:name="com.example.streamnest.MainActivity"
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}">
-            <!-- "Open" after installing / updating opens the main app (not Music): Android asks for this category first. -->
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.INFO" />
-            </intent-filter>
             <!-- 0.8.x StreamX-style invites keep working in Xstream (streamx://join/CODE). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="streamx" android:host="join" />
+            </intent-filter>
+        </activity>
+        <!-- 0.9.60: "open the app by its package name" (the phone's Island music card, "Open" after an update): Android asks
+             for this category first. MusicRoute.kt sends it to Music while a song is loaded, else to the main app. -->
+        <activity
+            android:name="com.example.streamnest.OpenRouter"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.INFO" />
             </intent-filter>
         </activity>
         <!-- Music: 0.9.18 no launcher entry of its own any more (it made a second icon on install). The user is asked
@@ -144,6 +153,31 @@
             android:label="Xconnect"
             android:icon="@mipmap/ic_xconnect"
             android:roundIcon="@mipmap/ic_xconnect_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Xpress (XpressActivity.kt): YouTube videos in their own app, with their own icon, like Xconnect. -->
+        <activity
+            android:name="com.example.streamnest.XpressActivity"
+            android:taskAffinity="${applicationId}.xpress"
+            android:label="Xpress"
+            android:icon="@mipmap/ic_xpress"
+            android:roundIcon="@mipmap/ic_xpress_round"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density|fontScale|keyboard|navigation"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="true"
+            android:theme="@style/Theme.StreamX" />
+        <activity-alias
+            android:name="com.example.streamnest.XpressLauncher"
+            android:targetActivity="com.example.streamnest.XpressActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Xpress"
+            android:icon="@mipmap/ic_xpress"
+            android:roundIcon="@mipmap/ic_xpress_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

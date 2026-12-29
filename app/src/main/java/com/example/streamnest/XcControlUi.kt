@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +81,7 @@ internal fun XcDrive(track: VideoTrack?, name: String) {
         onDispose { c?.show(WindowInsetsCompat.Type.systemBars()) }
     }
     BackHandler { XcControl.send("back") }
+    val inside by XcControl.inside.collectAsState(); val keys by XcControl.keys.collectAsState()
     Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
         // Touches are taken only from the picture itself.
         Box((if (shape > 0f) Modifier.aspectRatio(shape) else Modifier.fillMaxSize()).pointerInput(Unit) {
@@ -98,17 +100,19 @@ internal fun XcDrive(track: VideoTrack?, name: String) {
                 } finally { if (!ended) XcControl.send("x") }
             }
         }) { if (track != null) CallVideo(track, mirror = false, whole = true, onShape = { shape = it }) }
-        if (cover.isNotEmpty()) Column(Modifier.fillMaxSize().background(Color(0xFF0B070A)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.padding(40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        if (cover == "out") Text("Only Xstream can be used from here", Modifier.align(Alignment.TopCenter).padding(top = 54.dp).clip(CircleShape).background(Color(0xE6141018)).padding(horizontal = 16.dp, vertical = 9.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        else if (cover.isNotEmpty()) Column(Modifier.fillMaxSize().background(Color(0xFF0B070A)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.padding(40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Icon(Icons.Filled.Lock, null, Modifier.size(40.dp), tint = Color.White)
-            Text(when (cover) { "money" -> "A bank or payment app is open"; "secret" -> "A password is being typed"; else -> "The phone is locked" }, Modifier.padding(top = 16.dp), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+            Text(when (cover) { "money" -> "A bank or payment app is open"; "secret" -> "A password is being typed"; "private" -> "Private space is open"; else -> "The phone is locked" }, Modifier.padding(top = 16.dp), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
             Text(if (cover == "locked") "$name has to unlock it" else "$name does this part alone. You can go back or home.", Modifier.padding(top = 6.dp), fontSize = 15.sp, color = XcColors.Sub, textAlign = TextAlign.Center)
         }
-        Pill(mic, touched) { touched++ }
+        if (inside && keys && cover.isEmpty()) Typing()
+        Pill(mic, touched, inside) { touched++ }
     }
 }
 
 @Composable
-private fun Pill(mic: Boolean, touched: Int, onTouch: () -> Unit) {
+private fun Pill(mic: Boolean, touched: Int, inside: Boolean, onTouch: () -> Unit) {
     var idle by remember { mutableStateOf(false) }
     LaunchedEffect(touched) { idle = false; delay(3_500); idle = true }
     val a by animateFloatAsState(if (idle) 0.5f else 1f, label = "pill")
@@ -122,12 +126,34 @@ private fun Pill(mic: Boolean, touched: Int, onTouch: () -> Unit) {
             .pointerInput(w, h) { detectDragGestures(onDragStart = { onTouch(); if (pos == null) pos = Offset((w - me.width) / 2f, h - me.height - 26.dp.toPx()) }) { c, d -> c.consume(); pos = keep((pos ?: Offset.Zero) + d) } }
             .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Key("Back", { onTouch(); XcControl.send("back") }) { NavShape(0) }
-            Key("Home", { onTouch(); XcControl.send("home") }) { NavShape(1) }
-            Key("Recent apps", { onTouch(); XcControl.send("recent") }) { NavShape(2) }
+            Key(if (inside) "Xstream's Home" else "Home", { onTouch(); XcControl.send("home") }) { NavShape(1) }
+            if (!inside) Key("Recent apps", { onTouch(); XcControl.send("recent") }) { NavShape(2) }
             Key(if (mic) "Mute" else "Unmute", { onTouch(); Call.setMic(!mic) }) { Icon(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, null, Modifier.size(19.dp), tint = if (mic) Color.White else Color(0xFFFF8D95)) }
             Key("End the control", { XcControl.leave() }) { Box(Modifier.size(26.dp).clip(CircleShape).background(XcColors.Red), Alignment.Center) { Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = Color.White) } }
         }
     }
+}
+
+/** A box on their page is open for typing: your own keyboard comes up, and what you type goes straight into it. */
+@Composable
+private fun Typing() {
+    val f = remember { androidx.compose.ui.focus.FocusRequester() }; val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val base = "\u200B\u200B"   // something to delete, so the delete key is noticed in an empty box
+    var v by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(base, androidx.compose.ui.text.TextRange(2))) }
+    LaunchedEffect(Unit) { delay(80); runCatching { f.requestFocus() }; kb?.show() }
+    androidx.compose.foundation.text.BasicTextField(v, { n ->
+        val (del, add) = typed(v.text, n.text)
+        if (del > 0 || add.isNotEmpty()) add.chunked(200).ifEmpty { listOf("") }.forEachIndexed { i, s -> XcControl.send("t ${if (i == 0) del else 0} $s") }
+        v = if (n.text.length < 2) androidx.compose.ui.text.input.TextFieldValue(base, androidx.compose.ui.text.TextRange(2)) else n
+    }, Modifier.size(1.dp).graphicsLayer { alpha = 0f }.focusRequester(f), singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { XcControl.send("enter"); v = androidx.compose.ui.text.input.TextFieldValue(base, androidx.compose.ui.text.TextRange(2)) }))
+}
+/** What changed between two texts: how many signs to delete at the end, and what to add. */
+internal fun typed(was: String, now: String): Pair<Int, String> {
+    var k = was.commonPrefixWith(now).length
+    if (k > 0 && was[k - 1].isHighSurrogate()) k--   // an emoji is never cut in two
+    return was.codePointCount(k, was.length) to now.substring(k)
 }
 
 @Composable
@@ -154,8 +180,10 @@ internal fun XcControlAsk() {
     XcSheet(asked != null, { XcControl.no() }) {
         when (setup) {
             0 -> {
-                Text("Let $who control this phone?", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text("$who can tap, scroll and type while you share your screen, and you see all of it. Bank and payment apps and passwords stay covered. You're asked only this once, and can take it back in the chat's info.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
+                val whole = remember(asked) { XcControl.whole() }
+                Text(if (whole) "Let $who control this phone?" else "Let $who use your Xstream?", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(if (whole) "$who can tap, scroll and type while you share your screen, and you see all of it. Bank and payment apps and passwords stay covered. You're asked only this once, and can take it back in the chat's info."
+                    else "$who can tap, scroll and type in Xstream on this phone while you share your screen, chats too. You see all of it, and can stop it any time. Your other apps, the private space and passwords stay out of reach.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
                 Wide("Allow $who", XcColors.Accent) { XcControl.yes() }
                 Wide("Not now", Color.Transparent) { XcControl.no() }
             }

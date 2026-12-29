@@ -45,6 +45,9 @@ import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -136,6 +139,8 @@ private tailrec fun Context.musicActivity(): Activity? = when (this) {
 private class MusicNav(
     val open: (YtmItem, List<YtmItem>, String?) -> Unit,
     val menu: (YtmItem) -> Unit,
+    /** 0.9.59: a song held in Up next: its menu, with its place in the queue. */
+    val queueMenu: (YtmItem, Int) -> Unit,
     val push: (MPage) -> Unit,
 )
 
@@ -172,6 +177,7 @@ fun MusicApp(
     LaunchedEffect(Unit) { MusicPlayer.restoreSession(ctxR) }   // 0.9.16: last queue back in the pill, paused
     var fullVideo by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<YtmItem?>(null) }
+    var menuAt by remember { mutableStateOf<Int?>(null) }   // the place in Up next, when the menu was opened there
     // musicFix1: Up next / Lyrics / Related is a layer of its own in the back stack. It resets once Now playing has slid away.
     val nowSheet = remember { mutableStateOf<Int?>(null) }
     if (Feature.musicFix1) LaunchedEffect(nowOpen) { if (!nowOpen) { delay(350); nowSheet.value = null } }
@@ -194,7 +200,8 @@ fun MusicApp(
                     else -> { if (Feature.musicFix1 && nowOpen) nowOpen = false; stack.add(MPage.Browse(item.id, item.title, item, item.params)) }
                 }
             },
-            menu = { menuFor = it },
+            menu = { menuAt = null; menuFor = it },
+            queueMenu = { i, at -> menuAt = at; menuFor = i },
             push = { if (Feature.musicFix1 && nowOpen) nowOpen = false; stack.add(it) },
         )
     }
@@ -317,7 +324,10 @@ fun MusicApp(
         }
         if (fullVideo) FullVideo { fullVideo = false }
         if (Feature.listenTogether) ListenRoomLayer(visible = nowOpen && !fullVideo)
-        menuFor?.let { m -> ItemMenu(m, nav, onDone = { menuFor = null; libVersion++ }) }
+        val menuLast = xcLast(menuFor)   // still there while the sheet moves away
+        MusicSheet(menuFor != null, { menuFor = null }) {
+            menuLast?.let { m -> key(m.id) { ItemMenu(m, menuAt, nav, onDone = { menuFor = null; libVersion++ }) } }
+        }
         }   // LocalSpatialTilt
     }
 }
@@ -515,7 +525,8 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
                 heroPick(MusicLibraryStore.active().history.filter { it.item.kind == YtmKind.SONG || it.item.kind == YtmKind.VIDEO }, { it.playedAt }, { it.item.id }, slot).map { it.item }
             }
             if (songs.isNotEmpty()) MusicHeroCard(slot, songs.first().thumb, heroArtistLine(songs.map { it.subtitle.substringBefore(" • ") }),
-                onPlay = { nav.open(songs.first(), songs, slot.title) }, onOpen = { nav.open(songs.first(), songs, slot.title) })
+                onPlay = { nav.open(songs.first(), songs, slot.title) }, onOpen = { nav.open(songs.first(), songs, slot.title) },
+                coverTitle = songs.first().title, coverArtist = songs.first().subtitle.substringBefore(" • "))   // 0.9.59: lets a deleted video's card find its album cover
         }
         // 0.9.26: Listen together right on Home.
         if (Feature.listenTogether && chip == null) item { ListenTogetherCard() }
@@ -1156,8 +1167,9 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                     // Spatial (0.9.18): the queue as an endless 3D ring of covers, ringed by the visualiser. Spinning only
                     // chooses; tapping a cover plays it. The ring turns a little with the phone.
                     val q by MusicPlayer.queue.collectAsStateWithLifecycle()
-                    Box(Modifier.fillMaxWidth().spatialTilt(sTilt, 0.8f), Alignment.Center) {
-                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.fillMaxWidth(0.98f).aspectRatio(1f))
+                    // 0.9.60: a little lower and the ring a little smaller, so it stays clear of the Song / Video capsule.
+                    Box(Modifier.fillMaxWidth().offset(y = 7.dp).spatialTilt(sTilt, 0.8f), Alignment.Center) {
+                        VisualizerRing(now.playing, lerpColor(SpatialColors.Accent, color), Modifier.fillMaxWidth(0.94f).aspectRatio(1f))
                         if (q.isNotEmpty()) CoverRing(q.size, now.index.coerceIn(0, q.lastIndex), onPick = { i ->
                             if (i != now.index) { MusicLog.add("Cover ring: tapped \"${q.getOrNull(i)?.title}\""); MusicPlayer.jumpTo(i) }
                         }) { i, focused ->
@@ -1254,15 +1266,13 @@ private fun NowPlaying(nav: MusicNav, onClose: () -> Unit, onFull: () -> Unit, o
                 }
             }
         }
-        // 0.9.20 Spatial: the sheet opens with one smooth spring (slide up + fade + a slight grow) as a glass panel.
-        AnimatedVisibility(sheet != null,
-            enter = if (sTilt != null) slideInVertically(spring(dampingRatio = 0.82f, stiffness = 380f)) { it / 3 } + fadeIn(tween(220)) +
-                androidx.compose.animation.scaleIn(spring(dampingRatio = 0.82f, stiffness = 380f), initialScale = 0.94f) else slideInVertically(tween(300)) { it },
-            exit = if (sTilt != null) slideOutVertically(tween(240)) { it / 3 } + fadeOut(tween(200)) else slideOutVertically(tween(260)) { it }) {
-            if (sTilt != null) SpatialNowSheet(sheet ?: 0, vid, t, nav, onTab = { sheet = it }, onClose = { sheet = null })
-            else NowSheet(sheet ?: 0, vid, t, color, nav, onTab = { sheet = it }, onClose = { sheet = null })
+        // 0.9.59: the tray opens and closes with one movement and follows the finger.
+        val trayTab = xcLast(sheet) ?: 0
+        MusicSheet(sheet != null, { sheet = null }, fraction = 0.88f, glass = sTilt != null) {
+            if (sTilt != null) SpatialNowSheet(trayTab, vid, t, nav, onTab = { sheet = it }, onClose = { sheet = null })
+            else NowSheet(trayTab, vid, t, color, nav, onTab = { sheet = it }, onClose = { sheet = null })
         }
-        if (soundOpen) { androidx.activity.compose.BackHandler { soundOpen = false }; SoundSheet { soundOpen = false } }
+        SoundSheet(soundOpen) { soundOpen = false }
     }
 }
 
@@ -1341,35 +1351,8 @@ private fun VideoSurface(modifier: Modifier) {
 
 /** 0.9.20 Spatial: Up next · Lyrics · Related as a floating glass panel over the dimmed room. */
 @Composable
-private fun SpatialNowSheet(tab: Int, vid: String?, t: LiveServer.Track?, nav: MusicNav, onTab: (Int) -> Unit, onClose: () -> Unit) {
+private fun ColumnScope.SpatialNowSheet(tab: Int, vid: String?, t: LiveServer.Track?, nav: MusicNav, onTab: (Int) -> Unit, onClose: () -> Unit) {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
-    val ctx = LocalContext.current
-    val lightGlass = remember { MusicPerf.lightGlass(ctx) }
-    // 0.9.23.1: pulling the list down past its top (or swiping the header down) closes the tray, back to the player.
-    val pull = remember { mutableFloatStateOf(0f) }
-    val pullDown = remember(onClose) { object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-        override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset,
-                                  source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-            if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0f) {
-                pull.floatValue += available.y; return androidx.compose.ui.geometry.Offset(0f, available.y)
-            }
-            if (consumed.y < 0f) pull.floatValue = 0f
-            return androidx.compose.ui.geometry.Offset.Zero
-        }
-        override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-            val p = pull.floatValue; pull.floatValue = 0f
-            if (p > 140f) { MusicLog.add("tray pulled down: back to the player"); onClose(); return available }
-            return androidx.compose.ui.unit.Velocity.Zero
-        }
-    } }
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color(0x8C05070C)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = onClose))
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.86f).navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 8.dp).smokyGlass(RoundedCornerShape(28.dp), lightGlass)
-            .nestedScroll(pullDown)) {
-            Box(Modifier.fillMaxWidth().clickable(onClick = onClose).padding(top = 10.dp), Alignment.Center) {
-                Box(Modifier.size(42.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x4DFFFFFF)))
-            }
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).shadow(10.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(MCard)) {
                     t?.artworkURL?.let { HdImage(it, t.title, Modifier.fillMaxSize(), px = 544) }
@@ -1401,8 +1384,6 @@ private fun SpatialNowSheet(tab: Int, vid: String?, t: LiveServer.Track?, nav: M
                     when (tb) { 0 -> UpNext(nav); 1 -> if (Feature.lyrics24) LyricsPro(vid, t, onClose) else Lyrics(vid, t); else -> Related(vid, nav) }
                 }
             }
-        }
-    }
 }
 
 /** Up next · Lyrics · Related, over the player. */
@@ -1435,6 +1416,13 @@ private fun NowSheet(tab: Int, vid: String?, t: LiveServer.Track?, color: Color,
     }
 }
 
+/** One line of Up next. [key] stays with the song while it moves (the same song can be in the list twice). */
+private data class QRow(val key: String, val t: LiveServer.Track, val at: Int)
+
+/**
+ * Up next. 0.9.59: drag the = handle to move a song (the others slide out of the way, the list scrolls at its edges);
+ * hold a song for its menu. Holding used to take it out of the list.
+ */
 @Composable
 private fun UpNext(nav: MusicNav) {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
@@ -1445,15 +1433,89 @@ private fun UpNext(nav: MusicNav) {
     val ctx = LocalContext.current
     val list = rememberLazyListState()
     LaunchedEffect(Unit) { list.scrollToItem((now.index).coerceAtLeast(0)) }
+
+    val rows = remember(queue) {
+        val seen = HashMap<String, Int>()
+        queue.mapIndexed { i, t -> val n = (seen[t.id] ?: 0) + 1; seen[t.id] = n; QRow("${t.id}#$n", t, i) }
+    }
+    val rowsNow by rememberUpdatedState(rows)
+    var local by remember { mutableStateOf<List<QRow>?>(null) }   // the order while a song is being moved
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragTop by remember { mutableFloatStateOf(0f) }           // where the finger holds the row, in the list's own place
+    var dropKey by remember { mutableStateOf<String?>(null) }
+    var dropY by remember { mutableFloatStateOf(0f) }
+    var moved by remember { mutableStateOf(false) }
+    val seenLayout = remember { arrayOfNulls<Any>(1) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val shown = local ?: rows
+    val curKey = rows.getOrNull(now.index)?.key
+    LaunchedEffect(rows) { if (dragKey == null) local = null }
+
+    fun place(key: String) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+    fun step() {
+        val k = dragKey ?: return
+        val order = local ?: return
+        if (seenLayout[0] === list.layoutInfo) return   // the last move isn't laid out yet
+        val me = place(k) ?: return
+        val mid = dragTop + me.size / 2f
+        val over = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key != k && mid >= it.offset && mid < it.offset + it.size } ?: return
+        val a = order.indexOfFirst { it.key == k }
+        val b = order.indexOfFirst { it.key == over.key }
+        if (a < 0 || b < 0 || a == b) return
+        seenLayout[0] = list.layoutInfo
+        // The list holds on to its first line by key: without this it would scroll along with it.
+        val first = list.firstVisibleItemIndex
+        if (me.index == first || over.index == first) list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
+        local = order.toMutableList().apply { add(b, removeAt(a)) }
+        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
+    fun lift(key: String) {
+        val me = place(key) ?: return
+        local = rowsNow; dragTop = me.offset.toFloat(); moved = false; dropKey = null; seenLayout[0] = null; dragKey = key
+        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+    }
+    fun drop() {
+        val k = dragKey ?: return
+        val to = local?.indexOfFirst { it.key == k } ?: -1
+        val from = rowsNow.indexOfFirst { it.key == k }
+        dropY = place(k)?.let { dragTop - it.offset } ?: 0f
+        dropKey = k; dragKey = null
+        scope.launch {
+            androidx.compose.animation.core.animate(dropY, 0f, 0f, spring(dampingRatio = 0.86f, stiffness = 480f)) { v, _ -> if (dropKey == k) dropY = v }
+            if (dropKey == k) dropKey = null
+        }
+        if (from < 0 || to < 0 || !MusicPlayer.moveItem(from, to)) local = null
+    }
+    // Near the top or bottom edge the list scrolls under the held song.
+    LaunchedEffect(dragKey) {
+        val k = dragKey ?: return@LaunchedEffect
+        val density = ctx.resources.displayMetrics.density
+        val edge = 72f * density
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (!moved) continue
+            val size = place(k)?.size ?: continue
+            val top = list.layoutInfo.viewportStartOffset + edge
+            val bottom = list.layoutInfo.viewportEndOffset - edge
+            val push = when {
+                dragTop < top -> -((top - dragTop) / edge).coerceAtMost(1f)
+                dragTop + size > bottom -> ((dragTop + size - bottom) / edge).coerceAtMost(1f)
+                else -> 0f
+            }
+            if (push != 0f) { list.scroll { scrollBy(push * 12f * density) }; step() }
+        }
+    }
+
     LazyColumn(Modifier.fillMaxSize(), state = list) {
-        if (label.isNotBlank()) item {
+        if (label.isNotBlank()) item(key = "label") {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text("Playing from", fontSize = 12.sp, color = MSub)
                 Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         // All · Familiar · Popular · Discover · Deep cuts (the radio's own chips).
-        if (chips.isNotEmpty()) item {
+        if (chips.isNotEmpty()) item(key = "chips") {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(chips) { _, (l, _) ->
                     val on = l == chip
@@ -1463,17 +1525,48 @@ private fun UpNext(nav: MusicNav) {
                 }
             }
         }
-        itemsIndexed(queue, key = { i, q -> "q$i${q.id}" }) { i, q ->
-            val cur = i == now.index
-            Row(Modifier.fillMaxWidth().background(if (cur) Color(0x22FFFFFF) else Color.Transparent)
-                .combinedClickableCompat({ MusicPlayer.jumpTo(i) }, { MusicPlayer.removeAt(i) }).padding(horizontal = 16.dp, vertical = 8.dp),
+        itemsIndexed(shown, key = { _, r -> r.key }) { _, r ->
+            val q = r.t
+            val cur = r.key == curKey
+            val held = r.key == dragKey
+            val landing = r.key == dropKey
+            fun at() = rowsNow.firstOrNull { it.key == r.key }?.at ?: -1
+            Row(Modifier.then(if (held || landing) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
+                .zIndex(if (held) 2f else if (landing) 1f else 0f)
+                .graphicsLayer {
+                    if (held) { translationY = place(r.key)?.let { dragTop - it.offset } ?: 0f; scaleX = 1.02f; scaleY = 1.02f }
+                    else if (landing) translationY = dropY
+                }
+                .fillMaxWidth()
+                .then(if (held || landing) Modifier.padding(horizontal = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A2E3A)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
+                    else Modifier.background(if (cur) Color(0x22FFFFFF) else Color.Transparent))
+                .combinedClickableCompat({ val i = at(); if (i >= 0) MusicPlayer.jumpTo(i) }, {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    nav.queueMenu(YtmItem(if (q.format == "ytv") YtmKind.VIDEO else YtmKind.SONG, q.id.removePrefix("yt:"), q.title, q.artist, q.artworkURL, durationMs = q.durationMs), at())
+                }).padding(start = if (held || landing) 10.dp else 16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box { Art(q.artworkURL, 48.dp, corner = 4.dp); if (cur && now.playing) Box(Modifier.size(48.dp).background(Color(0x88000000)), Alignment.Center) { Icon(Icons.Default.GraphicEq, null, tint = Color.White) } }
+                Box(Modifier.padding(vertical = 8.dp)) { Art(q.artworkURL, 48.dp, corner = 8.dp); if (cur && now.playing) Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x88000000)), Alignment.Center) { Icon(Icons.Default.GraphicEq, null, tint = Color.White) } }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(q.title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(q.artist + if (q.durationMs > 0) " · " + clock(q.durationMs) else "", fontSize = 12.5.sp, color = MSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Icon(Icons.Default.DragHandle, "Hold to remove", tint = MSub)
+                // The handle takes the touch at once, so neither the list, the tray nor the hold menu reacts to it.
+                Box(Modifier.size(width = 60.dp, height = 64.dp).pointerInput(r.key) {
+                    awaitEachGesture {
+                        val d = awaitFirstDown(requireUnconsumed = false)
+                        d.consume()
+                        lift(r.key)
+                        try {
+                            while (true) {
+                                val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break
+                                if (!c.pressed) { c.consume(); break }
+                                val dy = c.position.y - c.previousPosition.y
+                                if (dy != 0f && dragKey == r.key) { dragTop += dy; if (!moved) moved = true; step() }
+                                c.consume()
+                            }
+                        } finally { if (dragKey == r.key) drop() }
+                    }
+                }, Alignment.Center) { Icon(Icons.Default.DragHandle, "Drag to move", tint = if (held) Color.White else MSub) }
             }
         }
     }
@@ -1619,55 +1712,94 @@ private fun Related(vid: String?, nav: MusicNav) {
 
 // ─────────────────────────── ⋮ menu ───────────────────────────
 
+/** The menu of a song (or album, artist…). [at] = its place in Up next when it was held there. */
 @Composable
-private fun ItemMenu(item: YtmItem, nav: MusicNav, onDone: () -> Unit) {
+private fun ColumnScope.ItemMenu(item: YtmItem, at: Int?, nav: MusicNav, onDone: () -> Unit) {
     val ctx = LocalContext.current
     var pick by remember { mutableStateOf(false) }
     var sleep by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf<String?>(null) }   // the row that is looking something up
+    val vid = item.id.removePrefix("yt:")
+    val song = item.kind == YtmKind.SONG || item.kind == YtmKind.VIDEO
+    var liked by remember { mutableStateOf(MusicLibraryStore.active().liked.any { it.id.removePrefix("yt:") == vid }) }
+    val playingIt = MusicPlayer.now.collectAsStateWithLifecycle().value.track?.id?.removePrefix("yt:") == vid
+    /** Its place in Up next now (the list may have changed since the hold). */
+    fun place(): Int { val q = MusicPlayer.queue.value; return if (at != null && q.getOrNull(at)?.id?.removePrefix("yt:") == vid) at else q.indexOfFirst { it.id.removePrefix("yt:") == vid } }
     fun io(block: suspend () -> Unit) = kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch { block(); onDone() }
-    Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable(onClick = onDone)) {
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).background(Color(0xFF212121))
-            .clickable(enabled = false) {}.navigationBarsPadding().padding(bottom = 8.dp)) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Art(item.coverUrl(), 48.dp, round = item.kind == YtmKind.ARTIST)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(item.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(item.subtitle, fontSize = 12.5.sp, color = MSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onDone) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Art(item.coverUrl(), 52.dp, round = item.kind == YtmKind.ARTIST, corner = 12.dp)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
+            Text(item.subtitle + if (at != null && item.durationMs > 0) " · " + clock(item.durationMs) else "", fontSize = 12.5.sp, color = MSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (song) IconButton({
+            kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                liked = MusicLibraryStore.toggleLiked(ctx, item)
+                if (Feature.musicOrbit) MusicSync.rate("yt:$vid", if (liked) 1 else 0)
             }
-            when {
-                pick -> {
-                    val lists = MusicLibraryStore.active().playlists
-                    MenuRow(Icons.Default.ThumbUp, "Liked music") { io { MusicLibraryStore.toggleLiked(ctx, item); Snack.show("Saved to Liked music") } }
-                    lists.forEach { pl -> MenuRow(Icons.AutoMirrored.Filled.QueueMusic, pl.name) { io { MusicLibraryStore.addToPlaylist(ctx, pl.id, item); Snack.show("Saved to ${pl.name}") } } }
-                    MenuRow(Icons.Default.Add, "New playlist") { io { val p = MusicLibraryStore.createPlaylist(ctx, item.title + " mix"); MusicLibraryStore.addToPlaylist(ctx, p.id, item); Snack.show("Saved to ${p.name}") } }
-                }
-                sleep -> listOf(5, 10, 15, 30, 45, 60).forEach { m ->
-                    MenuRow(Icons.Default.Bedtime, "$m minutes") { MusicPlayer.sleepIn(m * 60_000L); Snack.show("Music stops in $m minutes"); onDone() }
-                }
-                else -> {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BigAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Play next", Modifier.weight(1f)) { MusicPlayer.addNext(ctx, item); Snack.show("Plays next"); onDone() }
-                        BigAction(Icons.Default.BookmarkBorder, "Save to playlist", Modifier.weight(1f)) { pick = true }
-                        BigAction(Icons.Default.Share, "Share", Modifier.weight(1f)) { shareSong(ctx, item.id, item.title); onDone() }
+        }) { Icon(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, if (liked) "Liked" else "Like", tint = Color.White) }
+        IconButton(onDone) { Icon(Icons.Default.Close, "Close", tint = Color.White) }
+    }
+    Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 10.dp)) {
+        when {
+            pick -> {
+                val lists = MusicLibraryStore.active().playlists
+                if (!liked) MenuRow(Icons.Default.ThumbUp, "Liked music") { io { MusicLibraryStore.toggleLiked(ctx, item); Snack.show("Saved to Liked music") } }
+                lists.forEach { pl -> MenuRow(Icons.AutoMirrored.Filled.QueueMusic, pl.name) { io { MusicLibraryStore.addToPlaylist(ctx, pl.id, item); Snack.show("Saved to ${pl.name}") } } }
+                MenuRow(Icons.Default.Add, "New playlist") { io { val p = MusicLibraryStore.createPlaylist(ctx, item.title + " mix"); MusicLibraryStore.addToPlaylist(ctx, p.id, item); Snack.show("Saved to ${p.name}") } }
+            }
+            sleep -> listOf(5, 10, 15, 30, 45, 60).forEach { m ->
+                MenuRow(Icons.Default.Bedtime, "$m minutes") { MusicPlayer.sleepIn(m * 60_000L); Snack.show("Music stops in $m minutes"); onDone() }
+            }
+            else -> {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (at != null && playingIt) BigAction(Icons.Default.Radio, "Start mix", Modifier.weight(1f)) { MusicPlayer.startRadio(ctx, item); onDone() }
+                    else BigAction(Icons.AutoMirrored.Filled.PlaylistAdd, "Play next", Modifier.weight(1f)) {
+                        val i = if (at != null) place() else -1
+                        if (i >= 0) MusicPlayer.moveToNext(i) else { MusicPlayer.addNext(ctx, item); Snack.show("Plays next") }
+                        onDone()
                     }
-                    MenuRow(Icons.Default.Radio, "Start mix") { MusicPlayer.startRadio(ctx, item); onDone() }
-                    MenuRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") { MusicPlayer.addToQueue(ctx, item); Snack.show("Added to queue"); onDone() }
-                    if (Feature.listenTogether && ListenRoomUi.menuApplies(item))
-                        MenuRow(Icons.Default.Groups, if (ListenRoom.isMusicRoom.value) "Listen together · invite" else "Listen together") { ListenRoomUi.fromMenu(ctx); onDone() }
-                    MenuRow(Icons.Default.LibraryAdd, "Save to library") { io { MusicLibraryStore.toggleLiked(ctx, item); Snack.show("Saved to library") } }
-                    MenuRow(Icons.Default.Person, "Go to artist") {
-                        kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
-                            val name = item.subtitle.substringAfter("Song • ").substringAfter("Video • ").substringBefore(" • ").substringBefore(",")
-                            runCatching { YtMusic.search(name, "artists").items.firstOrNull { it.kind == YtmKind.ARTIST } }.getOrNull()?.let { nav.push(MPage.Browse(it.id, it.title, it)) }
-                            onDone()
+                    BigAction(Icons.Default.BookmarkBorder, "Save to playlist", Modifier.weight(1f)) { pick = true }
+                    BigAction(Icons.Default.Share, "Share", Modifier.weight(1f)) { shareSong(ctx, item.id, item.title); onDone() }
+                }
+                if (at != null && !playingIt && !ListenRoom.isMusicRoom.value)
+                    MenuRow(Icons.Default.RemoveCircleOutline, "Remove from Up next", Color(0xFFFF6B66)) { place().let { if (it >= 0) MusicPlayer.removeAt(it) }; onDone() }
+                if (at == null || !playingIt) MenuRow(Icons.Default.Radio, "Start mix") { MusicPlayer.startRadio(ctx, item); onDone() }
+                if (at == null) MenuRow(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") { MusicPlayer.addToQueue(ctx, item); Snack.show("Added to queue"); onDone() }
+                if (Feature.listenTogether && ListenRoomUi.menuApplies(item))
+                    MenuRow(Icons.Default.Groups, if (ListenRoom.isMusicRoom.value) "Listen together · invite" else "Listen together") { ListenRoomUi.fromMenu(ctx); onDone() }
+                if (song) {
+                    val saved by MusicDownloads.items.collectAsState()
+                    val have = saved.firstOrNull { it.id.removePrefix("yt:") == vid }
+                    MenuRow(if (have != null) Icons.Default.DownloadDone else Icons.Default.Download, if (have != null) "Remove download" else "Download") {
+                        if (have != null) { MusicDownloads.remove(ctx, have); Snack.show("Download removed") } else MusicDownloads.download(ctx, item)
+                        onDone()
+                    }
+                    MenuRow(Icons.Default.Album, if (busy == "album") "Opening the album…" else "Go to album") {
+                        if (busy == null) {
+                            busy = "album"
+                            kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                                val al = runCatching { YtMusic.albumOf(item) }.getOrNull()
+                                onDone()
+                                if (al != null) nav.push(MPage.Browse(al.id, al.title, al)) else Snack.show("No album found for this song")
+                            }
                         }
                     }
-                    MenuRow(Icons.Default.PushPin, "Pin to speed dial") { io { MusicLibraryStore.togglePinned(ctx, item); Snack.show("Pinned to Speed dial") } }
-                    MenuRow(Icons.Default.ClearAll, "Dismiss queue") { MusicPlayer.dismissQueue(); onDone() }
-                    MenuRow(Icons.Default.Bedtime, "Sleep timer") { sleep = true }
+                } else MenuRow(Icons.Default.LibraryAdd, if (liked) "Remove from library" else "Save to library") { io { Snack.show(if (MusicLibraryStore.toggleLiked(ctx, item)) "Saved to library" else "Removed from library") } }
+                if (item.kind != YtmKind.ARTIST) MenuRow(Icons.Default.Person, if (busy == "artist") "Opening the artist…" else "Go to artist") {
+                    if (busy == null) {
+                        busy = "artist"
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                            val name = item.subtitle.substringAfter("Song • ").substringAfter("Video • ").substringBefore(" • ").substringBefore(",").substringBefore(" & ")
+                            val a = runCatching { YtMusic.search(name, "artists").items.firstOrNull { it.kind == YtmKind.ARTIST } }.getOrNull()
+                            onDone()
+                            if (a != null) nav.push(MPage.Browse(a.id, a.title, a)) else Snack.show("Couldn't open the artist")
+                        }
+                    }
                 }
+                MenuRow(Icons.Default.PushPin, "Pin to speed dial") { io { MusicLibraryStore.togglePinned(ctx, item); Snack.show("Pinned to Speed dial") } }
+                MenuRow(Icons.Default.Bedtime, "Sleep timer") { sleep = true }
+                MenuRow(Icons.Default.ClearAll, "Dismiss queue") { MusicPlayer.dismissQueue(); onDone() }
             }
         }
     }
@@ -1675,17 +1807,18 @@ private fun ItemMenu(item: YtmItem, nav: MusicNav, onDone: () -> Unit) {
 
 @Composable
 private fun BigAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFF2E2E2E)).clickable(onClick = onClick).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, tint = Color.White)
-        Text(label, Modifier.padding(top = 6.dp), fontSize = 12.sp)
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.clip(shape).background(Color(0x1AFFFFFF)).border(1.dp, Color(0x1FFFFFFF), shape).clickable(onClick = onClick).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = Color.White)
+        Text(label, Modifier.padding(top = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
     }
 }
 
 @Composable
-private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Color.White)
-        Text(label, Modifier.padding(start = 20.dp), fontSize = 15.sp)
+private fun MenuRow(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = tint)
+        Text(label, Modifier.padding(start = 18.dp), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = tint)
     }
 }
 

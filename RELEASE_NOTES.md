@@ -1,3 +1,60 @@
+Xstream 0.9.64
+
+• Xpress: mixes open with their videos, load more as you scroll, and play one after another.
+• Xpress: playlists play on by themselves too, with the next video shown under the player.
+• Xpress: mixes and playlists on Home have the same big cards as videos.
+
+---
+
+Xstream 0.9.63
+
+• Xpress: videos no longer stop after about a minute.
+• Music: songs and music videos play to the end instead of skipping after the first minute.
+• Music: the next song is checked to its very end before it's its turn.
+
+---
+
+Xstream 0.9.62
+
+Music:
+• When the internet is slow, the song waits and tries again instead of being skipped.
+• One song that YouTube refuses no longer slows down the others, and the backup answers faster.
+• The fade between songs no longer repeats a bit of the ending.
+
+---
+
+Xstream 0.9.61
+
+Xpress:
+• Xpress is new: videos and Shorts in their own app inside Xstream. Open it from Library, or from its own icon.
+• Videos start in the best quality your screen can show. Choose Auto and the quality follows your internet, without reloading.
+• Double-tap to skip 10 seconds, change the speed or audio language, go full screen, or keep watching in the small player while you browse.
+• Sign in with Google to bring your subscriptions, playlists, liked videos and history. It's the same sign-in as Music.
+• This is the first version. Comments, captions and downloads come later.
+
+---
+
+Xstream 0.9.60
+
+Music:
+• Songs fade into each other, by themselves and when you skip. Set the length or turn it off in Sound.
+• Lyrics light up letter by letter and keep better time.
+• Tapping the song in your phone's island opens the Music player, not the main app.
+• The covers sit a little lower, clear of the Song and Video switch.
+
+---
+
+Xstream 0.9.59
+
+Music:
+• Covers are sharp from the first song, also for songs you play from search.
+• The next two songs get ready one second into a song, also with the screen off.
+• Drag the handle in Up next to move a song. Hold a song for its menu: play next, remove, download, album, artist and more.
+• Up next, Lyrics, Related, Sound and the song menu open and close with one smooth movement and follow your finger.
+• A song is no longer skipped because of one slow moment.
+
+---
+
 Xstream 0.9.58
 
 Xconnect:

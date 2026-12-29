@@ -5,13 +5,14 @@ import java.io.IOException
 
 /**
  * 0.9.23: a song's audio from every source in turn, never a silent skip.
- * YouTube (anonymous clients, 6 s each, 15 s in all) → your signed-in YouTube Music → SimpMusic plugin → JioSaavn
- * (only a real match, switch in Music settings). While the backups are asked, the song shows "Trying another source…".
+ * YouTube (anonymous clients, 6 s each, 15 s in all) → JioSaavn (only a real match, switch in Music settings) → your
+ * signed-in YouTube Music. While the backups are asked, the song shows "Trying another source…".
  * When all of them fail the player gets [Unplayable] with the reasons, shows "Couldn't play — skipped" and logs it.
  */
 object MusicChain {
     /** Thrown to the player when no source has the song (message = the reason shown and logged). */
-    class Unplayable(val reason: String) : IOException("Couldn't play — skipped · $reason")
+    class Unplayable(val reason: String, /** Slow internet, not a missing song: try again, never skip. */ val net: Boolean = false) :
+        IOException(if (net) "Slow internet" else "Couldn't play — skipped · $reason")
 
     @Volatile var appCtx: Context? = null
 
@@ -24,18 +25,25 @@ object MusicChain {
         val why = mutableListOf("YouTube: " + (if (skipYt) "refused while playing" else YtDirect.lastReason[videoId] ?: "no audio"))
         note(videoId, "Trying another source…")
         try {
-            if (!skipYt) YtDirect.musicSignedIn(videoId)?.let { return done(videoId, "signed-in YouTube Music", t0, it) }
-            why += "signed-in: no audio"
-            SimpMusic.audio(videoId)?.let { return done(videoId, "SimpMusic", t0, it) }
-            why += "SimpMusic: no audio"
+            // 0.9.61: JioSaavn first: it had every one of these songs in under half a second, while the signed-in way was
+            // refused each time. SimpMusic is left out: its plugin can't give audio in this app.
             val ctx = appCtx
             if (ctx != null && JioSaavn.enabled(ctx)) {
                 val t = track(videoId)
                 if (t != null) JioSaavn.audio(t)?.let { YtDirect.keep(videoId, it); return done(videoId, "JioSaavn", t0, it) }
-                why += "JioSaavn: " + if (t == null) "song details unknown" else "no matching song"
+                why += "JioSaavn: " + if (t == null) "song details unknown" else if (JioSaavn.down) "no answer" else "no matching song"
             } else why += "JioSaavn: off"
+            if (!skipYt && !YtDirect.wasSlow(videoId)) {
+                YtDirect.musicSignedIn(videoId)?.let { return done(videoId, "signed-in YouTube Music", t0, it) }
+                why += "signed-in: no audio"
+            }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { why += "error ${e.javaClass.simpleName}" }
         val reason = why.joinToString(" · ")
+        if (videoId !in YtDirect.removed && !YtDirect.blocked() && (!skipYt && YtDirect.wasSlow(videoId) || skipYt && JioSaavn.down)) {
+            YtDirect.freshConnections()
+            MusicLog.add("slow internet · $videoId · no answer in ${android.os.SystemClock.elapsedRealtime() - t0} ms · $reason")
+            throw Unplayable("slow internet", net = true)
+        }
         MusicLog.add("song unplayable · $videoId · after ${android.os.SystemClock.elapsedRealtime() - t0} ms · $reason")
         throw Unplayable(shortReason(videoId))
     }

@@ -24,6 +24,8 @@ object JioSaavn {
     fun enabled(ctx: Context) = ctx.getSharedPreferences("music", Context.MODE_PRIVATE).getBoolean("jiosaavn", true)
     fun setEnabled(ctx: Context, on: Boolean) = ctx.getSharedPreferences("music", Context.MODE_PRIVATE).edit().putBoolean("jiosaavn", on).apply()
 
+    /** 0.9.61: the last search got no answer (slow internet), which is not "no such song". */
+    @Volatile var down = false
     data class Hit(val title: String, val artist: String, val durationMs: Long, val url: String)
 
     private val http by lazy { Api.http.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build() }
@@ -32,7 +34,10 @@ object JioSaavn {
     suspend fun audio(t: LiveServer.Track): YtDirect.MusicSrc? = withContext(Dispatchers.IO) {
         if (t.title.isBlank()) { MusicLog.add("backup: JioSaavn skipped · no song title"); return@withContext null }
         val t0 = System.currentTimeMillis()
-        val hits = withTimeoutOrNull(8_000L) { runCatching { search("${t.title} ${t.artist}".trim()) }.getOrNull() }.orEmpty()
+        val found = withTimeoutOrNull(8_000L) { runCatching { search("${t.title} ${t.artist}".trim()) }.getOrNull() }
+        down = found == null
+        if (found == null) { MusicLog.add("backup: JioSaavn didn't answer for \"${t.title}\" (${System.currentTimeMillis() - t0} ms)"); return@withContext null }
+        val hits = found
         fun sec(ms: Long) = (ms / 1000).toInt().takeIf { it > 0 }
         val best = hits.filter { SongMatch.isSame(t.title, t.artist, sec(t.durationMs), it.title, it.artist, sec(it.durationMs)) }
             .map { it to SongMatch.score(t.title, t.artist, sec(t.durationMs), it.title, it.artist, sec(it.durationMs)) }

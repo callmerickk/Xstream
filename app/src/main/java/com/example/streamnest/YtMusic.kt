@@ -77,7 +77,7 @@ object YtMusic {
         artCache[videoId]?.let { if (it.isNotBlank()) return it; if (noArtFresh(videoId)) return null }
         val r = endpoint("next", buildJsonObject { put("videoId", videoId); put("isAudioOnly", true) })
             ?: run { MusicLog.add("cover: YouTube Music gave no answer for $videoId"); return null }
-        // 0.9.21: only this song's own square album art (lh3), largest size; never artist avatars (yt3/ggpht)
+        // 0.9.21: only this song's own square album art, largest size; never artist avatars (ggpht)
         // and never another song's picture from elsewhere in the answer.
         var best: String? = null
         var bestW = -1
@@ -85,7 +85,7 @@ object YtMusic {
             if (best == null && o.str("videoId") == videoId) o.obj("thumbnail")?.let { t ->
                 walk(t) { x ->
                     val u = x.str("url") ?: return@walk
-                    if (!u.contains("lh3.googleusercontent")) return@walk
+                    if (!u.contains(".googleusercontent.com/")) return@walk   // 0.9.59: also yt3.googleusercontent.com, where covers live now
                     val w = x.str("width")?.toIntOrNull() ?: 0
                     if (w > bestW) { bestW = w; best = u }
                 }
@@ -142,7 +142,7 @@ object YtMusic {
         if (Feature.musicFix1) return ytHd(url, wide)
         // Video frames: the 1280×720 picture (was a broken link: the old code kept "?sqp" in the path).
         if (url.contains("ytimg.com/vi/")) { val id = url.substringAfter("/vi/").substringBefore('/'); return "https://i.ytimg.com/vi/$id/hq720.jpg" }
-        if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com"))
+        if (MusicImages.canSize(url))
             return url.substringBefore("=") + if (wide) "=w1280-h720" else "=w1080-h1080-l90-rj"
         return url
     }
@@ -434,6 +434,22 @@ object YtMusic {
         YtmPage(extractShelves(r), extractItems(r), continuation(r), head?.title ?: browseId, header = head)
     }
 
+    /** 0.9.59: the album a song is from (the link in its own line of the queue answer), or null (e.g. a music video). */
+    suspend fun albumOf(song: YtmItem): YtmItem? = withContext(Dispatchers.IO) {
+        val vid = song.id.removePrefix("yt:")
+        val r = endpoint("next", buildJsonObject { put("videoId", vid); put("isAudioOnly", true) }) ?: return@withContext null
+        var id: String? = null; var name: String? = null
+        walk(r) { o ->
+            o.obj("playlistPanelVideoRenderer")?.takeIf { id == null && it.str("videoId") == vid }?.let { p ->
+                walk(p) { x ->
+                    val b = x.obj("navigationEndpoint")?.obj("browseEndpoint")?.str("browseId")
+                    if (b?.startsWith("MPREb") == true) { if (id == null) id = b; if (name == null) name = x.str("text") }
+                }
+            }
+        }
+        MusicLog.add("album of \"${song.title}\": ${if (id != null) "found" else "none"}")
+        id?.let { YtmItem(YtmKind.ALBUM, it, name ?: song.title, song.subtitle, song.thumb) }
+    }
     suspend fun next(videoId: String, playlistId: String? = null, params: String? = null): YtmNext = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("videoId", videoId); if (playlistId != null) put("playlistId", playlistId); if (params != null) put("params", params)
@@ -528,6 +544,6 @@ fun ytHd(url: String?, wide: Boolean = false, px: Int = 1080): String? {
     if (Feature.musicFix1) return MusicImages.hd(url, wide, px)
     if (url.isNullOrBlank()) return url
     if (url.contains("ytimg.com/vi/")) { val id = url.substringAfter("/vi/").substringBefore('/'); return "https://i.ytimg.com/vi/$id/hq720.jpg" }
-    if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com")) return url.substringBefore("=") + if (wide) "=w1280-h720" else "=w1080-h1080-l90-rj"
+    if (MusicImages.canSize(url)) return url.substringBefore("=") + if (wide) "=w1280-h720" else "=w1080-h1080-l90-rj"
     return url
 }

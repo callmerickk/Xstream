@@ -186,7 +186,7 @@ private fun MusicSignInPage(profileId: String, profileName: String, onDone: (Str
 }
 
 /** Empties the app-wide WebView cookie jar and site storage. Must run on the main thread. */
-private suspend fun clearWebCookies() = withContext(Dispatchers.Main) {
+internal suspend fun clearWebCookies() = withContext(Dispatchers.Main) {
     val cm = CookieManager.getInstance()
     suspendCancellableCoroutine<Unit> { k -> cm.removeAllCookies { if (k.isActive) k.resume(Unit) } }
     cm.flush()
@@ -199,7 +199,7 @@ private val SapisidRegex = Regex("(^|;\\s*)SAPISID=")
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
+internal fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit, title: String = "Sign in to YouTube Music") {
     val ctx = LocalContext.current
     val latest by rememberUpdatedState(onCookie)
     var ready by remember { mutableStateOf(false) }
@@ -292,7 +292,7 @@ private fun GoogleSignInWeb(onCookie: (String) -> Unit, onBack: () -> Unit) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            Text("Sign in to YouTube Music", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (loading) CircularProgressIndicator(Modifier.padding(end = 16.dp).height(20.dp), color = SiRed, strokeWidth = 2.dp)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {

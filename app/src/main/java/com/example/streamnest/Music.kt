@@ -38,6 +38,14 @@ import java.util.concurrent.ConcurrentHashMap
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var fade: MusicFade? = null
+
+    companion object {
+        /** 0.9.60: the player itself, for the lyrics clock and the Island (main thread only). */
+        var live: ExoPlayer? = null
+            private set
+        fun hasSong(): Boolean = live?.let { it.mediaItemCount > 0 && it.playbackState != Player.STATE_IDLE } == true
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -75,13 +83,15 @@ class MusicService : MediaSessionService() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val player = ExoPlayer.Builder(ctx, renderers)
             // "ytmpd://track/<id>": a song with a video, as one DASH manifest made on the spot (see YtDirect.dashManifest).
-            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast()))
+            .setMediaSourceFactory(YtLazyFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast())))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         // 0.9.32: Sound (equaliser, bass, loudness, speed, skip silence) on the player's audio session.
         MusicSound.attach(ctx, player)
+        // 0.9.59: once this song has enough saved ahead, the first 10 s of the next one are loaded too.
+        player.setPreloadConfiguration(androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(10_000_000L))
         player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onAudioSessionIdChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, audioSessionId: Int) { MusicSound.rebind(audioSessionId) }
         })
@@ -89,7 +99,24 @@ class MusicService : MediaSessionService() {
         // Music. 0.9.23.1: one shared PendingIntent (MusicOpen) for the notification, the Island and the widget: always
         // the Music full player, whatever started the song.
         val open = MusicOpen.player(ctx)
-        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+        // 0.9.60: songs fade into each other. The second player only plays a song's last seconds.
+        fade = MusicFade(ctx, player) {
+            ExoPlayer.Builder(ctx, FfRenderers(ctx).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
+                .setMediaSourceFactory(YtLazyFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast())))
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
+                .build()
+        }.also { it.start() }
+        live = player
+        session = MediaSession.Builder(this, player).setSessionActivity(open).setCallback(object : MediaSession.Callback {
+            // Next from the notification, lock screen or headphones fades too. The app's own button has already faded.
+            override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
+                val next = playerCommand == Player.COMMAND_SEEK_TO_NEXT || playerCommand == Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                val app = controller.packageName == packageName && !session.isMediaNotificationController(controller)
+                if (!next || app || !player.isPlaying || !player.hasNextMediaItem()) return androidx.media3.session.SessionResult.RESULT_SUCCESS
+                MusicFade.skip { player.seekToNextMediaItem() }
+                return androidx.media3.session.SessionResult.RESULT_INFO_SKIPPED
+            }
+        }).build()
         MusicLog.attach(player)   // 0.9.8: every song, pause, jump, buffering and error in the log
         // Auto quality: a song that stops to load for more than 1.5 s drops to 128 kbps at the same second; after a
         // minute of smooth play the next songs go back to 160 kbps.
@@ -129,7 +156,7 @@ class MusicService : MediaSessionService() {
             override fun onPlaybackStateChanged(state: Int) {
                 stallCheck?.let(main::removeCallbacks); stallCheck = null
                 if (state == Player.STATE_BUFFERING && player.playWhenReady && player.currentPosition > 1_000 && MusicQuality.hi && !MusicQuality.wifi(ctx) &&
-                    player.currentMediaItem?.localConfiguration?.uri?.scheme == "ytm") {
+                    player.currentMediaItem?.localConfiguration?.uri?.let { it.scheme == "ytm" && it.lastPathSegment !in YtDirect.onPlaylist } == true) {
                     stallCheck = Runnable {
                         if (player.playbackState != Player.STATE_BUFFERING) return@Runnable
                         MusicQuality.hi = false; MusicQuality.smoothSince = System.currentTimeMillis()
@@ -155,6 +182,7 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        fade?.stop(); fade = null; live = null
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
@@ -254,6 +282,7 @@ object MusicPlayer {
             var retried: String? = null
             var tries = 0            // 0.9.39: how often this song was asked again
             var waited: String? = null   // 0.9.39: the song that already got its 30 s wait
+            var netId: String? = null; var netTries = 0   // 0.9.61: how often this song was asked again on slow internet
             var ownSkip = false      // 0.9.39: the app skipped, not you: the failure count goes on
             fun skipOn(why: String) {
                 val t = queue.value.getOrNull(mc.currentMediaItemIndex)?.title?.ifBlank { null } ?: "this song"
@@ -298,6 +327,20 @@ object MusicPlayer {
                     }
                     // 0.9.23: every source was already asked for this song: say so and move on (no retry, no silence).
                     val unplayable = generateSequence(error.cause) { it.cause }.filterIsInstance<MusicChain.Unplayable>().firstOrNull()
+                    // 0.9.61: nobody answered in time: that is the internet, not the song. Wait and ask again, never skip it.
+                    if (unplayable?.net == true || unplayable == null && error.errorCode in setOf(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
+                        if (netId != id) { netId = id; netTries = 0 }
+                        netTries++
+                        val at = mc.currentPosition; val idx = mc.currentMediaItemIndex
+                        if (netTries > 8) { MusicLog.add("slow internet: stopped at $vid, play asks again"); now.value = now.value.copy(error = "The internet is too slow · tap play to try again"); netTries = 0; mc.pause(); return }
+                        val wait = (netTries * 2_000L).coerceAtMost(10_000L)
+                        now.value = now.value.copy(error = "Slow internet · trying again")
+                        MusicLog.add("slow internet: asking again for $vid in ${wait / 1000} s (try $netTries)")
+                        YtDirect.forget(vid); YtDirect.freshConnections()
+                        retryHandler.removeCallbacksAndMessages(null)
+                        retryHandler.postDelayed({ if (mc.currentMediaItemIndex == idx && mc.currentMediaItem?.mediaId == id) { mc.seekTo(idx, at); mc.prepare() } }, wait)
+                        return
+                    }
                     if (unplayable != null) {
                         now.value = now.value.copy(error = unplayable.message)
                         MusicLog.add("skipped · $vid · ${unplayable.reason}")
@@ -336,10 +379,11 @@ object MusicPlayer {
                 }
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                     if (mediaItem?.mediaId != retried) retried = null
+                    warmSoon()
                     val own = ownSkip; ownSkip = false
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && !own) { failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) }
                 }
-                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { failStreak = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) } }
+                override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) { warmSoon(); failStreak = 0; netTries = 0; waited = null; retryHandler.removeCallbacksAndMessages(null) } }
             })
             pending?.invoke(); pending = null
             publish()
@@ -402,45 +446,70 @@ object MusicPlayer {
     // 0.9.22: ~30 s before a song ends, get the NEXT song's audio ready (only that one). Our way first, then the
     // SimpMusic plugin; if both fail the song is quietly taken out of the queue and the one after is readied,
     // so a song that can't play is never seen.
-    private val warmed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var warming = false
     // 0.9.23: the next song is readied as soon as the current one is playing (was: only the last 30 s) and the one after
     // it in the last 90 s. A song is taken out of the queue only after 3 failed tries (10 s, 20 s apart) while YouTube is
     // not limiting; while it is limiting the song just waits and is tried again.
     private val warmFails = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val warmWaitUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** 0.9.59: the next two songs in playing order (shuffle and repeat included). */
+    private fun nextTwo(mc: MediaController): List<Int> {
+        val rep = if (mc.repeatMode == Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        val tl = mc.currentTimeline
+        val cur = mc.currentMediaItemIndex
+        if (tl.isEmpty || cur >= tl.windowCount) return emptyList()
+        val a = tl.getNextWindowIndex(cur, rep, mc.shuffleModeEnabled)
+        if (a == androidx.media3.common.C.INDEX_UNSET || a == cur) return emptyList()
+        val b = tl.getNextWindowIndex(a, rep, mc.shuffleModeEnabled)
+        return if (b == androidx.media3.common.C.INDEX_UNSET || b == cur || b == a) listOf(a) else listOf(a, b)
+    }
+    // 0.9.59: looks every 2 s while music plays, first 1 s into a song. It used to run only while a Music page was on
+    // the screen, so with the screen off the next song was not ready until 85 % of this one.
+    private val warmHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val warmTick = object : Runnable {
+        override fun run() {
+            val mc = controller ?: return
+            if (!mc.isPlaying) return
+            warmNext(mc)
+            warmHandler.postDelayed(this, 2_000L)
+        }
+    }
+    private fun warmSoon() { warmHandler.removeCallbacks(warmTick); warmHandler.postDelayed(warmTick, 1_100L) }
+
     private fun warmNext(mc: MediaController) {
         val dur = mc.duration; val pos = mc.currentPosition
-        if (dur <= 0 || pos < 3_000L || warming || YtDirect.blocked()) return
-        val cur = mc.currentMediaItemIndex
+        // 0.9.59: from the first second (was 3 s), and both of the next two songs (the 2nd was only for the last 90 s),
+        // one after the other so the song playing keeps its internet.
+        if (dur <= 0 || pos < 1_000L || warming || YtDirect.blocked()) return
         val nowMs = System.currentTimeMillis()
         var id: String? = null
-        for (k in 1..2) {
-            val ni = cur + k
+        for (ni in nextTwo(mc)) {
             if (ni >= mc.mediaItemCount) break
-            if (k == 2 && dur - pos > 90_000L) break
             val cand = mc.getMediaItemAt(ni).mediaId
-            if (!cand.startsWith("yt:") || cand in warmed) continue
-            if (YtDirect.cached(cand.removePrefix("yt:"))) { warmed.add(cand); continue }
+            if (!cand.startsWith("yt:")) continue
+            val v = cand.removePrefix("yt:")
+            if (YtDirect.cached(v) || YtDirect.playlistReady(v) || MusicDownloads.saved(v) != null) continue
             if (nowMs < (warmWaitUntil[cand] ?: 0L)) continue
             id = cand; break
         }
         val wid = id ?: return
-        if (!warmed.add(wid)) return
         val vid = wid.removePrefix("yt:")
         warming = true
         scope.launch {
             try {
                 // 0.9.23: the whole chain (YouTube, signed-in, SimpMusic, JioSaavn), not just YouTube + SimpMusic.
                 var why: String? = null
-                val ok = try { MusicChain.audio(vid, force = false); true }
-                    catch (e: MusicChain.Unplayable) { why = e.reason; false }
+                var net = false
+                // 0.9.59: tries 2 and 3 really ask YouTube again. They fell inside the 40 s "just failed" memory, so one
+                // slow moment took a playable song out of the queue.
+                val ok = try { if (YtDirect.music(vid, force = (warmFails[wid] ?: 0) > 0) == null && !YtDirect.playlistReady(vid)) MusicChain.audio(vid, force = false); true }
+                    catch (e: MusicChain.Unplayable) { why = e.reason; net = e.net; false }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { why = e.javaClass.simpleName; false }
                 if (ok) { warmFails.remove(wid); MusicLog.add("next song ready · $vid") }
                 else {
-                    warmed.remove(wid)   // 0.9.23: stays eligible; the wait below stops it from being asked again at once
                     if (YtDirect.blocked()) { warmWaitUntil[wid] = System.currentTimeMillis() + 5_000L }
+                    else if (net) { warmWaitUntil[wid] = System.currentTimeMillis() + 6_000L; MusicLog.add("next song not ready · $vid · slow internet, asking again (not counted)") }
                     else {
                         val n = (warmFails[wid] ?: 0) + 1
                         warmFails[wid] = n
@@ -449,13 +518,13 @@ object MusicPlayer {
                             MusicLog.add("next song not ready · $vid · try $n of 3, asking again soon")
                         } else { warmWaitUntil[wid] = System.currentTimeMillis() + 30_000L; appCtx?.let { ctx -> withController(ctx) { c ->
                             val at = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == wid && it > c.currentMediaItemIndex } ?: return@withController
-                            c.removeMediaItem(at)
+                            val gone = c.getMediaItemAt(at).mediaMetadata.title?.toString()   // 0.9.59: read before it is taken out (it named the song after it)
                             queue.value = queue.value.filterIndexed { k, tr -> !(k == at && tr.id == wid) }
+                            c.removeMediaItem(at)
                             // 0.9.23: never silent: say which song was skipped and why.
-                            val title = c.getMediaItemAt(at).mediaMetadata.title?.toString() ?: "A song"
+                            val title = gone ?: "A song"
                             MusicLog.add("next song can't play · $vid · 3 tries failed · skipped · ${why ?: "no source has it"}")
                             android.widget.Toast.makeText(ctx, "Couldn't play \"$title\" — skipped · ${why ?: "no source has it"}", android.widget.Toast.LENGTH_LONG).show()
-                            warmed.add(wid)
                         } } }
                     }
                 }
@@ -473,7 +542,7 @@ object MusicPlayer {
         if (!artReady.add(id)) return
         if (artReady.size > 400) artReady.clear()
         val ms = artStart.remove(id)?.let { android.os.SystemClock.elapsedRealtime() - it } ?: 0L
-        MusicLog.add("cover ready · $source · $ms ms · ${id.removePrefix("yt:")}")
+        MusicLog.add("cover ready · $source · $ms ms · ${id.removePrefix("yt:")} · ${MusicImages.tag(queue.value.firstOrNull { it.id == id }?.artworkURL)}")
     }
     fun upgradeArt(ctx: Context, around: Int, attempt: Int = 0) {
         val q = queue.value
@@ -531,7 +600,7 @@ object MusicPlayer {
 
     /** 0.9.25.1: a YouTube Music square cover (lh3 / ggpht) at 1200 px; other addresses as they are. */
     private fun sizeUp(u: String?): String? =
-        if (u != null && (u.contains("googleusercontent") || u.contains("ggpht"))) MusicImages.hd(u, false, 1200) else u
+        if (MusicImages.canSize(u)) MusicImages.hd(u, false, 1200) else u
 
     /** Put a better cover on a queued song (list, player item, notification, widget). */
     private fun applyArt(ctx: Context, id: String, art: String, source: String, was: String?) {
@@ -688,7 +757,31 @@ object MusicPlayer {
             val t = ytTrack(i); handAdded.add(t.id); mc.addMediaItem(item(t)); queue.value = queue.value + t
         }
     }
-    fun removeAt(i: Int) { MusicLog.add("removed queue item ${i + 1}"); controller?.let { if (i in 0 until it.mediaItemCount && i != it.currentMediaItemIndex) { it.removeMediaItem(i); queue.value = queue.value.toMutableList().apply { if (i < size) removeAt(i) } } } }
+/** The list first, then the player: the player answers at once and reads the list. */
+    fun removeAt(i: Int) {
+        val mc = controller ?: return
+        if (i !in 0 until mc.mediaItemCount || i == mc.currentMediaItemIndex) return
+        MusicLog.add("removed queue item ${i + 1}")
+        queue.value = queue.value.filterIndexed { k, _ -> k != i }
+        mc.removeMediaItem(i)
+    }
+
+    /** 0.9.59: a song in Up next dragged to another place. The song playing goes on, also when it is the one moved. */
+    fun moveItem(from: Int, to: Int): Boolean {
+        val mc = controller ?: return false
+        val q = queue.value
+        if (from == to || from !in q.indices || to !in q.indices) return false
+        if (inRoom()) { Snack.show("The room keeps its own order"); return false }
+        if (q.size != mc.mediaItemCount) { MusicLog.add("up next: not moved, the list and the player differ (${q.size} / ${mc.mediaItemCount})"); return false }
+        MusicLog.add("up next: \"${q[from].title}\" moved ${from + 1} → ${to + 1}")
+        if (from != mc.currentMediaItemIndex) handAdded.add(q[from].id)   // a place chosen by hand is kept when the radio changes
+        queue.value = q.toMutableList().apply { add(to, removeAt(from)) }
+        mc.moveMediaItem(from, to)
+        publish()
+        return true
+    }
+    /** Up next menu: right after the song playing. */
+    fun moveToNext(i: Int) { val cur = controller?.currentMediaItemIndex ?: return; moveItem(i, if (i < cur) cur else cur + 1) }
     fun dismissQueue() { MusicLog.add("up next cleared"); controller?.let { mc -> val at = mc.currentMediaItemIndex; if (mc.mediaItemCount > at + 1) mc.removeMediaItems(at + 1, mc.mediaItemCount); queue.value = queue.value.take(at + 1) } }
 
     /**
@@ -756,10 +849,10 @@ object MusicPlayer {
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }.getOrDefault(true)
 
-    fun next() { MusicLog.add("tap: next (skipped at ${MusicLog.t(controller?.currentPosition ?: 0)})"); controller?.seekToNextMediaItem(); publish() }
-    fun previous() { MusicLog.add("tap: previous"); controller?.let { if (it.currentPosition > 4_000) it.seekTo(0) else it.seekToPreviousMediaItem() }; publish() }
+    fun next() { MusicLog.add("tap: next (skipped at ${MusicLog.t(controller?.currentPosition ?: 0)})"); MusicFade.skip { controller?.seekToNextMediaItem(); publish() } }
+    fun previous() { MusicLog.add("tap: previous"); if ((controller?.currentPosition ?: 0) > 4_000) { controller?.seekTo(0); publish() } else MusicFade.skip { controller?.seekToPreviousMediaItem(); publish() } }
     fun seekTo(ms: Long) { MusicLog.add("tap: seek ${MusicLog.t(controller?.currentPosition ?: 0)} → ${MusicLog.t(ms)}"); controller?.seekTo(ms); publish() }
-    fun jumpTo(i: Int) { MusicLog.add("tap: queue item ${i + 1}"); controller?.let { it.seekTo(i, 0); it.play() }; publish() }
+    fun jumpTo(i: Int) { MusicLog.add("tap: queue item ${i + 1}"); val id = queue.value.getOrNull(i)?.id; MusicFade.skip { val at = if (queue.value.getOrNull(i)?.id == id) i else queue.value.indexOfFirst { t -> t.id == id }.coerceAtLeast(0); controller?.let { it.seekTo(at, 0); it.play() }; publish() } }
     fun shuffle() {
         if (inRoom()) { Snack.show("Shuffle is off in a shared room"); return }
         MusicLog.add("tap: shuffle"); controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }; publish()

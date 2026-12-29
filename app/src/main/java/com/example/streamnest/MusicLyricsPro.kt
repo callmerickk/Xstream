@@ -69,7 +69,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,7 +81,10 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,22 +191,36 @@ object LyricsHub {
 @Composable
 fun rememberLyricClock(): State<Long> {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
+    val n by androidx.compose.runtime.rememberUpdatedState(now)
     val out = remember { mutableLongStateOf(0L) }
-    val lead = lyricLead(LocalContext.current)
-    LaunchedEffect(now.posMs, now.playing, now.track?.id) {
-        // 0.9.25.1: count from when the player gave the position (now.atMs), not from when this effect started: the
-        // gap between the two was the lyrics' lag. LEAD_MS: words start filling a hair early, which reads as "in time".
-        val base = now.posMs + (if (now.playing) lead else 0L); val at = now.atMs
-        out.longValue = base + (if (now.playing) SystemClock.elapsedRealtime() - at else 0L)
-        if (now.playing) while (true) {
-            withFrameMillis { }
-            out.longValue = base + (SystemClock.elapsedRealtime() - at)
+    val lead by androidx.compose.runtime.rememberUpdatedState(lyricLead(LocalContext.current))
+    LaunchedEffect(now.track?.id) {
+        // 0.9.60: read from the player itself on every frame (it runs in this app), and small differences are smoothed
+        // away. The remote control's position came twice a second and was a little off each time: the lyrics fell behind
+        // and jumped. [LEAD_MS]: words start a hair early, which reads as "in time".
+        fun real(): Double {
+            val p = MusicService.live
+            if (p != null && p.currentMediaItem?.mediaId == n.track?.id) return (p.currentPosition + lead).toDouble()
+            return (n.posMs + lead + if (n.playing) SystemClock.elapsedRealtime() - n.atMs else 0L).toDouble()
+        }
+        var shown = real(); var last = SystemClock.elapsedRealtime()
+        while (true) {
+            if (n.playing) withFrameMillis { } else kotlinx.coroutines.delay(60)
+            val t = SystemClock.elapsedRealtime(); val dt = (t - last).toDouble(); last = t
+            val want = real()
+            shown = if (!n.playing || kotlin.math.abs(want - shown) > 600.0) want else {
+                val go = shown + dt * (MusicService.live?.playbackParameters?.speed ?: 1f)
+                (go + (want - go) * (dt / 300.0).coerceAtMost(1.0)).coerceAtLeast(shown)
+            }
+            val v = shown.toLong(); if (v != out.longValue) out.longValue = v
         }
     }
     return out
 }
 
 private const val LEAD_MS = 90L
+/** 0.9.60: a line comes in this much before its first word, so it has settled when the word is sung. */
+private const val LINE_EARLY_MS = 180L
 
 /** 0.9.26: Bluetooth headphones play the sound ~150-250 ms after the phone does: the lyrics run that much ahead. */
 private fun lyricLead(ctx: android.content.Context): Long = runCatching {
@@ -221,7 +240,39 @@ private fun relined(line: LyricLine, text: String): LyricLine {
     return WordTiming.fill(LyricLine(line.startMs, line.endMs, text, words, false))
 }
 
-/** One word that fills left to right with a soft edge, lifting a little while it is sung. */
+/** Letters that stand on their own. Joined scripts (Hindi, Urdu, Tamil…) must be drawn as whole words. */
+private fun singleLetters(s: String) = s.all { c -> !c.isLetter() || Character.UnicodeScript.of(c.code).let { it == Character.UnicodeScript.LATIN || it == Character.UnicodeScript.CYRILLIC || it == Character.UnicodeScript.GREEK } }
+
+/** 0.9.60: one word whose letters light up and rise one after another (before, the whole word moved at once). */
+@Composable
+private fun LetterWord(w: LyricWord, pos: () -> Long, fontSize: Float) {
+    val word = w.text.trim()
+    val style = androidx.compose.material3.LocalTextStyle.current.merge(TextStyle(color = Color.White, fontSize = fontSize.sp, lineHeight = (fontSize * 1.22f).sp, fontWeight = FontWeight.ExtraBold))
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer(0)
+    val density = LocalDensity.current
+    val whole = remember(word, style, measurer, density) { measurer.measure(word, style, softWrap = false, maxLines = 1) }
+    val letters = remember(whole) {
+        val it = java.text.BreakIterator.getCharacterInstance().apply { setText(word) }
+        buildList {
+            var a = it.first(); var b = it.next()
+            while (b != java.text.BreakIterator.DONE) { add(whole.getHorizontalPosition(a, true) to measurer.measure(word.substring(a, b), style, softWrap = false, maxLines = 1)); a = b; b = it.next() }
+        }
+    }
+    val size = with(density) { androidx.compose.ui.unit.DpSize(whole.size.width.toDp(), whole.size.height.toDp()) }
+    Spacer(Modifier.size(size).semantics { contentDescription = word }.drawBehind {
+        val p = WordTiming.progress(w, pos()).coerceIn(0f, 1f)
+        val n = letters.size
+        letters.forEachIndexed { i, (x, l) ->
+            // Each letter takes the time of two, half of it together with the one before: a wave, not steps.
+            val k = ((p * (n + 1) - i) / 2f).coerceIn(0f, 1f)
+            val e = k * k * (3f - 2f * k)
+            val lift = kotlin.math.sin(e * Math.PI).toFloat() * 2.5.dp.toPx()
+            drawText(l, Color.White, Offset(x, -lift), alpha = 0.32f + 0.68f * e, shadow = if (e > 0.02f) Shadow(Color.White.copy(alpha = 0.42f * e), blurRadius = 20f) else null)
+        }
+    })
+}
+
+/** One word that fills left to right with a soft edge (scripts whose letters are joined). */
 @Composable
 private fun FillWord(w: LyricWord, pos: () -> Long, fontSize: Float, glow: Boolean) {
     Text(
@@ -233,11 +284,6 @@ private fun FillWord(w: LyricWord, pos: () -> Long, fontSize: Float, glow: Boole
         style = TextStyle(shadow = if (glow) Shadow(Color.White.copy(alpha = 0.45f), blurRadius = 22f) else null),
         modifier = Modifier
             .graphicsLayer {
-                val p = WordTiming.progress(w, pos())
-                val d = (p - 0.5f) * 2f
-                val e = if (p > 0f && p < 1f) { val x = 1f - d * d; x * x * x } else 0f
-                translationY = -3.dp.toPx() * e
-                scaleX = 1f + 0.05f * e; scaleY = scaleX
                 compositingStrategy = CompositingStrategy.Offscreen
             }
             .drawWithContent {
@@ -262,7 +308,7 @@ private fun LineWords(line: LyricLine, active: Boolean, pos: () -> Long, fontSiz
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy((fontSize * 0.28f).dp, if (center) Alignment.CenterHorizontally else Alignment.Start),
     ) {
-        if (active) line.words.forEach { FillWord(it, pos, fontSize, glow = true) }
+        if (active) line.words.forEach { if (singleLetters(it.text)) LetterWord(it, pos, fontSize) else FillWord(it, pos, fontSize, glow = true) }
         else line.words.forEach { w ->
             Text(w.text.trim(), color = Color.White, fontSize = fontSize.sp, lineHeight = (fontSize * 1.22f).sp, fontWeight = FontWeight.ExtraBold)
         }
@@ -324,7 +370,7 @@ fun LyricsPro(vid: String?, t: LiveServer.Track?, onNowPlaying: (() -> Unit)?) {
     val clock = rememberLyricClock()
     val pos: () -> Long = { clock.value + offset }
     val lines = remember(pick, roman) { pick?.lines?.mapIndexed { i, l -> relined(l, shown(i, l.text)) }.orEmpty() }
-    val cur by remember(lines) { derivedStateOf { lines.indexOfLast { it.startMs <= pos() } } }
+    val cur by remember(lines) { derivedStateOf { lines.indexOfLast { it.startMs <= pos() + LINE_EARLY_MS } } }
     val cover by rememberMusicCover(t?.artworkURL)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -512,7 +558,7 @@ fun MiniLyrics(t: LiveServer.Track?, vid: String?, modifier: Modifier = Modifier
     val offset = remember(id) { LyricsHub.offset(ctx, id) }
     val clock = rememberLyricClock()
     val pos: () -> Long = { clock.value + offset }
-    val cur by remember(lines) { derivedStateOf { lines.indexOfLast { it.startMs <= pos() } } }
+    val cur by remember(lines) { derivedStateOf { lines.indexOfLast { it.startMs <= pos() + LINE_EARLY_MS } } }
     AnimatedContent(
         cur, modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen),
         transitionSpec = {

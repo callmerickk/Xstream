@@ -1327,6 +1327,9 @@ fun PlayerScreen(
         if (err == null) Together.code.value?.let { Social.planRoomStarted(it); Snack.show("Room started · your friends are told you're waiting") }
         else { Social.hostPlan = null; Snack.show(err) }
     }
+    // 0.9.65: a friend in a call opened this film on this phone: it becomes Watch together.
+    val drivenBy by XcControl.by.collectAsState()
+    LaunchedEffect(firstFrame, drivenBy) { if (firstFrame && drivenBy != null && !BuildConfig.IS_TV && !Together.active() && type != "music") XcControl.toWatch { roomState(isPlayingNow()) } }
     var appliedRev by remember { mutableLongStateOf(Together.remote.value?.rev ?: 0L) }
     /** 0.9.9: bumps when the room's state arrives (the room-language step below follows it). */
     var roomRev by remember { mutableLongStateOf(0L) }

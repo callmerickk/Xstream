@@ -319,7 +319,9 @@ private fun LibraryHome(vm: AppViewModel, friends: List<Person>, onOpen: (Meta) 
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (Feature.music) LibTile("Music", "Songs, albums, videos", Icons.Default.MusicNote, true, Modifier.weight(1f)) { MusicPlayer.openLibrary.value = true }
-                LibTile("Watch Together", "${friends.size} friend${if (friends.size == 1) "" else "s"} · ${shared.size} shared", Icons.Default.Groups, false, Modifier.weight(1f)) { onTile("together") }
+                // Xpress sits beside Music; Watch Together then moves down next to "Watched".
+                if (Feature.xpress) LibTile("Xpress", "Videos and Shorts", Icons.Default.PlayArrow, true, Modifier.weight(1f)) { XpressSetup.open(ctx) }
+                else TogetherTile(friends.size, shared.size, Modifier.weight(1f)) { onTile("together") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LibTile("Watchlist", "${list.size} title${if (list.size == 1) "" else "s"} · Calendar", Icons.Default.Favorite, false, Modifier.weight(1f)) { onTile("watchlist") }
@@ -328,6 +330,7 @@ private fun LibraryHome(vm: AppViewModel, friends: List<Person>, onOpen: (Meta) 
             // 0.9.72 (from Xstream): Watched — films and finished shows leave Continue watching and land here.
             if (!BuildConfig.IS_TV) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LibTile("Watched", "Films and shows you finished", Icons.Default.Check, false, Modifier.weight(1f)) { onTile("watched") }
+                if (Feature.xpress) TogetherTile(friends.size, shared.size, Modifier.weight(1f)) { onTile("together") }
             }
         }
         if (shared.isNotEmpty()) {
@@ -376,6 +379,10 @@ private fun LibraryHome(vm: AppViewModel, friends: List<Person>, onOpen: (Meta) 
             dismissButton = { androidx.compose.material3.TextButton({ friendMenu = null }) { Text("Cancel") } })
     }
 }
+
+@Composable
+private fun TogetherTile(friends: Int, shared: Int, mod: Modifier, onClick: () -> Unit) =
+    LibTile("Watch Together", "$friends friend${if (friends == 1) "" else "s"} · $shared shared", Icons.Default.Groups, false, mod, onClick)
 
 @Composable
 private fun LibTile(title: String, sub: String, icon: androidx.compose.ui.graphics.vector.ImageVector, music: Boolean, mod: Modifier, onClick: () -> Unit) {

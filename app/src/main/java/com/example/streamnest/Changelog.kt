@@ -13,6 +13,51 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.66", "29 Dec 2026", "Calls: use Xstream together", listOf(
+        "Take control without installing anything: when a friend shares their screen in a call, tap the hand, they tap Allow once, and you can use Xstream on their phone",
+        "Open a film or series there and the call turns into Watch together, with both of you still talking",
+        "While a screen is shared you hear its film or music in stereo. It gets quieter when one of you talks and comes back after (Android 10 or newer; some apps don't allow it)",
+        "No faces show while a screen is shared, on either phone",
+        "Fixed: the microphone went off when another app played sound",
+        "In video calls the name and buttons hide by themselves after 4 seconds. Pull the small window off the side to put it away, and drag the hand anywhere",
+        "Chat backgrounds reach your friend also when you leave the page at once, and are sent again when the internet comes back",
+        "Control of the whole phone is still there for your own phones: chat info, Take control",
+    )),
+    Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
+        "Xpress: mixes open with their videos, load more as you scroll, and play one after another",
+        "Xpress: playlists play on by themselves too, with the next video shown under the player",
+        "Xpress: mixes and playlists on Home have the same big cards as videos",
+    )),
+    Release("0.9.63", "29 Dec 2026", "Songs and videos play to the end", listOf(
+        "Xpress: videos no longer stop after about a minute",
+        "Music: songs and music videos play to the end instead of skipping after the first minute",
+        "Music: the next song is checked to its very end before it's its turn",
+    )),
+    Release("0.9.62", "29 Dec 2026", "Fewer skipped songs", listOf(
+        "Music: when the internet is slow, the song waits and tries again instead of being skipped",
+        "Music: one song that YouTube refuses no longer slows down the others, and the backup answers faster",
+        "Music: the fade between songs no longer repeats a bit of the ending",
+    )),
+    Release("0.9.61", "29 Dec 2026", "Xpress: videos and Shorts", listOf(
+        "Xpress is new: videos and Shorts in their own app inside Xstream. Open it from Library, or from its own icon",
+        "Videos start in the best quality your screen can show. Choose Auto and the quality follows your internet, without reloading",
+        "Double-tap to skip 10 seconds, change the speed or audio language, go full screen, or keep watching in the small player while you browse",
+        "Sign in with Google to bring your subscriptions, playlists, liked videos and history. It's the same sign-in as Music",
+        "This is the first version. Comments, captions and downloads come later",
+    )),
+    Release("0.9.60", "29 Dec 2026", "Songs that flow into each other", listOf(
+        "Music: songs fade into each other, by themselves and when you skip. Set the length or turn it off in Sound",
+        "Music: lyrics light up letter by letter and keep better time",
+        "Music: tapping the song in your phone's island opens the Music player, not the main app",
+        "Music: the covers sit a little lower, clear of the Song and Video switch",
+    )),
+    Release("0.9.59", "29 Dec 2026", "Sharp covers in Music", listOf(
+        "Music: covers are sharp from the first song, also for songs you play from search",
+        "Music: the next two songs get ready one second into a song, also with the screen off",
+        "Music: drag the handle in Up next to move a song. Hold a song for its menu: play next, remove, download, album, artist and more",
+        "Music: Up next, Lyrics, Related, Sound and the song menu open and close with one smooth movement and follow your finger",
+        "Music: a song is no longer skipped because of one slow moment",
+    )),
     Release("0.9.58", "28 Dec 2026", "Phone control in calls", listOf(
         "Phone control: when a friend shares their screen in a call, tap the hand and use their phone from yours. A slim bar has back, home, recent, mute and end",
         "They allow you once, install a small add-on and turn on one switch in Android. A red sign with Stop stays on their screen the whole time",
@@ -871,6 +916,41 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
+        "Browse answers 'This playlist type is unviewable' for RD… ids: XpressApi.radio reads them from next (playlistPanelVideoRenderer), 25 at a time after the last video",
+        "XpState.queue / playNext: a mix or playlist goes on at the end of a video",
+    )),
+    Release("0.9.63", "29 Dec 2026", "Songs and videos play to the end", listOf(
+        "Owner's 0.9.62 log: googlevideo files of every client answer 403 after ~60 s of media (0:59, 1:01, 1:02); the 1-byte check at the start passed",
+        "YtDirect.probe asks for the file's last byte (clen); a cut file is found before it plays",
+        "Cut = the HLS playlist of the same VISIONOS answer (hlsManifestUrl): YtLazySource.kt in Music (ytm / ytmpd), XpressSource in Xpress, trailers through resolve()",
+        "Playlists are read without YtChunked's &range=; YtChunked only touches /videoplayback?… files",
+        "Xpress: sizes of a playlist grouped by codec (H.264 first), soundtracks from the player, the video's own language kept; log says 'file' or 'playlist'",
+    )),
+    Release("0.9.62", "29 Dec 2026", "Music sources: slow internet is not a missing song (versionCode 124)", listOf(
+        "MusicChain.Unplayable.net: a timeout is retried (2-10 s, 8 times, new connections), never skipped; warmNext doesn't count it",
+        "YtDirect.streamRefused: per song; the client rests 30 min only after 2 songs in 10 min (was 6 h after one). JioSaavn before signed-in; SimpMusic audio left out",
+        "MusicFade: learned start lag and one alignment seek (was 684-709 ms behind)",
+    )),
+    Release("0.9.61", "29 Dec 2026", "Xpress: videos and Shorts", listOf(
+        "Feature.xpress (phone, Xstream only): XpressActivity (own task and launcher icon), Library tile, shortcut on the Xstream icon",
+        "XpressApi: YouTube's web pages read as data (search, home, channel, playlist, next); advert slots skipped; signed out = our own mix of the week's top videos",
+        "XpressSource: YtDirect one client at a time, all H.264 sizes (VP9 above 1080p) and audio languages in one DASH manifest, then YtDirect.resolve; 403 = client left out 30 min",
+        "XpressPlayer: starts at the best size for the screen, Auto = adaptive override in the same item; XPRESS lines in the log",
+        "Sign-in = MusicAccount's cookie (www.youtube.com origin); smoke.yml -PsmokeTest opens Xpress and saves screenshots to smoke-shots",
+    )),
+    Release("0.9.60", "29 Dec 2026", "MusicFade, LetterWord, OpenRouter (versionCode 122)", listOf(
+        "MusicFade.kt: second ExoPlayer plays the song's tail (same audio session), main player goes on with equal-power ramps; fallback fade-out; skip fades via MediaSession.Callback and MusicFade.skip; off in rooms, videos, repeat one",
+        "MusicLyricsPro: LetterWord (per grapheme), clock read from MusicService.live and smoothed, lines come in 180 ms early; WordTiming.fill no longer runs past the line's end",
+        "OpenRouter (CATEGORY_INFO) + MusicRoute: getLaunchIntentForPackage from the system's music card goes to MusicActivity while a song is loaded",
+    )),
+    Release("0.9.59", "29 Dec 2026", "Music: cover host fix, real lookup timeouts (versionCode 121)", listOf(
+        "MusicImages.canSize: *.googleusercontent.com and *.ggpht.com are sized up (yt3.googleusercontent.com was not, so list covers stayed at thumbnail size); songArt accepts it too; 'cover ready' logs host and size",
+        "YtDirect.probe cancellable (was blocking past the 2.5 s / 6 s limits); warmNext tries 2 and 3 use force = true (were inside the 40 s failed-memory)",
+        "MusicSheet.kt: one position 0..1 for open, close, back gesture and finger; used by the tray, ItemMenu and SoundSheet. UpNext: own drag (stable keys, edge scroll), MusicPlayer.moveItem / moveToNext, queue set before the player",
+        "warmNext: next two in playing order from 1 s, own 2 s ticker in the background, ExoPlayer preload 10 s; YtMusic.albumOf",
+        "MusicCover: leaving the page is not logged as a failure; hero card passes title and artist for the album-cover lookup",
+    )),
     Release("0.9.58", "28 Dec 2026", "XcControl: phone control over the call's data channel (versionCode 120)", listOf(
         "XcControl.kt (state, XcHand = line to the add-on), XcControlUi.kt (XcDrive, pill), module control/ (Hand: dispatchGesture, sign, covered apps; Link: Messenger, signature + package checked), Call.controlLine (negotiated channel 7)",
         "KeyFit: counted softInputMode for ConnectTab, WtSplit, LiquidChats and the composer",

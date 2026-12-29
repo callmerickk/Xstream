@@ -193,6 +193,7 @@ fun App(vm: AppViewModel = viewModel()) {
     val homeList = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(Unit) { XcInside.goHome.collect { stack.clear(); tab = 0 } }   // 0.9.65: a friend's Home button in a call
     BackHandler(stack.isNotEmpty() || (profile != null && tab != 0)) { if (stack.isNotEmpty()) pop() else tab = 0 }
     // Phones: Back on Home asks "Exit StreamX?" — Yes clears the temporary video data (saved starts, first frames,
     // old logs and downloads) so the phone stays light; posters, settings and sign-ins stay.

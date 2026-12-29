@@ -163,16 +163,31 @@ object YtDirect {
             }
         }
         val win = kotlinx.coroutines.CompletableDeferred<String?>()
-        val jobs = cands.distinct().map { c -> launch(Dispatchers.IO) { if (probe(c, ua)) win.complete(c) } }
+        val jobs = cands.distinct().map { c -> launch { if (probe(c, ua)) win.complete(c) } }
         launch { jobs.joinAll(); win.complete(null) }
         val r = kotlinx.coroutines.withTimeoutOrNull(2_500) { win.await() }
         coroutineContext.cancelChildren()
         r
     }
 
-    private fun probe(url: String, ua: String): Boolean = runCatching {
-        probeHttp.newCall(Request.Builder().url(url).header("Range", "bytes=0-0").header("User-Agent", ua).build()).execute().use { it.code in 200..299 }
-    }.getOrDefault(false)
+    /**
+     * 0.9.59: really stopped when the caller gives up. The blocking version kept running past the 2.5 s and 6 s limits
+     * (seen: 20 s), used up the song's whole lookup time and the other clients were never asked.
+     */
+    private suspend fun probe(url: String, ua: String): Boolean = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        // 0.9.63: the LAST byte is asked for, not the first: YouTube serves the first minute of a file it will refuse later.
+        val last = android.net.Uri.parse(url).getQueryParameter("clen")?.toLongOrNull()?.takeIf { it > 1 }?.minus(1) ?: 0L
+        val call = runCatching { probeHttp.newCall(Request.Builder().url(url).header("Range", "bytes=$last-$last").header("User-Agent", ua).build()) }.getOrNull()
+        if (call == null) { cont.resumeWith(Result.success(false)); return@suspendCancellableCoroutine }
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (cont.isActive) cont.resumeWith(Result.success(false)) }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val ok = response.use { it.code in 200..299 }
+                if (cont.isActive) cont.resumeWith(Result.success(ok))
+            }
+        })
+    }
 
     /** The media source for a resolved trailer (video + audio merged, one muxed file, or HLS). */
     @OptIn(UnstableApi::class)
@@ -180,7 +195,7 @@ object YtDirect {
         val ds = dataSource(src.ua)
         fun prog(u: String): MediaSource = ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri(u))
         return when {
-            src.hls -> HlsMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri(src.video))
+            src.hls -> HlsMediaSource.Factory(plainSource(src.ua)).createMediaSource(MediaItem.fromUri(src.video))
             audio != null -> MergingMediaSource(prog(src.video), prog(audio))
             else -> prog(src.video)
         }
@@ -201,6 +216,39 @@ object YtDirect {
     fun dataSource(ua: String): androidx.media3.datasource.DataSource.Factory {
         val up = OkHttpDataSource.Factory(http).setUserAgent(ua)
         return androidx.media3.datasource.DataSource.Factory { YtChunked(up.createDataSource()) }
+    }
+
+    /** For playlists (HLS): their pieces are whole small files, read as they are. */
+    @OptIn(UnstableApi::class)
+    fun plainSource(ua: String): androidx.media3.datasource.DataSource.Factory = OkHttpDataSource.Factory(http).setUserAgent(ua)
+
+    // ── 0.9.63: the playlist (HLS) that comes with a client's answer ──
+    /** video id → (when, playlist address, user agent). */
+    private val hlsOf = java.util.concurrent.ConcurrentHashMap<String, Triple<Long, String, String>>()
+    /** Songs whose own files are cut after about a minute. */
+    private val cut = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Songs whose playlist was refused while playing too: not used again for an hour. */
+    private val hlsBad = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Songs playing (or played) from their playlist. */
+    val onPlaylist: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private fun hls(videoId: String): Pair<String, String>? {
+        val now = System.currentTimeMillis()
+        if ((hlsBad[videoId] ?: 0L) > now) return null
+        return hlsOf[videoId]?.takeIf { now - it.first < 3 * 3600_000L }?.let { it.second to it.third }
+    }
+    fun playlistReady(videoId: String) = (cut[videoId]?.let { System.currentTimeMillis() - it < 3 * 3600_000L } == true) && hls(videoId) != null
+    /** The playlist when the song's own file is cut (address, user agent); null = play the file, or ask the other sources. */
+    suspend fun playlistFor(videoId: String): Pair<String, String>? {
+        if (cached(videoId)) return null
+        if (!playlistReady(videoId)) {
+            if (music(videoId) != null) return null
+            // The client that has playlists was left out after refusals: ask it for the playlist only.
+            if (!playlistReady(videoId) && !blocked() && videoId !in removed && !wasSlow(videoId) && hlsBad[videoId] == null) {
+                streamsFrom("VISIONOS", videoId)
+                if (hls(videoId) != null) cut[videoId] = System.currentTimeMillis()
+            }
+        }
+        return if (playlistReady(videoId)) hls(videoId) else null
     }
 
     private val quick by lazy { http.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build() }
@@ -270,6 +318,7 @@ object YtDirect {
         val status = (ps?.get("status") as? JsonPrimitive)?.contentOrNull
         if (status != "OK") {
             val reason = (ps?.get("reason") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            if (reason.isNotBlank()) playReason[videoId] = reason
             ActLog.add("MUSIC", "$videoId · $tag${c.name} · $status · ${reason.take(80)}")
             when (status) {
                 "LOGIN_REQUIRED" -> if (tag.isEmpty() && (reason.contains("bot", true) || reason.contains("confirm", true))) blockedUntil = System.currentTimeMillis() + 30_000L
@@ -277,7 +326,9 @@ object YtDirect {
             }
             return null
         }
-        return root["streamingData"] as? JsonObject
+        val sd = root["streamingData"] as? JsonObject
+        (sd?.get("hlsManifestUrl") as? JsonPrimitive)?.contentOrNull?.let { if (hlsOf.size > 300) hlsOf.clear(); hlsOf[videoId] = Triple(System.currentTimeMillis(), it, c.ua) }
+        return sd
     }
 
     /** YouTube's player answer for one client: its "streamingData", or null when it refuses. */
@@ -323,7 +374,7 @@ object YtDirect {
     /** 0.9.22: keep an address found elsewhere (the SimpMusic plugin) so the player uses it. */
     fun keep(videoId: String, m: MusicSrc) { clientOf.remove(videoId); musicCache[videoId] = System.currentTimeMillis() to m; musicFailed.remove(videoId) }
     fun cached(videoId: String) = musicCache[videoId]?.let { (at, _) -> System.currentTimeMillis() - at < 3 * 3600_000L } == true
-    fun forget(videoId: String) { musicCache.remove(videoId); musicFailed.remove(videoId) }
+    fun forget(videoId: String) { musicCache.remove(videoId); musicFailed.remove(videoId); musicStreamsCache.remove(videoId); hlsOf.remove(videoId); cut.remove(videoId) }
     /** 0.9.34: which client gave each song's address, and clients whose links YouTube refuses (403 while playing). */
     private val clientOf = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val clientBadUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -337,11 +388,26 @@ object YtDirect {
         refusals[videoId] = now to ((refusals[videoId]?.takeIf { now - it.first < 30 * 60_000L }?.second ?: 0) + 1)
         val c = clientOf.remove(videoId)
         musicCache.remove(videoId); musicFailed.remove(videoId)
+        // The playlist was refused as well (twice): the other sources are asked.
+        if (c == null && onPlaylist.remove(videoId) && refusedTwice(videoId)) hlsBad[videoId] = now + 3600_000L
         if (c == null || clientBad(c)) return
-        clientBadUntil[c] = System.currentTimeMillis() + 6 * 3600_000L
+        // 0.9.61: some songs are refused by every client while others play on. One refused song used to switch a client off
+        // for 6 h for all songs; now only for that song. Two different songs within 10 min = the client itself, for 30 min.
+        val list = refusedBy.getOrPut(c) { java.util.concurrent.ConcurrentHashMap() }
+        list[videoId] = now
+        val songs = list.values.count { now - it < 10 * 60_000L }
+        if (songs < 2) { ActLog.add("MUSIC", "$videoId · ${c} link refused by YouTube (403 while playing) · other clients for this song"); return }
+        clientBadUntil[c] = now + 30 * 60_000L
         clientOf.entries.filter { it.value == c }.forEach { musicCache.remove(it.key) }
-        ActLog.add("MUSIC", "$c links refused by YouTube (403 while playing) · other clients for the next 6 h")
+        ActLog.add("MUSIC", "$c links refused by YouTube for $songs songs · other clients for the next 30 min")
     }
+    private val refusedBy = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<String, Long>>()
+    private fun refusedFor(c: String, videoId: String) = refusedBy[c]?.get(videoId)?.let { System.currentTimeMillis() - it < 3 * 3600_000L } == true
+    /** 0.9.61: songs whose last lookup ran into slow internet (a client didn't answer in time), not a "no" from YouTube. */
+    private val slow = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun wasSlow(videoId: String) = videoId in slow
+    /** Connections that stopped answering are closed, so the next try starts with new ones. */
+    fun freshConnections() { runCatching { http.connectionPool.evictAll() }; runCatching { Api.http.connectionPool.evictAll() }; runCatching { LiveServer.http.connectionPool.evictAll() } }
     /** 0.9.16: songs on screen get their address ready one by one, so a tap starts at once (at most 4 at a time). */
     private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private var prefetchJob: kotlinx.coroutines.Job? = null
@@ -368,7 +434,9 @@ object YtDirect {
         val tried = mutableListOf<String>()
         // 0.9.39: refused clients are left out (their links pass the 1-byte check and are refused again while playing),
         // so the song reaches its other sources (JioSaavn).
-        for (c in clients.filterNot { clientBad(it.name) }) {
+        slow.remove(videoId)
+        var late = false
+        for (c in clients.filterNot { clientBad(it.name) || refusedFor(it.name, videoId) }) {
             if (blocked()) break
             val left = deadline - System.currentTimeMillis()
             if (left < 1_000L) { tried += "15 s used up"; break }
@@ -382,9 +450,18 @@ object YtDirect {
                 ActLog.add("MUSIC", "$videoId · ${c.name} · ${if (m.hi != null) "160" else "-"}/${if (m.lo != null) "128" else "-"} kbps · ${took} ms (lookup ${System.currentTimeMillis() - t0} ms)")
                 return@withContext m
             }
+            // The answer came with a playlist: the same song, whole. The other clients' files are cut the same way.
+            if (hls(videoId) != null) {
+                cut[videoId] = System.currentTimeMillis(); musicFailed[videoId] = System.currentTimeMillis()
+                lastReason[videoId] = "file cut after a minute"
+                ActLog.add("MUSIC", "$videoId · ${c.name} · file is cut, playlist instead · ${System.currentTimeMillis() - t0} ms")
+                return@withContext null
+            }
+            if (took >= minOf(CLIENT_MS, left) - 50) late = true
             tried += "${c.name} ${if (took >= minOf(CLIENT_MS, left) - 50) "timed out" else "no"} ${took} ms"
             if (videoId in removed) break
         }
+        if (late && !blocked() && videoId !in removed) slow.add(videoId)
         lastReason[videoId] = when {
             videoId in removed -> "YouTube says the song was removed"
             blocked() -> "YouTube asked to confirm it's not a bot"
@@ -444,6 +521,23 @@ object YtDirect {
         ActLog.add("MUSIC", "$videoId · signed-in · no audio in ${System.currentTimeMillis() - t0} ms")
         null
     }
+
+    // ── Xpress (XpressSource.kt): the same requests, one client at a time ──
+    /** YouTube's own words for the last refusal of a video ("Private video", "Sign in to confirm your age"…). */
+    val playReason = java.util.concurrent.ConcurrentHashMap<String, String>()
+    val clientNames: List<String> get() = clients.map { it.name }
+    /** One client's user agent and "streamingData" for a video, or null when it refuses or takes over 6 s. */
+    suspend fun streamsFrom(name: String, videoId: String): Pair<String, JsonObject>? = withContext(Dispatchers.IO) {
+        val c = clients.firstOrNull { it.name == name } ?: return@withContext null
+        if (blocked()) return@withContext null
+        val (key, visitor) = watchConfig(videoId)
+        val sd = kotlinx.coroutines.withTimeoutOrNull(CLIENT_MS) {
+            try { streamingDataNow(c, videoId, key, visitor) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        }
+        sd?.let { c.ua to it }
+    }
+    /** The link (or one of its backup servers) that answers, or null. */
+    suspend fun aliveLink(url: String, ua: String): String? = withContext(Dispatchers.IO) { alive(url, ua) }
 
     data class Format(
         val itag: Int, val url: String, val mime: String, val codecs: String, val bitrate: Int,
@@ -586,7 +680,7 @@ internal class YtChunked(private val up: androidx.media3.datasource.DataSource) 
     override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = up.addTransferListener(transferListener)
 
     override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
-        yt = dataSpec.uri.host.orEmpty().contains("googlevideo.com") && dataSpec.uri.getQueryParameter("range") == null
+        yt = dataSpec.uri.host.orEmpty().contains("googlevideo.com") && dataSpec.uri.path == "/videoplayback" && dataSpec.uri.getQueryParameter("range") == null
         if (!yt) return up.open(dataSpec)
         spec = dataSpec; pos = dataSpec.position
         val clen = dataSpec.uri.getQueryParameter("clen")?.toLongOrNull()
