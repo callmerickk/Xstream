@@ -232,7 +232,7 @@ internal fun MorphHost(m: Morph, widthOf: (String) -> Dp, content: @Composable (
                 drawRect(Color(0xFA1B1215)); drawRect(Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x12FFFFFF))))
                 drawContent()
                 val s = 1.dp.toPx(); val r = lerp(from.height / 2f, round, m.p.value.coerceIn(0f, 1f)).coerceAtMost(size.minDimension / 2f)
-                drawRoundRect(Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color(0x2EFFFFFF), Color(0x38FFFFFF))), Offset(s / 2f, s / 2f), Size(size.width - s, size.height - s), CornerRadius(r - s / 2f), Stroke(s))
+                drawRoundRect(Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color(0x2EFFFFFF), Color(0x38FFFFFF))), Offset(s / 2f, s / 2f), Size(size.width - s, size.height - s), CornerRadius(r - s / 2f), style = Stroke(s))
             }.nestedScroll(pull),
         ) {
             Column(Modifier.wrapContentSize(if (up) Alignment.BottomCenter else Alignment.TopCenter, unbounded = true)
