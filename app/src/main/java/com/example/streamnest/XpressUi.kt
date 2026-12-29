@@ -113,11 +113,11 @@ internal class Feed(private val scope: CoroutineScope, private val first: suspen
 }
 
 internal sealed interface XpRoute {
-    data class Search(val q: String) : Page
-    data class Channel(val id: String, val name: String) : Page
-    data class Playlist(val id: String, val name: String) : Page
-    data object Find : Page
-    data object SignIn : Page
+    data class Search(val q: String) : XpRoute
+    data class Channel(val id: String, val name: String) : XpRoute
+    data class Playlist(val id: String, val name: String) : XpRoute
+    data object Find : XpRoute
+    data object SignIn : XpRoute
 }
 
 @Stable
