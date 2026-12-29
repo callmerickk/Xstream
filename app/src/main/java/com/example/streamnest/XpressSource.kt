@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
 @OptIn(UnstableApi::class)
 object XpressSource {
     /** [from] = the client that gave it. [lang] = the original audio language ("" = only one). [adaptive] = Auto works. */
-    class Found(val source: MediaSource, val from: String, val adaptive: Boolean, val lang: String = "", val langs: List<Pair<String, String>> = emptyList())
+    class Found(val source: MediaSource, val from: String, val adaptive: Boolean, val lang: String = "", val langs: List<Pair<String, String>> = emptyList(), val how: String = "file")
 
     /** Clients whose links were refused while playing (403): left out for 30 minutes. */
     private val badUntil = ConcurrentHashMap<String, Long>()
@@ -42,7 +42,7 @@ object XpressSource {
             if (YtDirect.blocked() || System.currentTimeMillis() - t0 > YtDirect.LOOKUP_MS) break
             val (ua, sd) = YtDirect.streamsFrom(name, videoId) ?: continue
             val f = dash(name, ua, sd, videoId) ?: hls(name, ua, sd)
-            if (f != null) { ActLog.add("XPRESS", "$videoId · $name · ${if (f.adaptive) "all sizes" else "one size"} · ${System.currentTimeMillis() - t0} ms"); return f }
+            if (f != null) { ActLog.add("XPRESS", "$videoId · $name · ${f.how} · ${if (f.adaptive) "all sizes" else "one size"} · ${System.currentTimeMillis() - t0} ms"); return f }
         }
         // Last: one fixed size, also from the public mirrors (the way trailers are found).
         if ("trailer way" !in avoid && !YtDirect.blocked()) YtDirect.resolve(videoId)?.let { s ->
@@ -71,7 +71,11 @@ object XpressSource {
     private fun range(o: JsonObject, k: String): String? = (o[k] as? JsonObject)?.let { r -> r.s("end")?.let { "${r.s("start") ?: "0"}-$it" } }
 
     private fun hls(name: String, ua: String, sd: JsonObject): Found? =
-        sd.s("hlsManifestUrl")?.let { Found(HlsMediaSource.Factory(YtDirect.dataSource(ua)).setLoadErrorHandlingPolicy(NoRepeat).createMediaSource(MediaItem.fromUri(it)), name, true) }
+        sd.s("hlsManifestUrl")?.let { Found(HlsMediaSource.Factory(YtDirect.plainSource(ua)).setLoadErrorHandlingPolicy(NoRepeat).createMediaSource(MediaItem.fromUri(it)), name, true, original(sd), how = "playlist") }
+
+    /** The video's own language ("en", "hi"…), "" when it has only one soundtrack. */
+    private fun original(sd: JsonObject): String = (sd["adaptiveFormats"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.get("audioTrack") as? JsonObject }
+        .firstOrNull { it.s("audioIsDefault") == "true" }?.s("id")?.substringBefore('.').orEmpty()
 
     private suspend fun dash(name: String, ua: String, sd: JsonObject, videoId: String): Found? {
         val all = (sd["adaptiveFormats"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
@@ -88,12 +92,13 @@ object XpressSource {
         }
         if ((avc.isEmpty() && vp9.isEmpty()) || sound.isEmpty()) return null
         val original = sound.entries.firstOrNull { track(it.value)?.s("audioIsDefault") == "true" }?.key ?: sound.keys.first()
-        // The best picture and the sound are checked with a 1-byte request (and moved to a server that answers).
+        // The best picture and the sound are checked at their last byte (and moved to a server that answers). YouTube cuts
+        // these files after about a minute on some connections: then the playlist of the same answer plays instead.
         val best = avc.maxByOrNull { it.n("height") * 100 + it.n("fps") } ?: vp9.first()
         val fixed = HashMap<String, String>()
         for (o in listOf(best, sound.getValue(original))) {
             val u = o.s("url")!!
-            fixed[u] = YtDirect.aliveLink(u, ua) ?: run { ActLog.add("XPRESS", "$videoId · $name · links didn't answer"); return null }
+            fixed[u] = YtDirect.aliveLink(u, ua) ?: run { ActLog.add("XPRESS", "$videoId · $name · file is cut or didn't answer"); return null }
         }
         val secs = (all.maxOf { it.n("approxDurationMs") }.coerceAtLeast(1000L)) / 1000.0
         fun esc(u: String) = u.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")

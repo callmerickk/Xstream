@@ -132,7 +132,7 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
     private fun nextReady(i: Int): Boolean {
         val u = main.getMediaItemAt(i).localConfiguration?.uri ?: return false
         val id = u.lastPathSegment.orEmpty()
-        return u.scheme == "xlive" || u.scheme == "ytm" && (YtDirect.cached(id) || MusicDownloads.saved(id) != null)
+        return u.scheme == "xlive" || u.scheme == "ytm" && (YtDirect.cached(id) || YtDirect.playlistReady(id) || MusicDownloads.saved(id) != null)
     }
 
     private fun prepareTail(at: Long) {

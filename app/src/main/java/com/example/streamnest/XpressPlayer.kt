@@ -66,6 +66,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
 
     private var job: Job? = null
     private var from = ""
+    private var how = ""
     private val failed = HashSet<String>()
     private var tries = 0
     private var loop = false
@@ -82,7 +83,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             if (state == Player.STATE_ENDED) savePlace()
         }
         override fun onRenderedFirstFrame() {
-            if (!firstFrame) ActLog.add("XPRESS", "${item?.id} · first picture after ${System.currentTimeMillis() - openedAt} ms · ${size}p · $from")
+            if (!firstFrame) ActLog.add("XPRESS", "${item?.id} · first picture after ${System.currentTimeMillis() - openedAt} ms · ${size}p · $from $how")
             firstFrame = true; error = null
         }
         override fun onVideoSizeChanged(v: VideoSize) {
@@ -96,7 +97,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         override fun onPlayerError(e: PlaybackException) {
             val v = item ?: return
             val code = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
-            ActLog.add("XPRESS", "${v.id} · stopped at ${player.currentPosition / 1000} s · ${e.errorCodeName}${code?.let { " (HTTP $it)" } ?: ""} · $from")
+            ActLog.add("XPRESS", "${v.id} · stopped at ${player.currentPosition / 1000} s · ${e.errorCodeName}${code?.let { " (HTTP $it)" } ?: ""} · $from $how")
             if (code == 401 || code == 403) XpressSource.refused(from)
             // No internet: the same source is kept and "Try again" continues from here.
             val offline = code == null && (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
@@ -137,9 +138,9 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             val f = XpressSource.find(v.id, failed.toSet())
             if (item?.id != v.id) return@launch
             if (f == null) { loading = false; error = XpressSource.why(v.id); return@launch }
-            from = f.from; autoWorks = f.adaptive; langs = f.langs
+            from = f.from; how = f.how; autoWorks = f.adaptive; langs = f.langs.map { (l, n) -> norm(l) to n }
             // The language stays what it was: the chosen one, else the video's original (never a dub picked by itself).
-            if (lang.isEmpty() || f.langs.none { it.first == lang }) lang = f.lang
+            if (lang.isEmpty()) lang = norm(f.lang)
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                 .setForceHighestSupportedBitrate(quality != AUTO)
@@ -153,27 +154,32 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
 
     // ───────────── quality ─────────────
 
-    private class Pic(val group: Tracks.Group, val i: Int, val size: Int, val fps: Float)
+    /** [kind]: 0 = H.264, 1 = plain VP9, 2 = the rest (HDR, AV1). */
+    private class Pic(val group: Tracks.Group, val i: Int, val size: Int, val fps: Float, val kind: Int, val rate: Int)
     private var pics: List<Pic> = emptyList()
 
     private fun readSizes(t: Tracks) {
         pics = t.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g ->
             (0 until g.length).filter { g.isTrackSupported(it) }.mapNotNull { i ->
                 val f = g.getTrackFormat(i)
-                if (f.width <= 0 || f.height <= 0) null else Pic(g, i, label(f.width, f.height), f.frameRate)
+                if (f.width <= 0 || f.height <= 0) null else Pic(g, i, label(f.width, f.height), f.frameRate, f.codecs.orEmpty().let { c -> if (c.contains("avc")) 0 else if (c.contains("vp9") || c.contains("vp09.00")) 1 else 2 }, f.bitrate)
             }
         }
         sizes = pics.map { it.size }.distinct().sortedDescending()
+        // Soundtracks of a playlist are only known now.
+        val l = t.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }.map { it.getTrackFormat(0) }.filter { !it.language.isNullOrBlank() }.distinctBy { it.language }
+        if (langs.isEmpty() && l.size > 1) langs = l.map { f -> f.language!! to (f.label ?: YtDirect.langName(f.language!!.substringBefore('-'))) }
     }
 
     private fun apply() {
         if (pics.isEmpty()) return
         val o = if (quality == AUTO) {
-            val g = pics.groupBy { it.group }.maxByOrNull { it.value.size }!!
-            TrackSelectionOverride(g.key.mediaTrackGroup, g.value.map { it.i })
+            // One kind of picture only (switching between kinds can stutter): the one with the most sizes.
+            val g = pics.groupBy { it.group to it.kind }.entries.sortedBy { it.key.second }.maxByOrNull { e -> e.value.map { it.size }.distinct().size }!!
+            TrackSelectionOverride(g.key.first.mediaTrackGroup, g.value.map { it.i })
         } else {
             val want = if (quality == MAX) (sizes.firstOrNull { it <= screenMax } ?: sizes.last()) else (sizes.firstOrNull { it <= quality } ?: sizes.last())
-            val p = pics.filter { it.size == want }.maxByOrNull { it.fps }!!
+            val p = pics.filter { it.size == want }.sortedWith(compareBy<Pic> { it.kind }.thenByDescending { it.fps }.thenByDescending { it.rate }).first()
             TrackSelectionOverride(p.group.mediaTrackGroup, listOf(p.i))
         }
         val now = player.trackSelectionParameters
@@ -203,6 +209,8 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     }
 }
 
+@OptIn(UnstableApi::class)
+private fun norm(l: String) = if (l.isEmpty()) "" else androidx.media3.common.util.Util.normalizeLanguageCode(l) ?: l
 private val Steps = listOf(144, 240, 360, 480, 720, 1080, 1440, 2160, 4320)
 /** YouTube's name for a picture size: 1920×800 and 1080×1920 are both "1080". */
 private fun label(w: Int, h: Int): Int {

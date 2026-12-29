@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.63", "29 Dec 2026", "Songs and videos play to the end", listOf(
+        "Xpress: videos no longer stop after about a minute",
+        "Music: songs and music videos play to the end instead of skipping after the first minute",
+        "Music: the next song is checked to its very end before it's its turn",
+    )),
     Release("0.9.62", "29 Dec 2026", "Fewer skipped songs", listOf(
         "Music: when the internet is slow, the song waits and tries again instead of being skipped",
         "Music: one song that YouTube refuses no longer slows down the others, and the backup answers faster",
@@ -896,6 +901,13 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.63", "29 Dec 2026", "Songs and videos play to the end", listOf(
+        "Owner's 0.9.62 log: googlevideo files of every client answer 403 after ~60 s of media (0:59, 1:01, 1:02); the 1-byte check at the start passed",
+        "YtDirect.probe asks for the file's last byte (clen); a cut file is found before it plays",
+        "Cut = the HLS playlist of the same VISIONOS answer (hlsManifestUrl): YtLazySource.kt in Music (ytm / ytmpd), XpressSource in Xpress, trailers through resolve()",
+        "Playlists are read without YtChunked's &range=; YtChunked only touches /videoplayback?… files",
+        "Xpress: sizes of a playlist grouped by codec (H.264 first), soundtracks from the player, the video's own language kept; log says 'file' or 'playlist'",
+    )),
     Release("0.9.62", "29 Dec 2026", "Music sources: slow internet is not a missing song (versionCode 124)", listOf(
         "MusicChain.Unplayable.net: a timeout is retried (2-10 s, 8 times, new connections), never skipped; warmNext doesn't count it",
         "YtDirect.streamRefused: per song; the client rests 30 min only after 2 songs in 10 min (was 6 h after one). JioSaavn before signed-in; SimpMusic audio left out",

@@ -83,7 +83,7 @@ class MusicService : MediaSessionService() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val player = ExoPlayer.Builder(ctx, renderers)
             // "ytmpd://track/<id>": a song with a video, as one DASH manifest made on the spot (see YtDirect.dashManifest).
-            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast()))
+            .setMediaSourceFactory(YtLazyFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast())))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -102,7 +102,7 @@ class MusicService : MediaSessionService() {
         // 0.9.60: songs fade into each other. The second player only plays a song's last seconds.
         fade = MusicFade(ctx, player) {
             ExoPlayer.Builder(ctx, FfRenderers(ctx).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
-                .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast()))
+                .setMediaSourceFactory(YtLazyFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory { MpdOrUpstream(resolving.createDataSource()) }).setLoadErrorHandlingPolicy(RefusedFast())))
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
                 .build()
         }.also { it.start() }
@@ -156,7 +156,7 @@ class MusicService : MediaSessionService() {
             override fun onPlaybackStateChanged(state: Int) {
                 stallCheck?.let(main::removeCallbacks); stallCheck = null
                 if (state == Player.STATE_BUFFERING && player.playWhenReady && player.currentPosition > 1_000 && MusicQuality.hi && !MusicQuality.wifi(ctx) &&
-                    player.currentMediaItem?.localConfiguration?.uri?.scheme == "ytm") {
+                    player.currentMediaItem?.localConfiguration?.uri?.let { it.scheme == "ytm" && it.lastPathSegment !in YtDirect.onPlaylist } == true) {
                     stallCheck = Runnable {
                         if (player.playbackState != Player.STATE_BUFFERING) return@Runnable
                         MusicQuality.hi = false; MusicQuality.smoothSince = System.currentTimeMillis()
@@ -488,7 +488,7 @@ object MusicPlayer {
             val cand = mc.getMediaItemAt(ni).mediaId
             if (!cand.startsWith("yt:")) continue
             val v = cand.removePrefix("yt:")
-            if (YtDirect.cached(v) || MusicDownloads.saved(v) != null) continue
+            if (YtDirect.cached(v) || YtDirect.playlistReady(v) || MusicDownloads.saved(v) != null) continue
             if (nowMs < (warmWaitUntil[cand] ?: 0L)) continue
             id = cand; break
         }
@@ -502,7 +502,7 @@ object MusicPlayer {
                 var net = false
                 // 0.9.59: tries 2 and 3 really ask YouTube again. They fell inside the 40 s "just failed" memory, so one
                 // slow moment took a playable song out of the queue.
-                val ok = try { MusicChain.audio(vid, force = (warmFails[wid] ?: 0) > 0); true }
+                val ok = try { if (YtDirect.music(vid, force = (warmFails[wid] ?: 0) > 0) == null && !YtDirect.playlistReady(vid)) MusicChain.audio(vid, force = false); true }
                     catch (e: MusicChain.Unplayable) { why = e.reason; net = e.net; false }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { why = e.javaClass.simpleName; false }

@@ -1,3 +1,11 @@
+Xstream 0.9.63
+
+• Xpress: videos no longer stop after about a minute.
+• Music: songs and music videos play to the end instead of skipping after the first minute.
+• Music: the next song is checked to its very end before it's its turn.
+
+---
+
 Xstream 0.9.62
 
 Music:
