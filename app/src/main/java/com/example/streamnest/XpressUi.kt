@@ -143,7 +143,15 @@ private class XpState(val scope: CoroutineScope, val store: XpressStore, val pla
     fun feed(key: String, moreOf: suspend (String) -> XpPage? = { XpressApi.more(it) }, first: suspend () -> XpPage?): Feed = feeds.getOrPut(key) { Feed(scope, first, moreOf) }
     fun forget() { feeds.clear() }
 
+    /** The mix or playlist being played: its videos follow each other by themselves. */
+    var queue by mutableStateOf<Feed?>(null); private set
+    var queueName by mutableStateOf(""); private set
+    fun openFrom(f: Feed, name: String, v: XpItem) { open(v); if (v.kind == XpKind.VIDEO) { queue = f; queueName = name } }
+    fun upNext(): XpItem? { val l = queue?.items ?: return null; val i = l.indexOfFirst { it.id == play.item?.id }; return if (i < 0) null else l.drop(i + 1).firstOrNull { it.kind == XpKind.VIDEO } }
+    fun playNext() { val n = upNext() ?: return; play.open(n); queue?.let { q -> if (q.items.size - q.items.indexOfFirst { it.id == n.id } < 5) q.more() } }
+
     fun open(v: XpItem) {
+        if (v.kind == XpKind.VIDEO || v.kind == XpKind.SHORT) queue = null
         when (v.kind) {
             XpKind.CHANNEL -> go(Page.Channel(v.id, v.title))
             XpKind.PLAYLIST -> go(Page.Playlist(v.id, v.title))
@@ -185,6 +193,8 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
             if (st.full) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
         }
     }
+    // A mix or playlist goes on by itself.
+    LaunchedEffect(st.play.ended) { if (st.play.ended && st.queue != null) { delay(1_200); if (st.play.ended) st.playNext() } }
     val view = LocalView.current
     LaunchedEffect(st.play.playing) { view.keepScreenOn = st.play.playing }
     // ONE picture surface, moved between the watch page, the mini player and Shorts without a reload.
@@ -308,7 +318,7 @@ private fun blocks(items: List<XpItem>): List<Block> {
 }
 
 @Composable
-private fun FeedList(st: XpState, f: Feed, small: Boolean = false, empty: String = "Nothing here yet.", header: (@Composable () -> Unit)? = null) {
+private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: String? = null, empty: String = "Nothing here yet.", header: (@Composable () -> Unit)? = null) {
     LaunchedEffect(f) { f.start() }
     val rows = remember(f.items) { blocks(f.items) }
     val nearEnd by remember(f) { derivedStateOf { val i = f.list.layoutInfo; (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 5 } }
@@ -319,7 +329,7 @@ private fun FeedList(st: XpState, f: Feed, small: Boolean = false, empty: String
             when (b) {
                 is Block.One -> when {
                     b.v.kind == XpKind.CHANNEL -> ChannelRow(b.v) { st.open(b.v) }
-                    small || b.v.kind == XpKind.PLAYLIST -> SmallCard(b.v) { st.open(b.v) }
+                    small -> SmallCard(b.v, st) { if (listName != null) st.openFrom(f, listName, b.v) else st.open(b.v) }
                     else -> BigCard(st, b.v)
                 }
                 is Block.Shorts -> ShortsShelf(st, b.list)
@@ -647,7 +657,7 @@ private fun ChannelPage(st: XpState, p: Page.Channel) {
 private fun PlaylistPage(st: XpState, p: Page.Playlist) {
     Column {
         BackBar(st, p.name)
-        FeedList(st, st.feed("list:${p.id}") { if (p.id.startsWith("FE")) XpressApi.browse(p.id) else XpressApi.playlist(p.id) }, small = true, empty = "This playlist is empty.")
+        FeedList(st, st.feed("list:${p.id}") { if (p.id.startsWith("FE")) XpressApi.browse(p.id) else XpressApi.playlist(p.id) }, small = true, listName = p.name, empty = "This playlist is empty.")
     }
 }
 
@@ -698,6 +708,12 @@ private fun WatchPage(st: XpState, v: XpItem, surface: @Composable () -> Unit) {
         VideoBox(st, v, if (st.full) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(st.play.ratio.coerceIn(0.8f, 16f / 9f)), surface)
         if (!st.full) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
             item { About(st, v, info) }
+            if (st.queue != null) item(key = "queue") {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(XpCard).padding(vertical = 8.dp)) {
+                    Text("Next in ${st.queueName}", Modifier.padding(horizontal = 14.dp, vertical = 4.dp), fontSize = 13.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    st.upNext()?.let { n -> SmallCard(n, st) { st.playNext() } } ?: Text("That was the last one.", Modifier.padding(14.dp), fontSize = 14.sp)
+                }
+            }
             if (info == null && !triedInfo) items(2) { Skeleton() }
             blocks(info?.related.orEmpty()).forEachIndexed { i, b ->
                 item(key = "r$i") { when (b) { is Block.One -> if (b.v.kind == XpKind.VIDEO) BigCard(st, b.v) else SmallCard(b.v) { st.open(b.v) }; is Block.Shorts -> ShortsShelf(st, b.list) } }

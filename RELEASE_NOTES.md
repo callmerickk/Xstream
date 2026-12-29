@@ -1,3 +1,11 @@
+Xstream 0.9.64
+
+• Xpress: mixes open with their videos, load more as you scroll, and play one after another.
+• Xpress: playlists play on by themselves too, with the next video shown under the player.
+• Xpress: mixes and playlists on Home have the same big cards as videos.
+
+---
+
 Xstream 0.9.63
 
 • Xpress: videos no longer stop after about a minute.

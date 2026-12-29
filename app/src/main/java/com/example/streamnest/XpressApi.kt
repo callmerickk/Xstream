@@ -107,7 +107,7 @@ object XpressApi {
     }
 
     /** The next part of any page. */
-    suspend fun more(token: String): XpPage? = page("more", token.substringBefore('|'), mapOf("continuation" to token.substringAfter('|')))
+    suspend fun more(token: String): XpPage? = if (token.startsWith("radio|")) token.split('|').let { radio(it[1], it[2]) } else page("more", token.substringBefore('|'), mapOf("continuation" to token.substringAfter('|')))
 
     suspend fun search(q: String, filter: String = ""): XpPage? =
         page("search${if (filter.isEmpty()) "" else " (filter)"}", "search", if (filter.isEmpty()) mapOf("query" to q) else mapOf("query" to q, "params" to filter))
@@ -116,7 +116,17 @@ object XpressApi {
 
     /** Signed in: "FEwhat_to_watch" (Home), "FEsubscriptions", "FEhistory", "VLWL" (Watch later), "VLLL" (Liked), "FEplaylist_aggregation". */
     suspend fun browse(id: String): XpPage? = page(id.take(24), "browse", mapOf("browseId" to id))
-    suspend fun playlist(id: String): XpPage? = browse(if (id.startsWith("VL")) id else "VL$id")
+    suspend fun playlist(id: String): XpPage? = if (id.startsWith("RD")) radio(id) else browse(if (id.startsWith("VL")) id else "VL$id")
+
+    /** A mix ("My Mix", "Mix - …"): YouTube only gives it beside a video, about 25 at a time; [after] = the last one we have. */
+    private suspend fun radio(id: String, after: String = ""): XpPage? {
+        val root = call("next", if (after.isEmpty()) mapOf("playlistId" to id) else mapOf("playlistId" to id, "videoId" to after)) ?: return null
+        val list = root.o("contents")?.o("twoColumnWatchNextResults")?.o("playlist")?.o("playlist")
+        val items = ArrayList<XpItem>()
+        withContext(Dispatchers.Default) { list?.get("contents")?.let { collect(it, items) } }
+        ActLog.add("XPRESS", "mix · ${items.size} videos${if (after.isEmpty()) "" else " (more)"}")
+        return XpPage(items.distinctBy { it.id }, items.lastOrNull()?.takeIf { it.id != after }?.let { "radio|$id|${it.id}" }, list?.s("title").orEmpty())
+    }
     suspend fun channel(id: String, shorts: Boolean = false): XpPage? =
         page("channel", "browse", mapOf("browseId" to id, "params" to if (shorts) CHANNEL_SHORTS else CHANNEL_VIDEOS))?.let { p ->
             // A channel's own videos don't repeat its name and picture on every card.
@@ -220,7 +230,7 @@ object XpressApi {
                 val o = v as? JsonObject
                 when {
                     o == null -> collect(v, out)
-                    k == "videoRenderer" || k == "compactVideoRenderer" || k == "gridVideoRenderer" || k == "playlistVideoRenderer" -> video(o)?.let(out::add)
+                    k == "videoRenderer" || k == "compactVideoRenderer" || k == "gridVideoRenderer" || k == "playlistVideoRenderer" || k == "playlistPanelVideoRenderer" -> video(o)?.let(out::add)
                     k == "lockupViewModel" -> lockup(o)?.let(out::add)
                     k == "shortsLockupViewModel" -> short(o)?.let(out::add)
                     k == "channelRenderer" -> channelCard(o)?.let(out::add)
@@ -258,7 +268,7 @@ object XpressApi {
                 XpItem(XpKind.VIDEO, id, title, thumb, if (named) rows[0].joinToString(" · ") else "", channelIn(meta).orEmpty(), picture(meta["image"]),
                     (if (named) rows.drop(1) else rows).flatten().joinToString(" · "), badge, badge.equals("LIVE", true))
             }
-            type.endsWith("_PLAYLIST") || type.endsWith("_PODCAST") -> XpItem(XpKind.PLAYLIST, id, title, thumb, rows.firstOrNull()?.firstOrNull().orEmpty(), meta = "Playlist", badge = badge)
+            type.endsWith("_PLAYLIST") || type.endsWith("_PODCAST") -> XpItem(XpKind.PLAYLIST, id, title, thumb, rows.firstOrNull()?.firstOrNull().orEmpty(), meta = if (id.startsWith("RD")) "Mix for you" else "Playlist", badge = badge)
             else -> null   // mixes ("radio"), albums, posts: not in this version
         }
     }

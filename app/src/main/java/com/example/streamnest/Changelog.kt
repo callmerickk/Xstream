@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
+        "Xpress: mixes open with their videos, load more as you scroll, and play one after another",
+        "Xpress: playlists play on by themselves too, with the next video shown under the player",
+        "Xpress: mixes and playlists on Home have the same big cards as videos",
+    )),
     Release("0.9.63", "29 Dec 2026", "Songs and videos play to the end", listOf(
         "Xpress: videos no longer stop after about a minute",
         "Music: songs and music videos play to the end instead of skipping after the first minute",
@@ -901,6 +906,10 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.64", "29 Dec 2026", "Mixes in Xpress", listOf(
+        "Browse answers 'This playlist type is unviewable' for RD… ids: XpressApi.radio reads them from next (playlistPanelVideoRenderer), 25 at a time after the last video",
+        "XpState.queue / playNext: a mix or playlist goes on at the end of a video",
+    )),
     Release("0.9.63", "29 Dec 2026", "Songs and videos play to the end", listOf(
         "Owner's 0.9.62 log: googlevideo files of every client answer 403 after ~60 s of media (0:59, 1:01, 1:02); the 1-byte check at the start passed",
         "YtDirect.probe asks for the file's last byte (clen); a cut file is found before it plays",
