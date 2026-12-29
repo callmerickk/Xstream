@@ -312,7 +312,7 @@ internal fun XpDeck(list: List<XpItem>, at: Int, onAt: (Int) -> Unit, active: Bo
                         if (up) return@awaitEachGesture
                         if (still) scope.launch {
                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            pager.animateScrollToPage(pager.currentPage, animationSpec = xpSpring(0.2f, 1f))
+                            // The finger still holds the pager, so it can't be moved here: it settles by itself when let go.
                             val i = pager.currentPage; spots[i]?.let { hold1(list[i % n], it) }
                         }
                     }

@@ -28,7 +28,7 @@ D=$(adb shell wm density | grep -oE '[0-9]+' | tail -1); dp() { echo $(($1*D*83/
 adb shell input swipe $((W*70/100)) $((H*30/100)) $((W*20/100)) $((H*30/100)) 160 & sleep 0.1; shot 2-swiping; wait; sleep 2; shot 2-swiped
 sleep 3.4; for i in 1 2 3 4; do shot 2-auto$i; done
 adb shell input swipe $((W/2)) $((H*28/100)) $((W/2)) $((H*28/100)) 900 & sleep 0.75; for i in 1 2 3; do shot 2-hold$i; done; wait; sleep 1; shot 2-hold
-adb shell input keyevent BACK; sleep 0.1; shot 2-holdback; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 2
+adb shell input keyevent BACK; sleep 0.1; shot 2-holdback; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 6; sleep 9
 adb shell input swipe $((W/2)) $((H*30/100)) $((W/2)) $((H*70/100)) 900 & sleep 0.8; shot 2-pull; wait; sleep 0.4; shot 2-refresh; sleep 8; shot 2-refreshed
 adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*35/100)) 300; sleep 2; shot 2-lower
 adb shell input swipe $((W/2)) $((H*50/100)) $((W/2)) $((H*56/100)) 300; sleep 2; shot 2-row
@@ -46,6 +46,8 @@ adb shell input tap $(dp 170) $((W-$(dp 45))); sleep 1; shot 8-audio
 adb shell input keyevent BACK; sleep 5
 adb shell input swipe $((H/2)) $((W*70/100)) $((H/2)) $((W*20/100)) 250; sleep 2; shot 8-upnext
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; shot 8-out; adb shell input keyevent BACK; sleep 2; shot 8-small
+adb shell am force-stop com.example.xstream; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 6; sleep 9
+adb shell input swipe $((W/4)) $((H*72/100)) $((W/4)) $((H*72/100)) 900; sleep 1.2; shot 6-holdrow; adb shell input keyevent BACK; sleep 0.12; shot 6-holdrow2; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 6
 adb shell input tap $((W-$(dp 180))) $((H-$(dp 44))); sleep 12; shot 6-shorts; adb shell input swipe $((W/2)) $((H*70/100)) $((W/2)) $((H*25/100)) 200; sleep 6; shot 6-shorts2; adb shell input swipe $((W/3)) $((H*45/100)) $((W/3)) $((H*45/100)) 900; sleep 1; shot 6-hold; adb shell input keyevent BACK; sleep 1; adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity > /dev/null; sleep 2
 adb shell input tap $((W-$(dp 52))) $((H-$(dp 44))); sleep 3; shot 7-you
 adb shell input tap $((W/2)) $(dp 226); sleep 2; shot 7-quality; adb shell input keyevent BACK; sleep 1
