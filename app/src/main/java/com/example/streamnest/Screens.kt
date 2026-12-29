@@ -190,7 +190,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 return Offset.Zero
             }
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (surf) moved(if (available.y > 0f) consumed.y + available.y else consumed.y)   // pulling down at the top brings it back too
+                if (surf && SurfChrome.sections["xpress"]?.on != 1) moved(if (available.y > 0f) consumed.y + available.y else consumed.y)   // pulling down at the top brings it back too
                 return Offset.Zero
             }
             private fun moved(dy: Float) {
