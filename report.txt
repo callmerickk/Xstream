@@ -1,0 +1,35 @@
+running pid: 
+router ->       topResumedActivity=ActivityRecord{c0dee28 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity} t8}
+music ->       topResumedActivity=ActivityRecord{c0dee28 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity} t8}
+xpress ->       topResumedActivity=ActivityRecord{c0dee28 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity} t8}
+== causes:
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: java.lang.NullPointerException: Attempt to invoke virtual method 'java.lang.Class java.lang.Object.getClass()' on a null object reference
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: java.lang.IllegalArgumentException: No enum constant fdw.WEB_SUGGEST
+== crash:
+--------- beginning of crash
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: FATAL EXCEPTION: com.google.android.googlequicksearchbox
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: Process: com.google.android.apps.nexuslauncher, PID: 1013
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: java.lang.NullPointerException: Attempt to invoke virtual method 'java.lang.Class java.lang.Object.getClass()' on a null object reference
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: 	at y1.u0.a(Unknown Source:3)
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: 	at B0.I.run(Unknown Source:59)
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: 	at android.os.Handler.handleCallback(Handler.java:942)
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: 	at android.os.Handler.dispatchMessage(Handler.java:99)
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: 	at android.os.Looper.loopOnce(Looper.java:201)
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: 	at android.os.Looper.loop(Looper.java:288)
+12-29 11:33:11.587  1013  2026 E AndroidRuntime: 	at android.os.HandlerThread.run(HandlerThread.java:67)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: FATAL EXCEPTION: aiai-echo-search-1
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: Process: com.google.android.as, PID: 1587
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: java.lang.IllegalArgumentException: No enum constant fdw.WEB_SUGGEST
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at java.lang.Enum.valueOf(Enum.java:259)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at fdw.a(Unknown Source:2)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at fjm.b(PG:10)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at ocw.e(PG:4)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at oix.run(PG:8)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:463)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at java.util.concurrent.FutureTask.run(FutureTask.java:264)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:307)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1137)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:637)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at dum.run(PG:65)
+12-29 11:33:11.768  1587  6707 E AndroidRuntime: 	at java.lang.Thread.run(Thread.java:1012)
+----
