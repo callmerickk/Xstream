@@ -25,6 +25,7 @@ adb shell input tap $((W/2)) $((H*15/100)); sleep 1; shot 4-controls
 adb shell input keyevent BACK; sleep 3; shot 5-mini
 adb shell input tap $((W*37/100)) $((H*93/100)); sleep 22; shot 6-shorts
 adb shell input tap $((W*88/100)) $((H*93/100)); sleep 3; shot 7-you
+adb logcat -d -s XPRESS > xpress.txt || true
 adb logcat -d -b crash > crash.txt || true
 adb logcat -d | grep -E "AndroidRuntime|FATAL|Caused by|Exception|^.*\tat " | head -150 > logcat.txt || true
 adb shell pidof com.example.xstream > pid.txt || true
