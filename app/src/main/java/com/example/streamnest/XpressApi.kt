@@ -1,0 +1,302 @@
+package com.example.streamnest
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+@Serializable enum class XpKind { VIDEO, SHORT, CHANNEL, PLAYLIST }
+
+/** One thing on a page: a video, a Short, a channel or a playlist. [meta] = "1.3M views · 2 days ago". */
+@Serializable data class XpItem(
+    val kind: XpKind, val id: String, val title: String, val thumb: String = "",
+    val channel: String = "", val channelId: String = "", val avatar: String = "",
+    val meta: String = "", val badge: String = "", val live: Boolean = false,
+)
+data class XpPage(val items: List<XpItem>, val next: String? = null, val title: String = "", val avatar: String = "")
+/** What the watch page shows under the video. */
+data class XpInfo(val title: String, val views: String, val date: String, val channel: String, val channelId: String,
+    val avatar: String, val subs: String, val about: String, val related: List<XpItem>)
+
+/**
+ * Xpress: YouTube's own pages (home, search, channels, playlists, the watch page) read as data and turned into [XpItem]s.
+ * Signed in (the same Google sign-in as Music, kept per profile on this phone) the pages are the account's own.
+ * Advert slots are not read. Words you search for and cookies are never written to the log.
+ */
+object XpressApi {
+    const val ORIGIN = "https://www.youtube.com"
+    private const val VERSION = "2.20261215.01.00"
+    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val http by lazy { YtDirect.http.newBuilder().callTimeout(15, TimeUnit.SECONDS).build() }
+
+    // Search filters (YouTube's own "sp" values, checked 29 Dec 2026).
+    const val VIDEOS = "EgIQAQ=="
+    const val SHORTS = "EgIQCQ=="
+    const val CHANNELS = "EgIQAg=="
+    const val PLAYLISTS = "EgIQAw=="
+    const val LIVE = "EgJAAQ=="
+    /** This week's videos, most watched first. */
+    private const val WEEK_TOP = "CAMSBAgDEAE="
+    private const val CHANNEL_VIDEOS = "EgZ2aWRlb3PyBgQKAjoA"
+    private const val CHANNEL_SHORTS = "EgZzaG9ydHPyBgUKA5oBAA=="
+
+    // ───────────── requests ─────────────
+
+    private suspend fun call(endpoint: String, body: Map<String, String>): JsonObject? = withContext(Dispatchers.IO) {
+        val cookie = MusicAccount.activeCookie()
+        val hash = cookie?.let { YtmAuth.sapisidHash(it, origin = ORIGIN) }
+        val json = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "WEB"); put("clientVersion", VERSION); put("hl", "en")
+                    put("gl", Locale.getDefault().country.ifBlank { "IN" })
+                }
+            }
+            body.forEach { (k, v) -> put(k, v) }
+        }
+        val req = Request.Builder().url("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false")
+            .header("User-Agent", UA).header("Origin", ORIGIN).header("Accept-Language", "en")
+            .header("X-YouTube-Client-Name", "1").header("X-YouTube-Client-Version", VERSION)
+            .apply {
+                if (cookie != null && hash != null) {
+                    header("Cookie", cookie); header(Api.OWN_COOKIE, cookie)
+                    header("Authorization", hash); header("X-Origin", ORIGIN); header("X-Goog-AuthUser", "0")
+                }
+            }
+            .post(json.toString().toRequestBody(jsonType)).build()
+        try {
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) { ActLog.add("XPRESS", "page $endpoint · HTTP ${r.code}"); null }
+                else r.body?.string()?.let { Api.json.parseToJsonElement(it) as? JsonObject }
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            ActLog.add("XPRESS", "page $endpoint · ${e.javaClass.simpleName} ${e.message?.take(80)}"); null
+        }
+    }
+
+    /** A page and, with its [XpPage.next], the pages after it. null = it couldn't be read (offline, refused). */
+    private suspend fun page(what: String, endpoint: String, body: Map<String, String>): XpPage? {
+        val t0 = System.currentTimeMillis()
+        val root = call(endpoint, body) ?: return null
+        val out = withContext(Dispatchers.Default) {
+            val items = ArrayList<XpItem>()
+            collect(root, items)
+            XpPage(items.distinctBy { it.kind.name + it.id }, nextToken(root)?.let { "$endpoint|$it" }, pageTitle(root), pageAvatar(root))
+        }
+        ActLog.add("XPRESS", "$what · ${out.items.size} items${if (out.next != null) " · more" else ""} · ${System.currentTimeMillis() - t0} ms")
+        return out
+    }
+
+    /** The next part of any page. */
+    suspend fun more(token: String): XpPage? = page("more", token.substringBefore('|'), mapOf("continuation" to token.substringAfter('|')))
+
+    suspend fun search(q: String, filter: String = ""): XpPage? =
+        page("search${if (filter.isEmpty()) "" else " (filter)"}", "search", if (filter.isEmpty()) mapOf("query" to q) else mapOf("query" to q, "params" to filter))
+
+    suspend fun weekTop(q: String): XpPage? = page("top this week", "search", mapOf("query" to q, "params" to WEEK_TOP))
+
+    /** Signed in: "FEwhat_to_watch" (Home), "FEsubscriptions", "FEhistory", "VLWL" (Watch later), "VLLL" (Liked), "FEplaylist_aggregation". */
+    suspend fun browse(id: String): XpPage? = page(id.take(24), "browse", mapOf("browseId" to id))
+    suspend fun playlist(id: String): XpPage? = browse(if (id.startsWith("VL")) id else "VL$id")
+    suspend fun channel(id: String, shorts: Boolean = false): XpPage? =
+        page("channel", "browse", mapOf("browseId" to id, "params" to if (shorts) CHANNEL_SHORTS else CHANNEL_VIDEOS))?.let { p ->
+            // A channel's own videos don't repeat its name and picture on every card.
+            p.copy(items = p.items.map { if (it.channel.isEmpty()) it.copy(channel = p.title, channelId = id, avatar = p.avatar) else it })
+        }
+
+    suspend fun suggestions(q: String): List<String> = withContext(Dispatchers.IO) {
+        try {
+            val url = "https://suggestqueries.google.com/complete/search".toHttpUrl().newBuilder()
+                .addQueryParameter("client", "firefox").addQueryParameter("ds", "yt").addQueryParameter("hl", "en").addQueryParameter("q", q).build()
+            http.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                val a = r.body?.string()?.let { Api.json.parseToJsonElement(it) as? JsonArray }
+                (a?.getOrNull(1) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty().take(10)
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+    }
+
+    suspend fun info(videoId: String): XpInfo? {
+        val root = call("next", mapOf("videoId" to videoId)) ?: return null
+        return withContext(Dispatchers.Default) {
+            val two = root.o("contents")?.o("twoColumnWatchNextResults")
+            val pri = find(two, "videoPrimaryInfoRenderer") as? JsonObject
+            val sec = find(two, "videoSecondaryInfoRenderer") as? JsonObject
+            val owner = find(sec, "videoOwnerRenderer") as? JsonObject
+            val related = ArrayList<XpItem>()
+            two?.get("secondaryResults")?.let { collect(it, related) }
+            val views = pri?.o("viewCount")?.o("videoViewCountRenderer")
+            XpInfo(
+                title = text(pri?.get("title")), views = text(views?.get("shortViewCount")).ifEmpty { text(views?.get("viewCount")) },
+                date = text(pri?.get("relativeDateText")).ifEmpty { text(pri?.get("dateText")) },
+                channel = text(owner?.get("title")), channelId = channelIn(owner?.get("title")) ?: channelIn(owner?.get("navigationEndpoint")).orEmpty(),
+                avatar = picture(owner?.get("thumbnail")), subs = text(owner?.get("subscriberCountText")),
+                about = text(sec?.get("attributedDescription")).ifEmpty { text(sec?.get("description")) },
+                related = related.filter { it.id != videoId }.distinctBy { it.kind.name + it.id },
+            )
+        }
+    }
+
+    // ───────────── Home without an account ─────────────
+
+    /**
+     * YouTube has no Home for people who aren't signed in, so Xpress mixes its own: this week's most watched videos about the
+     * channels you watched last here, then general topics. [next] of the first page = "mix|1", "mix|2"…
+     */
+    private val general = listOf("trending songs", "official trailer", "comedy", "cricket highlights", "tech review", "vlog", "gaming", "street food", "news today", "documentary", "podcast", "science explained")
+
+    suspend fun mix(n: Int, watched: List<String>): XpPage? = coroutineScope {
+        val mine = watched.distinct().take(6)
+        val topics = (if (n == 0) mine.take(3) + general.take(3) else mine.drop(3 * n).take(2) + general.drop(3 * n).take(3))
+        if (topics.isEmpty()) return@coroutineScope XpPage(emptyList())
+        val shorts = async { if (n == 0) search("trending shorts", SHORTS)?.items.orEmpty().filter { it.kind == XpKind.SHORT }.take(12) else emptyList() }
+        val lists = topics.map { t -> async { weekTop(t)?.items } }.awaitAll()
+        if (lists.all { it == null }) return@coroutineScope null
+        val ls = lists.map { it.orEmpty().filter { v -> v.kind == XpKind.VIDEO } }
+        val out = ArrayList<XpItem>()
+        for (i in 0 until (ls.maxOfOrNull { it.size } ?: 0).coerceAtMost(8)) ls.forEach { l -> l.getOrNull(i)?.let(out::add) }
+        val s = shorts.await()
+        val mixed = out.distinctBy { it.id }
+        XpPage(if (s.isEmpty()) mixed else mixed.take(3) + s + mixed.drop(3), if (3 * (n + 1) < general.size) "mix|${n + 1}" else null)
+    }
+
+    // ───────────── reading YouTube's answers ─────────────
+
+    private fun JsonObject.o(k: String) = this[k] as? JsonObject
+    private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
+
+    private fun text(e: JsonElement?): String {
+        val o = e as? JsonObject ?: return (e as? JsonPrimitive)?.contentOrNull.orEmpty()
+        o.s("simpleText")?.let { return it }
+        o.s("content")?.let { return it }
+        (o["runs"] as? JsonArray)?.let { a -> return a.joinToString("") { (it as? JsonObject)?.s("text").orEmpty() } }
+        return ""
+    }
+
+    /** First value under [key], anywhere inside. */
+    private fun find(e: JsonElement?, key: String): JsonElement? {
+        when (e) {
+            is JsonObject -> { e[key]?.let { return it }; for (v in e.values) find(v, key)?.let { return it } }
+            is JsonArray -> for (v in e) find(v, key)?.let { return it }
+            else -> {}
+        }
+        return null
+    }
+
+    /** The largest picture in {"thumbnails": […]} or {"sources": […]}. */
+    private fun picture(e: JsonElement?): String {
+        val a = (find(e, "thumbnails") ?: find(e, "sources")) as? JsonArray ?: return ""
+        val best = a.mapNotNull { it as? JsonObject }.filter { it.s("url") != null }.maxByOrNull { (it["width"] as? JsonPrimitive)?.intOrNull ?: 0 }
+        return best?.s("url").orEmpty().let { if (it.startsWith("//")) "https:$it" else it }
+    }
+
+    private fun channelIn(e: JsonElement?): String? = (find(e, "browseId") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("UC") }
+
+    private val skip = setOf("adSlotRenderer", "engagementPanels", "header", "topbar", "frameworkUpdates", "responseContext", "overlay")
+
+    private fun collect(e: JsonElement, out: MutableList<XpItem>) {
+        when (e) {
+            is JsonArray -> e.forEach { collect(it, out) }
+            is JsonObject -> for ((k, v) in e) {
+                if (k in skip) continue
+                val o = v as? JsonObject
+                when {
+                    o == null -> collect(v, out)
+                    k == "videoRenderer" || k == "compactVideoRenderer" || k == "gridVideoRenderer" || k == "playlistVideoRenderer" -> video(o)?.let(out::add)
+                    k == "lockupViewModel" -> lockup(o)?.let(out::add)
+                    k == "shortsLockupViewModel" -> short(o)?.let(out::add)
+                    k == "channelRenderer" -> channelCard(o)?.let(out::add)
+                    else -> collect(o, out)
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun video(o: JsonObject): XpItem? {
+        val id = o.s("videoId") ?: return null
+        val title = text(o["title"]).ifEmpty { return null }
+        val by = o["ownerText"] ?: o["longBylineText"] ?: o["shortBylineText"]
+        val live = (o["badges"]?.toString()?.contains("LIVE_NOW") == true) || (o["thumbnailOverlays"]?.toString()?.contains("\"style\":\"LIVE\"") == true)
+        val length = text(o["lengthText"])
+        return XpItem(XpKind.VIDEO, id, title, picture(o["thumbnail"]), text(by), channelIn(by).orEmpty(), picture(o["channelThumbnailSupportedRenderers"]),
+            listOf(text(o["shortViewCountText"]).ifEmpty { text(o["viewCountText"]) }, text(o["publishedTimeText"])).filter { it.isNotEmpty() }.joinToString(" · "),
+            if (live) "LIVE" else length, live)
+    }
+
+    private fun lockup(o: JsonObject): XpItem? {
+        val id = o.s("contentId") ?: return null
+        val type = o.s("contentType").orEmpty()
+        val meta = o.o("metadata")?.o("lockupMetadataViewModel") ?: return null
+        val title = text(meta["title"]).ifEmpty { return null }
+        val rows = ((meta.o("metadata")?.o("contentMetadataViewModel")?.get("metadataRows")) as? JsonArray).orEmpty().map { r ->
+            ((r as? JsonObject)?.get("metadataParts") as? JsonArray).orEmpty().map { text((it as? JsonObject)?.get("text")).trim() }.filter { it.isNotEmpty() }
+        }.filter { it.isNotEmpty() }
+        val badge = text((find(o["contentImage"], "thumbnailBadgeViewModel") as? JsonObject)?.get("text"))
+        val thumb = picture(o["contentImage"])
+        return when {
+            type.endsWith("_VIDEO") -> {
+                val named = rows.size > 1
+                XpItem(XpKind.VIDEO, id, title, thumb, if (named) rows[0].joinToString(" · ") else "", channelIn(meta).orEmpty(), picture(meta["image"]),
+                    (if (named) rows.drop(1) else rows).flatten().joinToString(" · "), badge, badge.equals("LIVE", true))
+            }
+            type.endsWith("_PLAYLIST") || type.endsWith("_PODCAST") -> XpItem(XpKind.PLAYLIST, id, title, thumb, rows.firstOrNull()?.firstOrNull().orEmpty(), meta = "Playlist", badge = badge)
+            else -> null   // mixes ("radio"), albums, posts: not in this version
+        }
+    }
+
+    private fun short(o: JsonObject): XpItem? {
+        val id = ((o.o("onTap")?.let { find(it, "reelWatchEndpoint") } as? JsonObject)?.s("videoId")) ?: o.s("entityId")?.substringAfter("shorts-shelf-item-", "")?.ifEmpty { null } ?: return null
+        val over = o.o("overlayMetadata")
+        val title = text(over?.get("primaryText")).ifEmpty { o.s("accessibilityText").orEmpty() }
+        return XpItem(XpKind.SHORT, id, title, picture(o["thumbnailViewModel"] ?: o["thumbnail"]).ifEmpty { "https://i.ytimg.com/vi/$id/hqdefault.jpg" }, meta = text(over?.get("secondaryText")))
+    }
+
+    private fun channelCard(o: JsonObject): XpItem? {
+        val id = o.s("channelId") ?: return null
+        // YouTube puts "@name" and the subscribers in swapped fields: keep the one with a number.
+        val subs = listOf(text(o["videoCountText"]), text(o["subscriberCountText"])).firstOrNull { it.contains("subscriber", true) }.orEmpty()
+        return XpItem(XpKind.CHANNEL, id, text(o["title"]), picture(o["thumbnail"]), meta = subs)
+    }
+
+    /** The token of the page's own "load more" row: the one standing after other rows, never one inside a panel. */
+    private fun nextToken(e: JsonElement): String? {
+        var last: String? = null
+        fun walk(x: JsonElement) {
+            when (x) {
+                is JsonObject -> for ((k, v) in x) if (k !in skip) walk(v)
+                is JsonArray -> x.forEach { i ->
+                    val c = (i as? JsonObject)?.o("continuationItemRenderer")
+                    if (c != null) { if (x.size > 1) (find(c["continuationEndpoint"], "token") as? JsonPrimitive)?.contentOrNull?.let { last = it } } else walk(i)
+                }
+                else -> {}
+            }
+        }
+        walk(e)
+        return last
+    }
+
+    private fun pageTitle(root: JsonObject): String {
+        val m = root.o("metadata")
+        return (m?.o("channelMetadataRenderer") ?: m?.o("playlistMetadataRenderer"))?.s("title").orEmpty()
+    }
+    private fun pageAvatar(root: JsonObject): String = picture(root.o("metadata")?.o("channelMetadataRenderer")?.get("avatar"))
+}

@@ -20,9 +20,9 @@ object YtmAuth {
         MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /** "SAPISIDHASH <time>_<sha1(time SAPISID origin)>", or null if the cookie has no SAPISID. */
-    fun sapisidHash(cookie: String, nowSec: Long = System.currentTimeMillis() / 1000): String? {
+    fun sapisidHash(cookie: String, nowSec: Long = System.currentTimeMillis() / 1000, origin: String = ORIGIN): String? {
         val sid = cookieValue(cookie, "SAPISID") ?: cookieValue(cookie, "__Secure-3PAPISID") ?: return null
-        return "SAPISIDHASH ${nowSec}_${sha1Hex("$nowSec $sid $ORIGIN")}"
+        return "SAPISIDHASH ${nowSec}_${sha1Hex("$nowSec $sid $origin")}"
     }
 
     /** Adds Cookie + Authorization (and the origin headers) to a request. No cookie: the builder is returned unchanged. */
