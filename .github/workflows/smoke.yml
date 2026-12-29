@@ -48,6 +48,6 @@ jobs:
         if: always()
         run: |
           mkdir -p /tmp/s && cp -r shots report.txt xpress.txt /tmp/s/ 2>/dev/null || true
-          cd /tmp/s && git init -q -b smoke-shots && git config user.name "xstream-bot" && git config user.email "actions@users.noreply.github.com"
+          cd /tmp/s && git init -q -b icon-shots && git config user.name "xstream-bot" && git config user.email "actions@users.noreply.github.com"
           git add -A && git commit -q -m "Emulator check ${{ github.run_number }}"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" smoke-shots
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" icon-shots

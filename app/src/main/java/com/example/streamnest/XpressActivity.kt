@@ -1,4 +1,7 @@
 package com.example.streamnest
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 
 import android.content.pm.ActivityInfo
 import android.os.Bundle
@@ -14,7 +17,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 
@@ -35,7 +37,7 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
         setContent {
             StreamNestTheme {
                 // The emulator check has no account to sign in with. BuildConfig.SMOKE is false in every APK people get.
-                if (BuildConfig.SMOKE) Content(gate = false) else AccessLocked { Content(gate = true) }
+                if (BuildConfig.SMOKE && intent.getBooleanExtra("icons", false)) androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(top = 60.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) { FamilyIconPicker() } else if (BuildConfig.SMOKE) Content(gate = false) else AccessLocked { Content(gate = true) }
             }
         }
     }
