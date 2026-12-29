@@ -259,7 +259,7 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
         Row3("Bottom bar", barName[bar] ?: "Orbit", { sheet = "bar" }) { MiniHome("none", bar, look, Modifier.fillMaxSize()) }
         RowDivider(20.dp)
         val tn = currentThemeName(texts).removePrefix("custom:")
-        Row3("Theme", if (Feature.liquid25 && texts["liquid"] == "yes") "Liquid glass" else tn + (Themes.firstOrNull { it.name == tn }?.note?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), { sheet = "theme" }) {
+        Row3("Theme", if (Surf.on(texts)) "Surf UI · one bar for everything" else if (Feature.liquid25 && texts["liquid"] == "yes") "Liquid glass" else tn + (Themes.firstOrNull { it.name == tn }?.note?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""), { sheet = "theme" }) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(look.tint, look.bg))), Alignment.BottomCenter) {
                 Box(Modifier.padding(8.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(look.accent))
             }
@@ -330,6 +330,27 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
                 }
             }
             // 0.9.25: Liquid glass — its own tab bar, Home deck, Island and Chats tab. Picking any other theme turns it off.
+            val surfOn = Surf.on(texts)
+            if (Feature.surf) PickCard(surfOn, Modifier.fillMaxWidth().padding(bottom = 12.dp), onClick = {
+                if (!surfOn) { vm.setText("liquid", "surf"); Snack.show("Surf UI on") }
+                sheet = null
+            }) {
+                Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF174058), Color(0xFF0F1D28), Color(0xFF0B0809))))) {
+                    Row(Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth(0.9f).height(32.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF1C1517)).border(1.dp, Color(0x40FFFFFF), CircleShape), Alignment.Center) { Text("X", fontSize = 14.sp, fontWeight = FontWeight.Black, color = Color.White) }
+                        Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Color(0xFF1C1517)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(16.dp)).padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(62.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Color.White))
+                            repeat(3) { Box(Modifier.size(9.dp).clip(CircleShape).background(Color(0xCCFFFFFF))) }
+                        }
+                    }
+                    if (surfOn) Tick(Modifier.align(Alignment.TopEnd).padding(6.dp))
+                    NewBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
+                }
+                Text("Surf UI", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                Text("One bar for the whole app, panels that follow your finger, new player", fontSize = 11.sp, color = Muted)
+            }
             val liquidOn = Feature.liquid25 && texts["liquid"] == "yes"
             if (Feature.liquid25) PickCard(liquidOn, Modifier.fillMaxWidth().padding(bottom = 12.dp), onClick = {
                 if (!liquidOn) { vm.setText("liquid", "yes"); Snack.show("Liquid glass on") }
@@ -349,7 +370,7 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
             Themes.chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { th ->
-                        ThemeCard(th.name, th.note.ifBlank { if (th.enhanced) "glowing" else "" }, lookOfTheme(th), !liquidOn && cur == th.name, Modifier.weight(1f)) { if (Feature.liquid25) vm.setText("liquid", "no"); applyThemeOpt(vm, th) }
+                        ThemeCard(th.name, th.note.ifBlank { if (th.enhanced) "glowing" else "" }, lookOfTheme(th), !liquidOn && !surfOn && cur == th.name, Modifier.weight(1f)) { if (Feature.liquid25) vm.setText("liquid", "no"); applyThemeOpt(vm, th) }
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -365,7 +386,7 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
                             Text("Make one", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                             Text(" ", fontSize = 10.sp)
                         } else Box(Modifier.weight(1f)) {
-                            ThemeCard(t.name, "hold to edit", lookOfCustom(t), !liquidOn && cur == "custom:" + t.name, Modifier.fillMaxWidth(), onLong = { menuFor = t }) { if (Feature.liquid25) vm.setText("liquid", "no"); CustomThemes.apply(vm, t) }
+                            ThemeCard(t.name, "hold to edit", lookOfCustom(t), !liquidOn && !surfOn && cur == "custom:" + t.name, Modifier.fillMaxWidth(), onLong = { menuFor = t }) { if (Feature.liquid25) vm.setText("liquid", "no"); CustomThemes.apply(vm, t) }
                             DropdownMenu(menuFor == t, { menuFor = null }) {
                                 DropdownMenuItem({ Text("Use") }, { menuFor = null; CustomThemes.apply(vm, t) })
                                 DropdownMenuItem({ Text("Edit") }, { menuFor = null; sheet = null; onEditTheme(t) })

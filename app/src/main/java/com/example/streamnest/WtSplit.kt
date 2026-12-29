@@ -83,7 +83,7 @@ data class WtQueueEntry(val title: String, val line: String, val image: String?,
  * view is never rebuilt when split turns on or off. [show] false = the player fills the screen, as before.
  */
 @Composable
-fun WtSplitHost(show: Boolean, panel: @Composable (land: Boolean) -> Unit, player: @Composable (Modifier) -> Unit) {
+fun WtSplitHost(show: Boolean, share: Float = 0.65f, panel: @Composable (land: Boolean) -> Unit, player: @Composable (Modifier) -> Unit) {
     val prog = remember { Animatable(if (show) 1f else 0f) }
     LaunchedEffect(show) { prog.animateTo(if (show) 1f else 0f, spring(dampingRatio = 0.82f, stiffness = 320f)) }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
@@ -92,12 +92,12 @@ fun WtSplitHost(show: Boolean, panel: @Composable (land: Boolean) -> Unit, playe
         val videoH: Dp = if (land) maxHeight else (maxWidth * 9f / 16f).coerceAtMost(maxHeight * 0.45f)
         val playerMod = when {
             p <= 0f -> Modifier.fillMaxSize()
-            land -> Modifier.fillMaxHeight().width(lerp(maxWidth, maxWidth * 0.65f, p.coerceAtMost(1f)))
+            land -> Modifier.fillMaxHeight().width(lerp(maxWidth, maxWidth * share, p.coerceAtMost(1f)))
             else -> Modifier.fillMaxWidth().height(lerp(maxHeight, videoH, p.coerceAtMost(1f)))
         }
         player(playerMod)
         if (p > 0.001f) {
-            val m = if (land) Modifier.align(Alignment.TopEnd).width(maxWidth * 0.35f).fillMaxHeight()
+            val m = if (land) Modifier.align(Alignment.TopEnd).width(maxWidth * (1f - share)).fillMaxHeight()
                     else Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(maxHeight - videoH)
             // Slides in from the right with the same spring.
             Box(m.graphicsLayer { translationX = (1f - p) * size.width; alpha = (p * 1.6f).coerceIn(0f, 1f) }) { panel(land) }

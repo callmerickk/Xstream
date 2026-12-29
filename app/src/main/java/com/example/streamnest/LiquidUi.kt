@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.lerp
@@ -343,8 +344,14 @@ private fun DeckCard(item: DeckItem, d: Float, inList: Boolean, onOpen: (Meta) -
     val m = item.meta
     val art = remember(m.id) { backdropOf(m)?.takeIf { m.posterShape == "landscape" } ?: m.poster ?: backdropOf(m) }
     val cardBackdrop = rememberBackdrop()
+    val at = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val words = m.name.uppercase().split(" ").filter { it.isNotBlank() }
-    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(26.dp)).clickable { onOpen(m) }) {
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(26.dp))
+        .onGloballyPositioned { at[0] = it }.clickable {
+            // The film page grows out of this card.
+            at[0]?.takeIf { it.isAttached }?.let { PosterOrigin.rect = it.boundsInRoot(); PosterOrigin.at = System.currentTimeMillis() }
+            onOpen(m)
+        }) {
         // What the glass buttons bend: the poster and its shading.
         // 0.9.26: only the front card records its poster for real glass; the cards behind use light glass (the lag).
         Box(Modifier.fillMaxSize().then(if (front) Modifier.backdropSource(cardBackdrop) else Modifier)) {

@@ -43,6 +43,9 @@ object Feature {
     /** 0.9.25: Liquid glass look (LiquidGlass.kt, LiquidUi.kt): theme card, glass tab bar, Home deck, Island, Chats tab,
      *  Library on Me, TMDB credit. Off = no theme card and nothing written. */
     val liquid25: Boolean = on("liquid25")
+    /** 0.9.66: Surf UI theme (SurfUi.kt): one bottom bar that splits for Music, Xpress and Xconnect, panels that grow out of their
+     *  button, and the player's new places. Off = no theme card, and a saved "surf" counts as the Liquid glass theme being off. */
+    val surf: Boolean = on("surf") && liquid25
     /** 0.9.31: pages open and close with a spring (scale + fade + slide); the video player opens without it. */
     val motion31: Boolean = on("motion31")
     /** 0.9.33 (batch 2 B1): Liquid glass theme, Watch together as a split screen in the player (WtSplit.kt): video left

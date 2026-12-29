@@ -275,6 +275,12 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
             val signIn = st.pages.lastOrNull() == XpRoute.SignIn
             val v = st.play.item
             val stage = v != null && !shortsOpen && (st.big || !signIn)
+            val pick: (Int) -> Unit = { i ->
+                if (st.tab == i && st.pages.isEmpty()) { if (i == 0) st.scope.launch { st.home("All").list.animateScrollToItem(0) } }
+                else { if (st.tab == 1 && !st.big) st.play.close(); st.pages.clear(); st.tab = i }
+            }
+            // Surf UI: the tabs are in the app's own bar; it steps aside for the video page, sign-in and the small window.
+            if (LocalSurf.current) SurfPublish("xpress", st.tab, hidden = st.big || st.full || st.pip || signIn, pick = pick)
             if (!st.full && !st.pip) {
                 val covered by remember { derivedStateOf { st.page.value > 0.995f } }
                 // Nothing under a fully open video page is drawn.
@@ -294,13 +300,10 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
                     }
                 }
                 val typing = WindowInsets.ime.getBottom(den) > 0
-                if (!signIn && !typing) {
+                if (!signIn && !typing && !LocalSurf.current) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(150.dp).graphicsLayer { alpha = 1f - st.page.value.coerceIn(0f, 1f) }.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xD90B0809)))))
                     GlassNav(listOf(Icons.Default.Home to "Home", Icons.Default.Bolt to "Shorts", Icons.Default.Subscriptions to "Subscriptions", Icons.Default.Person to "You"), if (st.pages.isEmpty()) st.tab else -1,
-                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp).graphicsLayer { translationY = (if (stage) st.page.value else 0f).coerceIn(0f, 1f) * 140.dp.toPx() }) { i ->
-                        if (st.tab == i && st.pages.isEmpty()) { if (i == 0) st.scope.launch { st.home("All").list.animateScrollToItem(0) } }
-                        else { if (st.tab == 1 && !st.big) st.play.close(); st.pages.clear(); st.tab = i }
-                    }
+                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp).graphicsLayer { translationY = (if (stage) st.page.value else 0f).coerceIn(0f, 1f) * 140.dp.toPx() }, onPick = pick)
                 }
                 if (stage) {
                     WatchPage(st, v!!, geo)

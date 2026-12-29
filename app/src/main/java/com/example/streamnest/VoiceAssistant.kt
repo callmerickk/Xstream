@@ -887,6 +887,7 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
     // 0.9.29 Liquid glass theme: Aiden is a small smoky-glass window at the bottom (not the tall card).
     val liq = Liquid.on(vm.texts.value)
+    val surf = Surf.on(vm.texts.value)
     val liqBackdrop = LocalLiquidBackdrop.current
     val w = if (liq) (cfg.screenWidthDp - 24).dp else minOf(360, cfg.screenWidthDp - 24).dp
     // The card never moves up when the keyboard opens: its top stays where it is and its bottom simply stops just above
@@ -913,8 +914,8 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
                 Modifier.width(w).height(h)
                     .graphicsLayer {
                         val v = pop.value
-                        alpha = v.coerceIn(0f, 1f); scaleX = 0.6f + 0.4f * v; scaleY = scaleX
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (liq) 0.5f else 0.92f, 1f)
+                        alpha = v.coerceIn(0f, 1f); val s0 = if (surf) 0.14f else 0.6f; scaleX = s0 + (1f - s0) * v; scaleY = scaleX
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(if (surf) 0.93f else if (liq) 0.5f else 0.92f, 1f)
                     }
                     .clip(shape)
                     .then(if (liq) Modifier.smokyGlass(shape, MusicPerf.lightGlass(androidx.compose.ui.platform.LocalContext.current))

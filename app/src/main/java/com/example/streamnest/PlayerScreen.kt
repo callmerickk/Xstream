@@ -746,7 +746,9 @@ fun PlayerScreen(
     var avBtnCenter by remember { mutableStateOf<Offset?>(null) }
     /** Where each player button is: every pop-up grows out of the button that opened it. */
     val btnCenters = remember { mutableStateMapOf<String, Offset>() }
-    fun at(k: String): Modifier = Modifier.onGloballyPositioned { c -> btnCenters[k] = c.boundsInRoot().center }
+    // Surf UI: the whole button, not only its middle: panels grow out of it and fold back into it.
+    val btnRects = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
+    fun at(k: String): Modifier = Modifier.onGloballyPositioned { c -> btnCenters[k] = c.boundsInRoot().center; btnRects[k] = c.boundsInRoot() }
     var lastPanel by remember { mutableStateOf("sources") }
     var showEpisodes by remember { mutableStateOf(false) }
     // Remembered per profile: aspect ratio, audio language, subtitle language (Help: auto-applied next time).
@@ -5048,6 +5050,7 @@ fun PlayerScreen(
     val wtSplitOn by WtSplit.on.collectAsState()
     val wtSplitOk = Feature.wtSplit && Liquid.on(texts) && wtCode != null && !inPip && !BuildConfig.IS_TV
     val wtSplit = wtSplitOk && wtSplitOn
+    val surf = Surf.on(texts) && !BuildConfig.IS_TV
     WtSplitOrientation(wtSplit)
     val wtRemote by Together.remote.collectAsState()
     val wtQueue = remember(wtRemote?.title, wtRemote?.image, wtRemote?.host, nextEp, meta?.name, p.key) {
@@ -5064,7 +5067,7 @@ fun PlayerScreen(
     }
 
     ProvideTextStyle(TextStyle(fontFamily = InterFont, color = Color.White)) {
-      WtSplitHost(wtSplit, panel = { land -> WtSplitPanel(land, wtQueue) { WtSplit.set(false) } }) { wtPlayerMod ->
+      WtSplitHost(wtSplit, share = if (surf) 0.55f else 0.65f, panel = { land -> WtSplitPanel(land, wtQueue) { WtSplit.set(false) } }) { wtPlayerMod ->
         BoxWithConstraints(
             wtPlayerMod.background(Color.Black)
                 .onPreviewKeyEvent { onKey(it) }
@@ -5388,7 +5391,7 @@ fun PlayerScreen(
             } else if (roomCode != null && waitingFor != null) Text("Waiting for $waitingFor…", Modifier.align(Alignment.TopCenter).padding(top = 28.dp)
                 .clip(RoundedCornerShape(22.dp)).background(Color(0xB3000000)).padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             // Batch 2 B1: the split button (Liquid theme). While split is on the panel has the chat, people and reactions.
-            if (wtSplitOk && controls)
+            if (wtSplitOk && controls && !surf)
                 WtSplitButton(wtSplitOn, Modifier.align(Alignment.TopEnd).padding(top = topY + if (wtSplitOn) 52.dp else 104.dp, end = topEnd))
             if (wtSplit) LaunchedEffect(Unit) { Together.chatShown.value = false; if (panel == "together") panel = null }
             if (Feature.wt2 && roomCode != null && !inPip && !BuildConfig.IS_TV && !wtSplit) {
@@ -5714,12 +5717,15 @@ fun PlayerScreen(
                         if (!BuildConfig.IS_TV) Row(verticalAlignment = Alignment.CenterVertically) {
                             var extrasOpen by remember { mutableStateOf(false) }
                             LaunchedEffect(Unit) { delay(900); extrasOpen = true; delay(3_000); extrasOpen = false }
-                            androidx.compose.animation.AnimatedVisibility(extrasOpen,
+                            androidx.compose.animation.AnimatedVisibility(extrasOpen || surf,
                                 enter = androidx.compose.animation.expandHorizontally(tween(380), expandFrom = Alignment.End) + fadeIn(tween(300)),
                                 exit = androidx.compose.animation.shrinkHorizontally(tween(380), shrinkTowards = Alignment.End) + fadeOut(tween(250))) {
                                 Row(Modifier.padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Box {
-                                        GlassBtn(Icons.Default.Groups, null, "Watch together", at("together")) { panel = "together" }
+                                        GlassBtn(Icons.Default.Groups, null, "Watch together", at("together")) {
+                                            // Surf UI: in a room this button opens and closes the split screen; else it opens the room panel.
+                                            if (surf && wtSplitOk) { WtSplit.set(!wtSplitOn); poke++ } else panel = "together"
+                                        }
                                         val unread by Together.unread.collectAsState()
                                         if (roomNow != null && unread > 0) Text(if (unread > 9) "9+" else "$unread", Modifier.align(Alignment.TopEnd).clip(CircleShape).background(Color(0xFFE50914))
                                             .border(1.5.dp, Color.Black, CircleShape).padding(horizontal = 5.dp, vertical = 1.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -5729,14 +5735,14 @@ fun PlayerScreen(
                                 }
                             }
                             // In a room the ‹ shows the room's green dot too, so it isn't hidden while folded.
-                            Box {
+                            if (!surf) Box {
                                 Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0x2EFFFFFF)).clickable { extrasOpen = !extrasOpen; poke++ }, Alignment.Center) {
                                     Icon(if (extrasOpen) Icons.Default.ChevronRight else Icons.Default.ChevronLeft, if (extrasOpen) "Hide" else "Watch together and VR", Modifier.size(22.dp), tint = Color.White)
                                 }
                                 if (roomNow != null && !extrasOpen) Box(Modifier.align(Alignment.TopEnd).size(9.dp).clip(CircleShape).background(Color(0xFF3CCF7A)).border(2.dp, Color.Black, CircleShape))
                             }
                         }
-                        if (!BuildConfig.IS_TV) GlassBtn(Icons.Default.LockOpen, null, "Lock") { locked = true; controls = true; poke++ }
+                        if (!BuildConfig.IS_TV && !surf) GlassBtn(Icons.Default.LockOpen, null, "Lock") { locked = true; controls = true; poke++ }
                         // Phones: plugin mode and Sources (addon) mode share the same quality button and menu.
                         val plugQ = !BuildConfig.IS_TV
                         if (quickList.isNotEmpty() || plugQ) GlassBtn(if (qualityMenu) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -5759,7 +5765,7 @@ fun PlayerScreen(
                                 // 0.9.79: the button shows your pick (what really plays is in the log).
                                 if (plugQ) (if (qChosen != "auto") qChosen else real ?: "Auto") + (if (ready4k) " · 4K READY" else "")
                                 else if (quality == "auto" || quickNow) "Quick" + (real?.let { " · $it" } ?: "") else real ?: (AllQualityLevels.firstOrNull { it.id == quality }?.label ?: "Quick")
-                            }, "Quality", iconFirst = false) { qualityMenu = !qualityMenu; poke++ }
+                            }, "Quality", at("quality"), iconFirst = false) { qualityMenu = !qualityMenu; poke++ }
                         // StreamX: one stream that carries several qualities (an HLS playlist, like CloudStream's Netflix
                         // server): pick one of them here, or Auto.
                         if (false && !BuildConfig.IS_TV && quickList.isEmpty() && !vm.pluginMode()) {
@@ -5787,6 +5793,10 @@ fun PlayerScreen(
                             }
                         }
                         GlassBtn(Icons.Default.Close, null, "Back") { onBack() }
+                    }
+                    // Surf UI: the lock sits in the middle of the left side; unlock comes up in the same place.
+                    if (surf) Box(Modifier.align(Alignment.CenterStart).padding(start = (side - 8.dp).coerceAtLeast(6.dp)).graphicsLayer { alpha = scrubHide }.watchTouch(touch)) {
+                        GlassBtn(Icons.Default.LockOpen, null, "Lock") { locked = true; controls = true; poke++ }
                     }
                     // Phones: play / pause is the big centre button. TV: it stays the first button of the bottom row (remote focus).
                     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = side, end = side, bottom = bottomY).watchTouch(touch)) {
@@ -5831,7 +5841,7 @@ fun PlayerScreen(
                             } else {
                                 // StreamX phone: Audio & Subtitles, then Watch Next (movies) or Episodes (series) in the same spot.
                                 GlassBtn(Icons.Default.Subtitles, "Audio & Subtitles", "Audio and subtitles",
-                                    Modifier.onGloballyPositioned { c -> avBtnCenter = c.boundsInRoot().center; btnCenters["avsubs"] = c.boundsInRoot().center }) { panel = "avsubs" }
+                                    Modifier.onGloballyPositioned { c -> avBtnCenter = c.boundsInRoot().center; btnCenters["avsubs"] = c.boundsInRoot().center; btnRects["avsubs"] = c.boundsInRoot() }) { panel = "avsubs" }
                                 if (type == "series" && episodes.isNotEmpty()) GlassBtn(Icons.Default.VideoLibrary, "Episodes", "Episodes", at("episodes")) { showEpisodes = true; controls = false }
                                 else GlassBtn(Icons.Default.Theaters, "Watch Next", "Watch next", at("watchnext")) { watchNext = true; controls = false }
                             }
@@ -5849,38 +5859,25 @@ fun PlayerScreen(
                             // Series: next episode (icon only) before play / pause.
                             if (type == "series" && nextEp != null) { Spacer(Modifier.width(10.dp)); GlassBtn(Icons.Default.SkipNext, null, "Next episode") { playNext() } }
                             Spacer(Modifier.width(10.dp))
-                            GlassBtn(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, if (playing) "Pause" else "Play") { togglePlay(); pausedByUp = false; poke++ }
+                            GlassBtn(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, if (playing) "Pause" else "Play",
+                                if (surf) Modifier.padding(horizontal = 7.dp).graphicsLayer { scaleX = 1.32f; scaleY = 1.32f } else Modifier) { togglePlay(); pausedByUp = false; poke++ }
                             Spacer(Modifier.width(10.dp))
-                            GlassBtn(if (more) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight, null, if (more) "Less" else "More", at("more")) { more = !more; poke++ }
+                            GlassBtn(if (surf) Icons.Default.MoreHoriz else if (more) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight, null, if (more) "Less" else "More", at("more")) { more = !more; poke++ }
                         }
                         }
                     }
                     // › More (phones): a small glass bubble that grows out of the › button with the extra options.
                     if (!BuildConfig.IS_TV) {
-                        if (more) Box(Modifier.fillMaxSize().clickable(interactionSource = noRipple, indication = null) { more = false })
+                        if (more && !surf) Box(Modifier.fillMaxSize().clickable(interactionSource = noRipple, indication = null) { more = false })
                         val mc = btnCenters["more"]
                         val wPx0 = screenWPx.toFloat().coerceAtLeast(1f); val hPx0 = screenHPx.toFloat().coerceAtLeast(1f)
                         val mo = androidx.compose.ui.graphics.TransformOrigin(((mc?.x ?: wPx0 * 0.8f) / wPx0).coerceIn(0f, 1f), ((mc?.y ?: hPx0 * 0.9f) / hPx0).coerceIn(0f, 1f))
-                        AnimatedVisibility(more, Modifier.fillMaxSize(),
-                            enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 420f), initialScale = 0.08f, transformOrigin = mo) + fadeIn(tween(140)),
-                            exit = scaleOut(tween(200), targetScale = 0.08f, transformOrigin = mo) + fadeOut(tween(180))) {
-                            val shape = RoundedCornerShape(22.dp)
-                            fun pick(block: () -> Unit) { more = false; poke++; block() }
-                            Box(Modifier.fillMaxSize().layout { m, c ->
-                                val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
-                                layout(c.maxWidth, c.maxHeight) {
-                                    val cx = mc?.x ?: (c.maxWidth * 0.8f); val cy = mc?.y ?: (c.maxHeight * 0.9f)
-                                    val x = (cx - pl.width + 60f).toInt().coerceIn(16, (c.maxWidth - pl.width - 16).coerceAtLeast(16))
-                                    val y = (cy - pl.height - 40f).toInt().coerceAtLeast(16)
-                                    pl.place(x, y)
-                                }
-                            }.widthIn(max = 340.dp).shadow(26.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-                                .clip(shape).background(Color(0xF2111216)).border(1.dp, Color(0x59E50914), shape)
-                                .clickable(interactionSource = noRipple, indication = null) {}.padding(14.dp)) {
+                        fun pick(block: () -> Unit) { more = false; poke++; block() }
+                        val moreBody: @Composable () -> Unit = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text("More", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                        Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x9E14141A)).border(1.dp, Color(0x8CE50914), CircleShape)
+                                        if (!surf) Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0x9E14141A)).border(1.dp, Color(0x8CE50914), CircleShape)
                                             .clickable { more = false }, Alignment.Center) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close", Modifier.size(17.dp)) }
                                     }
                                     val items = buildList<Triple<ImageVector, String, () -> Unit>> {
@@ -5891,14 +5888,14 @@ fun PlayerScreen(
                                             poke++; freeZoom = !freeZoom; fz = 1f; fzX = 0f; fzY = 0f; vm.setPlayerPref("freeZoom", if (freeZoom) "yes" else "no")
                                             aspectLabel = if (freeZoom) "Free zoom: pinch anywhere, drag to move" else "Free zoom off: pinch to fill"
                                         })
-                                        if (PipState.supported(ctx)) add(Triple(Icons.Default.PictureInPictureAlt, "Picture in picture") { pick { PipState.enter(ctx as Activity, player.videoSize) } })
+                                        if (PipState.supported(ctx)) add(Triple(Icons.Default.PictureInPictureAlt, if (surf) "Small window" else "Picture in picture") { pick { PipState.enter(ctx as Activity, player.videoSize) } })
                                         add(Triple(Icons.Default.OpenInNew, "Other player") { pick { pauseNow(); now?.let { openExternal(ctx, it.url, p.title) } } })
                                         add(Triple(Icons.Outlined.Info, "Info") { pick { infoManual = true; showInfo = true; controls = false } })
                                     }
                                     items.chunked(2).forEach { row ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             row.forEach { (ic, label, act) ->
-                                                Row(Modifier.width(150.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x12FFFFFF)).clickable { act() }
+                                                Row((if (surf) Modifier.weight(1f) else Modifier.width(150.dp)).clip(RoundedCornerShape(14.dp)).background(Color(0x12FFFFFF)).clickable { act() }
                                                     .padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     Icon(ic, null, Modifier.size(19.dp), tint = Color(0xFFE6E8EE))
                                                     Spacer(Modifier.width(9.dp))
@@ -5913,6 +5910,24 @@ fun PlayerScreen(
                                             .clickable { pick { panel = "devsources" } }, Alignment.Center) { Icon(Icons.Default.Code, "Dev sources", Modifier.size(16.dp), tint = Color(0xFFFF9AA1)) }
                                     }
                                 }
+                        }
+                        if (surf) SurfPop(more, btnRects["more"], 384.dp, onClose = { more = false; poke++ }) { Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 16.dp)) { moreBody() } }
+                        else AnimatedVisibility(more, Modifier.fillMaxSize(),
+                            enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 420f), initialScale = 0.08f, transformOrigin = mo) + fadeIn(tween(140)),
+                            exit = scaleOut(tween(200), targetScale = 0.08f, transformOrigin = mo) + fadeOut(tween(180))) {
+                            val shape = RoundedCornerShape(22.dp)
+                            Box(Modifier.fillMaxSize().layout { m, c ->
+                                val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
+                                layout(c.maxWidth, c.maxHeight) {
+                                    val cx = mc?.x ?: (c.maxWidth * 0.8f); val cy = mc?.y ?: (c.maxHeight * 0.9f)
+                                    val x = (cx - pl.width + 60f).toInt().coerceIn(16, (c.maxWidth - pl.width - 16).coerceAtLeast(16))
+                                    val y = (cy - pl.height - 40f).toInt().coerceAtLeast(16)
+                                    pl.place(x, y)
+                                }
+                            }.widthIn(max = 340.dp).shadow(26.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                                .clip(shape).background(Color(0xF2111216)).border(1.dp, Color(0x59E50914), shape)
+                                .clickable(interactionSource = noRipple, indication = null) {}.padding(14.dp)) {
+                                moreBody()
                             }
                         }
                     }
@@ -6091,7 +6106,7 @@ fun PlayerScreen(
             }
 
             if (locked && controls) {
-                Box(Modifier.align(Alignment.TopEnd).padding(top = topY, end = topEnd).size(44.dp).clip(CircleShape).background(Color(0x99000000))
+                Box((if (surf) Modifier.align(Alignment.CenterStart).padding(start = (side - 8.dp).coerceAtLeast(6.dp)) else Modifier.align(Alignment.TopEnd).padding(top = topY, end = topEnd)).size(44.dp).clip(CircleShape).background(Color(0x99000000))
                     .focusRing(CircleShape).clickable { locked = false; poke++ }, Alignment.Center) { Icon(Icons.Default.Lock, "Unlock", Modifier.size(22.dp)) }
                 LaunchedEffect(poke) { delay(2500); if (locked) controls = false }
             }
@@ -6247,12 +6262,7 @@ fun PlayerScreen(
             // Instant (already playing) folds away 2 s after the menu opens; tap its header to open it again.
             var instantOpen by remember { mutableStateOf(true) }
             LaunchedEffect(qualityMenu) { if (qualityMenu) { instantOpen = true; delay(2_000); instantOpen = false } }
-            AnimatedVisibility(
-                qualityMenu && controls, Modifier.align(Alignment.TopEnd).padding(top = topY + 40.dp, end = topEnd + 40.dp),
-                enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(spring(dampingRatio = 0.75f, stiffness = 500f), initialScale = 0.9f,
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
-                exit = fadeOut(tween(140)) + androidx.compose.animation.scaleOut(tween(140), targetScale = 0.95f),
-            ) {
+            val qualityBody: @Composable () -> Unit = {
                 // Three columns — 4K | 1080p | 720p — each grouped by picture tag in your picture-preference order
                 // (instant streaming playlists first). A red tick = start and index saved (opens in about a second).
                 val shape = RoundedCornerShape(20.dp)
@@ -6394,6 +6404,13 @@ fun PlayerScreen(
                     }
                 }
             }
+            if (surf) SurfPop(qualityMenu && controls, btnRects["quality"], 236.dp, onClose = { qualityMenu = false; poke++ }, maxHeight = 340.dp) { Box(Modifier.padding(top = 4.dp, bottom = 18.dp)) { qualityBody() } }
+            else AnimatedVisibility(
+                qualityMenu && controls, Modifier.align(Alignment.TopEnd).padding(top = topY + 40.dp, end = topEnd + 40.dp),
+                enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(spring(dampingRatio = 0.75f, stiffness = 500f), initialScale = 0.9f,
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)),
+                exit = fadeOut(tween(140)) + androidx.compose.animation.scaleOut(tween(140), targetScale = 0.95f),
+            ) { qualityBody() }
 
             // Episodes and Watch Next grow out of their buttons too (a bubble), then settle.
             val bw = constraints.maxWidth.toFloat().coerceAtLeast(1f); val bh = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -6489,55 +6506,20 @@ fun PlayerScreen(
             val origin = androidx.compose.ui.graphics.TransformOrigin(
                 ((from?.x ?: wPx * 0.3f) / wPx).coerceIn(0f, 1f), ((from?.y ?: hPx * 0.9f) / hPx).coerceIn(0f, 1f))
             val panelAlpha by animateFloatAsState(if (subPreview) 0f else 1f, tween(220), label = "panelAlpha")
-            AnimatedVisibility(panel != null, Modifier.fillMaxSize().graphicsLayer { alpha = panelAlpha }, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+            if (!surf) AnimatedVisibility(panel != null, Modifier.fillMaxSize().graphicsLayer { alpha = panelAlpha }, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
                 // Audio & Subtitles closes only with its back button; the other panels also with a tap outside.
                 Box(Modifier.fillMaxSize().background(Color(0x66000000)).noFocus().clickable(interactionSource = noRipple, indication = null) { if (whichNow != "avsubs" || BuildConfig.IS_TV) panel = null })
             }
-            AnimatedVisibility(
-                panel != null,
-                (when {
-                    // TV: compact bubbles, only as big as their options need (the screen is big already).
-                    BuildConfig.IS_TV && whichNow == "avsubs" -> Modifier.align(Alignment.Center).fillMaxWidth(0.92f).fillMaxHeight(0.86f)
-                    BuildConfig.IS_TV && whichNow == "sources" -> Modifier.align(Alignment.Center).width(820.dp).fillMaxHeight(0.82f)
-                    BuildConfig.IS_TV -> Modifier.align(Alignment.Center).width(420.dp).fillMaxHeight(0.66f)
-                    bubble && (whichNow == "avsubs" || whichNow == "devsources") -> Modifier.align(Alignment.Center).fillMaxWidth(0.94f).fillMaxHeight(0.9f)
-                    bubble -> Modifier.align(Alignment.Center).width(440.dp).fillMaxHeight(0.88f)
-                    else -> Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                })
-                    .graphicsLayer { alpha = panelAlpha },
-                enter = if (bubble) scaleIn(spring(dampingRatio = 0.8f, stiffness = 360f), initialScale = 0.06f, transformOrigin = origin) + fadeIn(tween(140))
-                    else slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 420f)) { it } + fadeIn(tween(160)),
-                exit = if (bubble) scaleOut(tween(240), targetScale = 0.06f, transformOrigin = origin) + fadeOut(tween(220))
-                    else slideOutHorizontally(tween(220)) { it } + fadeOut(tween(200)),
-            ) {
+            val panelBody: @Composable ColumnScope.() -> Unit = {
                 val which = panel ?: lastPanel
-                val pShape = if (bubble) RoundedCornerShape(26.dp) else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
-                Column(
-                    Modifier.fillMaxHeight().then(if (bubble) Modifier.fillMaxWidth() else Modifier.width(when {
-                        which != "avsubs" && which != "devsources" -> 400.dp
-                        compact -> (maxWidth * 0.66f).coerceAtMost(600.dp)
-                        else -> (maxWidth * 0.94f).coerceAtMost(1060.dp)
-                    }))
-                        .then(if (bubble) Modifier.shadow(30.dp, pShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
-                        .clip(pShape)
-                        .background(Color(0xF5111216)).border(1.dp, if (bubble) Color(0x47E50914) else Color(0x14FFFFFF), pShape)
-                        .onFocusChanged {
-                            val had = panelHasFocus
-                            panelHasFocus = it.hasFocus
-                            // Remote focus slipped out of the open panel (or its list changed): back to its first item.
-                            if (had && !it.hasFocus) scope.launch { delay(60); if (panel != null && !panelHasFocus) runCatching { panelFocus.requestFocus() } }
-                        }
-                        .noFocus()
-                        .clickable(interactionSource = noRipple, indication = null) {}
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
-                ) {
+
                     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             when (which) { "subs" -> "Subtitles"; "audio" -> "Audio"; "avsubs" -> "Audio & Subtitles"; "speed" -> "Playback speed"; "sleep" -> "Sleep timer"; "sound" -> "Sound"; "together" -> "Watch together"; "devsources" -> "Dev sources"; else -> "Sources" },
                             Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold,
                         )
                         // Back: a glass circle with the StreamX red edge.
-                        if (!BuildConfig.IS_TV) Box(
+                        if (!BuildConfig.IS_TV && !surf) Box(
                             Modifier.size(38.dp).shadow(12.dp, CircleShape, ambientColor = Color(0x99E50914), spotColor = Color(0x99E50914))
                                 .clip(CircleShape).background(Color(0x9E14141A)).border(1.dp, Color(0x8CE50914), CircleShape)
                                 .clickable { panel = null },
@@ -6580,12 +6562,10 @@ fun PlayerScreen(
                             },
                         ) { sub -> addOnlineSub(sub) }
                         "audio" -> audioContent()
-                        "avsubs" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Row(Modifier.fillMaxHeight().widthIn(max = 1040.dp).fillMaxWidth().padding(horizontal = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                            // Audio | Subtitles | Style — three equal columns with the same gap, centred; the remote moves
-                            // between them with ◀ ▶.
-                            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                                SubSection("Audio")
+                        "avsubs" -> {
+                            val audioCol: @Composable () -> Unit = {
+                            Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                                if (!surf) SubSection("Audio")
                                 audioContent()
                                 // Sound: Audio boost and Night mode (remembered).
                                 if (!BuildConfig.IS_TV) {
@@ -6598,6 +6578,7 @@ fun PlayerScreen(
                                         .background(Color(0x14FFFFFF)).clickable { ShareAudio.open(sctx) }.padding(horizontal = 12.dp, vertical = 10.dp),
                                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 }
+                            }
                             }
                             val subsCol: @Composable () -> Unit = {
                                 CompositionLocalProvider(LocalFirstFocus provides null) {
@@ -6620,12 +6601,23 @@ fun PlayerScreen(
                                         onSyncNow = { manualSync = false; syncNote = "Auto sync: checking…"; syncNow(); syncTick++ }, onAuto = { on -> if (on) { manualSync = false; syncTick++ } }, syncNote = syncNote)
                                 }
                             }
+                            if (surf) {
+                                // Surf UI: one compact panel with three tabs; every option is still there.
+                                var avTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+                                SurfTabs(listOf("Audio", "Subtitles", "Style"), avTab) { avTab = it }
+                                Box(Modifier.fillMaxWidth().padding(top = 10.dp).weight(1f, fill = false).height(252.dp)) { when (avTab) { 0 -> audioCol(); 1 -> subsCol(); else -> styleCol() } }
+                            } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Row(Modifier.fillMaxHeight().widthIn(max = 1040.dp).fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                            // Audio | Subtitles | Style — three equal columns with the same gap, centred; the remote moves
+                            // between them with ◀ ▶.
+                            Column(Modifier.weight(1f).fillMaxHeight()) { audioCol() }
                             if (compact) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(androidx.compose.foundation.rememberScrollState())) { subsCol(); styleCol() }
                             else {
                                 Column(Modifier.weight(1f).fillMaxHeight()) { subsCol() }
                                 Column(Modifier.weight(1f).fillMaxHeight()) { styleCol() }
                             }
                         } }
+                        }
                         "speed" -> OptionList(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { "${it}x" to (speed == it) }) { i ->
                             speed = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)[i]; setRate(speed); panel = null
                         }
@@ -6693,7 +6685,49 @@ fun PlayerScreen(
                         }
                     }
                     }
-                }
+                            }
+            if (surf) SurfPop(panel != null, btnRects[whichNow.orEmpty()] ?: btnRects["more"], when (whichNow) { "avsubs" -> 430.dp; "sources", "devsources" -> 520.dp; "together" -> 420.dp; else -> 300.dp },
+                onClose = { panel = null; poke++ }, modifier = Modifier.graphicsLayer { alpha = panelAlpha }, maxHeight = 420.dp) {
+                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 16.dp)) { panelBody() }
+            }
+            else AnimatedVisibility(
+                panel != null,
+                (when {
+                    // TV: compact bubbles, only as big as their options need (the screen is big already).
+                    BuildConfig.IS_TV && whichNow == "avsubs" -> Modifier.align(Alignment.Center).fillMaxWidth(0.92f).fillMaxHeight(0.86f)
+                    BuildConfig.IS_TV && whichNow == "sources" -> Modifier.align(Alignment.Center).width(820.dp).fillMaxHeight(0.82f)
+                    BuildConfig.IS_TV -> Modifier.align(Alignment.Center).width(420.dp).fillMaxHeight(0.66f)
+                    bubble && (whichNow == "avsubs" || whichNow == "devsources") -> Modifier.align(Alignment.Center).fillMaxWidth(0.94f).fillMaxHeight(0.9f)
+                    bubble -> Modifier.align(Alignment.Center).width(440.dp).fillMaxHeight(0.88f)
+                    else -> Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                })
+                    .graphicsLayer { alpha = panelAlpha },
+                enter = if (bubble) scaleIn(spring(dampingRatio = 0.8f, stiffness = 360f), initialScale = 0.06f, transformOrigin = origin) + fadeIn(tween(140))
+                    else slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 420f)) { it } + fadeIn(tween(160)),
+                exit = if (bubble) scaleOut(tween(240), targetScale = 0.06f, transformOrigin = origin) + fadeOut(tween(220))
+                    else slideOutHorizontally(tween(220)) { it } + fadeOut(tween(200)),
+            ) {
+                val which = panel ?: lastPanel
+                val pShape = if (bubble) RoundedCornerShape(26.dp) else RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+                Column(
+                    Modifier.fillMaxHeight().then(if (bubble) Modifier.fillMaxWidth() else Modifier.width(when {
+                        which != "avsubs" && which != "devsources" -> 400.dp
+                        compact -> (maxWidth * 0.66f).coerceAtMost(600.dp)
+                        else -> (maxWidth * 0.94f).coerceAtMost(1060.dp)
+                    }))
+                        .then(if (bubble) Modifier.shadow(30.dp, pShape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+                        .clip(pShape)
+                        .background(Color(0xF5111216)).border(1.dp, if (bubble) Color(0x47E50914) else Color(0x14FFFFFF), pShape)
+                        .onFocusChanged {
+                            val had = panelHasFocus
+                            panelHasFocus = it.hasFocus
+                            // Remote focus slipped out of the open panel (or its list changed): back to its first item.
+                            if (had && !it.hasFocus) scope.launch { delay(60); if (panel != null && !panelHasFocus) runCatching { panelFocus.requestFocus() } }
+                        }
+                        .noFocus()
+                        .clickable(interactionSource = noRipple, indication = null) {}
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                ) { panelBody() }
             }
         }
       }
@@ -8694,7 +8728,8 @@ private fun PhoneQualityBar(
     var otherOpen by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(20.dp)
     val red = Color(0xFFFF4D57)
-    Column(modifier.width(236.dp).heightIn(max = 340.dp).clip(shape).background(Color(0xF0141418)).border(1.dp, Color(0x1FFFFFFF), shape)
+    val surfSkin = Surf.on(Public.vm?.texts?.value)   // Surf UI: the panel around it has the glass and the edge
+    Column(modifier.width(236.dp).heightIn(max = if (surfSkin) 304.dp else 340.dp).then(if (surfSkin) Modifier else Modifier.clip(shape).background(Color(0xF0141418)).border(1.dp, Color(0x1FFFFFFF), shape))
         .verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // 0.8.7: always the same list — Auto · 4K 60fps · 4K · 1080p 60fps · 1080p · 720p · 480p. The white frame is what you
         // chose; the tick is what really plays, coloured by its kind: red = HLS, yellow = MovieBox / plugin, green = a

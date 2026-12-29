@@ -107,7 +107,7 @@ fun MusicArtistPage(
         )
     }
 
-    LazyColumn(modifier.fillMaxSize().background(ArBg)) {
+    LazyColumn(modifier.fillMaxSize().background(ArBg), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalBarSpace.current)) {
         // Header image with a fade into the page colour, back arrow, name.
         item {
             Box(Modifier.fillMaxWidth().height(330.dp).background(ArChip)) {

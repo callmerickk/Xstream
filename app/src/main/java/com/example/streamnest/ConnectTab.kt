@@ -57,8 +57,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 fun ConnectTab(onExit: () -> Unit, onTogether: () -> Unit) {
     val ctx = LocalContext.current
+    val surf = LocalSurf.current
     DisposableEffect(Unit) {
-        LiquidChrome.threadOpen.value = true
+        LiquidChrome.threadOpen.value = !surf
         val w = generateSequence(ctx) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.window
         w?.let { KeyFit.hold(it) }
         onDispose { LiquidChrome.threadOpen.value = false; w?.let { KeyFit.free(it) } }

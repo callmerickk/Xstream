@@ -168,7 +168,7 @@ fun App(vm: AppViewModel = viewModel()) {
     val capsuleAnimatable = remember { Animatable(0f) }
     val barAnimatable = remember { Animatable(0f) }
     LaunchedEffect(navStyle) {
-        launch { capsuleAnimatable.follow { if (navStyle != "expanded" && scrolledDown) 1f else 0f } }
+        launch { capsuleAnimatable.follow { if ((navStyle != "expanded" || Surf.on(texts)) && scrolledDown) 1f else 0f } }
         launch {
             barAnimatable.follow {
                 val compact = when (navStyle) { "expanded" -> false; "compact" -> true; else -> scrolledDown }
@@ -181,15 +181,25 @@ fun App(vm: AppViewModel = viewModel()) {
     val scrollWatcher = remember {
         object : NestedScrollConnection {
             var acc = 0f
+            /** Surf UI: only real scrolling hides the bar (not a swipe on a page that has nothing to scroll). */
+            var surf = false
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val dy = available.y
+                if (!surf) moved(available.y)
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (surf) moved(if (available.y > 0f) consumed.y + available.y else consumed.y)   // pulling down at the top brings it back too
+                return Offset.Zero
+            }
+            private fun moved(dy: Float) {
+                if (dy == 0f) return
                 acc = if ((acc < 0f && dy > 0f) || (acc > 0f && dy < 0f)) dy else acc + dy
                 if (acc < -60f && !scrolledDown) { scrolledDown = true; acc = 0f }
                 else if (acc > 40f && scrolledDown) { scrolledDown = false; acc = 0f }
-                return Offset.Zero
             }
         }
     }
+    SideEffect { scrollWatcher.surf = Surf.on(texts) }
     val homeList = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -369,6 +379,8 @@ fun App(vm: AppViewModel = viewModel()) {
             null -> {
             // 0.9.25 Liquid glass: the tab pages are recorded once, and the bar and the Island bend them.
             val liquid = Liquid.on(texts)
+            val surf = Surf.on(texts)
+            val surfPanels = if (surf) remember { SurfPanels() } else null
             val liquidBd = rememberBackdrop()
             val liquidCtx = androidx.compose.ui.platform.LocalContext.current
             val openMusic: () -> Unit = {
@@ -380,11 +392,12 @@ fun App(vm: AppViewModel = viewModel()) {
                     MusicLibraryStore.currentProfileId()?.let { putExtra("profileId", it) }
                 }) } else tab = 2
             }
-            CompositionLocalProvider(LocalLiquidBackdrop provides if (liquid) liquidBd else null) {
+            CompositionLocalProvider(LocalLiquidBackdrop provides if (liquid) liquidBd else null, LocalSurfPanels provides surfPanels) {
             Box(Modifier.fillMaxSize().background(Bg).nestedScroll(scrollWatcher)) {
                 Box(Modifier.fillMaxSize().then(if (liquid) Modifier.backdropSource(liquidBd) else Modifier).then(if (voiceOpen) Modifier.blur(10.dp) else Modifier)) {
-                when (tab) {
-                    4 -> if (liquid) Box(Modifier.fillMaxSize()) { LiquidPageTint(); if (Feature.connect32) ConnectTab(onExit = { tab = 0 }, onTogether = { stack.add(Screen.Together()) }) else LiquidChatsTab(onTogether = { stack.add(Screen.Together()) }) }
+                val tabPage: @Composable (Int) -> Unit = { shownTab ->
+                when (shownTab) {
+                    4 -> if (liquid) Box(Modifier.fillMaxSize()) { LiquidPageTint(); if (Feature.connect32) CompositionLocalProvider(LocalSurf provides surf) { ConnectTab(onExit = { tab = 0 }, onTogether = { stack.add(Screen.Together()) }) } else LiquidChatsTab(onTogether = { stack.add(Screen.Together()) }) }
                          else LaunchedEffect(Unit) { tab = 0 }
                     0 -> HomeScreen(
                         vm, homeList, capsuleAnim, open, { stack.add(it) },
@@ -395,6 +408,8 @@ fun App(vm: AppViewModel = viewModel()) {
                         onNotes = { stack.add(Screen.Notes) },
                         onTogether = { stack.add(Screen.Together()) },
                     )
+                    Surf.MUSIC -> if (surf) SurfMusic(vm) { tab = 0 } else LaunchedEffect(Unit) { tab = 0 }
+                    Surf.XPRESS -> if (surf) SurfXpress(vm) { tab = 0 } else LaunchedEffect(Unit) { tab = 0 }
                     1 -> GlassSheet { SearchScreen(vm, "", open) }
                     2 -> GlassSheet { LibraryPage(vm, onBack = { tab = 0 }, onOpen = open, onPlay = { stack.add(it) }) }
                     else -> MySpaceScreen(
@@ -412,13 +427,26 @@ fun App(vm: AppViewModel = viewModel()) {
                     )
                 }
                 }
+                // Surf UI: the old page drifts away and fades, the new one follows it in, the same way as the bar.
+                if (surf) androidx.compose.animation.AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = {
+                    val way = if (Surf.place(targetState) >= Surf.place(initialState)) 1 else -1
+                    val move = surfSpring<androidx.compose.ui.unit.IntOffset>(0.42f)
+                    (androidx.compose.animation.slideInHorizontally(move) { way * it / 4 } + androidx.compose.animation.fadeIn(tween(210, 40)) + androidx.compose.animation.scaleIn(surfSpring(0.42f), initialScale = 0.97f)) togetherWith
+                        (androidx.compose.animation.slideOutHorizontally(move) { -way * it / 4 } + androidx.compose.animation.fadeOut(tween(150)) + androidx.compose.animation.scaleOut(surfSpring(0.42f), targetScale = 0.97f))
+                }, label = "surfPages") { t -> Box(Modifier.fillMaxSize()) { tabPage(t) } }
+                else tabPage(tab)
+                }
                 val navHidden by NavHide.on.collectAsState()
                 val onNavTab: (Int) -> Unit = {
                     scrolledDown = false
                     if (it == 0 && tab == 0) { scope.launch { homeList.animateScrollToItem(0) }; vm.refresh() } else tab = it
                 }
                 // 0.9.75: Settings › Layout › Bottom bar — Orbit (Live), Horizon (StreamX) or Capsule.
-                if (liquid) {
+                if (surf) {
+                    LaunchedEffect(tab) { surfPanels?.close() }
+                    SurfBar(vm, tab, capsuleAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
+                }
+                else if (liquid) {
                     LiquidTabBar(tab, capsuleAnim, profile?.name.orEmpty(), onTab = onNavTab, onMusic = openMusic, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                     // 0.9.29: no app-drawn Island (owner): phones have their own.
                 }
@@ -432,6 +460,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 // Voice search handed a request to the AI.
                 val voiceAsk by VoiceAskBus.pending.collectAsState()
                 voiceAsk?.let { said -> key(said) { VoiceAssistant(vm, onClose = { VoiceAskBus.pending.value = null }, onOpen = { VoiceAskBus.pending.value = null; open(it) }, firstAsk = said) } }
+                surfPanels?.let { SurfPanelHost(it) }
             }
             }   // LocalLiquidBackdrop
             }   // null ->

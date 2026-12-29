@@ -146,7 +146,7 @@ private fun ResultsList(p: YtmPage, all: Boolean, onOpen: (YtmItem, List<YtmItem
     if (top == null && sections.isEmpty() && flat.isEmpty()) {
         Text("Nothing found for “$typed”", Modifier.padding(16.dp), color = Color(0xFFAAAAAA)); return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + LocalBarSpace.current)) {
         if (top != null) item(key = "top") { TopResultCard(top) { onOpen(top, listOf(top)) } }
         sections.forEach { sh ->
             item(key = "h:" + sh.title) {

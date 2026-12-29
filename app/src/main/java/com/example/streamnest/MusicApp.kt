@@ -230,6 +230,7 @@ fun MusicApp(
     val theme = if (Feature.musicLook2) rememberMusicTheme(now.track?.artworkURL) else null
     val lookNow by MusicLook.current.collectAsStateWithLifecycle()
     val spatial = Spatial.on(lookNow)
+    val surf = LocalSurf.current   // Surf UI: the tabs are in the app's own bar
     val tilt = if (spatial) rememberSpatialTilt() else null
     Box(Modifier.fillMaxSize().background(if (spatial) SpatialColors.Void else theme?.bg ?: MBg)) {
         if (spatial) SpatialRoom(theme?.accent?.copy(alpha = 1f)?.let { androidx.compose.ui.graphics.lerp(SpatialColors.Navy, it, 0.35f) } ?: SpatialColors.Navy)
@@ -237,7 +238,7 @@ fun MusicApp(
         CompositionLocalProvider(LocalSpatialTilt provides tilt) {
         Column(Modifier.fillMaxSize().then(if (tilt != null) Modifier.spatialTilt(tilt, 0.25f) else Modifier)) {
             // 0.9.19 Spatial: the pages run on under the floating pill (no band behind it; the pill floats on the room).
-            Box(Modifier.weight(1f).then(if (spatial && Feature.musicOrbit) Modifier.extendUnder(110.dp) else Modifier)) {
+            Box(Modifier.weight(1f).then(if (spatial && Feature.musicOrbit && !surf) Modifier.extendUnder(110.dp) else Modifier)) {
                 if (Feature.musicFix1) {
                     // The tab under the pages stays alive (not drawn), and so does every page under the top one:
                     // Back finds Home, a playlist or the search results as they were.
@@ -286,7 +287,10 @@ fun MusicApp(
                     }
                 }
                 MusicStatsTracker(profileId)
-                MusicOrbitBar(
+                if (surf) SurfPublish("music", if (profileOpen) 3 else listOf("home", "explore", "library").indexOf(tab).coerceAtLeast(0), hidden = nowOpen || fullVideo || menuFor != null, openNow = { nowOpen = true }) { i ->
+                    if (i == 3) profileOpen = true else { stack.clear(); profileOpen = false; tab = listOf("home", "explore", "library")[i] }
+                }
+                else MusicOrbitBar(
                     tab = tab, profileOpen = profileOpen, nowOpen = nowOpen, vm = profileVm,
                     onTab = { stack.clear(); profileOpen = false; tab = it },
                     onMe = { profileOpen = true },
@@ -515,7 +519,7 @@ private fun HomeTab(profileName: String, nav: MusicNav, libVersion: Int) {
         loadingMore = false
     }
     val curId = now.track?.id?.removePrefix("yt:")
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = if (LocalSpatialTilt.current != null) 126.dp else 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = if (LocalSpatialTilt.current != null) 126.dp else 16.dp + LocalBarSpace.current)) {
         item { TopBar(null, null, nav, profileName) }
         // Music prompt 5 (musicLook2): "For you now" hero mix from this time of day's plays.
         if (Feature.musicLook2 && chip == null) item {
@@ -630,7 +634,7 @@ private fun ExploreTab(nav: MusicNav) {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     var page by remember { mutableStateOf<YtmPage?>(null) }
     LaunchedEffect(Unit) { page = runCatching { YtMusic.explore() }.getOrNull() ?: YtmPage(emptyList()) }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
         item { TopBar("Explore", null, nav) }
         item { ExploreTiles(nav) }
         val p = page
@@ -646,7 +650,7 @@ private fun ExplorePage(which: String, nav: MusicNav, onBack: () -> Unit) {
         page = runCatching { when (which) { "charts" -> YtMusic.charts(); "moods" -> YtMusic.moods(); else -> YtMusic.newReleases() } }.getOrNull() ?: YtmPage(emptyList())
     }
     val title = when (which) { "charts" -> "Charts"; "moods" -> "Moods & genres"; else -> "New releases" }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
         item { TopBar(null, onBack, nav) }
         item { Text(title, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 32.sp, fontWeight = FontWeight.Bold) }
         val p = page
@@ -706,7 +710,7 @@ private fun BrowsePage(p: MPage.Browse, nav: MusicNav, onBack: () -> Unit) {
         )
         return
     }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
         if (artist) item {
             Box(Modifier.fillMaxWidth().height(330.dp)) {
                 if (art != null) HdImage(art, title, Modifier.fillMaxSize(), wide = true)
@@ -763,7 +767,7 @@ private fun BrowsePage(p: MPage.Browse, nav: MusicNav, onBack: () -> Unit) {
 private fun LocalPage(p: MPage.Local, nav: MusicNav, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
         item { TopBar(p.title, onBack, nav) }
         item {
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -837,14 +841,14 @@ private fun SearchPage(nav: MusicNav, libVersion: Int, onBack: () -> Unit) {
                     }
                 }
                 if (res == null) Loading()
-                else LazyColumn(Modifier.fillMaxSize()) {
+                else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
                     if (res.items.isEmpty()) item { Text("No results for “$submitted”", Modifier.padding(20.dp), color = MSub) }
                     itemsIndexed(res.items, key = { i, s -> "r$i${s.id}" }) { _, s ->
                         SongRow(s, now.track?.id == "yt:" + s.id, if (s.kind == YtmKind.SONG || s.kind == YtmKind.VIDEO) ({ nav.menu(s) }) else null) { nav.open(s, res.items, null) }
                     }
                 }
             }
-            else -> LazyColumn(Modifier.fillMaxSize()) {
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
                 itemsIndexed(if (q.isBlank()) recent else suggestions) { _, s ->
                     Row(Modifier.fillMaxWidth().clickable { go(s) }.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(if (q.isBlank()) Icons.Default.History else Icons.Default.Search, null, tint = MSub)
@@ -870,7 +874,7 @@ private fun LibraryTab(nav: MusicNav, libVersion: Int, onChanged: () -> Unit) {
     var chip by rememberSaveable { mutableStateOf("Playlists") }
     var newName by remember { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 90.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = maxOf(90.dp, LocalBarSpace.current))) {
             item {
                 Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Library", fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -1507,7 +1511,7 @@ private fun UpNext(nav: MusicNav) {
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), state = list) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
         if (label.isNotBlank()) item(key = "label") {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text("Playing from", fontSize = 12.sp, color = MSub)
@@ -1704,7 +1708,7 @@ private fun Related(vid: String?, nav: MusicNav) {
     }
     val p = page
     if (p == null) { Loading(); return }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalBarSpace.current)) {
         if (p.shelves.isEmpty()) item { Text("Nothing related found.", Modifier.padding(20.dp), color = MSub) }
         p.shelves.forEachIndexed { i, s -> item(key = "rel$i") { Shelf(s, nav, vid) } }
     }
