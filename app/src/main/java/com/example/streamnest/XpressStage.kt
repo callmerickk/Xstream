@@ -325,6 +325,15 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
     // 3 · what is written on it (inside the touch layer, so a pull can also start on a button)
     if (!small) Box(Modifier.fillMaxSize().stageLayer(st, g, wide).graphicsLayer { alpha = ((st.page.value - 0.7f) / 0.3f).coerceIn(0f, 1f) * (1f - st.tray.value * 1.6f).coerceIn(0f, 1f) * (1f - st.lift.value.coerceAtLeast(0f) * 2f).coerceIn(0f, 1f) * (if (panel.key != null) (1f - panel.p.value * 1.4f).coerceIn(0f, 1f) else 1f) }) {
         Bits(jumpSum, center, hud, p.held, zoom.label)
+        // A marked part was jumped over: say so, with a way back.
+        var lastSkip by remember { mutableStateOf<XpSkip?>(null) }; p.skipped?.let { lastSkip = it }
+        val rise by animateDpAsState(if (shown) (if (st.full) 128.dp else 58.dp) else 16.dp, xpSpring(0.36f, 0.9f), label = "skip")
+        AnimatedVisibility(p.skipped != null, Modifier.align(Alignment.BottomEnd).padding(end = if (st.full) 44.dp else 12.dp, bottom = rise), enter = fadeIn(xpSpring(0.25f, 1f)) + scaleIn(xpSpring(0.34f, 0.72f), 0.8f), exit = fadeOut(xpSpring(0.25f, 1f)) + scaleOut(xpSpring(0.25f, 1f), 0.9f)) {
+            Row(Modifier.xpGlass(CircleShape, Color(0xE61A1214)).height(40.dp).padding(start = 15.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(lastSkip?.let { XpressSkips.said(it.kind) }.orEmpty(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("Undo", Modifier.padding(start = 10.dp).press(0.92f) { p.undoSkip() }.clip(CircleShape).background(Color(0x33FFFFFF)).padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
         val err = if (BuildConfig.SMOKE) null else p.error   // the emulator can't play: its check still needs to see the controls
         when {
             err != null -> Column(Modifier.fillMaxSize().background(Color(0xD90B0809)).padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -513,6 +522,8 @@ private fun Timeline(st: XpState, drag: Float?, onDrag: (Float?) -> Unit, modifi
                 fun bar(to: Float, c: Color) { val e = (to * size.width).coerceIn(a, b); if (e > a) drawRoundRect(c, Offset(a, y), Size(e - a, hgt), r) }
                 bar(1f, Color(0x4DFFFFFF)); bar(buf, Color(0x59FFFFFF)); bar(at, XpRed)
             }
+            // Parts that will be skipped.
+            p.skips.forEach { k -> if (k.kind in p.skipKinds) { val a = (k.from / dur).coerceIn(0f, 1f) * size.width; val b = (k.to / dur).coerceIn(0f, 1f) * size.width; drawRoundRect(Color(0xFFFFC83D), Offset(a, y), Size((b - a).coerceAtLeast(3.dp.toPx()), hgt), r) } }
             drawCircle(XpRed, (6f + 4f * grow).dp.toPx(), Offset((at * size.width).coerceIn(0f, size.width), size.height / 2f))
         }
     }
@@ -584,17 +595,17 @@ private fun Tray(st: XpState, v: XpItem) {
 
 // ───────────── what is inside the panels ─────────────
 
-internal fun panelWidth(k: String): Dp = when (k) { "q" -> 250.dp; "dq" -> 330.dp; "a" -> 390.dp; "n" -> 350.dp; else -> 396.dp }
+internal fun panelWidth(k: String): Dp = when (k) { "q" -> 250.dp; "dq" -> 330.dp; "sb" -> 340.dp; "a" -> 390.dp; "n" -> 350.dp; else -> 396.dp }
 
 @Composable
 internal fun PanelContent(st: XpState, k: String) {
     val p = st.play
     var sub by remember(k) { mutableStateOf(k) }
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = if (k == "q" || k == "m" || k == "dq") 12.dp else 4.dp, bottom = 10.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = if (k == "q" || k == "m" || k == "dq" || k == "sb") 12.dp else 4.dp, bottom = 10.dp)) {
         if (sub != k) Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             XpRoundIcon(Icons.Default.KeyboardArrowLeft, "Back", 26.dp) { sub = k }
-            Text(when (sub) { "speed" -> "Speed"; "sleep" -> "Sleep timer"; "info" -> "Info"; else -> "Audio & Subtitles" }, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(when (sub) { "speed" -> "Speed"; "sleep" -> "Sleep timer"; "info" -> "Info"; "sb" -> "Skip parts"; else -> "Audio & Subtitles" }, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         when (sub) {
             "q" -> {
@@ -610,6 +621,11 @@ internal fun PanelContent(st: XpState, k: String) {
                     (listOf(XpressPlayer.MAX, XpressPlayer.AUTO) + listOf(2160, 1440, 1080, 720, 480, 360, 240)).forEach { q -> tile(null, openName(q), "", p.opensIn == q) { p.chooseDefault(q); st.panel.close() } }
                 }
                 Text("Auto follows your internet. If a video doesn't have the size, the next lower one opens.", Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp), fontSize = 12.sp, lineHeight = 16.sp, color = XpSub)
+            }
+            "sb" -> {
+                Text("Skip by itself", Modifier.padding(start = 6.dp, bottom = 8.dp), fontSize = 13.sp, color = XpSub)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { XpressSkips.Kinds.forEach { (key, name, _) -> Opt(name, if (key in p.skipKinds) "on" else "off", key in p.skipKinds) { p.chooseSkip(key) } } }
+                Text("Viewers mark these parts. Uses SponsorBlock data from sponsor.ajay.app (CC BY-NC-SA 4.0).", Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp), fontSize = 12.sp, lineHeight = 16.sp, color = XpSub)
             }
             "a" -> AudioSubs(st)
             "n" -> {
@@ -639,6 +655,7 @@ internal fun PanelContent(st: XpState, k: String) {
                     if (st.full) tile(Icons.Default.AspectRatio, "Picture", listOf("original", "fill", "cinematic")[st.zoom.step]) { st.zoom.free = false; st.zoom.step = (st.zoom.step + 1) % 3 }
                     if (PipState.supported(ctx)) tile(Icons.Default.PictureInPictureAlt, "Small window", "") { st.panel.drop(); (ctx as? Activity)?.let { PipState.enter(it, p.player.videoSize) } }
                     tile(Icons.Default.Repeat, "Repeat", if (p.repeat) on else off) { p.chooseRepeat(!p.repeat) }
+                    tile(Icons.Default.SkipNext, "Skip parts", if (p.skipKinds.isEmpty()) off else on) { sub = "sb" }
                     tile(Icons.Default.Info, "Info", "") { sub = "info" }
                 }
             }

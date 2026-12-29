@@ -37,9 +37,10 @@ import kotlin.math.roundToInt
 class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, private val store: XpressStore) {
     companion object { const val MAX = -1; const val AUTO = 0 }
 
+    private val sounds get() = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     val player: ExoPlayer = ExoPlayer.Builder(ctx)
         .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(20_000, 50_000, 1_000, 2_000).build())
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+        .setAudioAttributes(sounds, true)
         .setHandleAudioBecomingNoisy(true)
         .setSeekBackIncrementMs(10_000).setSeekForwardIncrementMs(10_000)
         .build()
@@ -91,11 +92,18 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // We asked to play and Android refused the sound at once: play without asking for it.
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS && polite && System.currentTimeMillis() - askedAt < 1_200) {
+                ActLog.add("XPRESS", "sound refused by Android (mode ${audio.mode}) · playing anyway")
+                scope.launch { polite = false; player.setAudioAttributes(sounds, false); player.play() }
+            }
+        }
         override fun onPlaybackStateChanged(state: Int) {
             loading = state == Player.STATE_BUFFERING
             ended = state == Player.STATE_ENDED
             if (state == Player.STATE_READY) sound()
-            if (state == Player.STATE_READY) durMs = player.duration.coerceAtLeast(0)
+            if (state == Player.STATE_READY) { durMs = player.duration.coerceAtLeast(0); loadSkips() }
             if (state == Player.STATE_ENDED) savePlace()
         }
         override fun onRenderedFirstFrame() {
@@ -128,18 +136,57 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         scope.launch {
             var n = 0
             while (isActive) {
-                delay(500)
+                delay(250); skipNow(); delay(250)
                 if (item == null) continue
+                skipNow()
+                if (!polite && !onCall()) askSound()   // the call is over
                 posMs = player.currentPosition; bufMs = player.bufferedPosition
                 if (playing && ++n % 20 == 0) savePlace()
             }
         }
     }
 
+    // ── sound during a call ──
+    // While someone is on a call many phones (Motorola and other plain Androids) refuse the sound to any app that asks for
+    // it, and a player that asks then never starts. During a call Xpress plays beside it without asking.
+    private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+    private var polite = true
+    private var askedAt = 0L
+    private fun onCall() = audio.mode.let { it == android.media.AudioManager.MODE_IN_CALL || it == android.media.AudioManager.MODE_IN_COMMUNICATION }
+    private fun askSound() {
+        val want = !onCall()
+        if (want != polite) { polite = want; player.setAudioAttributes(sounds, want); ActLog.add("XPRESS", if (want) "call over · sound shared as usual" else "on a call · playing beside it") }
+    }
+    private fun go() { askSound(); askedAt = System.currentTimeMillis(); player.play() }
+
+    // ── skipping marked parts ──
+    var skips by mutableStateOf<List<XpSkip>>(emptyList()); private set
+    /** Kinds that are skipped by themselves. */
+    var skipKinds by mutableStateOf(store.skips); private set
+    /** What was skipped just now, for "Undo". */
+    var skipped by mutableStateOf<XpSkip?>(null); private set
+    private val kept = HashSet<XpSkip>()
+    private var skipJob: Job? = null
+    fun chooseSkip(kind: String) { skipKinds = if (kind in skipKinds) skipKinds - kind else skipKinds + kind; store.skips = skipKinds; loadSkips() }
+    fun undoSkip() { val s = skipped ?: return; kept += s; skipped = null; seekTo(s.from) }
+    private fun loadSkips() {
+        val v = item ?: return
+        if (skips.isNotEmpty() || skipKinds.isEmpty() || v.kind != XpKind.VIDEO || v.live || durMs <= 0 || skipJob?.isActive == true) return
+        skipJob = scope.launch { val l = XpressSkips.of(v.id, durMs); if (item?.id == v.id) skips = l }
+    }
+    private fun skipNow() {
+        if (!playing || skipKinds.isEmpty()) return
+        val at = player.currentPosition
+        val s = skips.firstOrNull { it.kind in skipKinds && it !in kept && at >= it.from && at < it.to - 700 } ?: return
+        skipped = s; seekTo(if (durMs > 0) s.to.coerceAtMost(durMs - 100) else s.to)
+        scope.launch { delay(5_000); if (skipped === s) skipped = null }
+    }
+
     fun open(v: XpItem, repeat: Boolean = false) {
-        if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) player.seekTo(0); player.play(); return }
+        if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) player.seekTo(0); go(); return }
         savePlace()
         item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; quality = store.quality; speed = 1f; lang = ""; held = null
+        skipJob?.cancel(); skips = emptyList(); skipped = null; kept.clear()
         subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f
         MusicPlayer.pauseForVideo()
         load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
@@ -166,7 +213,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             player.setMediaSource(f.source, at.coerceAtLeast(0))
             player.repeatMode = if (loop || repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             player.setPlaybackSpeed(speed)
-            player.prepare(); player.play()
+            player.prepare(); go()
         }
     }
 
@@ -256,7 +303,12 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
 
     // ───────────── controls ─────────────
 
-    fun toggle() { if (ended) { player.seekTo(0); player.play() } else if (player.playWhenReady) player.pause() else player.play() }
+    fun toggle() {
+        if (ended) { player.seekTo(0); go() }
+        // Held back by another app's sound (a call that just started): the tap means "play".
+        else if (player.playWhenReady && player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) { polite = false; player.setAudioAttributes(sounds, false); player.play() }
+        else if (player.playWhenReady) player.pause() else go()
+    }
     fun seekTo(ms: Long) { posMs = ms; player.seekTo(ms) }
     fun jump(ms: Long) = seekTo((player.currentPosition + ms).coerceIn(0, if (durMs > 0) durMs else Long.MAX_VALUE))
     fun pause() { savePlace(); player.pause() }

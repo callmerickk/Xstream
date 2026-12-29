@@ -1,3 +1,11 @@
+Xstream 0.9.68
+
+• Xpress opens with your last profile by itself. Change it under You > Switch, on the same profile page as Xstream. Xstream keeps its own last profile.
+• Xpress skips sponsors, self promotion and like-and-subscribe reminders by itself, with Undo. Choose what to skip under You > Skip sponsors. Uses SponsorBlock data.
+• Fixed: Xpress videos didn't start during a call on some phones, such as Motorola.
+
+---
+
 Xstream 0.9.67
 
 • Xpress Home: each big card shows its whole picture with the title underneath, cards no longer cover each other, and swiping is smoother.

@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.68", "29 Dec 2026", "Xpress: your profile, sponsor skipping, calls", listOf(
+        "Xpress opens with your last profile by itself. Change it under You > Switch, on the same profile page as Xstream. Xstream keeps its own last profile",
+        "Xpress skips sponsors, self promotion and like-and-subscribe reminders by itself, with Undo. Choose what to skip under You > Skip sponsors. Uses SponsorBlock data",
+        "Fixed: Xpress videos didn't start during a call on some phones, such as Motorola",
+    )),
     Release("0.9.67", "29 Dec 2026", "Xpress: cards, panels and full channels", listOf(
         "Xpress Home: each big card shows its whole picture with the title underneath, cards no longer cover each other, and swiping is smoother",
         "Xpress: pull the small player down to close it",

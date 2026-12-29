@@ -36,5 +36,11 @@ class XpressStore(ctx: Context, profileId: String) {
     /** The quality every video opens in: [XpressPlayer.MAX], [XpressPlayer.AUTO] or a size (720). */
     var quality: Int get() = prefs.getInt("quality", XpressPlayer.MAX); set(v) { prefs.edit().putInt("quality", v).apply() }
 
-    private companion object { val io = CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    /** Which marked parts are skipped by themselves (see [XpressSkips.Kinds]); empty = none. */
+    var skips: Set<String> get() = prefs.getStringSet("skips", null)?.toSet() ?: XpressSkips.Start; set(v) { prefs.edit().putStringSet("skips", HashSet(v)).apply() }
+
+    companion object {
+        /** A profile's last watched videos, without opening its store (the profile page). */
+        fun peek(ctx: Context, profileId: String): List<XpSeen> = runCatching { Api.json.decodeFromString(Data.serializer(), File(File(ctx.filesDir, "xpress"), profileId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json").readText()).seen }.getOrDefault(emptyList())
+ private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO) }
 }

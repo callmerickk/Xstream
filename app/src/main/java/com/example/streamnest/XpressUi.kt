@@ -204,7 +204,7 @@ internal class XpState(val scope: CoroutineScope, val store: XpressStore, val pl
 // ───────────── the app ─────────────
 
 @Composable
-fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit: () -> Unit) {
+fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: XpItem? = null, onStarted: () -> Unit = {}, onSwitch: () -> Unit = {}, onExit: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var ready by remember(profileId) { mutableStateOf(false) }
@@ -212,6 +212,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
     if (!ready) { Box(Modifier.fillMaxSize().background(XpBg)); return }
     val st = remember(profileId) { XpressStore(ctx.applicationContext, profileId).let { XpState(scope, it, XpressPlayer(ctx.applicationContext, scope, it)) } }
     DisposableEffect(st) { onDispose { st.play.release() } }
+    LaunchedEffect(start) { if (start != null) { st.open(start); onStarted() } }   // a video tapped on the profile page
     // Pressing Home pauses the video (background play isn't in this version).
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, st) {
@@ -284,7 +285,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, onExit:
                             0 -> HomeTab(st)
                             1 -> ShortsTab(st, active = !st.big, surface = surface)
                             2 -> SubsTab(st)
-                            else -> YouTab(st, profileName, vm)
+                            else -> YouTab(st, profileName, vm) { st.play.close(); onSwitch() }
                         }
                         is XpRoute.Search -> SearchPage(st, p.q)
                         is XpRoute.Channel -> ChannelPage(st, p)
@@ -617,7 +618,7 @@ private fun SubsTab(st: XpState) {
 }
 
 @Composable
-private fun YouTab(st: XpState, name: String, vm: AppViewModel?) {
+private fun YouTab(st: XpState, name: String, vm: AppViewModel?, onSwitch: () -> Unit) {
     val acct by MusicAccount.current.collectAsState()
     val seen by st.store.seen.collectAsState()
     val ctx = LocalContext.current
@@ -628,18 +629,14 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?) {
             Row(Modifier.padding(16.dp).fillMaxWidth().xpGlass(RoundedCornerShape(26.dp), Color(0x801A1214)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 val p = vm?.current?.collectAsState()?.value
                 if (vm != null && p != null) ProfileAvatar(vm, p, 64.dp) else Icon(Icons.Default.AccountCircle, null, Modifier.size(64.dp), tint = XpSub)
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text(name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Column(Modifier.weight(1f).padding(start = 14.dp, end = 10.dp)) {
+                    Text(name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (acct.signedIn) acct.label.ifBlank { "Signed in with Google" } else "Not signed in", fontSize = 13.sp, color = XpSub)
                 }
+                if (vm != null) GlassPill("Switch", null, height = 38.dp, onClick = onSwitch)
             }
-            // The one setting: how videos open.
-            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(62.dp).grows(st.panel, "dq").press(0.98f) { st.panel.toggle("dq") }.xpGlass(RoundedCornerShape(22.dp), Color(0x801A1214)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.HighQuality, null, Modifier.size(24.dp))
-                Text("Default quality", Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(openName(st.play.opensIn), fontSize = 14.sp, color = XpSub)
-                Icon(Icons.Default.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(20.dp), tint = XpSub)
-            }
+            SettingRow(st, "dq", Icons.Default.HighQuality, "Default quality", openName(st.play.opensIn))
+            SettingRow(st, "sb", Icons.Default.SkipNext, "Skip sponsors", if (st.play.skipKinds.isEmpty()) "Off" else "On")
             if (!acct.signedIn) SignInCard(st, "Sign in to bring your Home, subscriptions, playlists, liked videos and history.")
             else {
                 Shelf(st, "History", st.feed("history") { XpressApi.browse("FEhistory") }, "FEhistory")
@@ -657,6 +654,17 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?) {
             Spacer(Modifier.height(190.dp))
         }
     } }
+}
+
+/** A setting: its choices grow out of the row. */
+@Composable
+private fun SettingRow(st: XpState, key: String, icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, now: String) {
+    Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp).fillMaxWidth().height(60.dp).grows(st.panel, key).press(0.98f) { st.panel.toggle(key) }.xpGlass(RoundedCornerShape(22.dp), Color(0x801A1214)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(24.dp))
+        Text(name, Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(now, fontSize = 14.sp, color = XpSub)
+        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(20.dp), tint = XpSub)
+    }
 }
 
 @Composable
