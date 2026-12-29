@@ -60,6 +60,9 @@ object Feature {
      *  (XcCalls.kt, XcCallUi.kt, xconnect/XcCallCore.kt). Off = no call buttons do anything new, no inbox listener,
      *  nothing rings. Xstream only for now. Phone only. */
     val xcCalls: Boolean = on("xcCalls") && !BuildConfig.IS_TV
+    /** Xpress (XpressActivity.kt): YouTube videos in their own app inside Xstream, with its own icon. Off = the Activity closes
+     *  at once and nothing else runs. Xstream only for now. Phone only. */
+    val xpress: Boolean = on("xpress") && !BuildConfig.IS_TV
     /** 0.9.1: "What do you like to watch?" once per profile + Anime / K-Drama rows on Home (Taste.kt). */
     val tasteRows: Boolean = on("tasteRows")
     /** 0.9.1: "What do you love watching?" title picker once per profile, after the taste step (TastePick.kt). */

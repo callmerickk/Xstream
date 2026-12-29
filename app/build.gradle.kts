@@ -36,10 +36,12 @@ android {
         minSdk = 24
         targetSdk = 34
         // 0.9.6: one code for both phone APKs (arm64 and arm32): a phone only ever installs the one for its own ABI.
-        versionCode = 123
-        versionName = "0.9.61"
+        versionCode = 124
+        versionName = "0.9.62"
         brand.forEach { (k, v) -> buildConfigField("String", k, "\"$v\"") }
         buildConfigField("boolean", "IS_BETA", brandBeta.toString())
+        // Only the emulator check (.github/workflows/smoke.yml) sets this; false in every APK people get.
+        buildConfigField("boolean", "SMOKE", project.hasProperty("smokeTest").toString())
         manifestPlaceholders["brandName"] = brand.getValue("BRAND_NAME")
         manifestPlaceholders["inviteScheme"] = brand.getValue("INVITE_SCHEME")
         manifestPlaceholders["inviteHost"] = brand.getValue("INVITE_HOST")

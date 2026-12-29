@@ -158,5 +158,30 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- Xpress (XpressActivity.kt): YouTube videos in their own app, with their own icon, like Xconnect. -->
+        <activity
+            android:name="com.example.streamnest.XpressActivity"
+            android:taskAffinity="${applicationId}.xpress"
+            android:label="Xpress"
+            android:icon="@mipmap/ic_xpress"
+            android:roundIcon="@mipmap/ic_xpress_round"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density|fontScale|keyboard|navigation"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="true"
+            android:theme="@style/Theme.StreamX" />
+        <activity-alias
+            android:name="com.example.streamnest.XpressLauncher"
+            android:targetActivity="com.example.streamnest.XpressActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Xpress"
+            android:icon="@mipmap/ic_xpress"
+            android:roundIcon="@mipmap/ic_xpress_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

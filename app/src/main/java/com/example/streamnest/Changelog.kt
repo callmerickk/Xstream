@@ -13,10 +13,17 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-    Release("0.9.61", "29 Dec 2026", "Fewer skipped songs", listOf(
+    Release("0.9.62", "29 Dec 2026", "Fewer skipped songs", listOf(
         "Music: when the internet is slow, the song waits and tries again instead of being skipped",
         "Music: one song that YouTube refuses no longer slows down the others, and the backup answers faster",
         "Music: the fade between songs no longer repeats a bit of the ending",
+    )),
+    Release("0.9.61", "29 Dec 2026", "Xpress: videos and Shorts", listOf(
+        "Xpress is new: videos and Shorts in their own app inside Xstream. Open it from Library, or from its own icon",
+        "Videos start in the best quality your screen can show. Choose Auto and the quality follows your internet, without reloading",
+        "Double-tap to skip 10 seconds, change the speed or audio language, go full screen, or keep watching in the small player while you browse",
+        "Sign in with Google to bring your subscriptions, playlists, liked videos and history. It's the same sign-in as Music",
+        "This is the first version. Comments, captions and downloads come later",
     )),
     Release("0.9.60", "29 Dec 2026", "Songs that flow into each other", listOf(
         "Music: songs fade into each other, by themselves and when you skip. Set the length or turn it off in Sound",
@@ -889,10 +896,17 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
-    Release("0.9.61", "29 Dec 2026", "Music sources: slow internet is not a missing song (versionCode 123)", listOf(
+    Release("0.9.62", "29 Dec 2026", "Music sources: slow internet is not a missing song (versionCode 124)", listOf(
         "MusicChain.Unplayable.net: a timeout is retried (2-10 s, 8 times, new connections), never skipped; warmNext doesn't count it",
         "YtDirect.streamRefused: per song; the client rests 30 min only after 2 songs in 10 min (was 6 h after one). JioSaavn before signed-in; SimpMusic audio left out",
         "MusicFade: learned start lag and one alignment seek (was 684-709 ms behind)",
+    )),
+    Release("0.9.61", "29 Dec 2026", "Xpress: videos and Shorts", listOf(
+        "Feature.xpress (phone, Xstream only): XpressActivity (own task and launcher icon), Library tile, shortcut on the Xstream icon",
+        "XpressApi: YouTube's web pages read as data (search, home, channel, playlist, next); advert slots skipped; signed out = our own mix of the week's top videos",
+        "XpressSource: YtDirect one client at a time, all H.264 sizes (VP9 above 1080p) and audio languages in one DASH manifest, then YtDirect.resolve; 403 = client left out 30 min",
+        "XpressPlayer: starts at the best size for the screen, Auto = adaptive override in the same item; XPRESS lines in the log",
+        "Sign-in = MusicAccount's cookie (www.youtube.com origin); smoke.yml -PsmokeTest opens Xpress and saves screenshots to smoke-shots",
     )),
     Release("0.9.60", "29 Dec 2026", "MusicFade, LetterWord, OpenRouter (versionCode 122)", listOf(
         "MusicFade.kt: second ExoPlayer plays the song's tail (same audio session), main player goes on with equal-power ramps; fallback fade-out; skip fades via MediaSession.Callback and MusicFade.skip; off in rooms, videos, repeat one",

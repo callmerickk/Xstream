@@ -119,7 +119,7 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
                     // Both play the same song now, the second one silent. It must be at the same place, or a bit of the song
                     // is heard twice.
                     val behind = main.currentPosition - t.currentPosition
-                    if (!aligned) { aligned = true; lag = (lag + behind).coerceIn(0L, 1_300L); prefs(ctx).edit().putLong("fadeLag", lag).apply() 
+                    if (!aligned) { aligned = true; lag = (lag + behind).coerceIn(0L, 1_300L); prefs(ctx).edit().putLong("fadeLag", lag).apply()
                         if (kotlin.math.abs(behind) > 60L) { mark = main.currentPosition + 120L; since = now; t.seekTo(mark); return 12L } }
                     cross(t)
                 } else if (now - since > 2_500L) { MusicLog.add("fade: the second player didn't start in time, only fading out"); dropTail(); phase = -1 }

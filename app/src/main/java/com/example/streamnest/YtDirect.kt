@@ -283,6 +283,7 @@ object YtDirect {
         val status = (ps?.get("status") as? JsonPrimitive)?.contentOrNull
         if (status != "OK") {
             val reason = (ps?.get("reason") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            if (reason.isNotBlank()) playReason[videoId] = reason
             ActLog.add("MUSIC", "$videoId · $tag${c.name} · $status · ${reason.take(80)}")
             when (status) {
                 "LOGIN_REQUIRED" -> if (tag.isEmpty() && (reason.contains("bot", true) || reason.contains("confirm", true))) blockedUntil = System.currentTimeMillis() + 30_000L
@@ -474,6 +475,23 @@ object YtDirect {
         ActLog.add("MUSIC", "$videoId · signed-in · no audio in ${System.currentTimeMillis() - t0} ms")
         null
     }
+
+    // ── Xpress (XpressSource.kt): the same requests, one client at a time ──
+    /** YouTube's own words for the last refusal of a video ("Private video", "Sign in to confirm your age"…). */
+    val playReason = java.util.concurrent.ConcurrentHashMap<String, String>()
+    val clientNames: List<String> get() = clients.map { it.name }
+    /** One client's user agent and "streamingData" for a video, or null when it refuses or takes over 6 s. */
+    suspend fun streamsFrom(name: String, videoId: String): Pair<String, JsonObject>? = withContext(Dispatchers.IO) {
+        val c = clients.firstOrNull { it.name == name } ?: return@withContext null
+        if (blocked()) return@withContext null
+        val (key, visitor) = watchConfig(videoId)
+        val sd = kotlinx.coroutines.withTimeoutOrNull(CLIENT_MS) {
+            try { streamingDataNow(c, videoId, key, visitor) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        }
+        sd?.let { c.ua to it }
+    }
+    /** The link (or one of its backup servers) that answers, or null. */
+    suspend fun aliveLink(url: String, ua: String): String? = withContext(Dispatchers.IO) { alive(url, ua) }
 
     data class Format(
         val itag: Int, val url: String, val mime: String, val codecs: String, val bitrate: Int,

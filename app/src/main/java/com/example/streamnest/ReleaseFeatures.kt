@@ -20,6 +20,7 @@ object ReleaseFeatures {
 
     // Xstream 0.9.37 (Xconnect calls v1 + X3): this version's new features.
     private val xstream = buildList {
+        if (Feature.xpress) add(NewFeature("xpress61", "Xpress", "Videos and Shorts in their own app. Open it from Library or its own icon, and sign in with Google to bring your subscriptions and playlists.", Demo.GENERIC))
         if (Feature.xcCalls) add(NewFeature("xconnectCalls1", "Call your friends", "Voice and video calls in Xconnect: tap the phone or camera in a chat, or New call in Calls. Encrypted between the phones. Your friend's phone rings while the app is open on it.", Demo.GENERIC))
         if (Feature.xconnect) add(NewFeature("xconnect41", "Xconnect: one app, new look", "The same chats and friends inside Xstream and from its own icon, with stickers, voice notes, and video you can turn on or off in any call.", Demo.GENERIC))
     }
