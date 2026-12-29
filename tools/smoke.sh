@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs the APK on the emulator, opens Xstream, and reports any crash as a GitHub annotation.
 adb install -r app/build/outputs/apk/phone/debug/*.apk
+adb shell setprop debug.hwui.renderer skiavk
 adb logcat -c
 adb shell am start -n com.example.xstream/com.example.streamnest.MainActivity
 sleep 30
