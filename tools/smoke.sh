@@ -37,6 +37,7 @@ adb shell input swipe $((H/2)) $((W*70/100)) $((H/2)) $((W*20/100)) 250; sleep 2
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 3; adb shell input keyevent BACK; sleep 2
 adb shell input tap $((W/2-$(dp 32))) $((H-$(dp 80))); sleep 12; shot 6-shorts
 adb shell input tap $((W/2+$(dp 95))) $((H-$(dp 80))); sleep 3; shot 7-you
+adb devices | grep -q emulator || { echo "::warning title=Smoke::the emulator died"; exit 0; }
 adb logcat -d -s XPRESS > xpress.txt || true
 adb logcat -d -b crash > crash.txt || true
 adb logcat -d | grep -E "AndroidRuntime|FATAL|Caused by|Exception|^.*\tat " | head -150 > logcat.txt || true
