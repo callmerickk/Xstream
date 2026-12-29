@@ -1,0 +1,19 @@
+"""Writes the launcher aliases of the logo chooser (FamilyIcons.kt) into app/src/brand/phone/AndroidManifest.xml. Run after changing a list."""
+CLASSIC = [('signal', 'IconSignalX', 'ic_launcher_signal'), ('forward', 'IconForwardX', 'ic_launcher_forward'), ('weave', 'IconRibbonWeave', 'ic_launcher_weave'), ('mono', 'IconSxMonogram', 'ic_launcher_mono'), ('screen', 'IconPlayScreen', 'ic_launcher_screen'), ('spark', 'IconSparkX', 'ic_launcher_spark'), ('red', 'IconRedGlow', 'ic_launcher_red'), ('ribbon', 'IconRibbonX', 'ic_launcher_ribbon'), ('halo', 'IconHaloPlay', 'ic_launcher_halo')]
+NEW = [('reel', 'Icon3dReel', 'ic_art_reel'), ('clapper', 'Icon3dClapper', 'ic_art_clapper'), ('projector', 'Icon3dProjector', 'ic_art_projector'), ('popcorn', 'Icon3dPopcorn', 'ic_art_popcorn'), ('tv', 'Icon3dTv', 'ic_art_tv'), ('phones', 'Icon3dPhones', 'ic_art_phones'), ('vinyl', 'Icon3dVinyl', 'ic_art_vinyl'), ('chip', 'Icon3dChip', 'ic_art_chip'), ('bubble', 'Icon3dBubble', 'ic_art_bubble'), ('rocket', 'Icon3dRocket', 'ic_art_rocket'), ('gauge', 'Icon3dGauge', 'ic_art_gauge'), ('music', 'IconFamMusic', 'ic_music_x'), ('xpress', 'IconFamXpress', 'ic_xpress'), ('xconnect', 'IconFamXconnect', 'ic_xconnect')]
+def alias(name, target, label, icon):
+    rnd = icon if icon.startswith("ic_art_") else icon + "_round"
+    return f"""        <activity-alias android:name="com.example.streamnest.{name}" android:targetActivity="com.example.streamnest.{target}" android:enabled="false"
+            android:exported="true" android:label="{label}" android:icon="@mipmap/{icon}" android:roundIcon="@mipmap/{rnd}">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+"""
+F = "app/src/brand/phone/AndroidManifest.xml"
+A, B = "        <!-- FAMILY-ICONS start (tools/family-icons.py) -->\n", "        <!-- FAMILY-ICONS end -->\n"
+s = open(F).read()
+if A in s: s = s[:s.index(A)] + s[s.index(B) + len(B):]
+out = "".join(alias(n, "MainActivity", "@string/app_name", m) for _, n, m in NEW)
+out += "".join(alias("Xp" + n, "XpressActivity", "Xpress", m) for i, n, m in CLASSIC + NEW if i != "xpress")
+out += "".join(alias("Xc" + n, "XconnectActivity", "Xconnect", m) for i, n, m in CLASSIC + NEW if i != "xconnect")
+i = s.index("    </application>")
+open(F, "w").write(s[:i] + A + out + B + s[i:])

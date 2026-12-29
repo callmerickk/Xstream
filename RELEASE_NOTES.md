@@ -1,3 +1,11 @@
+Xstream 0.9.75
+
+• Eleven new 3D logos, each with the X: film reel, clapper, projector, popcorn, TV, headphones, gold vinyl, chip, dark chat, rocket and speed.
+• Any logo for any app: Settings > Layout > App Icon. Pick Xstream, Music, Xpress or Xconnect, then tap a logo.
+• Reset all logos puts every app's own logo back.
+
+---
+
 Xstream 0.9.74
 
 • Surf UI: Xstream Music has a new player. The song's cover melts behind it, the sticks glow in its colour and turn with the posters, a flick deals several posters, and Up next · Lyrics · Related grow out of their pill with your finger. The equaliser, song fade and speed are under ⋮.

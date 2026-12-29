@@ -106,7 +106,6 @@ object XcColors {
 
 /** Launcher entry and the "Xconnect" shortcut on the Xstream icon, following Feature.xconnect. */
 object XconnectSetup {
-    private const val ALIAS = "com.example.streamnest.XconnectLauncher"
     private const val SHORTCUT = "xconnect"
 
     fun intent(ctx: Context) = Intent(ctx, XconnectActivity::class.java).apply {
@@ -117,21 +116,16 @@ object XconnectSetup {
     fun apply(ctx: Context) {
         if (BuildConfig.IS_TV) return
         val on = Feature.xconnect
-        runCatching {
-            val pm = ctx.packageManager
-            val cn = ComponentName(ctx.packageName, ALIAS)
-            // Off: hide the launcher entry. On: back to the manifest default (enabled).
-            val want = if (on) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            if (pm.getComponentEnabledSetting(cn) != want) pm.setComponentEnabledSetting(cn, want, PackageManager.DONT_KILL_APP)
-        }
+        // Off: no launcher entry. On: the one with the chosen logo (FamilyIcons).
+        FamilyIcons.launchers(ctx, FamApp.XCONNECT, on)
         if (!on) { runCatching { ShortcutManagerCompat.removeDynamicShortcuts(ctx, listOf(SHORTCUT)) }; return }
+        shortcut(ctx)
+    }
+
+    fun shortcut(ctx: Context) {
+        if (BuildConfig.IS_TV || !Feature.xconnect) return
         runCatching {
-            val info = ShortcutInfoCompat.Builder(ctx, SHORTCUT)
-                .setShortLabel("Xconnect").setLongLabel("Xconnect")
-                .setIcon(IconCompat.createWithResource(ctx, R.mipmap.ic_xconnect))
-                .setIntent(intent(ctx)).build()
-            ShortcutManagerCompat.pushDynamicShortcut(ctx, info)
-            ShortcutManagerCompat.updateShortcuts(ctx, listOf(info))
+            FamilyIcons.publish(ctx, ShortcutInfoCompat.Builder(ctx, SHORTCUT).setShortLabel("Xconnect").setLongLabel("Xconnect").setIntent(intent(ctx)), FamApp.XCONNECT)
         }
     }
 }

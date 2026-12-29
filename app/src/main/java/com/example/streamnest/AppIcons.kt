@@ -7,23 +7,44 @@ import android.content.Intent
 import android.content.pm.PackageManager
 
 /** Launcher icon choices. Each one is an <activity-alias> in AndroidManifest.xml. */
-data class AppIconOpt(val id: String, val alias: String, val label: String, val res: Int)
+data class AppIconOpt(val id: String, val alias: String, val label: String, val res: Int, val mip: Int = R.mipmap.ic_launcher_signal)
 
 object AppIcons {
-    val all = listOf(
-        AppIconOpt("signal", "IconSignalX", "Signal X", R.drawable.logo_signal),
-        AppIconOpt("forward", "IconForwardX", "Forward X", R.drawable.logo_forward),
-        AppIconOpt("weave", "IconRibbonWeave", "Ribbon Weave", R.drawable.logo_weave),
-        AppIconOpt("mono", "IconSxMonogram", "SX Monogram", R.drawable.logo_mono),
-        AppIconOpt("screen", "IconPlayScreen", "Play Screen", R.drawable.logo_screen),
-        AppIconOpt("spark", "IconSparkX", "Spark X", R.drawable.logo_spark),
-        AppIconOpt("red", "IconRedGlow", "Red Glow", R.drawable.logo_mark),
-        AppIconOpt("ribbon", "IconRibbonX", "Ribbon X", R.drawable.logo_ribbon),
-        AppIconOpt("halo", "IconHaloPlay", "Halo Play", R.drawable.logo_halo),
+    private val classic = listOf(
+        AppIconOpt("signal", "IconSignalX", "Signal X", R.drawable.logo_signal, R.mipmap.ic_launcher_signal),
+        AppIconOpt("forward", "IconForwardX", "Forward X", R.drawable.logo_forward, R.mipmap.ic_launcher_forward),
+        AppIconOpt("weave", "IconRibbonWeave", "Ribbon Weave", R.drawable.logo_weave, R.mipmap.ic_launcher_weave),
+        AppIconOpt("mono", "IconSxMonogram", "SX Monogram", R.drawable.logo_mono, R.mipmap.ic_launcher_mono),
+        AppIconOpt("screen", "IconPlayScreen", "Play Screen", R.drawable.logo_screen, R.mipmap.ic_launcher_screen),
+        AppIconOpt("spark", "IconSparkX", "Spark X", R.drawable.logo_spark, R.mipmap.ic_launcher_spark),
+        AppIconOpt("red", "IconRedGlow", "Red Glow", R.drawable.logo_mark, R.mipmap.ic_launcher_red),
+        AppIconOpt("ribbon", "IconRibbonX", "Ribbon X", R.drawable.logo_ribbon, R.mipmap.ic_launcher_ribbon),
+        AppIconOpt("halo", "IconHaloPlay", "Halo Play", R.drawable.logo_halo, R.mipmap.ic_launcher_halo),
     )
+    /** 3D set (30 Dec 2026), phones only. Its launcher aliases are in the brand manifest, made by tools/family-icons.py. */
+    private val art = listOf(
+        AppIconOpt("reel", "Icon3dReel", "Film Reel", R.drawable.art_reel, R.mipmap.ic_art_reel),
+        AppIconOpt("clapper", "Icon3dClapper", "Clapper", R.drawable.art_clapper, R.mipmap.ic_art_clapper),
+        AppIconOpt("projector", "Icon3dProjector", "Projector", R.drawable.art_projector, R.mipmap.ic_art_projector),
+        AppIconOpt("popcorn", "Icon3dPopcorn", "Popcorn", R.drawable.art_popcorn, R.mipmap.ic_art_popcorn),
+        AppIconOpt("tv", "Icon3dTv", "Live TV", R.drawable.art_tv, R.mipmap.ic_art_tv),
+        AppIconOpt("phones", "Icon3dPhones", "Headphones", R.drawable.art_phones, R.mipmap.ic_art_phones),
+        AppIconOpt("vinyl", "Icon3dVinyl", "Gold Vinyl", R.drawable.art_vinyl, R.mipmap.ic_art_vinyl),
+        AppIconOpt("chip", "Icon3dChip", "Chip", R.drawable.art_chip, R.mipmap.ic_art_chip),
+        AppIconOpt("bubble", "Icon3dBubble", "Dark Chat", R.drawable.art_bubble, R.mipmap.ic_art_bubble),
+        AppIconOpt("rocket", "Icon3dRocket", "Rocket", R.drawable.art_rocket, R.mipmap.ic_art_rocket),
+        AppIconOpt("gauge", "Icon3dGauge", "Speed", R.drawable.art_gauge, R.mipmap.ic_art_gauge),
+        AppIconOpt("music", "IconFamMusic", "Music X", R.drawable.logo_signal, R.mipmap.ic_music_x),
+        AppIconOpt("xpress", "IconFamXpress", "Xpress X", R.drawable.logo_signal, R.mipmap.ic_xpress),
+        AppIconOpt("xconnect", "IconFamXconnect", "Xconnect X", R.drawable.logo_signal, R.mipmap.ic_xconnect),
+    )
+    val all = if (BuildConfig.IS_TV || BuildConfig.APPLICATION_ID != "com.example.xstream") classic else classic.take(1) + art + classic.drop(1)
     private const val PREFS = "app_icon"
 
     private fun cn(ctx: Context, o: AppIconOpt) = ComponentName(ctx.packageName, "com.example.streamnest.${o.alias}") // the class namespace, not the package (TV app = ...streamnest.tv)
+
+    /** The launcher entry that is on right now. */
+    fun component(ctx: Context): ComponentName = cn(ctx, all.firstOrNull { it.id == active(ctx) } ?: all.first())
 
     /** The icon the launcher shows right now. */
     fun active(ctx: Context): String {
@@ -94,6 +115,7 @@ object AppIcons {
         switchTo(activity, id)
         val target = all.first { it.id == id }
         val intent = Intent.makeRestartActivityTask(cn(activity, target))
+        activity.getSharedPreferences(PREFS, 0).edit().commit()   // what was just chosen is on disk before the app ends
         activity.startActivity(intent)
         activity.finishAffinity()
         Runtime.getRuntime().exit(0)

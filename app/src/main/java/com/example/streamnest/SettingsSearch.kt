@@ -49,7 +49,7 @@ val SettingsIndex = listOf(
     SettingEntry("Custom theme", "Pick your own two colours.", listOf("layout"), "color colour hex"),
     SettingEntry("AMOLED Black", "Pure black backgrounds for OLED screens.", listOf("layout"), "dark oled black"),
     SettingEntry("Navigation Bar", "Adaptive, always expanded or always compact.", listOf("layout"), "bottom bar nav capsule"),
-    SettingEntry("App Icon", "Red Glow, Ribbon X or Halo Play.", listOf("layout"), "logo launcher icon"),
+    SettingEntry("App Icon", "Any logo for Xstream, Music, Xpress and Xconnect, and reset.", listOf("layout"), "logo launcher icon reset xpress xconnect music"),
     SettingEntry("Home Layout", "Hero cards, row order and visibility.", listOf("layout", "homeLayout"), "home rows order hide"),
     SettingEntry("Show Hero Section", "Sliding cards at the top of Home.", listOf("layout", "homeLayout"), "hero deck cards"),
     SettingEntry("Trailers on cards", "Muted trailer on the card you stop at.", listOf("layout", "homeLayout"), "trailer youtube autoplay video"),

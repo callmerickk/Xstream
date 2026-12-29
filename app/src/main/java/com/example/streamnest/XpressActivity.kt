@@ -177,10 +177,8 @@ object XpressSetup {
     fun apply(ctx: android.content.Context) {
         if (!Feature.xpress) return
         runCatching {
-            androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(ctx, androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "xpress")
-                .setShortLabel("Xpress").setLongLabel("Xpress")
-                .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(ctx, R.mipmap.ic_xpress))
-                .setIntent(intent(ctx)).build())
+            FamilyIcons.publish(ctx, androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "xpress")
+                .setShortLabel("Xpress").setLongLabel("Xpress").setIntent(intent(ctx)), FamApp.XPRESS)
         }
     }
 }

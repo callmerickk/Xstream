@@ -566,7 +566,7 @@ internal fun DevCorner(vm: AppViewModel, onBack: () -> Unit) {
                     Text("The app's logo and the Home logo animation for everyone. Phones pick it up the next time ${Brand.NAME} opens; the app icon changes on the next fresh start (unless someone chose their own icon in Settings).",
                         fontSize = 13.sp, color = Color(0xFF9AA3B5))
                     Row(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AppIcons.all.forEach { o ->
+                        AppIcons.all.filterNot { it.id in setOf("music", "xpress", "xconnect") }.forEach { o ->
                             val on = o.id == logo
                             Column(Modifier.width(76.dp).clip(RoundedCornerShape(14.dp)).clickable { logo = o.id }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(o.res), o.label,

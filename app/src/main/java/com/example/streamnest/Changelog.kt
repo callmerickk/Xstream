@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.75", "30 Dec 2026", "3D logos for every app", listOf(
+        "Eleven new 3D logos, each with the X: film reel, clapper, projector, popcorn, TV, headphones, gold vinyl, chip, dark chat, rocket and speed",
+        "Any logo for any app: Settings > Layout > App Icon. Pick Xstream, Music, Xpress or Xconnect, then tap a logo",
+        "Reset all logos puts every app's own logo back",
+    )),
     Release("0.9.74", "30 Dec 2026", "Surf UI: the new Xstream Music", listOf(
         "Surf UI: Xstream Music has a new player. The song's cover melts behind it, the sticks glow in its colour and turn with the posters, a flick deals several posters, and Up next · Lyrics · Related grow out of their pill with your finger. The equaliser, song fade and speed are under ⋮",
         "Every song opens as sound. The round video button plays the music video upright over the whole phone with the words lighting up on it; Song | Video gives you the player from Xpress, with full screen, the edges for brightness and volume, hold for 2x and Up next",
@@ -985,6 +990,10 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.75", "30 Dec 2026", "Logo chooser for the family (versionCode 137)", listOf(
+        "FamilyIcons.kt: FamApp x AppIcons.all; Xc* / Xp* launcher aliases in the brand manifest (tools/family-icons.py); shortcuts carry setActivity(the alias that is on), pushed again after 2.5 s and re-enabled",
+        "art_*.webp are full 108 dp layers, ic_art_* the adaptive icons; rendered in Blender",
+    )),
     Release("0.9.69", "29 Dec 2026", "Surf UI theme (versionCode 131)", listOf(
         "SurfUi.kt: SurfBar (one Canvas, springs, drag to pick), SurfPublish/SurfChrome (sections hand their tabs to the bar), SurfPop (panel engine with the corner mark), SurfPanels host, SurfMusic / SurfXpress (sections as tabs 5 and 6)",
         "Theme key: texts[liquid] = surf; Liquid.on is true for it too, so Home deck, Me and player glass are Liquid's. Feature.surf switches it",

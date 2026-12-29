@@ -301,7 +301,7 @@ private fun LayoutPage(vm: AppViewModel, onBack: () -> Unit, open: (String) -> U
         }
         if (!BuildConfig.IS_TV) {
             SectionLabel("App Icon")
-            AppIconPicker()
+            if (BuildConfig.APPLICATION_ID == "com.example.xstream") FamilyIconPicker() else AppIconPicker()
         }
         SectionLabel("Home")
         SettingsCard {

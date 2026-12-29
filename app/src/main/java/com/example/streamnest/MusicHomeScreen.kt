@@ -25,17 +25,17 @@ private fun musicIntent(ctx: Context) = Intent(ctx, if (Feature.music) MusicActi
  */
 object MusicShortcut {
     private const val ID = "xstream_music"
-    private fun info(ctx: Context) = ShortcutInfoCompat.Builder(ctx, ID)
+    private fun info(ctx: Context) = builder(ctx).build()
+    private fun builder(ctx: Context) = ShortcutInfoCompat.Builder(ctx, ID)
         .setShortLabel("${Brand.NAME} Music").setLongLabel("${Brand.NAME} Music")
-        .setIcon(IconCompat.createWithResource(ctx, if (android.os.Build.VERSION.SDK_INT >= 26) R.mipmap.ic_music_x else R.drawable.ic_shortcut_music))
-        .setIntent(musicIntent(ctx)).build()
+        .setIcon(IconCompat.createWithResource(ctx, if (android.os.Build.VERSION.SDK_INT >= 26) FamilyIcons.icon(ctx, FamApp.MUSIC) else R.drawable.ic_shortcut_music))
+        .setIntent(musicIntent(ctx))
 
     /** Listed when the Xstream icon is held (phones only). */
     fun publish(ctx: Context) {
         if (BuildConfig.IS_TV || !Feature.music) return   // 0.9.1: Feature.music
-        runCatching { ShortcutManagerCompat.pushDynamicShortcut(ctx, info(ctx)) }
         // 0.9.18: a shortcut already on the home screen gets the new Music logo too (it kept the old one).
-        runCatching { ShortcutManagerCompat.updateShortcuts(ctx, listOf(info(ctx))) }
+        runCatching { FamilyIcons.publish(ctx, builder(ctx), FamApp.MUSIC) }
     }
 
     fun pin(ctx: Context) {
