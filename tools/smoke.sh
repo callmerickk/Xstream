@@ -14,10 +14,11 @@ MUSIC="$(top)"
 # Xpress: opening, Home, search, a video, Auto quality, Shorts (shots/ = screenshots, xpress.txt = its log lines).
 mkdir -p shots
 shot() { adb exec-out screencap -p > "shots/$1.png" || true; }
+adb shell settings put global animator_duration_scale 1; adb shell settings put global transition_animation_scale 1; adb shell settings put global window_animation_scale 1
 adb shell am force-stop com.example.xstream; sleep 2
 adb shell am start -n com.example.xstream/com.example.streamnest.XpressActivity
-sleep 3; shot 0-opening; sleep 1; shot 1-opening
-sleep 16; shot 2-home
+for i in 1 2 3 4 5 6 7 8; do sleep 0.3; shot 0-opening-$i; done
+sleep 14; shot 2-home
 XPRESS="$(top)"
 SIZE=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); W=${SIZE%x*}; H=${SIZE#*x}
 adb shell input tap $((W/2)) $((H*35/100)); sleep 25; shot 3-watch

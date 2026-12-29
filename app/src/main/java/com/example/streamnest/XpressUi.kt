@@ -261,8 +261,9 @@ private fun TopBar(st: XpState) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().height(54.dp).padding(start = 14.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         XpressLogo(32.dp)
         Spacer(Modifier.width(8.dp))
-        Text("X", fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 21.sp, color = XpRed)
-        Text("press", Modifier.weight(1f), fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = (-0.5).sp)
+        Text(androidx.compose.ui.text.buildAnnotatedString {
+            pushStyle(androidx.compose.ui.text.SpanStyle(color = XpRed)); append("X"); pop(); append("press")
+        }, Modifier.weight(1f), fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = (-0.8).sp)
         RoundIcon(Icons.Default.Search, "Search") { st.go(Page.Find) }
     }
 }
@@ -671,7 +672,10 @@ private fun SignInPage(st: XpState, profileId: String) {
 private fun MiniPlayer(st: XpState, v: XpItem, surface: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Color(0xFF212121))) {
         Row(Modifier.height(60.dp).press(0.985f) { st.big = true }, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(107.dp).fillMaxHeight().background(Color.Black), Alignment.Center) { FitVideo(st.play.ratio) { surface() } }
+            Box(Modifier.width(107.dp).fillMaxHeight().background(Color.Black), Alignment.Center) {
+                FitVideo(st.play.ratio) { surface() }
+                if (!st.play.firstFrame) AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(v.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(v.channel, fontSize = 12.sp, color = XpSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
