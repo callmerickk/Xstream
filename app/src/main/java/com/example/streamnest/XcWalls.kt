@@ -70,7 +70,7 @@ object XcWalls {
 
     /** Null = it worked, else why not. */
     suspend fun fromUri(ctx: Context, chat: String, u: Uri): String? = withContext(Dispatchers.IO) {
-        runCatching { ctx.contentResolver.openInputStream(u)?.use { take(ctx, chat, it) } ?: "Couldn't read that file" }.getOrDefault("Couldn't read that file")
+        runCatching { ctx.contentResolver.openInputStream(u)?.use { take(ctx, chat, it) } ?: "Couldn't read that file" }.getOrElse { ActLog.add("XC", "chat background: file not read: ${it.javaClass.simpleName} ${it.message?.take(100)}"); "Couldn't read that file" }
     }
     suspend fun fromLink(ctx: Context, chat: String, link: String): String? = withContext(Dispatchers.IO) {
         val u = link.trim()
