@@ -677,7 +677,7 @@ fun SurfXpress(vm: AppViewModel, onExit: () -> Unit) {
         c?.addOnPictureInPictureModeChangedListener(l)
         onDispose { c?.removeOnPictureInPictureModeChangedListener(l); XpressPip.on.value = false; if (a != null && before != null) a.requestedOrientation = before }
     }
-    CompositionLocalProvider(LocalSurf provides true) { XpressApp(p?.id ?: "p1", p?.name ?: "You", vm, onExit) }
+    CompositionLocalProvider(LocalSurf provides true) { XpressApp(p?.id ?: "p1", p?.name ?: "You", vm, onExit = onExit) }
 }
 
 /** Small tabs inside a panel: the white pill springs to the one you tap. */

@@ -705,7 +705,7 @@ private fun ShortsTab(st: XpState, active: Boolean, surface: @Composable () -> U
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (st.play.firstFrame) 1f else 0f }.background(Color.Black), Alignment.Center) { FitVideo(st.play.ratio) { surface() } }
                 if (st.play.loading && st.play.error == null) CircularProgressIndicator(color = Color.White)
                 if (!st.play.playing && !st.play.loading && st.play.firstFrame) Icon(Icons.Default.PlayArrow, "Play", Modifier.size(72.dp), tint = Color(0xCCFFFFFF))
-                st.play.error?.let { e -> Box(Modifier.background(Color(0xB3000000))) { Message(e, "Try again") { st.play.again() } } }
+                st.play.error?.let { e -> Box(Modifier.background(Color(0xB3000000))) { if (st.play.needsSignIn) Message(e, "Sign in") { st.go(XpRoute.SignIn) } else Message(e, "Try again") { st.play.again() } } }
             }
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))).padding(start = 18.dp, end = 80.dp, top = 40.dp, bottom = 16.dp).navigationBarsPadding().padding(bottom = 84.dp)) {
                 Text(v.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
