@@ -342,7 +342,7 @@ private suspend fun lookUp(m: Mine) {
 }
 
 /** 0.9.78: Music's Home as it was last shown, so coming back to the tab finds it whole and at the same place. */
-private object SurfHomeKeep { var who = ""; var at = 0L; var shelves: List<YtmShelf>? = null; var chips: List<Pair<String, String>> = emptyList() }
+private object SurfHomeKeep { var who = ""; var at = 0L; var shelves: List<YtmShelf>? = null; var chips: List<Pair<String, String>> = emptyList(); var whole = false }
 
 @Composable
 internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, speed: @Composable () -> Unit, room: @Composable () -> Unit) {
@@ -356,22 +356,26 @@ internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, sp
     var shelves by remember { mutableStateOf(if (chip == null) kept?.shelves else null) }
     val mine = remember(who) { if (SurfMine.at != who) { SurfMine.at = who; SurfMine.mine = Mine() }; SurfMine.mine }
     LaunchedEffect(chip, account) {
-        // Shown a short while ago: it stays as it is, nothing is loaded again.
+        // Shown a short while ago: it stays as it is. If it wasn't whole yet, only the rest is added.
         val k = SurfHomeKeep.takeIf { chip == null && it.who == who && !it.shelves.isNullOrEmpty() && System.currentTimeMillis() - it.at < 30 * 60_000L }
-        if (k != null) { shelves = k.shelves; chips = k.chips; return@LaunchedEffect }
-        shelves = null
+        if (k != null) { shelves = k.shelves; chips = k.chips; if (k.whole) return@LaunchedEffect } else shelves = null
+        fun show(l: List<YtmShelf>, whole: Boolean) {
+            if (l.size >= shelves.orEmpty().size) shelves = l
+            if (chip == null && l.isNotEmpty()) SurfHomeKeep.let { if (k == null || it.who != who) it.at = System.currentTimeMillis(); it.who = who; it.shelves = shelves; it.chips = chips; it.whole = whole }
+        }
         var p = runCatching { YtMusic.home(params = chip) }.getOrNull() ?: YtmPage(emptyList())
-        shelves = p.shelves; if (chip == null && p.chips.isNotEmpty()) chips = p.chips
+        if (chip == null && p.chips.isNotEmpty()) chips = p.chips
+        var all = p.shelves; show(all, false)
         YtDirect.prefetchMusic(p.shelves.take(2).flatMap { s -> s.items.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.take(2) }.map { it.id.removePrefix("yt:") })
         var n = 0
         while (n++ < 12) {
             val c = p.continuation ?: break
             val nx = runCatching { YtMusic.home(continuation = c) }.getOrNull() ?: break
-            shelves = (shelves.orEmpty() + nx.shelves).distinctBy { it.title + it.items.firstOrNull()?.id }
+            all = (all + nx.shelves).distinctBy { it.title + it.items.firstOrNull()?.id }; show(all, false)
             if (nx.continuation == c) break
             p = nx
         }
-        if (chip == null && !shelves.isNullOrEmpty()) { SurfHomeKeep.who = who; SurfHomeKeep.shelves = shelves; SurfHomeKeep.chips = chips; SurfHomeKeep.at = System.currentTimeMillis() }
+        show(all, true)
     }
     LaunchedEffect(mine, libVersion) { if (!mine.done && MusicLibraryStore.active().history.isNotEmpty()) { delay(900); lookUp(mine) } }
     val own = remember(libVersion, acct) { ownRows(acct) }
