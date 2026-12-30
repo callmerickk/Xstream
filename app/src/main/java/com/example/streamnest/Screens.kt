@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -444,13 +445,17 @@ fun App(vm: AppViewModel = viewModel()) {
                     )
                 }
                 }
+                // 0.9.78: Music, Xpress and Xconnect keep their saved state (scroll places, picked tabs) between visits;
+                // the pages themselves still leave when another tab opens, so a hidden tab plays nothing, keeps the
+                // screen on for nothing, locks no rotation and reads no chat.
+                val keepTabs = rememberSaveableStateHolder()
                 // Surf UI: the old page drifts away and fades, the new one follows it in, the same way as the bar.
                 if (surf) androidx.compose.animation.AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = {
                     val way = if (Surf.place(targetState) >= Surf.place(initialState)) 1 else -1
                     val move = surfSpring<androidx.compose.ui.unit.IntOffset>(0.42f)
                     (androidx.compose.animation.slideInHorizontally(move) { way * it / 4 } + androidx.compose.animation.fadeIn(tween(210, 40)) + androidx.compose.animation.scaleIn(surfSpring(0.42f), initialScale = 0.97f)) togetherWith
                         (androidx.compose.animation.slideOutHorizontally(move) { -way * it / 4 } + androidx.compose.animation.fadeOut(tween(150)) + androidx.compose.animation.scaleOut(surfSpring(0.42f), targetScale = 0.97f))
-                }, label = "surfPages") { t -> Box(Modifier.fillMaxSize()) { tabPage(t) } }
+                }, label = "surfPages") { t -> Box(Modifier.fillMaxSize()) { if (t == Surf.MUSIC || t == Surf.XPRESS || t == 4) keepTabs.SaveableStateProvider("tab$t") { tabPage(t) } else tabPage(t) } }
                 else tabPage(tab)
                 }
                 val navHidden by NavHide.on.collectAsState()
@@ -595,6 +600,8 @@ fun App(vm: AppViewModel = viewModel()) {
             }
         // Built-in servers (CNCVerse / HdHub links published from Developer's Corner) and the Connect PenguPlay card.
         // The look everyone shares (app logo, AI logo, X's voice) first — it's quick, and it used to wait behind the rest.
+        // 0.9.78: the profile's music account is read once here, so the Music and Xpress tabs start ready.
+        LaunchedEffect(profile?.id) { val pid = profile?.id; if (pid != null && Feature.music && !BuildConfig.IS_TV) runCatching { MusicAccount.use(vm.appContext, pid) } }
         LaunchedEffect(profile?.id) { if (profile != null) { Public.vm = vm; runCatching { AppLook.fetch(vm.appContext) }; runCatching { BuiltIns.sync(vm) }; runCatching { DevDefaults.sync(vm) }; runCatching { Official.apply(vm, vm.appContext) } } }
         // Back in front: the shared look (AI logo) and the developer's defaults (row names…) again, so changes show without a restart.
         val lo = androidx.lifecycle.compose.LocalLifecycleOwner.current
