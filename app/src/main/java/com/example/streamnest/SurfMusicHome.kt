@@ -100,11 +100,17 @@ internal fun rememberRowLean(state: LazyListState): State<Float> {
     return v.asState()
 }
 
+/** 0.9.78: coming back to a page that is whole already: its cards are simply there, nothing arrives again. */
+internal class Still(var on: Boolean)
+internal val LocalStill = staticCompositionLocalOf<Still?> { null }
+
 /** 0 → 1 once item [index] of [state] really shows. Cards that are there together arrive one after another. */
 @Composable
 private fun rememberArrive(state: LazyListState?, index: Int, late: Int = 0): State<Float> {
-    val a = remember { Animatable(0f) }
+    val still = LocalStill.current
+    val a = remember { Animatable(if (still?.on == true) 1f else 0f) }
     LaunchedEffect(Unit) {
+        if (a.value == 1f) return@LaunchedEffect
         if (state != null) {
             snapshotFlow { state.layoutInfo.visibleItemsInfo.any { it.index == index } }.first { it }
             if (!state.isScrollInProgress) delay((index - state.firstVisibleItemIndex).coerceIn(0, 5) * 55L)
@@ -241,9 +247,9 @@ private fun LineRow(item: YtmItem, current: Boolean, number: Int?, onMenu: () ->
 
 /** The page around Home, Explore and Library: the big title shrinks into a slim bar as you scroll. */
 @Composable
-private fun SurfPage(title: String?, nav: MusicNav, state: LazyListState, tint: String?, extra: @Composable RowScope.() -> Unit = {}, content: LazyListScope.() -> Unit) {
+private fun SurfPage(title: String?, nav: MusicNav, state: LazyListState, tint: String?, extra: @Composable RowScope.() -> Unit = {}, still: Still? = null, content: LazyListScope.() -> Unit) {
     val all = remember { SeeAll() }
-    CompositionLocalProvider(LocalSeeAll provides all, androidx.compose.material3.LocalContentColor provides Color.White) {
+    CompositionLocalProvider(LocalSeeAll provides all, LocalStill provides still, androidx.compose.material3.LocalContentColor provides Color.White) {
         Box(Modifier.fillMaxSize().background(Night)) {
             // A breath of the song's colours behind the top of the page.
             Box(Modifier.fillMaxWidth().height(420.dp).graphicsLayer {
@@ -373,7 +379,9 @@ internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, sp
     val cur = now.track?.id?.removePrefix("yt:")
     val slot by rememberHeroSlot()
     val mix = remember(slot, libVersion) { heroPick(MusicLibraryStore.active().history.filter { it.item.kind == YtmKind.SONG || it.item.kind == YtmKind.VIDEO }, { it.playedAt }, { it.item.id }, slot).map { it.item } }
-    SurfPage(null, nav, list, now.track?.artworkURL ?: mix.firstOrNull()?.coverUrl(), extra = {
+    val still = remember { Still(kept?.shelves != null && chip == null) }
+    LaunchedEffect(Unit) { delay(700); still.on = false }
+    SurfPage(null, nav, list, now.track?.artworkURL ?: mix.firstOrNull()?.coverUrl(), still = still, extra = {
         val ctx = LocalContext.current
         XpRoundIcon(Icons.Default.Download, "Downloads") { MusicDownloads.load(ctx); nav.push(MPage.Local("Downloads", MusicDownloads.items.value)) }
     }) {
