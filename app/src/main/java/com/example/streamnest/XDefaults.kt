@@ -24,9 +24,10 @@ object DevDefaults {
      * Every setting of the app as the developer has it (look, Home, player, subtitles, Quick Play, sources, filters…),
      * published with "Publish everything" and put on every other account once per publish, replacing what they had.
      * Not included: personal things (18+, profile memory, likes, AI chats and faces, sign-in and first-run state).
+     * 0.9.78: nor "appName" (each app keeps its own name; an old published "StreamX" is dropped by AppViewModel).
      */
     private val settingKeys = listOf(
-        "accent", "accent2", "addonPosters", "addonsOff", "addonsPinned", "amoled", "appName", "askVote", "autoOnlineSubs", "autoProfileSecs",
+        "accent", "accent2", "addonPosters", "addonsOff", "addonsPinned", "amoled", "askVote", "autoOnlineSubs", "autoProfileSecs",
         "autoQuality", "autoSkipIntro", "autoSlide", "avLayout", "background", "badgePack", "btnColor", "btnText", "cardCorner", "cardTrailers",
         "colHidden", "colOrder", "customThemes", "cwShow", "cwStyle", "deckBorder", "deckTint", "detailCast", "detailMore", "detailRatings",
         "eliteWifiStrict", "extExclude", "extOn", "fastStart", "fusionBadges", "gestMidWidth", "hideDead", "hideLabels", "landscapePosters",
