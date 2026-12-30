@@ -53,7 +53,8 @@ jobs:
       - name: Screenshots into the log (small JPEGs, base64)
         if: always()
         run: |
-          for f in shots/*.png; do echo "=====BEGIN $f"; convert "$f" -resize 360x -quality 55 jpg:- | base64 -w0; echo; echo "=====END $f"; done
+          python3 -m pip install -q pillow
+          for f in shots/*.png; do echo "=====BEGIN $f"; python3 -c "import sys,io,base64;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');im.thumbnail((360,800));b=io.BytesIO();im.save(b,'JPEG',quality=60);print(base64.b64encode(b.getvalue()).decode())" "$f"; echo "=====END $f"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
