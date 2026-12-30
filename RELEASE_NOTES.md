@@ -1,3 +1,7 @@
+Xstream Live 1.0.9: new 3D TV app icon.
+
+---
+
 Live server updated to 3.2.3.
 
 ---

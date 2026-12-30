@@ -13,6 +13,9 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("1.0.9", "30 Dec 2026", "New app icon", listOf(
+        "Xstream Live has a new 3D TV icon; the other icons stay in Settings > Layout > App Icon",
+    )),
     Release("1.0.8", "18 Nov 2026", "VR controls really work", listOf(
         "VR: a click reads your head direction at that instant (it kept the first position); hold the dot on a control 1.5 s to click too",
         "VR: a 3D button — plays a real 3D copy when there is one, otherwise turns the cinema's depth on / off",

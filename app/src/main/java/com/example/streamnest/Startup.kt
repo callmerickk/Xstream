@@ -141,9 +141,8 @@ fun StartupSplash(onDone: () -> Unit) {
                 alpha = (v.coerceIn(0f, 1f)) * out.value
                 scaleX = 0.5f + 0.5f * v; scaleY = scaleX
             }
-            // Signal X draws itself and its waves ripple out; any other logo pops in as before.
-            if (lookLogo == "signal") Box(markMod) { SignalMark(76.dp, "broadcast", standalone = true) }
-            else Image(painterResource(AppLook.logoRes(lookLogo)), null, Modifier.size(76.dp).then(markMod))
+            // 1.0.9: the default logo is the 3D TV picture, so every logo pops in (the drawn Signal X is gone).
+            Image(painterResource(AppLook.logoRes(lookLogo)), null, Modifier.size(76.dp).then(markMod))
             Spacer(Modifier.width(14.dp))
             ZoomX(44f, { x.value }, { zoom.value }, { xAlpha.value })
             Box {
