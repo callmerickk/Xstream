@@ -50,7 +50,7 @@ object WakeWord {
         }.orEmpty()
         if (words.isEmpty() || words.any { it.first == "[unk]" }) return false
         // The whole utterance must be the phrase ("hey aiden" / "aiden"), never a name inside other talk.
-        val hasHey = words.size == 2 && words[0].first in heys && words[1].first in names
+        val hasHey = words.size == 2 && words[0].first in heys && (words[1].first in names || (words[1].first == "june" && Friend.june()))
         val bare = words.size == 1 && words[0].first in names
         if (!hasHey && !bare) return false
         if (strict && !hasHey) return false
@@ -136,7 +136,7 @@ object WakeWord {
             model = org.vosk.Model(modelDir(ctx).absolutePath)
             // A few short phrases plus "unknown" (everything else lands there, so ordinary talk never wakes it).
             // Whole results only, with per-word confidence: "Hey Aiden" always works; the bare name only when nothing plays.
-            val words = "[\"hey aiden\", \"hi aiden\", \"okay aiden\", \"ok aiden\", \"aiden\", \"hey aidan\", \"aidan\", \"hey eden\", \"hey aidin\", \"[unk]\"]"
+            val words = "[\"hey aiden\", \"hi aiden\", \"okay aiden\", \"ok aiden\", \"aiden\", \"hey aidan\", \"aidan\", \"hey eden\", \"hey aidin\", \"hey june\", \"[unk]\"]"
             rec = org.vosk.Recognizer(model, 16000f, words)
             runCatching { rec.setWords(true) }
             val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)

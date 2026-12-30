@@ -19,14 +19,16 @@ import java.util.Locale
  */
 
 /** One parsed AI turn. */
-data class XTurn(val say: String, val action: String, val query: String, val titles: List<String>)
+data class XTurn(val say: String, val action: String, val query: String, val titles: List<String>, val remember: String = "")
 
 /** What the overlay shows / does after a turn. [open] = a title to open right after speaking. */
 data class XResult(val say: String, val items: List<Meta>, val rowTitle: String, val open: Meta?, val failed: Boolean = false,
     /** Close the card after speaking (a player command was done). */
     val closeAfter: Boolean = false,
     /** Start playing [open] right away (Continue Watching for a series), or this episode id (tt…:season:episode). */
-    val play: Boolean = false, val episode: String? = null)
+    val play: Boolean = false, val episode: String? = null,
+    /** 0.9.78, Surf UI: something done, shown as a card: "music", "plan", "auto", "recap", "know". */
+    val card: String = "", val songs: List<YtmItem> = emptyList())
 
 /** "play dark season 2 episode 3" → ("dark", 2, 3); also "s2 e3", "season 2". */
 private val epAsk = Regex("\\s+(?:season|s)\\s*(\\d{1,2})(?:\\s*(?:,|and)?\\s*(?:episode|ep|e)\\s*(\\d{1,3}))?\\s*$")
@@ -68,8 +70,8 @@ fun parseXTurn(raw: String): XTurn {
             else -> null
         }
     }.orEmpty()
-    val action = str("action").lowercase().let { if (it in listOf("search", "recommend", "play", "open")) it else "none" }
-    return XTurn(cleanSpoken(say), action, str("query"), titles)
+    val action = str("action").lowercase().let { if (it in listOf("search", "recommend", "play", "open", "music", "plan", "auto", "recap", "know")) it else "none" }
+    return XTurn(cleanSpoken(say), action, str("query"), titles, str("remember"))
 }
 
 /** Removes markdown, emojis and other things that sound silly when read aloud. */
@@ -104,7 +106,8 @@ class XConversation(private val vm: AppViewModel) {
     private val turns = ArrayList<Pair<String, String>>()
     private var keyHintGiven = false
 
-    private fun systemPrompt(): String {
+    private fun systemPrompt(live: Boolean = false): String {
+        val june = XcSurf.look && Friend.june()
         val p = vm.current.value
         val name = p?.name?.takeIf { it.isNotBlank() && it != "Me" }
         val today = SimpleDateFormat("EEEE d MMMM yyyy", Locale.ENGLISH).format(Date())
@@ -115,11 +118,12 @@ class XConversation(private val vm: AppViewModel) {
             "- They said \"${t.q.take(120)}\"" + if (t.titles.isNotEmpty()) "; you suggested ${t.titles.take(4).joinToString()}" else ""
         }
         return """
-You are ${aiName()}, the ${Brand.NAME} movie buddy: a confident, warm, witty friend (a man's voice) who lives inside the ${Brand.NAME} streaming app and knows movies and TV inside out. Today is $today, it is the ${partOfDay()} for them.
+You are ${aiName()}, the ${Brand.NAME} movie buddy: a confident, warm, witty friend (${if (june) "a woman's voice" else "a man's voice"}) who lives inside the ${Brand.NAME} streaming app and knows movies and TV inside out. Today is $today, it is the ${partOfDay()} for them.
 You know this person well and talk like an old friend who remembers what they love: use their name now and then, refer to what they watched or liked, notice their mood, and personalise every suggestion. Their audio languages, in order: ${vm.qsLangs().joinToString()}.
 You are talking${if (name != null) " to $name" else ""} by VOICE: everything in "say" is read aloud.${if (p?.kids == true) " This is a KIDS profile: only suggest titles suitable for children (G / PG / U)." else ""}
 Their taste:
 ${vm.tasteSummary().trim()}
+${if (live) Friend.facts(vm).takeIf { it.isNotEmpty() }?.joinToString("; ", "What they told you about themselves: ", ".").orEmpty() else ""}
 ${if (watching.isNotEmpty()) "Continue Watching: $watching." else ""}
 ${if (home.isNotEmpty()) "On their Home screen right now (available to play): $home." else ""}
 ${if (past.isNotEmpty()) "Earlier chats:\n$past" else ""}
@@ -138,8 +142,15 @@ Actions (the app does them for you, so just talk naturally about it):
 - "open": they want to see the details of one specific title; put it first in "titles".
 - "none": just chatting or asking a question back.
 
-Answer ONLY with JSON, exactly this shape:
-{"say":"what you say aloud","action":"none|search|recommend|play|open","query":"search text or empty","titles":["Title (Year)"]}
+${if (!live) """Answer ONLY with JSON, exactly this shape:
+{"say":"what you say aloud","action":"none|search|recommend|play|open","query":"search text or empty","titles":["Title (Year)"]}""" else """- "music": they want a song or a film's songs; put what to search in "query" (song and singer, or film name and "songs"). The app plays it.
+- "plan": they want to watch something with a friend or at a set time; put the title first in "titles" if you know it, the friend's name in "query".
+- "auto": they want the next episodes ready by themselves; "query" is "on" or "off".
+- "recap": they ask what happened so far in something they are watching; put the title in "titles" and tell it in "say" in at most 60 words, only up to where they are, never further.
+- "know": they ask what you know about them.
+
+Answer in exactly this form, nothing before it: first the words you say aloud, as plain text. Then a new line with ### and right after it one JSON object:
+###{"action":"none|search|recommend|play|open|music|plan|auto|recap|know","query":"","titles":["Title (Year)"],"remember":"only when they just told you something lasting about themselves: that fact in a few words, else empty"}"""}
 """.trim().replace(Regex("\n{3,}"), "\n\n")
     }
 
@@ -204,15 +215,36 @@ Answer ONLY with JSON, exactly this shape:
     }
 
     /** One user utterance in, one reply out. Never throws (except cancellation). */
-    suspend fun reply(text: String): XResult {
+    suspend fun reply(text: String, onSay: ((String) -> Unit)? = null): XResult {
         playerCommand(text)?.let { return it }
         fastPath(text)?.let { r ->
             turns.add(text to turnJson(XTurn(r.say, if (r.play) "play" else "open", "", listOfNotNull(r.open?.name))))
             return r
         }
-        if (!vm.aiReady()) return offline(text, hint = !keyHintGiven).also { keyHintGiven = true }
+        // 0.9.78, Surf UI: spoken from the first sentence on, while the rest is still being written.
+        var streamed: XTurn? = null
+        if (onSay != null && (vm.aiReady() || Friend.hub())) {
+            var told = 0
+            fun tell(all: String, end: Boolean) {
+                val s = all.substringBefore("#").replace("\n", " ")
+                while (true) {
+                    val m = Regex("[.!?।…]+[\"')]*(?=\\s)").find(s, told)
+                    val to = if (m != null) m.range.last + 1 else if (end || all.contains('#')) s.length else return
+                    val one = cleanSpoken(s.substring(told, to)); told = to
+                    if (one.isNotBlank()) onSay(one)
+                    if (told >= s.length) return
+                }
+            }
+            val raw = Friend.stream(vm, systemPrompt(live = true), turns.takeLast(12), text) { tell(it, false) }
+            if (raw != null) {
+                tell(raw, true)
+                val tail = raw.substringAfter('#', "")
+                streamed = (if (tail.contains('{')) parseXTurn(tail) else XTurn("", "none", "", emptyList())).copy(say = cleanSpoken(raw.substringBefore('#').ifBlank { "" }))
+            }
+        }
+        if (streamed == null && !vm.aiReady()) return offline(text, hint = !keyHintGiven).also { keyHintGiven = true }
 
-        val raw = try {
+        val raw = if (streamed != null) "" else try {
             vm.aiChat(systemPrompt(), turns.takeLast(16), text, maxTokens = 220)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -222,10 +254,23 @@ Answer ONLY with JSON, exactly this shape:
             val off = offline(text, hint = false)
             return off.copy(say = if (off.items.isNotEmpty()) "I couldn't reach my brain just now, but here's what I found." else "Hmm, I couldn't reach my brain just now. Try again in a moment?", failed = true)
         }
-        val turn = parseXTurn(raw).let { if (it.say.isBlank() && it.action == "none") it.copy(say = "Sorry, I lost my train of thought. Say that again?") else it }
+        val turn = (streamed ?: parseXTurn(raw)).let { if (it.say.isBlank() && it.action == "none") it.copy(say = "Sorry, I lost my train of thought. Say that again?") else it }
         turns.add(text to turnJson(turn))
         while (turns.size > 16) turns.removeAt(0)
 
+        if (turn.remember.isNotBlank()) Friend.remember(vm, turn.remember)
+        when (turn.action) {
+            "music" -> {
+                val songs = runCatching { YtMusic.search(turn.query.ifBlank { text }, "songs") }.getOrNull()?.let { p -> (p.shelves.flatMap { it.items } + p.items).filter { it.kind == YtmKind.SONG }.distinctBy { it.id }.take(20) }.orEmpty()
+                return XResult(turn.say, emptyList(), turn.query, null, card = if (songs.isEmpty()) "" else "music", songs = songs).also { memorize(text, it) }
+            }
+            "plan", "recap" -> {
+                val it0 = turn.titles.firstOrNull()?.let { runCatching { vm.resolveTitles(listOf(toAiTitle(it))) }.getOrNull() }.orEmpty()
+                return XResult(turn.say, it0, turn.query, null, card = turn.action).also { memorize(text, it, turn.titles) }
+            }
+            "auto" -> { vm.setText("friendNext", if (turn.query.contains("off", true)) "no" else "yes"); return XResult(turn.say, emptyList(), "", null, card = "auto") }
+            "know" -> return XResult(turn.say, emptyList(), "", null, card = "know")
+        }
         val items: List<Meta>
         var open: Meta? = null
         var row = ""

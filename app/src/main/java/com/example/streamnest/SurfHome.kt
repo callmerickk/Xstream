@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -135,17 +136,19 @@ internal fun SurfTen(list: List<Meta>, state: LazyListState, onOpen: (Meta) -> U
 private class SurfFly(val item: DeckItem, val id: Long, x: Float, y: Float) { val x = Animatable(x); val y = Animatable(y) }
 
 @Composable
-private fun SurfDeck(vm: AppViewModel, items: List<DeckItem>, onScreen: State<Boolean>, onOpen: (Meta) -> Unit, onFront: (Meta) -> Unit) {
+private fun SurfDeck(vm: AppViewModel, items: List<DeckItem>, fan: Boolean, onScreen: State<Boolean>, onOpen: (Meta) -> Unit, onFront: (Meta) -> Unit) {
     val n = items.size
     if (n == 0) return
     val cfg = LocalConfiguration.current; val den = LocalDensity.current.density
-    val wide = minOf(cfg.screenWidthDp - 74f, cfg.screenHeightDp * 0.54f / 1.44f, 420f)
+    val wide = minOf(cfg.screenWidthDp - (if (fan) 82f else 74f), cfg.screenHeightDp * 0.54f / 1.44f, 420f)
     val high = wide * 1.44f
     val side = (cfg.screenWidthDp - wide) / 2f
     var at by rememberSaveable(items.firstOrNull()?.meta?.id) { mutableIntStateOf(0) }
     val x = remember { Animatable(0f) }; val y = remember { Animatable(0f) }
     /** How far the ones behind have come forward (0..1 while the front one leaves; springs to 0 after the change). */
     val rise = remember { Animatable(0f) }
+    /** Fan: which way it turns now (1 = the next one, -1 = the one before). */
+    var way by remember { mutableIntStateOf(1) }
     val flies = remember { mutableStateListOf<SurfFly>() }
     var held by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -158,14 +161,15 @@ private fun SurfDeck(vm: AppViewModel, items: List<DeckItem>, onScreen: State<Bo
         val f = SurfFly(items[at.mod(n)], System.nanoTime(), x.value, y.value)
         if (n > 1) flies += f
         val r = rise.value - 1f
-        at = (at + 1).mod(n)
+        way = if (fan && dir > 0f) -1 else 1
+        at = (at + way).mod(n)
         scope.launch { x.snapTo(0f); y.snapTo(0f) }
         scope.launch { rise.snapTo(r); rise.animateTo(0f, surfSpring(0.5f, 0.8f)) }
         scope.launch { f.x.animateTo(dir * (cfg.screenWidthDp + 160f) * den, surfSpring(0.46f, 1f), speed); flies -= f }
     }
     LaunchedEffect(onScreen.value, held, at) { if (onScreen.value && !held && n > 1) { delay(6_500); away(-1f, 0f) } }
 
-    Box(Modifier.fillMaxWidth().padding(top = 46.dp).height((high + 6).dp).pointerInput(n) {
+    Box(Modifier.fillMaxWidth().padding(top = if (fan) 20.dp else 46.dp).height((high + 6).dp).pointerInput(n) {
         val vt = VelocityTracker()
         detectHorizontalDragGestures(
             onDragStart = { held = true; vt.resetTracking(); scope.launch { x.stop() }; scope.launch { rise.stop() } },
@@ -179,11 +183,19 @@ private fun SurfDeck(vm: AppViewModel, items: List<DeckItem>, onScreen: State<Bo
         ) { c, dx ->
             c.consume(); vt.addPosition(c.uptimeMillis, c.position)
             val to = x.value + dx; val lift = y.value + (c.position.y - c.previousPosition.y) * 0.2f
+            if (fan) way = if (to > 0f) -1 else 1
             scope.launch { x.snapTo(to); y.snapTo(lift.coerceIn(-40 * den, 40 * den)); rise.snapTo(maxOf((abs(to) / (210 * den)).coerceIn(0f, 1f), rise.value.coerceAtMost(0f))) }
         }
     }) {
-        @Composable fun card(it: DeckItem, depth: () -> Float, px: () -> Float, py: () -> Float, z: Float) {
+        @Composable fun card(it: DeckItem, depth: () -> Float, px: () -> Float, py: () -> Float, z: Float, k0: Int = 0) {
             Box(Modifier.zIndex(z).offset(x = side.dp).width(wide.dp).height(high.dp).graphicsLayer {
+                if (fan) {
+                    val r = if (k0 == 0 && px() != 0f && rise.value >= 0f) 0f else rise.value
+                    fun p(i: Int, w: Int): Float { val a = fanAt(i)[w]; val b = fanAt(if (r >= 0f) i - way else i + way)[w]; return a + (b - a) * abs(r) }
+                    translationX = px() + p(k0, 0) * density; translationY = py() + p(k0, 1) * density; rotationZ = p(k0, 2) + px() / (20f * density)
+                    val s = p(k0, 3); scaleX = s; scaleY = s; alpha = p(k0, 4).coerceIn(0f, 1f)
+                    return@graphicsLayer
+                }
                 val d = depth().coerceIn(-0.4f, 4f); val k = d.coerceIn(0f, 3f)
                 translationX = px(); translationY = py() - k * 25.dp.toPx(); rotationZ = px() / (17f * density)
                 val s = 1f - k * 0.065f - (d.coerceAtMost(0f) * 0.03f); scaleX = s; scaleY = s
@@ -191,13 +203,22 @@ private fun SurfDeck(vm: AppViewModel, items: List<DeckItem>, onScreen: State<Bo
             }) { SurfCard(vm, it, it.meta.id in myList.mapTo(HashSet()) { l -> l.id }, z >= 20f, depth, px) { m -> held = true; scope.launch { delay(4_000); held = false }; onOpen(m) }   // the hand stands still while a film opens out of it
              }
         }
-        for (k in minOf(n - 1, 3) downTo 0) {
+        if (fan) for (k in listOf(-2, 2, -1, 1, 0)) {
+            // Few films: one picture never stands in two places.
+            if (k != 0 && (abs(k) * 2 > n || (abs(k) * 2 == n && k < 0))) continue
+            val i = (at + k).mod(n)
+            key(items[i].meta.id + items[i].meta.type) { card(items[i], { 0f }, { if (k == 0) x.value else 0f }, { if (k == 0) y.value else 0f }, if (k == 0) 20f else 12f - abs(k), k) }
+        } else for (k in minOf(n - 1, 3) downTo 0) {
             val i = (at + k).mod(n)
             key(items[i].meta.id + items[i].meta.type) { card(items[i], { k - rise.value }, { if (k == 0) x.value else 0f }, { if (k == 0) y.value else 0f }, 20f - k) }
         }
         flies.forEach { f -> key(f.id) { card(f.item, { 0f }, { f.x.value }, { f.y.value }, 40f) } }
     }
 }
+
+/** The fan: x, y, turn, size, seen. */
+private val FanFront = floatArrayOf(0f, 0f, 0f, 1f, 1f); private val FanRight = floatArrayOf(34f, 5f, 5f, 0.92f, 1f); private val FanLeft = floatArrayOf(-34f, 5f, -5f, 0.92f, 1f); private val FanGone = floatArrayOf(0f, 4f, 0f, 0.86f, 0f)
+private fun fanAt(i: Int) = when (i) { 0 -> FanFront; 1 -> FanRight; -1 -> FanLeft; else -> FanGone }
 
 @Composable
 private fun SurfCard(vm: AppViewModel, item: DeckItem, inList: Boolean, front: Boolean, depth: () -> Float, px: () -> Float, onOpen: (Meta) -> Unit) {
@@ -206,11 +227,11 @@ private fun SurfCard(vm: AppViewModel, item: DeckItem, inList: Boolean, front: B
         SurfArt(m, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.08f; scaleY = 1.08f; translationX = -px() * 0.08f })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.42f to Color.Transparent, 1f to Color(0xEB000000))).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(34.dp)))
         val why = when { item.catalog == AIDEN_PICK -> "Picked for you"; m.releaseInfo?.take(4) == java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString() -> "New this year"; item.catalog.isNotBlank() -> rowName(item.catalog) ?: item.catalog; else -> "For you" }
-        Box(Modifier.padding(16.dp).height(32.dp).clip(CircleShape).background(Color(0x8C0A080B)).padding(horizontal = 13.dp), Alignment.Center) { Text(why, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1) }
+        if (front) Box(Modifier.padding(16.dp).height(32.dp).clip(CircleShape).background(Color(0x8C0A080B)).padding(horizontal = 13.dp), Alignment.Center) { Text(why, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1) }
         Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
             val big = if (m.name.length > 26) 25.sp else if (m.name.length > 16) 29.sp else 33.sp
             Text(m.name, fontSize = big, lineHeight = big * 1.04f, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.2).sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text((listOfNotNull(m.releaseInfo?.take(4)) + m.genres.orEmpty().take(2)).joinToString(" · ").ifBlank { if (m.type == "series") "Series" else "Film" }, Modifier.padding(top = 6.dp, bottom = 15.dp), fontSize = 13.5.sp, color = Color(0xD4FFFFFF), maxLines = 1)
+            SurfFacts(m, Modifier.padding(top = 9.dp, bottom = 16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 SurfPill("Play", Icons.Default.PlayArrow, Modifier.weight(1f)) { pendingDetailPlay.value = m.id; onOpen(m) }
                 SurfRound(if (inList) Icons.Default.Check else Icons.Default.Add, if (inList) "Take off my list" else "Add to my list", on = inList) { vm.toggleList(m) }
@@ -222,6 +243,26 @@ private fun SurfCard(vm: AppViewModel, item: DeckItem, inList: Boolean, front: B
 }
 
 // ───────────── the page ─────────────
+
+/** IMDb's number and what kind of film it is; both are looked up when the list came without them. */
+@Composable
+internal fun SurfFacts(m: Meta, modifier: Modifier = Modifier) {
+    var full by remember(m.id) { mutableStateOf(m) }
+    LaunchedEffect(m.id) { if ((m.imdbRating.isNullOrBlank() || m.genres.isNullOrEmpty()) && m.id.startsWith("tt")) SurfKnown.of(m)?.let { full = it } }
+    val r = full.imdbRating?.toFloatOrNull()?.takeIf { it > 0f }
+    Row(modifier.height(26.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+        if (r != null) Text("IMDb " + "%.1f".format(java.util.Locale.ENGLISH, r), Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFF5C518)).padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = SurfInk, maxLines = 1)
+        full.genres.orEmpty().take(2).ifEmpty { listOf(if (m.type == "series") "Series" else "Film") }.forEach { g ->
+            Text(g, Modifier.weight(1f, fill = false).clip(RoundedCornerShape(12.dp)).background(Color(0x33FFFFFF)).padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A film's full card, asked for once. */
+internal object SurfKnown {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Meta>()
+    suspend fun of(m: Meta): Meta? = map[m.id] ?: (Public.vm?.let { vm -> runCatching { vm.fullMeta(m) }.getOrNull() })?.let { f -> f.copy(genres = f.genres?.ifEmpty { null } ?: m.genres).also { map[m.id] = it } }
+}
 
 internal class SurfShelf(val key: String, val title: String, val why: String?, val style: String, val shelf: Shelf)
 
@@ -237,6 +278,11 @@ internal fun SurfHome(
     LaunchedEffect(light) { Liquid.tint.value = light }
     val onScreen = remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key == "deck" && it.offset + it.size / 2 > 0 } } }
     val myList by vm.myList.collectAsStateWithLifecycle()
+    val texts by vm.texts.collectAsStateWithLifecycle()
+    val fan = (texts["surfCards"] ?: "fan") != "stack"
+    val picsCtx = androidx.compose.ui.platform.LocalContext.current
+    // What the opening shows next time.
+    LaunchedEffect(deck) { OpenPics.save(picsCtx, FamApp.MAIN.key, deck.mapNotNull { TmdbPosters.fallback(it.meta) ?: it.meta.poster }.distinct()) }
     val den = LocalDensity.current.density
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(Modifier.fillMaxSize()) {
@@ -262,7 +308,7 @@ internal fun SurfHome(
             if (rows.isEmpty() && deck.isEmpty()) item(key = "empty") {
                 Box(Modifier.fillMaxWidth().height(420.dp), Alignment.Center) { if (loading) CircularProgressIndicator(color = Color.White) else Text(t("emptyMsg"), Modifier.padding(32.dp), color = Color.White) }
             }
-            if (deck.isNotEmpty()) item(key = "deck") { key(filter) { SurfDeck(vm, deck, onScreen, onOpen) { frontMeta = it } } }
+            if (deck.isNotEmpty()) item(key = "deck") { key(filter, fan) { SurfDeck(vm, deck, fan, onScreen, onOpen) { frontMeta = it } } }
             if (progress.isNotEmpty() && filter == null) {
                 item(key = "cwT") { SurfHead(cwTitle, action = "See all", onAction = onAll) }
                 item(key = "cwR") { SurfLane { lean -> items(progress.take(30), key = { it.key }) { p -> Box(Modifier.animateItem().leans(lean)) { cw(p) } } } }
@@ -284,15 +330,24 @@ internal fun SurfHome(
         }
         SurfTop({ top.value }, title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AppLogo(vm, 34.dp)
-                val name = t("appName")
-                Text(androidx.compose.ui.text.buildAnnotatedString {
-                    val i = name.indexOfFirst { it == 'X' }
-                    append(name); if (i >= 0) addStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFFF3B46), fontWeight = FontWeight.ExtraBold), i, i + 1)
-                }, Modifier.padding(start = 10.dp), fontSize = 29.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.2).sp, color = Color.White, maxLines = 1)
+                // Always the brand's own letters, never the phone's font.
+                Row(Modifier.height(46.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xE626262D), Color(0xE6141418)))).border(1.dp, Color(0x33FFFFFF), CircleShape).surfShine().padding(start = 8.dp, end = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AppLogo(vm, 36.dp)
+                    val name = t("appName")
+                    if (name == Brand.NAME) SurfOwnName(23.sp, Modifier.padding(start = 8.dp))
+                    else Text(name, Modifier.padding(start = 8.dp), fontSize = 23.sp, fontFamily = BrandFont, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, color = Color.White, maxLines = 1)
+                }
             }
         }) { downloads(); Spacer(Modifier.width(10.dp)); bell() }
     }
+}
+
+/** A light runs over the name now and then. */
+private fun Modifier.surfShine(): Modifier = composed {
+    val k = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { while (true) { delay(6_000); k.snapTo(0f); k.animateTo(1f, androidx.compose.animation.core.tween(1_300)) } }
+    drawWithContent { drawContent(); val v = k.value; if (v > 0f && v < 1f) { val w = 46.dp.toPx(); val x = -w * 2 + (size.width + w * 4) * v
+        drawRect(Brush.linearGradient(listOf(Color.Transparent, Color(0x42FFFFFF), Color.Transparent), Offset(x, 0f), Offset(x + w, size.height * 0.3f))) } }
 }
 
 /** Three pictures in a line, as lines of a list. */

@@ -100,11 +100,17 @@ internal fun rememberRowLean(state: LazyListState): State<Float> {
     return v.asState()
 }
 
+/** 0.9.78: coming back to a page that is whole already: its cards are simply there, nothing arrives again. */
+internal class Still(var on: Boolean)
+internal val LocalStill = staticCompositionLocalOf<Still?> { null }
+
 /** 0 → 1 once item [index] of [state] really shows. Cards that are there together arrive one after another. */
 @Composable
 private fun rememberArrive(state: LazyListState?, index: Int, late: Int = 0): State<Float> {
-    val a = remember { Animatable(0f) }
+    val still = LocalStill.current
+    val a = remember { Animatable(if (still?.on == true) 1f else 0f) }
     LaunchedEffect(Unit) {
+        if (a.value == 1f) return@LaunchedEffect
         if (state != null) {
             snapshotFlow { state.layoutInfo.visibleItemsInfo.any { it.index == index } }.first { it }
             if (!state.isScrollInProgress) delay((index - state.firstVisibleItemIndex).coerceIn(0, 5) * 55L)
@@ -241,9 +247,9 @@ private fun LineRow(item: YtmItem, current: Boolean, number: Int?, onMenu: () ->
 
 /** The page around Home, Explore and Library: the big title shrinks into a slim bar as you scroll. */
 @Composable
-private fun SurfPage(title: String?, nav: MusicNav, state: LazyListState, tint: String?, extra: @Composable RowScope.() -> Unit = {}, content: LazyListScope.() -> Unit) {
+private fun SurfPage(title: String?, nav: MusicNav, state: LazyListState, tint: String?, extra: @Composable RowScope.() -> Unit = {}, still: Still? = null, content: LazyListScope.() -> Unit) {
     val all = remember { SeeAll() }
-    CompositionLocalProvider(LocalSeeAll provides all, androidx.compose.material3.LocalContentColor provides Color.White) {
+    CompositionLocalProvider(LocalSeeAll provides all, LocalStill provides still, androidx.compose.material3.LocalContentColor provides Color.White) {
         Box(Modifier.fillMaxSize().background(Night)) {
             // A breath of the song's colours behind the top of the page.
             Box(Modifier.fillMaxWidth().height(420.dp).graphicsLayer {
@@ -335,29 +341,41 @@ private suspend fun lookUp(m: Mine) {
     }
 }
 
+/** 0.9.78: Music's Home as it was last shown, so coming back to the tab finds it whole and at the same place. */
+private object SurfHomeKeep { var who = ""; var at = 0L; var shelves: List<YtmShelf>? = null; var chips: List<Pair<String, String>> = emptyList(); var whole = false }
+
 @Composable
 internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, speed: @Composable () -> Unit, room: @Composable () -> Unit) {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     val account = YtmAuth.cacheScope()
     val acct by MusicAccountLibrary.data.collectAsStateWithLifecycle()
     var chip by rememberSaveable { mutableStateOf<String?>(null) }
-    var chips by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var shelves by remember { mutableStateOf<List<YtmShelf>?>(null) }
     val who = MusicLibraryStore.currentProfileId().orEmpty() + account
+    val kept = remember(who) { SurfHomeKeep.takeIf { it.who == who } }
+    var chips by remember { mutableStateOf(kept?.chips.orEmpty()) }
+    var shelves by remember { mutableStateOf(if (chip == null) kept?.shelves else null) }
     val mine = remember(who) { if (SurfMine.at != who) { SurfMine.at = who; SurfMine.mine = Mine() }; SurfMine.mine }
     LaunchedEffect(chip, account) {
-        shelves = null
+        // Shown a short while ago: it stays as it is. If it wasn't whole yet, only the rest is added.
+        val k = SurfHomeKeep.takeIf { chip == null && it.who == who && !it.shelves.isNullOrEmpty() && System.currentTimeMillis() - it.at < 30 * 60_000L }
+        if (k != null) { shelves = k.shelves; chips = k.chips; if (k.whole) return@LaunchedEffect } else shelves = null
+        fun show(l: List<YtmShelf>, whole: Boolean) {
+            if (l.size >= shelves.orEmpty().size) shelves = l
+            if (chip == null && l.isNotEmpty()) SurfHomeKeep.let { if (k == null || it.who != who) it.at = System.currentTimeMillis(); it.who = who; it.shelves = shelves; it.chips = chips; it.whole = whole }
+        }
         var p = runCatching { YtMusic.home(params = chip) }.getOrNull() ?: YtmPage(emptyList())
-        shelves = p.shelves; if (chip == null && p.chips.isNotEmpty()) chips = p.chips
+        if (chip == null && p.chips.isNotEmpty()) chips = p.chips
+        var all = p.shelves; show(all, false)
         YtDirect.prefetchMusic(p.shelves.take(2).flatMap { s -> s.items.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }.take(2) }.map { it.id.removePrefix("yt:") })
         var n = 0
         while (n++ < 12) {
             val c = p.continuation ?: break
             val nx = runCatching { YtMusic.home(continuation = c) }.getOrNull() ?: break
-            shelves = (shelves.orEmpty() + nx.shelves).distinctBy { it.title + it.items.firstOrNull()?.id }
+            all = (all + nx.shelves).distinctBy { it.title + it.items.firstOrNull()?.id }; show(all, false)
             if (nx.continuation == c) break
             p = nx
         }
+        show(all, true)
     }
     LaunchedEffect(mine, libVersion) { if (!mine.done && MusicLibraryStore.active().history.isNotEmpty()) { delay(900); lookUp(mine) } }
     val own = remember(libVersion, acct) { ownRows(acct) }
@@ -365,7 +383,9 @@ internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, sp
     val cur = now.track?.id?.removePrefix("yt:")
     val slot by rememberHeroSlot()
     val mix = remember(slot, libVersion) { heroPick(MusicLibraryStore.active().history.filter { it.item.kind == YtmKind.SONG || it.item.kind == YtmKind.VIDEO }, { it.playedAt }, { it.item.id }, slot).map { it.item } }
-    SurfPage(null, nav, list, now.track?.artworkURL ?: mix.firstOrNull()?.coverUrl(), extra = {
+    val still = remember { Still(kept?.shelves != null && chip == null) }
+    LaunchedEffect(Unit) { delay(700); still.on = false }
+    SurfPage(null, nav, list, now.track?.artworkURL ?: mix.firstOrNull()?.coverUrl(), still = still, extra = {
         val ctx = LocalContext.current
         XpRoundIcon(Icons.Default.Download, "Downloads") { MusicDownloads.load(ctx); nav.push(MPage.Local("Downloads", MusicDownloads.items.value)) }
     }) {

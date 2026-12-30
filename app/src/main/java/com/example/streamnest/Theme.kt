@@ -212,7 +212,7 @@ fun StreamNestTheme(content: @Composable () -> Unit) {
             LocalContentColor provides Color.White,
             LocalIndication provides NoIndication,
             LocalRippleConfiguration provides null,
-        ) { Responsive(content) }
+        ) { Responsive { XcType(content) } }   // 0.9.78: Surf UI has its own letters everywhere, never the phone's
     }
 }
 

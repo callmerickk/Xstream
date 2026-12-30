@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -38,7 +39,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun SurfMe(
     vm: AppViewModel, profile: Profile?, tracked: String, finished: Int, loved: Int, streak: Int, tags: List<String>, news: Int,
-    onSettings: () -> Unit, onProfile: () -> Unit, onSwitch: () -> Unit, onOpen: (Meta) -> Unit, onLibrary: () -> Unit, onTogether: () -> Unit, onWatchlist: () -> Unit, onCalendar: () -> Unit, onNotes: () -> Unit,
+    onSettings: () -> Unit, onProfile: () -> Unit, onSwitch: () -> Unit, onOpen: (Meta) -> Unit, onLibrary: () -> Unit, onTogether: () -> Unit, onWatchlist: () -> Unit, onCalendar: () -> Unit, onNotes: () -> Unit, onDownloads: () -> Unit,
     onStat: (String) -> Unit, onClear: () -> Unit,
 ) {
     val list = rememberLazyListState(); val top = rememberSurfTop(list)
@@ -48,6 +49,7 @@ internal fun SurfMe(
     val love = remember(votes) { votes.values.filter { it.v > 0 }.sortedByDescending { it.at }.take(20).map { Meta(id = it.id, type = it.type, name = it.name, poster = it.poster, genres = it.genres) } }
     val lately = remember(progress) { progress.sortedByDescending { it.updated }.map { it.asMeta() }.distinctBy { it.id }.take(20) }
     val light = rememberSurfLight((love.firstOrNull() ?: lately.firstOrNull())?.let { TmdbPosters.fallback(it) ?: it.poster }, Color(0xFFA02B3C))
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val den = LocalDensity.current.density
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(Modifier.fillMaxSize()) {
@@ -72,14 +74,29 @@ internal fun SurfMe(
                 }
             }
             item(key = "tiles") {
-                Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp), Arrangement.spacedBy(11.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SurfTile(Icons.Default.FavoriteBorder, "My list", "${myList.size} titles", Modifier.weight(1f), onWatchlist)
-                        SurfTile(Icons.Default.Download, "Downloads", if (saved.isEmpty()) "Nothing yet" else "${saved.size} on this phone", Modifier.weight(1f), onLibrary)
+                Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp), Arrangement.spacedBy(12.dp)) {
+                    val friends by Social.friends.collectAsStateWithLifecycle(); val shared by Social.items.collectAsStateWithLifecycle()
+                    val going = remember(saved) { saved.filter { !java.io.File(it.file).exists() || Downloads.status(ctx, it).let { s -> !s.done && !s.failed } } }
+                    val part = going.lastOrNull()?.let { d -> Downloads.status(ctx, d).let { if (it.total > 0) it.bytes.toFloat() / it.total else 0f } } ?: if (saved.isEmpty()) 0f else 1f
+                    val plan = remember(shared) { shared.flatMap { i -> i.plans.map { i to it } }.filter { it.second.at > System.currentTimeMillis() - 3_600_000L }.minByOrNull { it.second.at } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SurfTile("My list", if (myList.isEmpty()) "Nothing yet" else "${myList.size} titles", Modifier.weight(1f), onWatchlist) {
+                            if (myList.isEmpty()) TileIcon(Icons.Default.FavoriteBorder) else myList.take(3).forEachIndexed { i, m -> SurfArt(m, Modifier.padding(top = 4.dp).graphicsLayer { translationX = i * 35.dp.toPx(); rotationZ = floatArrayOf(-7f, 3f, 11f)[i] }.size(52.dp, 76.dp).clip(RoundedCornerShape(14.dp))) }
+                        }
+                        SurfTile("Downloads", if (saved.isEmpty()) "Nothing yet" else if (going.isNotEmpty()) "${going.size} on its way, ${saved.size - going.size} ready" else "${saved.size} ready", Modifier.weight(1f), onDownloads) {
+                            Box(Modifier.size(76.dp).drawBehind { val st = androidx.compose.ui.graphics.drawscope.Stroke(8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round); val o = st.width / 2; val z = androidx.compose.ui.geometry.Size(size.width - st.width, size.height - st.width)
+                                drawArc(Color(0x2BFFFFFF), 0f, 360f, false, androidx.compose.ui.geometry.Offset(o, o), z, style = st); if (part > 0f) drawArc(Color.White, -90f, 360f * part, false, androidx.compose.ui.geometry.Offset(o, o), z, style = st) }, Alignment.Center) { Icon(Icons.Default.ArrowDownward, null, Modifier.size(32.dp), tint = Color.White) }
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SurfTile(Icons.Default.CalendarMonth, "Calendar", "New episodes, plans", Modifier.weight(1f), onCalendar)
-                        SurfTile(Icons.Default.Groups, "Watch together", "Start or join a room", Modifier.weight(1f), onTogether)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SurfTile("Calendar", plan?.let { java.text.SimpleDateFormat("EEE, h:mm a", java.util.Locale.ENGLISH).format(java.util.Date(it.second.at)) } ?: "New episodes, plans", Modifier.weight(1f), onCalendar) {
+                            val c = remember { java.util.Calendar.getInstance() }; val today = c.get(java.util.Calendar.DAY_OF_MONTH)
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) { for (r in 0..1) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { for (d in 0..3) { val n = r * 4 + d; val m = (lately + myList).getOrNull(listOf(9, 9, 0, 9, 9, 1, 9, 2)[n])
+                                Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(11.dp)).background(if (n == 0) Color.White else Color(0x1CFFFFFF)), Alignment.Center) { if (m != null) SurfArt(m, Modifier.fillMaxSize()) else if (n == 0) Text("$today", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SurfInk) } } } }
+                        }
+                        SurfTile("Watch together", if (friends.isEmpty()) "Invite someone" else friends.take(2).joinToString(", ") { it.name.substringBefore(" ") } + if (friends.size > 2) " and ${friends.size - 2} more" else "", Modifier.weight(1f), onTogether) {
+                            if (friends.isEmpty()) TileIcon(Icons.Default.Groups) else Row(Modifier.padding(top = 14.dp)) { friends.take(3).forEachIndexed { i, f -> Box(Modifier.offset(x = (-9 * i).dp).clip(CircleShape).background(Color(0xFF2A262B)).padding(2.5.dp)) { XcAvatar(f.name, XcSurf.lights[(f.uid.hashCode() and 0x7fffffff) % XcSurf.lights.size], false, 46.dp, f.uid) } } }
+                        }
                     }
                 }
             }
@@ -100,11 +117,14 @@ internal fun SurfMe(
     }
 }
 
+@Composable private fun TileIcon(i: ImageVector) = Box(Modifier.padding(top = 4.dp).size(64.dp).clip(CircleShape).background(Color(0x1FFFFFFF)), Alignment.Center) { Icon(i, null, Modifier.size(30.dp), tint = Color.White) }
+
 @Composable
-private fun SurfTile(icon: ImageVector, name: String, line: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.height(106.dp).press(0.96f, onClick).surfEdge(28.dp, 18.dp).clip(RoundedCornerShape(28.dp)).background(Color(0x17FFFFFF)).border(1.dp, Color(0x17FFFFFF), RoundedCornerShape(28.dp)).padding(16.dp), Arrangement.SpaceBetween) {
-        Icon(icon, null, Modifier.size(25.dp), tint = Color.White)
-        Column { Text(name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1); Text(line, fontSize = 13.sp, color = SurfSoft, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+private fun SurfTile(name: String, line: String, modifier: Modifier, onClick: () -> Unit, picture: @Composable BoxScope.() -> Unit) {
+    val shape = RoundedCornerShape(34.dp)
+    Column(modifier.height(166.dp).press(0.96f, onClick).surfEdge(34.dp, 20.dp).clip(shape).background(Color(0x17FFFFFF)).border(1.dp, Color(0x17FFFFFF), shape).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 15.dp)) {
+        Box(Modifier.fillMaxWidth().weight(1f), content = picture)
+        Text(name, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, color = Color.White, maxLines = 1); Text(line, fontSize = 13.sp, color = Color(0xC2FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

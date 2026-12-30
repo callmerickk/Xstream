@@ -205,6 +205,7 @@ private fun XconnectSignIn() {
  */
 @Composable
 private fun XconnectOpening(onLanded: () -> Unit, onDone: () -> Unit) {
+    if (XcSurf.look) { SurfOpening(FamApp.XCONNECT, onLanded, onDone); return }
     val bg = remember { Animatable(0f) }
     val mark = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }

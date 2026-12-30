@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,6 +102,8 @@ sealed interface Screen {
         val manual: Boolean = false,
     ) : Screen
     data class Settings(val start: String = "root") : Screen
+    /** 0.9.78, Surf UI: Downloads has its own page. */
+    data object Downloads : Screen
     data object Live : Screen
     /** Actor page (TMDB person id). */
     data class Person(val personId: String, val name: String, val photo: String?) : Screen
@@ -386,11 +389,12 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.Collection -> key(top) {
                 GlassSheet { Box(Modifier.fillMaxSize().background(Bg)) { CollectionScreen(vm, top.collectionId, top.folderId, onBack = pop, onOpen = open) } }
             }
-            is Screen.Together -> key(top) {
+            is Screen.Together -> if (surfAll) key(top) { SurfTogether(vm, onBack = pop, onOpen = open, onPlayRoom = playRoom, startItem = top.item) } else key(top) {
                 WatchTogetherPage(vm, onBack = pop, onOpen = open, startChat = top.chat, startItem = top.item, onPlayRoom = playRoom)
             }
             Screen.Library -> GlassSheet { LibraryPage(vm, onBack = pop, onOpen = open, onPlay = { stack.add(it) }) }
-            is Screen.Watchlist -> key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
+            Screen.Downloads -> SurfDownloads(vm, onBack = pop, onPlay = { stack.add(it) })
+            is Screen.Watchlist -> if (surfAll) key(top) { if (top.calendar) SurfCalendar(vm, pop, open) else SurfMyList(vm, pop, open) } else key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
             Screen.Notes -> GlassSheet { NotificationsPage(onBack = pop, onTogether = { stack.add(Screen.Together()) }, onOpen = open) }
             null -> places.SaveableStateProvider("tabs") {
             // 0.9.25 Liquid glass: the tab pages are recorded once, and the bar and the Island bend them.
@@ -410,7 +414,7 @@ fun App(vm: AppViewModel = viewModel()) {
             }
             CompositionLocalProvider(LocalLiquidBackdrop provides if (liquid) liquidBd else null, LocalSurfPanels provides surfPanels) {
             Box(Modifier.fillMaxSize().background(Bg).nestedScroll(scrollWatcher)) {
-                Box(Modifier.fillMaxSize().then(if (liquid) Modifier.backdropSource(liquidBd) else Modifier).then(if (voiceOpen) Modifier.blur(10.dp) else Modifier)) {
+                Box(Modifier.fillMaxSize().then(if (liquid) Modifier.backdropSource(liquidBd) else Modifier).then(if (voiceOpen && !surf) Modifier.blur(10.dp) else Modifier)) {
                 val tabPage: @Composable (Int) -> Unit = { shownTab ->
                 when (shownTab) {
                     4 -> if (liquid) Box(Modifier.fillMaxSize()) { LiquidPageTint(); if (Feature.connect32) CompositionLocalProvider(LocalSurf provides surf) { ConnectTab(onExit = { tab = 0 }, onTogether = { stack.add(Screen.Together()) }) } else LiquidChatsTab(onTogether = { stack.add(Screen.Together()) }) }
@@ -436,7 +440,7 @@ fun App(vm: AppViewModel = viewModel()) {
                         onOpen = open,
                         onPlay = { stack.add(it) },
                         onManual = { m, k -> stack.add(Screen.Detail(m, k)) },
-                        onLibrary = { stack.add(Screen.Library) },
+                        onLibrary = { stack.add(Screen.Library) }, onDownloads = { stack.add(Screen.Downloads) },
                         onTogether = { stack.add(Screen.Together()) },
                         onWatchlist = { stack.add(Screen.Watchlist()) },
                         onCalendar = { stack.add(Screen.Watchlist(true)) },
@@ -444,13 +448,17 @@ fun App(vm: AppViewModel = viewModel()) {
                     )
                 }
                 }
+                // 0.9.78: Music, Xpress and Xconnect keep their saved state (scroll places, picked tabs) between visits;
+                // the pages themselves still leave when another tab opens, so a hidden tab plays nothing, keeps the
+                // screen on for nothing, locks no rotation and reads no chat.
+                val keepTabs = rememberSaveableStateHolder()
                 // Surf UI: the old page drifts away and fades, the new one follows it in, the same way as the bar.
                 if (surf) androidx.compose.animation.AnimatedContent(tab, Modifier.fillMaxSize(), transitionSpec = {
                     val way = if (Surf.place(targetState) >= Surf.place(initialState)) 1 else -1
                     val move = surfSpring<androidx.compose.ui.unit.IntOffset>(0.42f)
                     (androidx.compose.animation.slideInHorizontally(move) { way * it / 4 } + androidx.compose.animation.fadeIn(tween(210, 40)) + androidx.compose.animation.scaleIn(surfSpring(0.42f), initialScale = 0.97f)) togetherWith
                         (androidx.compose.animation.slideOutHorizontally(move) { -way * it / 4 } + androidx.compose.animation.fadeOut(tween(150)) + androidx.compose.animation.scaleOut(surfSpring(0.42f), targetScale = 0.97f))
-                }, label = "surfPages") { t -> Box(Modifier.fillMaxSize()) { tabPage(t) } }
+                }, label = "surfPages") { t -> Box(Modifier.fillMaxSize()) { if (t == Surf.MUSIC || t == Surf.XPRESS || t == 4) keepTabs.SaveableStateProvider("tab$t:${profile?.id}") { tabPage(t) } else tabPage(t) } }
                 else tabPage(tab)
                 }
                 val navHidden by NavHide.on.collectAsState()
@@ -472,6 +480,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     "capsule" -> PhoneCapsuleBar(tab, vm, compact = barAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                     else -> BottomNav(tab, vm, compact = barAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                 }
+                if (surf) SurfMeFan(vm)
                 val bellTogether by BellNav.together.collectAsState()
                 LaunchedEffect(bellTogether) { if (bellTogether) { BellNav.together.value = false; stack.add(Screen.Together()) } }
                 // Voice search handed a request to the AI.
@@ -595,6 +604,12 @@ fun App(vm: AppViewModel = viewModel()) {
             }
         // Built-in servers (CNCVerse / HdHub links published from Developer's Corner) and the Connect PenguPlay card.
         // The look everyone shares (app logo, AI logo, X's voice) first — it's quick, and it used to wait behind the rest.
+        // 0.9.78: the profile's music account is read once here, so the Music and Xpress tabs start ready.
+        LaunchedEffect(profile?.id) { val pid = profile?.id; if (pid != null && Feature.music && !BuildConfig.IS_TV) {
+            runCatching { MusicAccount.use(vm.appContext, pid) }
+            // Music's first page is fetched once Home has settled, so the first visit doesn't start with a wait either.
+            if (Surf.on(vm.texts.value) && Feature.musicOrbit && MusicAccount.current.value.mode.isNotEmpty()) { kotlinx.coroutines.delay(6_000); runCatching { YtMusic.home() } }
+        } }
         LaunchedEffect(profile?.id) { if (profile != null) { Public.vm = vm; runCatching { AppLook.fetch(vm.appContext) }; runCatching { BuiltIns.sync(vm) }; runCatching { DevDefaults.sync(vm) }; runCatching { Official.apply(vm, vm.appContext) } } }
         // Back in front: the shared look (AI logo) and the developer's defaults (row names…) again, so changes show without a restart.
         val lo = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -642,6 +657,8 @@ fun App(vm: AppViewModel = viewModel()) {
                 if (tick % 3 == 0) cwAhead()
             }
         }
+        // 0.9.78: the next episodes come by themselves, when that is switched on.
+        LaunchedEffect(profile?.id) { if (profile != null && !BuildConfig.IS_TV) { delay(45_000); runCatching { FriendNext.run(vm, vm.appContext) } } }
         // StreamX: no "Connect PenguPlay" prompt — servers come from Developer's Corner.
         val askWl by WatchlistAsk.pending.collectAsState()
         askWl?.let { m -> AddToWatchlistSheet(vm, m) { WatchlistAsk.pending.value = null } }

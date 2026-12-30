@@ -178,8 +178,17 @@ private class SurfWindow(val r: Rect, val round: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = Outline.Rounded(RoundRect(r, CornerRadius(round, round)))
 }
 
+/** Straight on three sides, round at the bottom ([k] = 0 flat … 1 round). */
+private class SurfCurve(val k: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val deep = 62f * density.density * k; val p = androidx.compose.ui.graphics.Path()
+        p.moveTo(0f, 0f); p.lineTo(size.width, 0f); p.lineTo(size.width, size.height - deep); p.quadraticBezierTo(size.width / 2, size.height + deep, 0f, size.height - deep); p.close()
+        return Outline.Generic(p)
+    }
+}
+
 /** The height of the picture at the top of a film's page. */
-internal fun surfHero(high: Float, den: Float) = minOf(high * 0.66f, 580f * den)
+internal fun surfHero(high: Float, den: Float) = minOf(high * 0.68f, 600f * den)
 
 /**
  * A film's page in Surf UI. It grows out of the picture that was tapped, hangs on the finger when it is pulled down from its
@@ -270,13 +279,18 @@ internal fun AnimatedVisibilityScope.SurfFilmFrame(m: Meta, born: Boolean, gone:
                 layout(w.roundToInt(), h.roundToInt()) { pl.place(r.left.roundToInt(), r.top.roundToInt()) }
             }.graphicsLayer {
                 val y = if (list.firstVisibleItemIndex > 0) 900f * den else list.firstVisibleItemScrollOffset.toFloat()
-                val k = (y / (330f * den)).coerceIn(0f, 1f)
-                alpha = 1f - 0.94f * k; translationY = -y * 0.25f; scaleX = 1f + 0.06f * k; scaleY = scaleX
+                translationY = -y; alpha = if (y > size.height) 0f else 1f
+                shape = SurfCurve(v.coerceIn(0f, 1f)); clip = true
             }) {
-                SurfArt(m, Modifier.fillMaxSize())
-                SurfArt(m, Modifier.fillMaxSize(), big = true)
+                Box(Modifier.fillMaxSize().graphicsLayer { translationY = (if (list.firstVisibleItemIndex > 0) 0 else list.firstVisibleItemScrollOffset) * 0.34f }) {
+                    SurfArt(m, Modifier.fillMaxSize())
+                    SurfArt(m, Modifier.fillMaxSize(), big = true)
+                }
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((v - 0.35f) / 0.5f).coerceIn(0f, 1f) }.drawBehind {
-                    drawRect(Brush.verticalGradient(0f to Color(0x66000000), 0.2f to Color.Transparent, 0.36f to Color.Transparent, 0.74f to surfMix(light, 0.3f).copy(alpha = 0.82f), 1f to surfMix(light, 0.26f)))
+                    drawRect(Brush.verticalGradient(0f to Color(0x59000000), 0.16f to Color.Transparent, 0.46f to Color.Transparent, 0.78f to Color(0xC206070A), 1f to Color(0xF206070A)))
+                    // A fine light along the curve.
+                    val deep = 62f * den; val e = androidx.compose.ui.graphics.Path(); e.moveTo(0f, size.height - deep); e.quadraticBezierTo(size.width / 2, size.height + deep, size.width, size.height - deep)
+                    drawPath(e, Brush.horizontalGradient(listOf(Color(0x59FFFFFF), Color(0x1FFFFFFF), Color(0x59FFFFFF))), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
                 })
             }
             Box(Modifier.fillMaxSize().graphicsLayer {

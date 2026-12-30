@@ -81,7 +81,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         if (intent.getBooleanExtra("openMusic", false)) MusicPlayer.openNow.value = true
         if (intent.getBooleanExtra("musicHome", false)) MusicPlayer.splash.value = true
         SocialIntent.take(intent)
-        enableEdgeToEdge()
+        if (BuildConfig.IS_TV) enableEdgeToEdge() else enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))   // the app is always dark: light clock and battery, also on a phone in light mode
         // 0.9.5 (bigScreen): big screens (tablet landscape, PC emulator, wide window, keys/mouse without touch) get the
         // TV interface; worked out before the first frame, so nothing flashes. Device tier logged in the background.
         BigScreen.update(this, resources.configuration)

@@ -756,7 +756,7 @@ internal class YtChunked(private val up: androidx.media3.datasource.DataSource, 
 @OptIn(UnstableApi::class)
 @Composable
 fun DirectTrailer(
-    src: YtDirect.Src, muted: Boolean, modifier: Modifier = Modifier, crop: Boolean = true, zoom: Float = 1f,
+    src: YtDirect.Src, muted: Boolean, modifier: Modifier = Modifier, crop: Boolean = true, zoom: Float = 1f, noBars: Boolean = false,
     onPlaying: () -> Unit = {}, onEnded: () -> Unit = {}, onError: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -803,6 +803,21 @@ fun DirectTrailer(
         player.addListener(l)
         onDispose { player.removeListener(l); if (BuildConfig.IS_TV) TvTrailerPlayer.park(player, src) else player.release() }
     }
+    // Bars inside the video: a few tiny pictures are looked at, and what is black in every one of them is cut away.
+    val cut = remember(src) { androidx.compose.animation.core.Animatable(1f) }
+    if (noBars) LaunchedEffect(first) {
+        if (!first) return@LaunchedEffect
+        var least = 1f; var seen = 0
+        for (i in 0 until 12) {
+            kotlinx.coroutines.delay(if (i < 4) 450L else 900L)
+            val b = view[0]?.takeIf { it.isAvailable }?.let { runCatching { it.getBitmap(48, 54) }.getOrNull() } ?: continue
+            val bar = withContext(Dispatchers.Default) { barsOf(b).also { b.recycle() } } ?: continue   // a dark scene says nothing
+            least = minOf(least, bar); seen++
+            if (least < 0.02f) break
+            if (seen >= 3) { cut.animateTo((1f / (1f - 2f * least)).coerceIn(1f, 1.42f), androidx.compose.animation.core.tween(380)); if (seen >= 5) break }
+        }
+        if (least < 0.02f && cut.value != 1f) cut.animateTo(1f, androidx.compose.animation.core.tween(300))
+    }
     AndroidView(
         factory = { c ->
             TextureView(c).also { tv ->
@@ -811,10 +826,20 @@ fun DirectTrailer(
                 player.setVideoTextureView(tv)
             }
         },
-        modifier = modifier.graphicsLayer { scaleX = zoom; scaleY = zoom; alpha = shown.value },
+        modifier = modifier.graphicsLayer { scaleX = zoom * cut.value; scaleY = zoom * cut.value; alpha = shown.value },
     )
 }
 
+
+/** How much of the picture's height is black at the top and at the bottom alike (0 … 0.3); null = the whole picture is dark. */
+private fun barsOf(b: android.graphics.Bitmap): Float? {
+    val w = b.width; val h = b.height; val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
+    fun lit(y: Int): Boolean { var n = 0; for (x in 2 until w - 2) { val p = px[y * w + x]; if (maxOf((p shr 16) and 255, (p shr 8) and 255, p and 255) > 26) n++ }; return n > 2 }
+    val top = (0 until h).firstOrNull { lit(it) } ?: return null
+    val bottom = h - 1 - (h - 1 downTo 0).first { lit(it) }
+    if (top > h * 0.3f || bottom > h * 0.3f) return null
+    return minOf(top, bottom).toFloat() / h
+}
 
 /** True while the video player is open: every trailer stops (and stops downloading), keeping its frame. */
 object TrailerHold { val on = kotlinx.coroutines.flow.MutableStateFlow(false) }

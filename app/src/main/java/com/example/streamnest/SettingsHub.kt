@@ -90,6 +90,8 @@ fun SettingsHost(vm: AppViewModel, start: String = "root", onClose: () -> Unit) 
         "notifications" -> NotificationsPage(vm, back)
         "updates" -> UpdateLogPage(vm, back, open)
         "playback" -> PlaybackPage(vm, back)
+        "play", "subs", "touch" -> PlaybackPage(vm, back, pages.last())
+        "friend" -> Page(if (Friend.june()) "June" else "Aiden", back) { SurfFriendSettings(vm, open) }
         "network" -> NetworkPage(vm, back)
         "advanced" -> AdvancedPage(vm, back, open)
         "dev" -> if (devUnlocked) DevCorner(vm, back) else DevGate(vm, onUnlocked = { devUnlocked = true; vm.setText("devEver", "yes") }, onBack = back)
@@ -99,13 +101,14 @@ fun SettingsHost(vm: AppViewModel, start: String = "root", onClose: () -> Unit) 
 
 @Composable
 private fun Page(title: String, onBack: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxSize().pageScroll().navigationBarsPadding().padding(bottom = 40.dp)) {
+    if (XcSurf.look && !BuildConfig.IS_TV) SurfSettingsPage(title, onBack, content) else Column(Modifier.fillMaxSize().pageScroll().navigationBarsPadding().padding(bottom = 40.dp)) {
         PageHeader(title, onBack)
         content()
     }
 
 @Composable
 private fun SettingsRootPage(vm: AppViewModel, onClose: () -> Unit, open: (String) -> Unit, query: String, onQuery: (String) -> Unit) {
+    if (XcSurf.look && !BuildConfig.IS_TV) { Page("Settings", onClose) { SurfSettingsRoot(vm, open, query, onQuery) }; return }
     val texts by vm.texts.collectAsStateWithLifecycle()
     Page("Settings", onClose) {
         SettingsSearchBar(query, onQuery)
@@ -370,9 +373,9 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
     val texts by vm.texts.collectAsStateWithLifecycle()
     val all by vm.shelves.collectAsStateWithLifecycle()
     fun v(k: String) = texts[k] ?: Defaults[k] ?: ""
-    val hidden = v("rowsHidden").split("|").filter { it.isNotBlank() }.toSet()
+    val hidden = HomeHide.set(v("rowsHidden"))
     val rows = arrangeShelves(all, v("rowsOrder"))
-    val visibleCount = rows.count { it.title !in hidden }
+    val visibleCount = rows.count { !HomeHide.hidden(it, hidden) }
 
     Page("Home Layout", onBack) {
         SettingsCard {
@@ -388,7 +391,12 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
         // 0.9.72 (from Xstream): Home style — StreamX's own cards (default) or Xstream's "Live" curved card.
         if (!BuildConfig.IS_TV) {
             SectionLabel("Home style")
-            SettingsCard {
+            if (XcSurf.look) SettingsCard {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                    Text("Big cards at the top of Home", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { val fan = (texts["surfCards"] ?: "fan") != "stack"; SurfChip("Fan", fan) { vm.setText("surfCards", "fan") }; SurfChip("Stack", !fan) { vm.setText("surfCards", "stack") } }
+                }
+            } else SettingsCard {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                     Text("Big cards at the top of Home", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("${Brand.NAME}: the sliding stack (as always). Live: one wide curved card with a red glow, Play, Trailer and My List.",
@@ -405,6 +413,25 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
         SettingsCard {
             ToggleRow("Show Hero Section", "Display the sliding cards at the top of Home.", isOn(v("showHero"))) { vm.setText("showHero", if (it) "yes" else "no") }
             RowDivider(20.dp)
+            // 0.9.78: every section of Home has its own off switch here (HomeHide); what is off stays off.
+            ToggleRow("Continue Watching", "What you started, near the top of Home.", isOn(v("cwShow"))) { vm.setText("cwShow", if (it) "yes" else "no") }
+            RowDivider(20.dp)
+            ToggleRow("Picks for you", "A row built from what you watch and like.", isOn(v("showRecs"))) { vm.setText("showRecs", if (it) "yes" else "no") }
+            RowDivider(20.dp)
+            ToggleRow("Collections", "Your collection rows on Home.", isOn(v("showCollections"))) { vm.setText("showCollections", if (it) "yes" else "no") }
+            RowDivider(20.dp)
+            if (!BuildConfig.IS_TV) {
+                ToggleRow("Top on streaming services", "Rows like Top Movies on Netflix, Prime Video and JioHotstar.", texts["svcRows"] != "off") {
+                    vm.setText("svcRows", if (it) "on" else "off"); vm.refresh()
+                }
+                RowDivider(20.dp)
+                // The taste rows (Anime / K-Drama) of this profile.
+                if (Feature.tasteRows) listOf("anime" to "Anime for you", "kdrama" to "K-Drama for you").filter { it.first in vm.tasteTypes() }.forEach { (_, title) ->
+                    val sh = Shelf(title, emptyList())
+                    ToggleRow(title, "From the taste you picked.", !HomeHide.hidden(sh, hidden)) { vm.setText("rowsHidden", HomeHide.toggled(sh, hidden, it)) }
+                    RowDivider(20.dp)
+                }
+            }
             if (BuildConfig.IS_TV) {
                 ToggleRow("Trailers on the big card", "Off by default. On: the big card's trailer plays after 5 s on it, with sound — try it on your TV.", isOn(texts["tvTrailers"] ?: "no")) { vm.setText("tvTrailers", if (it) "yes" else "no") }
                 RowDivider(20.dp)
@@ -451,7 +478,7 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                     val out = rows.filter { it.src != null && it.src in push }.map { PushedRow(it.title, it.src!!, it.items.firstNotNullOfOrNull { m -> m.posterShape }) }
                     vm.setText("homeRows", Api.json.encodeToString(kotlinx.serialization.builtins.ListSerializer(PushedRow.serializer()), out))
                     pubMsg = "Publishing ${out.size} row(s)…"
-                    scope.launch { pubMsg = DevDefaults.publish(vm) ?: "Published ${out.size} row(s) — every account gets them the next time a profile opens." }
+                    scope.launch { pubMsg = DevDefaults.publish(vm) ?: "Published ${out.size} row(s) for signed-in and signed-out people — they get them the next time a profile opens." }
                 }, Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914), contentColor = Color.White)) { Text("Publish ${push.size} row(s) + row names", fontWeight = FontWeight.Bold) }
                 pubMsg?.let { Text(it, Modifier.padding(top = 8.dp), fontSize = 13.sp, color = Muted) }
@@ -465,7 +492,7 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                     val x = own.removeAt(f - pinnedN); own.add((to - pinnedN).coerceIn(0, own.size), x)
                     vm.setText("rowsOrder", own.joinToString("|"))
                 }) { shelf, i, dragging, handle ->
-                    val visible = shelf.pinned || shelf.title !in hidden
+                    val visible = !HomeHide.hidden(shelf, hidden)
                     var renaming by remember(shelf.title) { mutableStateOf(false) }
                     Column(Modifier.background(if (dragging) Color(0xFF26262C) else Color.Transparent)) {
                         if (i > 0) RowDivider(20.dp)
@@ -473,7 +500,7 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                             if (shelf.pinned) Icon(Icons.Default.Lock, "Set by ${Brand.NAME}", Modifier.padding(end = 10.dp).size(18.dp), tint = Accent)
                             Column(Modifier.weight(1f)) {
                                 Text(rowName(shelf.title) ?: shelf.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (dev && rowName(shelf.title) != null) "Was: ${shelf.title}" else "${shelf.items.size} titles · ${if (shelf.pinned) "Set by ${Brand.NAME}" else if (visible) "Visible" else "Hidden"}",
+                                Text(if (dev && rowName(shelf.title) != null) "Was: ${shelf.title}" else "${shelf.items.size} titles · ${if (shelf.pinned) "Set by ${Brand.NAME}" + (if (visible) "" else " · Hidden") else if (visible) "Visible" else "Hidden"}",
                                     fontSize = 13.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (dev) IconButton({ renaming = !renaming }) { Icon(Icons.Default.Edit, "Rename row", tint = if (renaming) Accent else Color.White) }
@@ -482,13 +509,9 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                                 FilterChip(on, { push = if (on) push - shelf.src else push + shelf.src }, { Text("Push") })
                                 Spacer(Modifier.width(6.dp))
                             }
-                            if (!shelf.pinned) {
-                                Switch(visible, { on ->
-                                    val h = hidden.toMutableSet(); if (on) h.remove(shelf.title) else h.add(shelf.title)
-                                    vm.setText("rowsHidden", h.joinToString("|"))
-                                })
-                                DragGrip(handle)
-                            }
+                            // 0.9.78: published (locked) rows can be turned off too; only their place stays locked.
+                            Switch(visible, { on -> vm.setText("rowsHidden", HomeHide.toggled(shelf, hidden, on)) })
+                            if (!shelf.pinned) DragGrip(handle)
                         }
                         if (dev && renaming) {
                             var nm by remember(shelf.title) { mutableStateOf(rowName(shelf.title) ?: shelf.title) }
@@ -1191,7 +1214,7 @@ private fun ColorChips(selected: String, options: List<Pair<String, String>>, on
 }
 
 @Composable
-private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
+private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit, part: String = "all") {
     val texts by vm.texts.collectAsStateWithLifecycle()
     fun v(k: String) = texts[k] ?: Defaults[k] ?: ""
     fun yn(b: Boolean) = if (b) "yes" else "no"
@@ -1204,7 +1227,10 @@ private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
     val bgColors = listOf("None" to "#00000000", "Shadow" to "#80000000", "Black" to "#FF000000", "Grey" to "#B3333333")
     val outlineColors = listOf("Black" to "#000000", "Dark grey" to "#333333", "Red" to "#B00020", "Blue" to "#0A3D91")
 
-    Page("Playback", onBack) {
+    // 0.9.78, Surf UI: subtitles, and touch and sound, have pages of their own.
+    val play = part == "all" || part == "play"; val subs = part == "all" || part == "subs"; val touch = part == "all" || part == "touch"
+    Page(when (part) { "subs" -> "Subtitles"; "touch" -> "Touch and sound"; else -> "Playback" }, onBack) {
+        if (play) {
         StreamingModeSection(vm)
         DeviceScopeCard(vm, listOf("playerEngine", "playerChoice", "autoPlayMode", "autoRegex", "subSize", "subBold", "subColor", "subBg",
             "subOutline", "subOutlineColor", "seekThumbs", "startBright", "startBrightLevel", "startBrightMode", "startVol", "startVolLevel", "startVolMode"),
@@ -1248,6 +1274,8 @@ private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
             ToggleRow("Info when paused", "Show title, rating and story after pausing for a few seconds.", isOn(v("pauseInfo"))) { vm.setText("pauseInfo", yn(it)) }
         }
 
+        }
+        if (touch) {
         SectionLabel("Brightness")
         SettingsCard {
             ToggleRow("Set brightness when a video starts", "Applied once playback begins. Swipe up/down on the left side to change it while watching.", isOn(v("startBright"))) {
@@ -1314,6 +1342,8 @@ private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
 
+        }
+        if (subs) {
         SectionLabel("Subtitles")
         SettingsCard {
             Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp)) {
@@ -1372,6 +1402,8 @@ private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
 
+        }
+        if (play) {
         // 0.9.6 (noVlc): no engine to choose in the slim build (the stored value is ignored, never rewritten).
         if (!Feature.noVlc) {
         SectionLabel("Player engine")
@@ -1440,7 +1472,8 @@ private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
 
-        if (!BuildConfig.IS_TV) {
+        }
+        if (!BuildConfig.IS_TV && touch) {
             SectionLabel("Gestures & controls")
             SettingsCard {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
@@ -1464,6 +1497,7 @@ private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
 
+        if (play) {
         SectionLabel("Next episode")
         SettingsCard {
             // Auto-play next episode: removed (the next episode starts when you pick it, or when this one ends).
@@ -1479,6 +1513,7 @@ private fun PlaybackPage(vm: AppViewModel, onBack: () -> Unit) {
                 }
                 Slider(th, { vm.setText("nextThreshold", it.toInt().toString()) }, valueRange = 80f..100f)
             }
+        }
         }
     }
 

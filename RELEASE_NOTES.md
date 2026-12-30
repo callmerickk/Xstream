@@ -1,3 +1,20 @@
+Xstream 0.9.78
+
+• Home: the big pictures stand in a fan you can swipe both ways, with the IMDb rating and the kind of film on each. The stack is still there: Settings, Home.
+• Film page: the picture runs down to a curved edge with Play on it, then the story, rings for the ratings and the episodes as cards.
+• Trailer: it follows your phone's ring and silent switch, fills its frame without black bars, and holding the button opens all videos in a panel that follows your finger.
+• Aiden and June: choose who you talk to. The choice changes the name, the face and the voice everywhere. They talk with moving lips, answer sentence by sentence without the long wait, play songs, plan films with friends, keep the next episodes ready and remember what you tell them.
+• Hold Me in the bar: the profiles rise under your finger. Let go on one to switch.
+• My list, Downloads, Calendar and Watch together each have a page of their own. Watch together is for films with friends; chats are in Xconnect.
+• Settings are new: everything is sorted by what it is for, and you find it faster.
+• Edit profile is a full page, with faces to choose from. GIFs use the original file instead of a small copy, still pictures are left out, and you see how long each one is.
+• Every app has its own opening, always on deep black, and Who's watching has a new page.
+• Music, Xpress and Xconnect stay where you left them when you switch, and Music's Home is there at once.
+• What you turn off on Home stays off. Logos have no dark box any more, and the name on Home is always in the app's own letters.
+• All of this is in Surf UI. The other themes stay as they were.
+
+---
+
 Xstream 0.9.77
 
 • Xstream has a new look in Surf UI: big pictures you swipe through, and the whole page takes the colour of the film in front. New Home, film page, Search and Me.

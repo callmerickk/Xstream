@@ -64,11 +64,12 @@ import kotlin.math.roundToInt
 
 internal val CardShape = RoundedCornerShape(24.dp)
 internal val Muted = Color(0xFF9AA3B5)
-internal val CardBg: Color get() = glassy(Color(0xFF17171B))
+internal val CardBg: Color get() = if (XcSurf.look && !BuildConfig.IS_TV) Color(0x12FFFFFF) else glassy(Color(0xFF17171B))
 // ───────────── Shared building blocks ─────────────
 
 @Composable
 internal fun PageHeader(title: String, onBack: (() -> Unit)?) {
+    if (XcSurf.look && !BuildConfig.IS_TV) { Box(Modifier.statusBarsPadding().padding(start = 18.dp, end = 18.dp, top = 12.dp)) { if (onBack != null) SurfTitle(title, onBack) else Text(title, fontSize = 31.sp, fontWeight = FontWeight.Bold) }; return }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack == null) 20.dp else 8.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -84,13 +85,13 @@ internal fun PageHeader(title: String, onBack: (() -> Unit)?) {
 }
 
 @Composable
-internal fun SectionLabel(text: String) =
+internal fun SectionLabel(text: String) = if (XcSurf.look && !BuildConfig.IS_TV) Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xB8FFFFFF), modifier = Modifier.padding(start = 24.dp, top = 22.dp, bottom = 9.dp)) else
     Text(text.uppercase(), fontSize = 14.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold, color = Muted,
         modifier = Modifier.padding(start = 24.dp, top = 22.dp, bottom = 10.dp))
 
 @Composable
 internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) =
-    Column(
+    if (XcSurf.look && !BuildConfig.IS_TV) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(30.dp)).background(Color(0x12FFFFFF)).border(1.dp, Color(0x12FFFFFF), RoundedCornerShape(30.dp)), content = content) else Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(CardShape).background(CardBg)
             .border(1.dp, Color(0x12FFFFFF), CardShape),
         content = content,
@@ -107,6 +108,7 @@ internal fun IconBadge(icon: ImageVector, size: Dp = 48.dp, tint: Color = Color.
 
 @Composable
 internal fun SettingRow(icon: ImageVector?, title: String, sub: String, enabled: Boolean = true, badge: String? = null, onClick: () -> Unit) {
+    if (XcSurf.look && !BuildConfig.IS_TV) { SurfSetting(icon, title, sub, enabled, badge, onClick); return }
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 18.dp, vertical = 16.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
@@ -129,6 +131,7 @@ internal fun SettingRow(icon: ImageVector?, title: String, sub: String, enabled:
 
 @Composable
 internal fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    if (XcSurf.look && !BuildConfig.IS_TV) { Box(Modifier.padding(horizontal = 18.dp)) { SurfSwitchRow(title, sub, checked, first = true, onChange = onChange) }; return }
     // The whole row toggles (so the TV remote lands on the row, with its focus highlight); the switch just shows it.
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

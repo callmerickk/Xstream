@@ -97,6 +97,8 @@ fun ZoomX(fontSp: Float, appear: () -> Float, zoom: () -> Float, alpha: () -> Fl
  */
 @Composable
 fun StartupSplash(onDone: () -> Unit) {
+    if (!Brand.X_FIRST && XcSurf.look && !BuildConfig.IS_TV) { SurfStreamXOpening { StartupState.splashShown = true; onDone() }; return }   // StreamX, once it gets Surf UI
+    if (Brand.X_FIRST && XcSurf.look && !BuildConfig.IS_TV) { SurfOpening(FamApp.MAIN) { StartupState.splashShown = true; onDone() }; return }
     val bg = remember { Animatable(0f) }
     val mark = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }

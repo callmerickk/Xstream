@@ -62,8 +62,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
 
     val texts = MutableStateFlow(
         (glob.getString("custom", null)?.let { runCatching { Api.json.decodeFromString<Map<String, String>>(it) }.getOrNull() } ?: emptyMap())
-            // v0.7 rename: drop the old default name so "StreamX" shows
-            .filterNot { it.key == "appName" && it.value.trim().equals("streamnest", ignoreCase = true) }
+            // v0.7 rename: drop the old default name so this app's name shows. 0.9.78: also the other app's name (Brand).
+            .let { Brand.dropOtherName(it) }
             // v0.9.3: the old default audio order gains English (Hindi → English → Original audio)
             .mapValues { (k, v) -> if (k == "qsLangs" && v.replace(" ", "") == "hindi,original") "hindi,english,original" else v }
             // v0.9.5: ExoPlayer first (smoothest, like Nuvio) with VLC as backup; the old VLC-first choice moves over once.
@@ -361,6 +361,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
             Cloud.markApp("avatar_${p.id}")
         }
         null
+    }
+
+    /** One of the drawn faces as the profile picture. */
+    suspend fun setAvatarRes(p: Profile, res: Int) = withContext(Dispatchers.IO) {
+        runCatching { ctx.resources.openRawResource(res).use { i -> avatarFile(p).outputStream().use { o -> i.copyTo(o) } } }.onSuccess {
+            glob.edit().remove("avatarUrl_${p.id}").apply()
+            withContext(Dispatchers.Main) { saveProfiles(profiles.value.map { if (it.id == p.id) it.copy(avatar = "img", ver = it.ver + 1) else it }); Cloud.markApp("avatar_${p.id}") }
+        }
     }
 
     /** Profile picture from a web link (JPEG / PNG / GIF / WebP, or a short MP4). */
@@ -1879,8 +1887,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
     }
     private fun isAppKey(k: String) = k in AppLocalKeys || k in AppSyncKeys
 
+    // 0.9.78: every way in (start, setText, cloud sync, published settings) goes through these setters, so a saved
+    // "appName" that is the other app's name ("StreamX" in Xstream) is dropped and Brand.NAME shows. It is also
+    // saved and synced without it, so the old value doesn't come back from the cloud. A name the owner typed stays.
     private var appTexts: Map<String, String> = emptyMap()
+        set(v) { field = Brand.dropOtherName(v) }
     private var profTexts: Map<String, String> = emptyMap()
+        set(v) { field = Brand.dropOtherName(v) }
     /** The profile whose settings, addons and collections are loaded. */
     private var dataPid: String? = null
 
@@ -2066,8 +2079,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
                 val remote = decodeMap(value) ?: emptyMap()
                 val local = settingsOf(id)
                 val merged = if (field == "set") {
-                    // 0.9.78 (phone): the look arriving from another device (a TV's theme) never replaces this phone's.
-                    val dev = deviceOnlyKeys(remote) + (if (BuildConfig.IS_TV) emptySet() else LookDeviceKeys)
+                    // 0.9.78 (phone): the look arriving from another device (a TV's theme) never replaces this phone's,
+                    // and neither do Home's on/off settings (a row turned off here stays off).
+                    val dev = deviceOnlyKeys(remote) + (if (BuildConfig.IS_TV) emptySet() else LookDeviceKeys +
+                        // …but a phone that has none yet (new, or installed again) gets them back from the account.
+                        HomeDeviceKeys.filter { it in local })
                     local.filterKeys { it in dev } + remote.filterKeys { it !in dev }
                 } else {
                     val dev = deviceOnlyKeys(local)

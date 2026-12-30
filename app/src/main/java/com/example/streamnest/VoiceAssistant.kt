@@ -184,7 +184,7 @@ object AiPlayerBus {
 
 internal enum class XState { Idle, Listening, Thinking, Speaking }
 
-private class ChatLine(val id: Long, val user: Boolean, val text: String, val items: List<Meta> = emptyList(), val rowTitle: String = "")
+internal class ChatLine(val id: Long, val user: Boolean, val text: String, val items: List<Meta> = emptyList(), val rowTitle: String = "", val card: String = "", val songs: List<YtmItem> = emptyList())
 
 /** Kept for compatibility: X now says hello every time you open it. */
 private var greetedThisSession = false
@@ -193,7 +193,7 @@ private var greetedThisSession = false
  * Everything the voice overlay does: listening (SpeechRecognizer), talking (TextToSpeech),
  * and the hands-free loop listen → think → speak → listen. All methods run on the main thread.
  */
-private class XSession(private val ctx: Context, private val vm: AppViewModel, private val scope: CoroutineScope) {
+internal class XSession(private val ctx: Context, private val vm: AppViewModel, private val scope: CoroutineScope) {
     private val convo = XConversation(vm)
     private val main = Handler(Looper.getMainLooper())
 
@@ -230,6 +230,13 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
     private var ttsReady = false
     private var voiceIsHindi: Boolean? = null
     private var utt: String? = null
+    /** 0.9.78: an answer said in pieces: where each piece begins in the line, and whether more is coming. */
+    private val pieces = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var more = false
+    /** The word being said starts at this letter, since this moment (the mouth follows it). */
+    var spokenFrom by mutableIntStateOf(0)
+    var spokenSince by mutableLongStateOf(0L)
+    private val surfOn = XcSurf.look && !BuildConfig.IS_TV
     private var pendingOpen: Meta? = null
     /** What to start when [pendingOpen] opens: null = just show the page, "" = play, else an episode id. */
     private var pendingPlay: String? = null
@@ -280,16 +287,17 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
         val t = tts
         if (status == TextToSpeech.SUCCESS && t != null) {
             // A touch slower than the default with natural pauses (see humanize) sounds far less robotic.
-            runCatching { t.setSpeechRate((vm.store("aiVoiceRate")?.toFloatOrNull() ?: 0.96f).coerceIn(0.7f, 1.3f)); t.setPitch(1.0f) }
+            runCatching { t.setSpeechRate((vm.store("aiVoiceRate")?.toFloatOrNull() ?: if (surfOn) 1.02f else 0.96f).coerceIn(0.7f, 1.3f)); t.setPitch(1.0f) }
             runCatching {
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) { main.post { if (utteranceId != null && utteranceId == utt) speechStartedAt = android.os.SystemClock.elapsedRealtime() } }
-                    override fun onDone(utteranceId: String?) { main.post { if (utteranceId != null && utteranceId == utt) afterSpeech() } }
+                    override fun onStart(utteranceId: String?) { main.post { if (utteranceId != null && (utteranceId == utt || pieces.containsKey(utteranceId))) { val n = android.os.SystemClock.elapsedRealtime(); if (speechStartedAt == 0L) speechStartedAt = n; spokenFrom = pieces[utteranceId] ?: 0; spokenSince = n; if (surfOn) state = XState.Speaking } } }
+                    override fun onDone(utteranceId: String?) { main.post { if (utteranceId != null && utteranceId == utt) { if (more) { spokenSince = 0L; state = XState.Thinking; restless = true } else afterSpeech() } } }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) { main.post { if (utteranceId != null && utteranceId == utt) afterSpeech() } }
                     override fun onError(utteranceId: String?, errorCode: Int) { main.post { if (utteranceId != null && utteranceId == utt) afterSpeech() } }
                     override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                        main.post { if (utteranceId != null && utteranceId == utt) { rangeSeen = true; spokenChars = end } }
+                        main.post { val at = pieces[utteranceId ?: ""]
+                            if (utteranceId != null && (utteranceId == utt || at != null)) { rangeSeen = true; spokenChars = (at ?: 0) + end; spokenFrom = (at ?: 0) + start; spokenSince = android.os.SystemClock.elapsedRealtime() } }
                     }
                 })
             }
@@ -353,6 +361,12 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
         stopSpeaking()
         if (!micGranted()) { state = XState.Idle; hint = "Tap to talk"; requestMic(); return }
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+            if (surfOn && Friend.hub()) {
+                dropRecognizer(); handsFree = true; partial = ""; hint = ""; state = XState.Listening; val my = token
+                scope.launch { val t = Friend.hear { l -> if (my == token) level = l }; if (!stillListening(my)) return@launch
+                    if (t.isNullOrBlank()) { handsFree = false; state = XState.Idle; hint = if (t == null) "Voice input isn't available on this phone. Type instead." else "Tap to talk" } else handleUser(t, voice = true) }
+                return
+            }
             state = XState.Idle; hint = "Voice input isn't available on this phone. Type instead."
             return
         }
@@ -441,7 +455,11 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
         }
         override fun onPartialResults(partialResults: Bundle?) {
             if (my != token) return
-            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { if (it.isNotBlank()) partial = it }
+            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { if (it.isNotBlank()) {
+                val new = it != partial; partial = it
+                // 0.9.78: the same words for 0.8 s means you are done; the phone's own wait is longer.
+                if (surfOn && new) main.postDelayed({ if (stillListening(my) && partial == it) { ActLog.add("AI", "heard early"); silentRetries = 0; busyRetries = 0; dropRecognizer(); handleUser(it, voice = true) } }, 800)
+            } }
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
@@ -473,20 +491,56 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
             // "search Marvel", "my list").
             val quick = runCatching { quickCommand(q) }.getOrNull()
             val r = try {
-                quick ?: convo.reply(q)
+                quick ?: if (surfOn) convo.reply(q) { one -> main.post { if (alive && my == seq) sayPiece(humanize(one)) } } else convo.reply(q)
             } catch (e: CancellationException) {
                 return@launch
             } catch (e: Exception) {
                 XResult("Sorry, something went wrong. Try again?", emptyList(), "", null, true)
             }
             if (!alive || my != seq) return@launch
+            // Said already while it was written: what is left are its pictures, and what it asked the app to do.
+            if (pieceLine >= 0L) {
+                kotlinx.coroutines.yield()
+                val i = lines.indexOfFirst { it.id == pieceLine }
+                if (i >= 0) lines[i] = lines[i].let { ChatLine(it.id, false, it.text, r.items, r.rowTitle, r.card, r.songs) }
+                did(r)
+                closeAfterSpeech = r.closeAfter; pendingOpen = r.open; pendingPlay = if (r.open != null && r.play) (r.episode ?: "") else null
+                more = false; pieceLine = -1L
+                if (restless || utt == null) { restless = false; if (utt != null) afterSpeech() else { state = XState.Idle; postAfter(700) { finishTurn() } } }
+                return@launch
+            }
             // The bubble shows exactly the words the voice says (same text), so they can light up together.
             val say = humanize(r.say)
             val id = addLine(false, say, r.items, r.rowTitle)
+            if (r.card.isNotEmpty()) { val i = lines.lastIndex; lines[i] = ChatLine(id, false, say, r.items, r.rowTitle, r.card, r.songs) }
+            did(r)
             closeAfterSpeech = r.closeAfter
             speak(id, say, r.open, if (r.play) (r.episode ?: "") else null)
         }
     }
+
+    private var pieceLine = -1L
+    /** The voice has said all it had, and the answer goes on. */
+    private var restless = false
+
+    /** One sentence of an answer that is still being written: shown and said at once. */
+    private fun sayPiece(text: String) {
+        if (text.isBlank()) return
+        val first = pieceLine < 0L
+        if (first) { pieceLine = addLine(false, text); pieces.clear(); more = true; restless = false; utt = null; spokenChars = 0; spokenFrom = 0; speechStartedAt = 0L; spokenSince = 0L; rangeSeen = false }
+        val old = lines.firstOrNull { it.id == pieceLine }?.text.orEmpty()
+        val at = if (first) 0 else old.length + 1
+        if (!first) setLine(pieceLine, "$old $text")
+        val t = tts
+        if (!voiceOut || t == null || !ttsReady) { state = XState.Speaking; return }
+        if (first) pickVoice(t, hasDevanagari(text))
+        val id = "p_${System.nanoTime()}"
+        pieces[id] = at
+        if (runCatching { t.speak(text, if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), id) }.getOrDefault(TextToSpeech.ERROR) == TextToSpeech.SUCCESS) { utt = id; speakingId = pieceLine; restless = false; if (state != XState.Speaking) state = XState.Speaking }
+    }
+
+    /** What an answer asked the app to do by itself. */
+    private fun did(r: XResult) { if (r.card == "music" && r.songs.isNotEmpty()) runCatching { MusicPlayer.playList(ctx, r.songs, 0, "From ${aiName()}") } }
 
     /** "play / watch / start X", "open / show X", "search / find X", "my list": done locally, or null for the AI. */
     private suspend fun quickCommand(q: String): XResult? {
@@ -564,6 +618,7 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
         spokenChars = 0
         speechStartedAt = 0L
         rangeSeen = false
+        pieces.clear(); more = false; pieceLine = -1L; spokenFrom = 0; spokenSince = 0L
         speakingId = lineId
         state = XState.Speaking
         val res = try { t.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id) } catch (e: Exception) { TextToSpeech.ERROR }
@@ -594,6 +649,7 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
     private fun stopSpeaking() {
         utt = null
         speakingId = -1L
+        more = false; restless = false; pieceLine = -1L; pieces.clear(); spokenSince = 0L
         runCatching { tts?.stop() }
     }
 
@@ -609,6 +665,13 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
     /** Best voice for the reply language: matching locale, highest quality, lowest latency, installed. */
     private fun pickVoice(t: TextToSpeech, hindi: Boolean) {
         val all: List<TtsVoice> = (try { t.voices?.toList() } catch (e: Exception) { null }) ?: emptyList()
+        // 0.9.78, Surf UI: June has a woman's voice, Aiden a man's (or the one you picked for him).
+        if (surfOn && (Friend.june() || (vm.store("aiVoice") == null && vm.store(if (hindi) "aiVoiceHi" else "aiVoiceEn") == null))) {
+            val v = Friend.voice(all, hindi, Friend.june())
+            if (v != null) { runCatching { t.setPitch(1f); t.setVoice(v) }; if (runCatching { t.voice?.name }.getOrNull() == v.name) { voiceIsHindi = null; return } }
+            // No known voice of that kind: the phone's own, a little higher or lower.
+            runCatching { t.setPitch(if (Friend.june()) 1.16f else 0.86f) }
+        } else if (surfOn) runCatching { t.setPitch(1f) }
         // The voice you chose in Help & Settings › Integrations › Her voice — applied before every reply (and checked:
         // some engines only take a voice after its language is set first).
         // One chosen voice speaks every reply (a Hindi voice also reads English); only Hindi text with a non-Hindi voice
@@ -654,6 +717,7 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
     // ── Gemini Live (developer only, Developer's Corner) ──
 
     private var live: GeminiLive? = null
+    val liveOn get() = live != null
     private val liveJobs = ArrayList<Job>()
     private var liveLine = -1L
     private var liveUserLine = -1L
@@ -772,6 +836,12 @@ private class XSession(private val ctx: Context, private val vm: AppViewModel, p
 
     // ── user actions ──
 
+    /** Something done on the phone itself: no AI is asked. */
+    fun local(q: String, say: String, card: String) { cancelAfter(); stopSpeaking(); if (state == XState.Listening) dropRecognizer(); job?.cancel(); seq++; addLine(true, q); val id = addLine(false, say); val i = lines.lastIndex; lines[i] = ChatLine(id, false, say, card = card); lastViaVoice = false; speak(id, say, null) }
+
+    /** Another friend answers from now on: says hello in the new voice. */
+    fun changed() { if (live != null) return; cancelAfter(); job?.cancel(); seq++; dropRecognizer(); stopSpeaking(); voiceIsHindi = null; pendingOpen = null; val h = "Hi, I\u2019m ${aiName()}. What shall we watch?"; val id = addLine(false, h); lastViaVoice = true; speak(id, h, null) }
+
     /** Tap on the orb: talk / stop / interrupt. */
     fun tapOrb() {
         live?.let { g ->
@@ -872,6 +942,8 @@ fun VoiceAssistant(vm: AppViewModel, onClose: () -> Unit, onOpen: (Meta) -> Unit
     var typing by remember { mutableStateOf(false) }
     var typingFocus by remember { mutableStateOf(false) }
     val profile by vm.current.collectAsState()
+
+    if (Surf.on(vm.texts.collectAsState().value)) { XcType { SurfFriend(vm, s, onClose, onOpen) }; return }
 
     fun send() {
         val q = typed.trim()
@@ -1302,8 +1374,8 @@ fun AiVoicePicker(vm: AppViewModel) {
         return "$lang · ${v.name.substringAfterLast("-x-").substringBefore("-").uppercase().take(4)} · $kind"
     }
     Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-        Text("Her voice", fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
-        Text("Pick the voice X talks with. \"Online\" voices sound the most human. Tap Hear for a sample.", fontSize = 13.sp, color = Color(0xFF9AA3B5))
+        if (!XcSurf.look) Text("Her voice", fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+        Text("Pick the voice ${aiName()} talks with. \"Online\" voices sound the most human. Tap Hear for a sample.", fontSize = 13.sp, color = Color(0xFF9AA3B5))
         if (!ready) Text("Loading the phone's voices…", Modifier.padding(top = 10.dp), fontSize = 13.sp, color = Color(0xFF9AA3B5))
         voices.forEach { v ->
             val hindi = v.locale.language == "hi"

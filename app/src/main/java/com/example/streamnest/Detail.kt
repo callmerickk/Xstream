@@ -100,7 +100,7 @@ private val TitleMuted = Color(0xFF8A94A8)
 private val LinkRed = Color(0xFFFF3B45)
 
 /** Tap and long-press without a ripple. */
-private fun Modifier.tapHold(onTap: () -> Unit, onHold: () -> Unit): Modifier = composed {
+internal fun Modifier.tapHold(onTap: () -> Unit, onHold: () -> Unit): Modifier = composed {
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
     val haptics = LocalHapticFeedback.current
@@ -522,6 +522,12 @@ fun DetailScreen(
             val ended = remember(meta.releaseInfo) { Regex("\\d{4}\\s*[–-]\\s*\\d{4}").containsMatchIn(meta.releaseInfo ?: "") }
             val pickMetas = remember(picks, more) { if (picks.isNotEmpty()) picks.map { val r = it.rec; Meta(id = "tmdb:${if (r.kind == "tv") "tv" else "movie"}:${r.tmdbId}", type = if (r.kind == "tv") "series" else "movie", name = r.title, poster = r.poster, genres = listOf("${it.match}% match")) } else more }
             val ct = cardTrailer
+            val myVotes by vm.votes.collectAsStateWithLifecycle()
+            // Chosen on Watch together: its room opens at once.
+            LaunchedEffect(meta.id, episodes.size) { if (SurfRoomFor.id.value == meta.id && startWt != null && (meta.type != "series" || episodes.isNotEmpty())) { SurfRoomFor.id.value = null; startWt() } }
+            // The trailer's sound follows the phone's own ring / silent switch, also while it plays.
+            val rings = rememberPhoneRings()
+            LaunchedEffect(ct?.key, rings) { cardMuted = !rings }
             SurfFilmPage(SurfFilmData(
                 meta = meta, words = tm?.overview ?: meta.description,
                 facts = listOfNotNull((tm?.release ?: meta.releaseInfo)?.take(4), meta.genres?.firstOrNull(), if (seasons.isNotEmpty()) seasons.count { it > 0 }.let { if (it == 1) "1 season" else "$it seasons" } else (tm?.runtime ?: meta.runtime)).joinToString(" · "),
@@ -553,9 +559,18 @@ fun DetailScreen(
                         when { ep.season == 1 && ep.episode == 1 -> "PILOT"; ep.id == lastInSeason && ended && ep.season == seasons.maxOrNull() -> "SERIES FINALE"; ep.id == lastInSeason -> "SEASON FINALE"; else -> null },
                         onClick = { start(target(ep)) }, onHold = { start(target(ep), forceSources = true) })
                 },
+                card = { ep ->
+                    val p = progress.firstOrNull { it.key == ep.id }; val watched = ep.id in done
+                    if (Feature.askAhead && !watched) LaunchedEffect(ep.id) { kotlinx.coroutines.delay(1_000); if (airsIn(ep.released) == null) CwAhead.ask(ctx, meta.id, listOf(ep.id), null) }
+                    SurfEpisodeCard(ep, watched, if (p != null && p.durationMs > 0) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f, ep.id == playTarget.target.videoId,
+                        when { ep.season == 1 && ep.episode == 1 -> "PILOT"; ep.id == lastInSeason && ended && ep.season == seasons.maxOrNull() -> "SERIES FINALE"; ep.id == lastInSeason -> "SEASON FINALE"; else -> null },
+                        onClick = { start(target(ep)) }, onHold = { start(target(ep), forceSources = true) })
+                },
+                scores = if (isOn(texts["detailRatings"] ?: "yes")) ratings else emptyList(), clips = videos, onClip = { v -> if (TrailerInCard) playInCard(v) else openTrailers(videos, videos.indexOf(v).coerceAtLeast(0)) },
+                loved = myVotes[meta.id.substringBefore(":")]?.v == 1, onLove = { val m0 = meta.copy(id = meta.id.substringBefore(":")); vm.vote(m0, if (myVotes[m0.id]?.v == 1) 0 else 1) }, nextId = playTarget.target.videoId,
                 clip = if (!TrailerInCard || ct == null) null else ({
                     Box(Modifier.fillMaxSize()) {
-                        key(ct.key) { TrailerVideo(ct.key, cardMuted, Modifier.fillMaxSize(), fitWhole = false, backdrop = backdrop, onPlaying = { cardPlaying = true }, onEnded = { cardTrailer = null; cardPlaying = false }, onError = { cardTrailer = null; cardPlaying = false; Snack.show("This trailer couldn't play") }) }
+                        key(ct.key) { TrailerVideo(ct.key, cardMuted, Modifier.fillMaxSize(), fitWhole = false, backdrop = backdrop, noBars = true, onPlaying = { cardPlaying = true }, onEnded = { cardTrailer = null; cardPlaying = false }, onError = { cardTrailer = null; cardPlaying = false; Snack.show("This trailer couldn't play") }) }
                         SurfClipButtons(cardMuted, { cardMuted = !cardMuted }, { val chain = trailerChain(); val i = chain.indexOfFirst { it.key == ct.key }; cardTrailer = null; cardPlaying = false; if (i >= 0) openTrailers(chain, i) else launchTrailer(listOf(ct.key), listOf(ct.name), 0, meta.name) }, { cardTrailer = null; cardPlaying = false })
                     }
                 }),

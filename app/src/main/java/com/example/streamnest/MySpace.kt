@@ -97,6 +97,7 @@ fun MySpaceScreen(
     onWatchlist: () -> Unit = {},
     onNotifications: () -> Unit = {},
     onCalendar: () -> Unit = {},
+    onDownloads: () -> Unit = onLibrary,
 ) {
     val ctx = LocalContext.current
     val profile by vm.current.collectAsStateWithLifecycle()
@@ -109,7 +110,7 @@ fun MySpaceScreen(
     val alerts = remember { EpisodeAlerts.inbox(ctx).size }
 
     val surfOn = Surf.on(vm.texts.collectAsStateWithLifecycle().value)
-    if (surfOn) SurfMe(vm, profile, st.tracked, st.finished, st.loved, st.streak, st.tags, alerts + pending.size, onSettings, onProfile, onSwitchProfile, onOpen, onLibrary, onTogether, onWatchlist, onCalendar, onNotifications, { statOpen = it }, { confirmClear = true })
+    if (surfOn) SurfMe(vm, profile, st.tracked, st.finished, st.loved, st.streak, st.tags, alerts + pending.size, onSettings, onProfile, onSwitchProfile, onOpen, onLibrary, onTogether, onWatchlist, onCalendar, onNotifications, onDownloads, { statOpen = it }, { confirmClear = true })
     else Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(520.dp).background(Brush.verticalGradient(listOf(Color(0xFF14091E), Palette.tint.copy(alpha = 0.55f), Bg))))
         LazyColumn(Modifier.fillMaxSize()) {
@@ -339,34 +340,18 @@ private fun PageHead(title: String, onBack: (() -> Unit)?) {
 
 // ───────────── Watchlist + calendar ─────────────
 
-private data class CalEvent(val day: Long, val kind: String, val title: String, val sub: String, val poster: String?, val meta: Meta?, val item: SharedItem? = null)
+internal data class CalEvent(val day: Long, val kind: String, val title: String, val sub: String, val poster: String?, val meta: Meta?, val item: SharedItem? = null)
 
-/**
- * Watchlist with a calendar: new episodes of the shows you follow, release days of movies in your watchlist, and the
- * watches you planned (alone or with friends). Tap a day, then "Plan a watch".
- */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/** New episodes, releases and planned watches, by day (looked up once when the calendar is open). */
 @Composable
-fun WatchlistPage(vm: AppViewModel, onBack: () -> Unit, onOpen: (Meta) -> Unit, startCalendar: Boolean = false, embedded: Boolean = false) {
+internal fun rememberCalendar(vm: AppViewModel, on: Boolean): List<CalEvent> {
     val myList by vm.myList.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val items by Social.items.collectAsStateWithLifecycle()
-    val friends by Social.friends.collectAsStateWithLifecycle()
-    var cal by remember { mutableStateOf(startCalendar) }
-    var share by remember { mutableStateOf<Meta?>(null) }
-    if (!embedded) BackHandler { onBack() }
-    val day = 86_400_000L
     val today = remember { localDay(System.currentTimeMillis()) }
-    var month by remember { mutableStateOf(Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis) }
-    var selDay by remember { mutableLongStateOf(today) }
-    var planFor by remember { mutableStateOf<Meta?>(null) }
-    var pickTitle by remember { mutableStateOf(false) }
-    var openItem by remember { mutableStateOf<SharedItem?>(null) }
-
-    // Episodes and releases (looked up once when the calendar opens).
     var found by remember { mutableStateOf<List<CalEvent>>(emptyList()) }
-    LaunchedEffect(cal, myList) {
-        if (!cal) return@LaunchedEffect
+    LaunchedEffect(on, myList) {
+        if (!on) return@LaunchedEffect
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val out = ArrayList<CalEvent>()
         val shows = (myList.filter { it.type == "series" } + progress.filter { it.isSeries() }.map { it.asMeta() }).distinctBy { it.id }.take(30)
@@ -395,7 +380,32 @@ fun WatchlistPage(vm: AppViewModel, onBack: () -> Unit, onOpen: (Meta) -> Unit, 
             CalEvent(localDay(p.at), "PLANNED", it0.meta.name, SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date(p.at)) + if (others.isEmpty()) " · only you" else " · with ${others.joinToString(", ")}", it0.meta.poster, it0.meta, it0)
         } }
     }
-    val all = found + planned
+    return found + planned
+}
+
+/**
+ * Watchlist with a calendar: new episodes of the shows you follow, release days of movies in your watchlist, and the
+ * watches you planned (alone or with friends). Tap a day, then "Plan a watch".
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun WatchlistPage(vm: AppViewModel, onBack: () -> Unit, onOpen: (Meta) -> Unit, startCalendar: Boolean = false, embedded: Boolean = false) {
+    val myList by vm.myList.collectAsStateWithLifecycle()
+    val progress by vm.progress.collectAsStateWithLifecycle()
+    val items by Social.items.collectAsStateWithLifecycle()
+    val friends by Social.friends.collectAsStateWithLifecycle()
+    var cal by remember { mutableStateOf(startCalendar) }
+    var share by remember { mutableStateOf<Meta?>(null) }
+    if (!embedded) BackHandler { onBack() }
+    val day = 86_400_000L
+    val today = remember { localDay(System.currentTimeMillis()) }
+    var month by remember { mutableStateOf(Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis) }
+    var selDay by remember { mutableLongStateOf(today) }
+    var planFor by remember { mutableStateOf<Meta?>(null) }
+    var pickTitle by remember { mutableStateOf(false) }
+    var openItem by remember { mutableStateOf<SharedItem?>(null) }
+
+    val all = rememberCalendar(vm, cal)
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         if (!embedded) PageHead("Watchlist", onBack)
@@ -492,7 +502,7 @@ fun WatchlistPage(vm: AppViewModel, onBack: () -> Unit, onOpen: (Meta) -> Unit, 
         onJoin = { code -> openItem = null; JoinIntent.asked = true; JoinIntent.code.value = code }) }
 }
 
-private fun localDay(ms: Long): Long { val tz = TimeZone.getDefault(); return (ms + tz.getOffset(ms)) / 86_400_000L }
+internal fun localDay(ms: Long): Long { val tz = TimeZone.getDefault(); return (ms + tz.getOffset(ms)) / 86_400_000L }
 private fun kindColor(k: String) = when (k) { "EPISODE" -> Color(0xFF7BE0FF); "RELEASE" -> Color(0xFFFFB13B); else -> Color(0xFF3DD68C) }
 
 @Composable

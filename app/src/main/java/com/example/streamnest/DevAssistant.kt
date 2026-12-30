@@ -34,7 +34,7 @@ import kotlinx.serialization.Serializable
 // ───────────── The AI's name and its look ─────────────
 
 /** The voice assistant's name (Developer's Corner › AI assistant › Name & look). */
-fun aiName(): String = Public.vm?.texts?.value?.get("aiName")?.trim()?.takeIf { it.isNotBlank() } ?: "AIDEN"
+fun aiName(): String = if (XcSurf.look && !BuildConfig.IS_TV && Friend.june()) "June" else Public.vm?.texts?.value?.get("aiName")?.trim()?.takeIf { it.isNotBlank() } ?: "AIDEN"
 
 /** A designed name: font, weight, spacing, colours and one accent letter (like the red X of the brand). */
 @Serializable

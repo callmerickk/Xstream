@@ -52,7 +52,7 @@ import kotlinx.coroutines.withContext
  */
 enum class FamApp(val key: String, val label: String, val own: String, val prefix: String, val launcher: String?) {
     MAIN("main", Brand.NAME, AppIcons.OWN, "", null),
-    MUSIC("music", "Music", "phones", "", null),
+    MUSIC("music", "Music", if (Brand.X_FIRST) "phones" else "vinyl", "", null),
     XPRESS("xpress", "Xpress", "videos", "Xp", "XpressLauncher"),
     XCONNECT("xconnect", "Xconnect", "chatgold", "Xc", "XconnectLauncher"),
 }
@@ -205,11 +205,24 @@ private fun LogoPicture(o: AppIconOpt) {
     pic?.let { Image(it, o.label, Modifier.size(56.dp)) }
 }
 
+/** 0.9.78: the logos that have a cut-out picture with no dark box (res/drawable-nodpi/logo_<id>.webp). */
+private val CutoutLogos = mapOf(
+    "carousel" to R.drawable.logo_carousel, "phones" to R.drawable.logo_phones, "videos" to R.drawable.logo_videos,
+    "chatgold" to R.drawable.logo_chatgold, "popcorn" to R.drawable.logo_popcorn, "tv" to R.drawable.logo_tv,
+    "vinyl" to R.drawable.logo_vinyl, "chip" to R.drawable.logo_chip,
+)
+
 /** An app of the family by the logo it has now, for the app's own pages (Surf UI): openings, headers, About. */
 @Composable
 fun FamLogo(app: FamApp, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    val o = remember(app) { val id = if (app == FamApp.MAIN) AppIcons.shown(ctx) else FamilyIcons.chosen(ctx, app); AppIcons.all.firstOrNull { it.id == id } ?: AppIcons.all.first() }
+    val o = remember(app) { val id = if (app == FamApp.MAIN) (if (Brand.X_FIRST) AppIcons.shown(ctx) else "popcorn") else FamilyIcons.chosen(ctx, app); AppIcons.pictures.firstOrNull { it.id == id } ?: AppIcons.pictures.firstOrNull { it.id == app.own } ?: AppIcons.all.first() }
+    // 0.9.78: a logo that has its cut-out picture (logo_<id>, from logos-3d) is drawn as it is: no box, no clip, no
+    // background. Every other logo keeps its rounded square below. Launcher icons and the chooser keep art_<id>.
+    CutoutLogos[o.id]?.let { res ->
+        Image(androidx.compose.ui.res.painterResource(res), null, modifier.size(size), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        return
+    }
     // Drawn at once, so an opening never starts with an empty place.
     val pic = remember(o.id, size) { runCatching { val px = (size.value * ctx.resources.displayMetrics.density).toInt().coerceIn(48, 420)
         val d = androidx.core.content.ContextCompat.getDrawable(ctx, o.mip)

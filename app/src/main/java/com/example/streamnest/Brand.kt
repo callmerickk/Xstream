@@ -28,4 +28,16 @@ object Brand {
     const val INVITE_URL = "https://" + INVITE_HOST + INVITE_PATH
     /** Wordmark: "Xstream" starts with the red X, "StreamX" ends with it. */
     val X_FIRST: Boolean get() = NAME.startsWith("X")
+
+    /**
+     * 0.9.78: true when [v] is the OTHER app's name ("StreamX" in Xstream, "Xstream" in StreamX, any case) or the old
+     * "StreamNest". Such a name came from the cloud, a published setting or an old version, never from the owner here.
+     */
+    fun isOtherAppName(v: String?): Boolean {
+        val n = v?.trim()?.lowercase() ?: return false
+        return n == "streamnest" || (n != NAME.lowercase() && (n == "streamx" || n == "xstream"))
+    }
+
+    /** 0.9.78: [m] without a saved "appName" that is the other app's name, so this app's own name (Brand.NAME) shows. */
+    fun dropOtherName(m: Map<String, String>): Map<String, String> = if (isOtherAppName(m["appName"])) m - "appName" else m
 }

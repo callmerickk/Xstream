@@ -221,6 +221,12 @@ fun isOn(v: String) = v.trim().lowercase() == "yes"
 val LookDeviceKeys = setOf("theme", "themePicked", "accent", "accent2", "background", "deckTint", "btnColor", "btnText",
     "amoled", "homeStyle", "navBar", "navStyle", "cardCorner")
 
+/**
+ * 0.9.78 (phone): Home's on/off settings (rows and sections turned off) arriving by sync from another device are not
+ * applied on the phone either, so a row or section turned off here never comes back by itself (HomeHide).
+ */
+val HomeDeviceKeys: Set<String> get() = HomeHide.KEYS
+
 val DefaultDeviceKeys = listOf(
     "qsQuality", "tagRules", "autoRegex", "playerEngine", "playerChoice", "autoPlayMode", "fastStart", "qsPreload",
     "subSize", "subBold", "subColor", "subBg", "subOutline", "subOutlineColor", "seekThumbs",

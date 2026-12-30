@@ -78,8 +78,10 @@ fun MusicSignInGate(profileId: String, profileName: String, content: @Composable
         return
     }
     val app = LocalContext.current.applicationContext
-    var loaded by remember(profileId) { mutableStateOf(false) }
-    LaunchedEffect(profileId) { MusicAccount.use(app, profileId); loaded = true }
+    // 0.9.78: when this profile's account is already read (Xstream reads it once when the profile opens), Music
+    // starts ready: no empty page and no second fade on every visit to its tab.
+    var loaded by remember(profileId) { mutableStateOf(MusicAccount.activeId == profileId) }
+    LaunchedEffect(profileId) { if (MusicAccount.activeId != profileId) MusicAccount.use(app, profileId); loaded = true }
     val acct by MusicAccount.current.collectAsState()
     val mode: String? = if (loaded && MusicAccount.activeId == profileId) acct.mode else null
     // 0.9.16: signing in fades and grows smoothly into Music's own Home (no hard cut).

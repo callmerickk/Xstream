@@ -64,7 +64,7 @@ import java.util.Calendar
  * posters (tap it again to open it).
  */
 
-private data class HzItem(val key: String, val title: String, val sub: String, val poster: String?, val wide: String?, val progress: Float?,
+internal data class HzItem(val key: String, val title: String, val sub: String, val poster: String?, val wide: String?, val progress: Float?,
                          val cw: Progress? = null, val meta: Meta? = null, val song: YtmItem? = null, val video: XpItem? = null)
 
 private fun hzSongItem(y: YtmItem): HzItem {
@@ -72,7 +72,7 @@ private fun hzSongItem(y: YtmItem): HzItem {
     return HzItem(y.id, y.title, y.subtitle, big, big, null, song = y)
 }
 
-private fun hzGreeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+internal fun hzGreeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
     in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; in 17..21 -> "Good evening"; else -> "Late night"
 }
 
@@ -207,6 +207,16 @@ fun HorizonWhoIsWatching(vm: AppViewModel, active: Boolean, onPicked: () -> Unit
         if (m != null) go(p) { onOpen(m) }
     }
 
+    // 0.9.78: Surf UI has its own page; what it knows and does is the same.
+    if (XcSurf.look) {
+        XcType { SurfWho(vm, if (music) FamApp.MUSIC else if (xpress) FamApp.XPRESS else FamApp.MAIN, profiles, selId, items, center.coerceIn(0, items.lastIndex.coerceAtLeast(0)), locked, isCw || (xpress && items.isNotEmpty()),
+            { countdown.value }, left, countdown.value > 0f && !stopped, { enter.value }, { leave.value },
+            onSelect = { p -> selId = p.id; stopped = false; restart++ }, onGo = { go(it) }, onCenter = { center = it; stopped = true }, onPlay = ::play, onInfo = if (music || xpress) null else ::info,
+            onAdd = { stopped = true; adding = true }, onEdit = { stopped = true; editing = it }, onStop = { if (countdown.value > 0f) stopped = true }) }
+        editing?.let { p -> ProfileEditor(vm, p) { editing = null } }
+        if (adding) ProfileEditor(vm, null) { adding = false }
+        return
+    }
     BackHandler(editMode) { editMode = false }
     val accent = Palette.accent
     BoxWithConstraints(

@@ -67,7 +67,7 @@ class MusicActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MusicPlayer.init(applicationContext)
-        enableEdgeToEdge()
+        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))   // the app is always dark: light clock and battery, also on a phone in light mode
         // 0.9.14: GIF decoder too (live profile pictures were still; the loader is shared with Xstream in this process).
         XcImages.ready = true
         Coil.setImageLoader(ImageLoader.Builder(this).components {
@@ -174,6 +174,7 @@ fun XMusicMark(size: Dp, withNote: Boolean = false, modifier: Modifier = Modifie
  */
 @Composable
 private fun MusicOpening(onDone: () -> Unit) {
+    if (XcSurf.look) { SurfOpening(FamApp.MUSIC, onDone = onDone); return }
     if (Feature.musicLogo2) { MusicLogoOpening(onDone); return }   // Music prompt 4: Xstream-style opening with the new logo
     val mark = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }

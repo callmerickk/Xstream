@@ -65,7 +65,7 @@ class GuideScene(val title: String, val words: String, val secs: Float, val draw
 class GuideFilm(val version: Int, val scenes: List<GuideScene>)
 
 object GuideFilms {
-    val all = listOf(GuideFilm(139, film139))
+    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140))
     var show by mutableStateOf(false); private set
     private fun sp(ctx: Context) = ctx.getSharedPreferences("guideFilm", Context.MODE_PRIVATE)
     fun due(ctx: Context) = all.maxOf { it.version }.let { it <= BuildConfig.VERSION_CODE && sp(ctx).getInt("seen", 0) < it }
@@ -87,7 +87,7 @@ fun GuideGate(ready: Boolean) {
 private fun GuidePlayer(film: GuideFilm, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val words = rememberTextMeasurer(cacheSize = 64)
-    val logos = remember { FamApp.entries.map { a -> runCatching { androidx.core.content.ContextCompat.getDrawable(ctx, AppIcons.all.first { it.id == a.own }.res)?.toBitmap(256, 256)?.asImageBitmap() }.getOrNull() } }
+    val logos = remember { FamApp.entries.map { a -> runCatching { androidx.core.content.ContextCompat.getDrawable(ctx, AppIcons.pictures.first { it.id == a.own }.res)?.toBitmap(256, 256)?.asImageBitmap() }.getOrNull() } + listOf(R.drawable.friend_a_face, R.drawable.friend_j_face).map { r -> runCatching { android.graphics.BitmapFactory.decodeResource(ctx.resources, r).asImageBitmap() }.getOrNull() } }
     var i by remember { mutableIntStateOf(0) }
     var t by remember { mutableFloatStateOf(0f) }
     var hold by remember { mutableStateOf(false) }
@@ -336,6 +336,6 @@ private val film139 = listOf(
     },
     GuideScene("New logos", "Your own pick stays. Change them in Settings, Layout, App Icon.", 4.6f) { t ->
         room(Color(0xFF7A1B2A)); text("New logos", 195f, 120f, 30f, mid = true)
-        logos.forEachIndexed { q, i -> val v = go(t, 0.3f + q * 0.28f, 0.6f, 0.7f); if (i != null && v > 0.01f) { val c = Offset(108f + (q % 2) * 174f, 280f + (q / 2) * 210f); val h = 66f * v; picture(i, Rect(c.x - h, c.y - h, c.x + h, c.y + h), 32f * v); text(FamApp.entries[q].label, c.x, c.y + 92f, 16f, Color.White.copy(alpha = v.coerceIn(0f, 1f)), mid = true) } }
+        logos.take(4).forEachIndexed { q, i -> val v = go(t, 0.3f + q * 0.28f, 0.6f, 0.7f); if (i != null && v > 0.01f) { val c = Offset(108f + (q % 2) * 174f, 280f + (q / 2) * 210f); val h = 66f * v; picture(i, Rect(c.x - h, c.y - h, c.x + h, c.y + h), 32f * v); text(FamApp.entries[q].label, c.x, c.y + 92f, 16f, Color.White.copy(alpha = v.coerceIn(0f, 1f)), mid = true) } }
     },
 )

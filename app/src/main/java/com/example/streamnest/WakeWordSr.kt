@@ -128,7 +128,7 @@ object WakeWordSr {
         val conf = b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
         for ((k, t) in list.withIndex()) {
             val w = t.lowercase().replace(Regex("[^a-z ]"), " ").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            val hasHey = w.size == 2 && w[0] in WakeWord.heys && w[1] in WakeWord.names
+            val hasHey = w.size == 2 && w[0] in WakeWord.heys && (w[1] in WakeWord.names || (w[1] == "june" && Friend.june()))
             val bare = w.size == 1 && w[0] in WakeWord.names
             if (!hasHey && !bare) continue
             if (WakeWord.strict && !hasHey) continue

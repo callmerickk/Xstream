@@ -22,6 +22,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 /** Where trailers play as real video (our own player) instead of YouTube's embedded page. StreamX: TV only for now. */
 val DirectTrailers: Boolean get() = true
 
+/** True while the phone rings out loud (not silent, not vibrating); changes at once when the switch is moved. */
+@Composable
+internal fun rememberPhoneRings(): Boolean {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val am = remember { ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager }
+    var on by remember { mutableStateOf(am?.ringerMode.let { it == null || it == android.media.AudioManager.RINGER_MODE_NORMAL }) }
+    DisposableEffect(Unit) {
+        val r = object : android.content.BroadcastReceiver() { override fun onReceive(c: android.content.Context?, i: android.content.Intent?) { on = am?.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL } }
+        runCatching { androidx.core.content.ContextCompat.registerReceiver(ctx, r, android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION), androidx.core.content.ContextCompat.RECEIVER_EXPORTED) }
+        onDispose { runCatching { ctx.unregisterReceiver(r) } }
+    }
+    return on
+}
+
 /**
  * A trailer inside the app. Direct video first ([TrailerStream] + [DirectTrailer]: croppable, zoomable, no YouTube
  * buttons); YouTube's embedded page only when no direct video is offered.
@@ -34,6 +48,8 @@ fun TrailerVideo(
     fitWhole: Boolean = false,
     backdrop: String? = null,
     zoom: Float = 1f,
+    /** Black bars that are part of the video itself are cut away too. */
+    noBars: Boolean = false,
     onPlaying: () -> Unit,
     onEnded: () -> Unit,
     onError: () -> Unit,
@@ -55,7 +71,7 @@ fun TrailerVideo(
         }
         s != null -> androidx.compose.foundation.layout.Box(modifier) {
             if (fitWhole && backdrop != null) coil.compose.AsyncImage(backdrop, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            DirectTrailer(s, muted, Modifier.matchParentSize(), crop = !fitWhole, zoom = zoom, onPlaying = onPlaying, onEnded = onEnded, onError = { noDirect = true })
+            DirectTrailer(s, muted, Modifier.matchParentSize(), crop = !fitWhole, zoom = zoom, noBars = noBars, onPlaying = onPlaying, onEnded = onEnded, onError = { noDirect = true })
         }
     }
 }

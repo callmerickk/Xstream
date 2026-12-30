@@ -116,6 +116,7 @@ private fun XpressPill(width: Dp, modifier: Modifier = Modifier) {
  */
 @Composable
 fun XpressOpening(onDone: () -> Unit) {
+    if (XcSurf.look) { SurfOpening(FamApp.XPRESS, onDone = onDone); return }
     val bg = remember { Animatable(0f) }
     val mark = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }

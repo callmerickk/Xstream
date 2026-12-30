@@ -347,10 +347,25 @@ fun SurfBar(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit
             else { val s = secShape(); val i = s.x.indices.lastOrNull { p.x - (edge + round + gap + disc()) >= s.x[it] } ?: 0; chooseSub(i) }
         }
         val pickAt = rememberUpdatedState<(Int, Boolean) -> Unit> { i, second -> if (second) chooseSub(i) else choose(i) }
-        Canvas(Modifier.fillMaxSize().pointerInput(full, hasSong, shown) {
+        val canvasAt = remember { arrayOf(Offset.Zero) }
+        Canvas(Modifier.fillMaxSize().onGloballyPositioned { canvasAt[0] = it.positionInRoot() }.pointerInput(full, hasSong, shown) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val second = split.value > 0.5f
+                // Hold Me: the profiles rise, the finger chooses.
+                if (!second && fold.value < 0.3f && down.position.x - edge >= mainShape().x.last()) {
+                    var gone = false
+                    val e = withTimeoutOrNull(300L) { while (true) { val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id }; if (c == null || !c.pressed) { gone = true; break }; if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) break }; true }
+                    if (gone) { touch.value(down.position, second); return@awaitEachGesture }
+                    if (e == null) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val s = mainShape(); val i = s.x.size - 1
+                        SurfMeHold.finger = null; SurfMeHold.from = canvasAt[0] + Offset(edge + s.x[i] + s.w[i] / 2, size.height / 2f)
+                        while (true) { val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break; c.consume(); if (!c.pressed) break; SurfMeHold.finger = canvasAt[0] + c.position }
+                        SurfMeHold.let++
+                        return@awaitEachGesture
+                    }
+                }
                 val x0 = if (second) edge + round + gap + disc() else edge
                 val wide = if (second) secWide - disc() else barW
                 val pills = if (second) secPills else mainPills

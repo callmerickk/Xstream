@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import androidx.compose.foundation.horizontalScroll
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -35,8 +36,44 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** A GIF from GIPHY: a small preview for the grid and a bigger one for the profile picture. */
-data class GifHit(val id: String, val preview: String, val full: String)
+/** A GIF: what the grid plays and what the profile picture gets (the biggest there is). [side] = its shorter side, 0 = not known. */
+data class GifHit(val id: String, val preview: String, val full: String, val side: Int = 0)
+
+/** How big and how long a GIF really is, read from the file itself. */
+data class GifFacts(val side: Int, val secs: Float) {
+    companion object {
+        fun of(f: java.io.File): GifFacts? = runCatching { java.io.RandomAccessFile(f, "r").use { r ->
+            val b = ByteArray(minOf(r.length(), 26L * 1024 * 1024).toInt()); r.readFully(b)
+            fun u(i: Int) = b[i].toInt() and 0xFF
+            fun le(i: Int) = u(i) or (u(i + 1) shl 8)
+            fun tag(i: Int, s: String) = i + s.length <= b.size && s.indices.all { b[i + it] == s[it].code.toByte() }
+            when {
+                tag(0, "GIF") -> {
+                    var i = 13 + if (u(10) and 0x80 != 0) 3 shl ((u(10) and 7) + 1) else 0; var cs = 0
+                    fun blocks() { while (i < b.size) { val n = u(i); i += n + 1; if (n == 0) break } }
+                    while (i < b.size - 1) when (u(i)) {
+                        0x21 -> { if (u(i + 1) == 0xF9 && i + 6 < b.size) { val d = le(i + 4); cs += if (d < 2) 10 else d }; i += 2; blocks() }
+                        0x2C -> { val p = u(i + 9); i += 10 + (if (p and 0x80 != 0) 3 shl ((p and 7) + 1) else 0) + 1; blocks() }
+                        else -> i = b.size
+                    }
+                    GifFacts(minOf(le(6), le(8)), cs / 100f)
+                }
+                tag(0, "RIFF") && tag(8, "WEBP") -> {
+                    var i = 12; var ms = 0; var side = 0
+                    while (i + 8 <= b.size) {
+                        val n = le(i + 4) or (le(i + 6) shl 16)
+                        if (tag(i, "VP8X")) side = minOf((le(i + 12) or (u(i + 14) shl 16)) + 1, (le(i + 15) or (u(i + 17) shl 16)) + 1)
+                        if (tag(i, "ANMF")) ms += le(i + 20) or (u(i + 22) shl 16)
+                        i += 8 + n + (n and 1)
+                    }
+                    GifFacts(side, ms / 1000f)
+                }
+                else -> GifFacts(0, 0f)   // a JPEG or PNG: a still picture
+            }
+        } }.getOrNull()
+    }
+    val quality get() = when { side >= 700 -> "HD"; side >= 460 -> "480p"; side >= 340 -> "360p"; side > 0 -> "small"; else -> "" }
+}
 
 object Giphy {
     /** Trending when [q] is blank. Null = the request failed. */
@@ -48,9 +85,11 @@ object Giphy {
             val o = el.jsonObject
             val img = o["images"]?.jsonObject ?: return@mapNotNull null
             fun url(k: String) = (img[k] as? JsonObject)?.get("url")?.jsonPrimitive?.contentOrNull
-            val preview = url("fixed_width_small") ?: url("fixed_width") ?: return@mapNotNull null
-            val full = url("fixed_height") ?: url("downsized") ?: preview
-            GifHit(o["id"]?.jsonPrimitive?.contentOrNull ?: preview, preview, full)
+            fun num(k: String, n: String) = (img[k] as? JsonObject)?.get(n)?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            // 0.9.78: the original, not the 200-pixel copy (that made every GIPHY picture blurry). Too heavy a one: the next below it.
+            val full = url("original")?.takeIf { num("original", "size") in 1..18_000_000L } ?: url("downsized_large") ?: url("downsized") ?: url("fixed_height") ?: return@mapNotNull null
+            val preview = url("downsized_medium")?.takeIf { num("downsized_medium", "size") in 1..4_000_000L } ?: url("downsized") ?: url("fixed_width") ?: full
+            GifHit("g_" + (o["id"]?.jsonPrimitive?.contentOrNull ?: preview), preview, full, minOf(num("original", "width"), num("original", "height")).toInt())
         }
     }.getOrNull()
 
@@ -69,8 +108,9 @@ object TenorWeb {
             val html = Api.http.newCall(req).execute().use { r -> if (!r.isSuccessful) return@runCatching null; r.body?.string().orEmpty() }
             rx.findAll(html.replace("\\u002F", "/")).groupBy { it.groupValues[1] }.map { (id, ms) ->
                 val urls = ms.map { it.value }.distinct()
-                val full = urls.firstOrNull { "AAAAC/" in it } ?: urls.first()
-                val small = urls.firstOrNull { "AAAAM/" in it } ?: full
+                // The page often lists only the small copies; the same address with AAAAC is the original.
+                val full = urls.firstOrNull { "AAAAC/" in it } ?: urls.first().replace(ms.first().groupValues[2] + "/", "AAAAC/")
+                val small = urls.firstOrNull { "AAAAM/" in it } ?: urls.first()
                 GifHit("t_$id", small, full)
             }.take(30)
         }.getOrNull()
@@ -83,24 +123,35 @@ object TenorWeb {
  */
 object WebGifs {
     private val mRe = Regex("""\sm="(\{[^"]*\})"""")
-    suspend fun search(q: String): List<GifHit>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    /** Three pages at once, the biggest pictures first. */
+    suspend fun wide(q: String): List<GifHit>? = kotlinx.coroutines.coroutineScope {
+        val p = listOf(0, 40, 80).map { n -> async { search(q, n) } }.awaitAll()
+        if (p.all { it == null }) null else p.flatMap { it.orEmpty() }.distinctBy { it.full }.let { a -> a.filter { it.side >= 400 }.sortedByDescending { it.side.coerceAtMost(720) } + a.filter { it.side < 400 }.sortedByDescending { it.side } }
+    }
+    private val wRe = Regex("""expw=(\d+)"""); private val hRe = Regex("""exph=(\d+)"""); private val tRe = Regex("""(\d{2,4}) (?:x|×|&#215;) (\d{2,4})""")
+    suspend fun search(q: String, first: Int = 0): List<GifHit>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
             val qq = java.net.URLEncoder.encode((q.ifBlank { "movie reaction" }) + " gif", "UTF-8")
             val req = okhttp3.Request.Builder()
-                .url("https://www.bing.com/images/async?q=$qq&first=0&count=40&qft=+filterui:photo-animatedgif&adlt=strict&mmasync=1")
+                .url("https://www.bing.com/images/async?q=$qq&first=$first&count=40&qft=+filterui:photo-animatedgif&adlt=strict&mmasync=1")
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
                 .header("Accept-Language", "en-US,en;q=0.9").build()
             val html = Api.http.newCall(req).execute().use { r -> if (!r.isSuccessful) return@runCatching null; r.body?.string().orEmpty() }
-            mRe.findAll(html).mapNotNull { mr ->
+            val found = mRe.findAll(html).toList()
+            found.mapIndexedNotNull { n, mr ->
+                // The size stands in the same card: in its link, or as "480 x 270".
+                val card = html.substring((mr.range.first - 700).coerceAtLeast(if (n > 0) found[n - 1].range.last else 0), found.getOrNull(n + 1)?.range?.first ?: (mr.range.last + 2500).coerceAtMost(html.length))
+                fun num(m: MatchResult?, g: Int = 1) = m?.groupValues?.get(g)?.toIntOrNull() ?: 0
+                val side = minOf(num(wRe.find(card)), num(hRe.find(card))).takeIf { it > 0 } ?: tRe.find(card)?.let { minOf(num(it, 1), num(it, 2)) } ?: 0
                 val js = mr.groupValues[1].replace("&quot;", "\"").replace("&amp;", "&")
-                val o = runCatching { Api.json.parseToJsonElement(js).jsonObject }.getOrNull() ?: return@mapNotNull null
-                val full = o["murl"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val o = runCatching { Api.json.parseToJsonElement(js).jsonObject }.getOrNull() ?: return@mapIndexedNotNull null
+                val full = o["murl"]?.jsonPrimitive?.contentOrNull ?: return@mapIndexedNotNull null
                 val thumb = o["turl"]?.jsonPrimitive?.contentOrNull ?: full
-                if (!full.startsWith("http")) return@mapNotNull null
+                if (!full.startsWith("http")) return@mapIndexedNotNull null
                 // The grid plays the real GIF when the address is one (the search's own thumbnail is a still picture).
                 val animated = full.substringBefore('?').lowercase().let { it.endsWith(".gif") || it.endsWith(".webp") }
-                GifHit(full, if (animated) full else thumb, full)
-            }.distinctBy { it.full }.take(30).toList()
+                GifHit(full, if (animated) full else thumb, full, side)
+            }.distinctBy { it.full }.take(40)
         }.getOrNull()
     }
 
@@ -116,6 +167,14 @@ object WebGifs {
                 ?: Regex("""<meta[^>]+property="og:image"[^>]+content="([^"]+)"""").find(html)?.groupValues?.get(1)
         }.getOrNull()
     }
+}
+
+/** The web's and Tenor's big ones first, GIPHY's between them; what is known to be tiny is left out. */
+internal fun mixGifs(web: List<GifHit>, tenor: List<GifHit>, giphy: List<GifHit>): List<GifHit> {
+    val g = giphy.filter { it.side == 0 || it.side >= 320 }.sortedByDescending { it.side.coerceAtMost(720) }
+    val moving = web.filter { h -> h.full.substringBefore('?').lowercase().let { it.endsWith(".gif") || it.endsWith(".webp") } }
+    val w = if (moving.size + tenor.size + g.size >= 8) moving else web
+    return (0 until maxOf(w.size, tenor.size, g.size)).flatMap { listOfNotNull(w.getOrNull(it), tenor.getOrNull(it), g.getOrNull(it)) }.distinctBy { it.full }
 }
 
 /**
@@ -145,7 +204,7 @@ fun GifPicker(vm: AppViewModel, onPick: (String) -> Unit, onDismiss: () -> Unit)
             Triple(a.await(), b.await(), c.await())
         }
         failed = tn == null && web == null && gi == null
-        hits = (gi.orEmpty() + tn.orEmpty() + web.orEmpty()).distinctBy { it.full }
+        hits = mixGifs(web.orEmpty(), tn.orEmpty(), gi.orEmpty())
         if (hits.isEmpty()) ActLog.add("GIF", "no results for \"$q\" (tenor ${tn?.size ?: "x"}, web ${web?.size ?: "x"}, giphy ${gi?.size ?: "-"})")
         loading = false
     }

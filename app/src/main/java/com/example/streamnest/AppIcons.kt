@@ -61,6 +61,8 @@ object AppIcons {
      *  nobody ever has two; Signal X itself moved to an entry of its own. */
     private val family = !BuildConfig.IS_TV && BuildConfig.APPLICATION_ID == "com.example.xstream"
     val all = if (!family) classic else art + classic.map { if (it.id == "signal") it.copy(alias = "IconSignalOwn") else it }
+    /** Every picture there is, also the ones StreamX has no home-screen icon for yet (its own pages show them). */
+    val pictures = art + classic
     /** The logo of the entry that is on in the manifest. */
     val OWN = if (family) "carousel" else "signal"
     private const val PREFS = "app_icon"

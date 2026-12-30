@@ -10,6 +10,7 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -129,6 +130,7 @@ fun Avatar(vm: AppViewModel, size: Dp, modifier: Modifier = Modifier) {
 /** Create (p == null) or edit a profile: name, kids switch, picture / GIF / short video, delete. */
 @Composable
 fun ProfileEditor(vm: AppViewModel, p: Profile?, onDone: () -> Unit) {
+    if (XcSurf.look && !BuildConfig.IS_TV) { SurfProfileEditor(vm, p, onDone); return }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val profiles by vm.profiles.collectAsStateWithLifecycle()
@@ -166,7 +168,7 @@ fun ProfileEditor(vm: AppViewModel, p: Profile?, onDone: () -> Unit) {
                     else ProfileAvatar(vm, Profile("new", name.ifBlank { "?" }, kids), 104.dp)
                     if (busy) CircularProgressIndicator(Modifier.size(40.dp))
                 }
-                Row {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
                     TextButton({ pick.launch(arrayOf("image/*", "video/*")) }) { Text("Choose file") }
                     TextButton({ urlDialog = true }) { Text("From URL") }
                     if (!BuildConfig.IS_TV) TextButton({ gifSearch = true }) { Text("GIFs") }
