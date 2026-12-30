@@ -61,7 +61,7 @@ data class XcMessage(
     fun summary(): String = when {
         voice != null -> "🎤 Voice message (${durationLabel(voice.durationMs)})"
         photo != null -> if (text.isNotBlank()) "📷 $text" else "📷 Photo"
-        else -> XcRich.plain(text)
+        else -> XcRich.short(text)
     }
 }
 

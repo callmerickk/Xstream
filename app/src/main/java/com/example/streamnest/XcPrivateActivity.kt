@@ -177,7 +177,9 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
 
     @Composable
     private fun Body() {
-        Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
+        remember { XcSurf.init(this) }
+        val panels = remember { SurfPanels() }
+        CompositionLocalProvider(LocalSurfPanels provides if (XcSurf.look) panels else null) { XcType { Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
             if (at == At.Code) Code() else {
                 val here = chat?.let { "w$it" } ?: friend?.let { "f$it" }
                 if (at == At.Real && friend != null) LaunchedEffect(Unit) { SocialXcStore.live() }
@@ -186,7 +188,8 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
                 }
             }
             XcToastHost()
-        }
+            SurfPanelHost(panels)
+        } } }
     }
 
     @Composable

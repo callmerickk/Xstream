@@ -102,13 +102,18 @@ internal fun XcEmojiGrid(onEmoji: (String) -> Unit) {
 }
 
 @Composable
-internal fun XcPanel(onEmoji: (String) -> Unit, onPic: (XcPic) -> Unit, onGif: (String, Boolean) -> Unit) {
+internal fun XcPanel(onEmoji: (String) -> Unit, onPic: (XcPic) -> Unit, onGif: (String, Boolean) -> Unit, modifier: Modifier = Modifier, grip: Modifier = Modifier) {
     var search by remember { mutableStateOf<Boolean?>(null) }   // full-page search: false = GIFs, true = stickers
     search?.let { st -> XcGifSearch(st, { search = null }) { h -> search = null; onGif(h.full, st) } }
     var tab by remember { mutableIntStateOf(0) }
     val names = listOf("Emoji", "GIFs", "Stickers")
-    Column(Modifier.fillMaxWidth().height(XC_PANEL).padding(horizontal = 10.dp).padding(bottom = 6.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xE617131A))) {
-        BoxWithConstraints(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp).width(270.dp).height(42.dp).clip(CircleShape).background(Color(0xFF1A1E28)).padding(3.dp)) {
+    val look = XcSurf.look
+    Column(modifier.fillMaxWidth().height(XC_PANEL).padding(horizontal = 10.dp).padding(bottom = 6.dp).clip(RoundedCornerShape(if (look) 32.dp else 28.dp)).background(if (look) Color(0xF21F171D) else Color(0xE617131A))) {
+        if (look) Box(grip.fillMaxWidth(), Alignment.TopCenter) {
+            Box(Modifier.padding(top = 7.dp).size(38.dp, 4.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
+            Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 8.dp)) { SurfTabs(names, tab) { tab = it } }
+        } else
+        BoxWithConstraints(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp).width(270.dp).height(42.dp).clip(CircleShape).background(if (XcSurf.look) Color(0x17FFFFFF) else Color(0xFF1A1E28)).padding(3.dp)) {
             val w = maxWidth / 3
             val at = animateFloatAsState(tab.toFloat(), spring(dampingRatio = 0.72f, stiffness = 420f), label = "xcPanelTab")
             Box(Modifier.width(w).fillMaxHeight().graphicsLayer { translationX = at.value * w.toPx() }.clip(CircleShape).background(XcColors.Accent2))
@@ -139,5 +144,5 @@ internal fun XcPanel(onEmoji: (String) -> Unit, onPic: (XcPic) -> Unit, onGif: (
 
 @Composable
 private fun SearchPill(text: String, onClick: () -> Unit) {
-    Text(text, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).fillMaxWidth().clip(CircleShape).background(Color(0xFF1A1E28)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp), fontSize = 15.sp, color = XcColors.Sub)
+    Text(text, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).fillMaxWidth().clip(CircleShape).background(if (XcSurf.look) Color(0x17FFFFFF) else Color(0xFF1A1E28)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp), fontSize = 15.sp, color = XcColors.Sub)
 }

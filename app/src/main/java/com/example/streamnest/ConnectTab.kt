@@ -78,13 +78,13 @@ fun ConnectScreens(onExit: (() -> Unit)?, onTogether: () -> Unit, onJoin: () -> 
     val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
     LaunchedEffect(Unit) { Cloud.user.first { it != null }; XcNames.load(ctx) }
     LaunchedEffect(life) { life.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { SocialXcStore.live() } }
-    XconnectHome(
+    androidx.compose.runtime.CompositionLocalProvider(LocalJoin provides onJoin) { XconnectHome(
         SocialXcStore,
         onExit = onExit,
         onCall = { c -> callAgain(c, onTogether, onJoin) },
         rooms = { ConnectRooms(onTogether, onJoin) },
         pickNew = { done -> NewChatSheet(done) },
-    ) { ConnectYou() }
+    ) { ConnectYou() } }
 }
 
 /** A call entry was a ring to watch together: join that room if it's recent, else start a new one. */
@@ -100,10 +100,26 @@ private fun joinRoom(code: String, from: String, title: String) {
     JoinIntent.code.value = code
 }
 
-private data class LiveRoom(val code: String, val title: String, val who: String, val at: Long, val planned: Boolean)
+internal class LiveRoom(val code: String, val title: String, val who: String, val at: Long, val planned: Boolean, val image: String? = null) { var go: () -> Unit = {}; fun join() { joinRoom(code, who, title); go() } }
+
+/** Friends' rooms that are on now. [LocalJoin]: how the room is reached from here. */
+internal val LocalJoin = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
+@Composable
+internal fun rememberLiveRooms(onJoin: () -> Unit = LocalJoin.current): List<LiveRoom> {
+    val myRoom by Together.code.collectAsState()
+    val items by Social.items.collectAsState()
+    val calls by ConnectCalls.list.collectAsState()
+    val now = System.currentTimeMillis()
+    return remember(items, calls, myRoom) {
+        val plans = items.flatMap { i -> i.plans.filter { p -> p.room != null && p.by != Social.me && now - p.at in -15 * 60_000L..4 * 3_600_000L }.map { p -> LiveRoom(p.room!!, i.meta.name, p.byName, p.at, true, i.meta.background ?: i.meta.poster) } }
+        val rings = calls.filter { it.incoming && it.code.isNotBlank() && now - it.at < 2 * 3_600_000L }.map { LiveRoom(it.code, it.title, it.name, it.at, false) }
+        (plans + rings).filter { it.code != myRoom }.sortedByDescending { it.at }.distinctBy { it.code }.onEach { it.go = onJoin }
+    }
+}
 
 @Composable
 private fun ConnectRooms(onTogether: () -> Unit, onJoin: () -> Unit) {
+    if (XcSurf.look) { SurfRooms(onTogether, onJoin); return }
     val myRoom by Together.code.collectAsState()
     val music by ListenRoom.isMusicRoom.collectAsState()
     val remote by Together.remote.collectAsState()
@@ -182,7 +198,11 @@ private fun ConnectYou() {
     if (rename) XcFull({ rename = false }) { close -> XcNameGate(change = true) { close() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 130.dp)) {
         TopBar("You", brand = false) {}
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (XcSurf.look) {
+            val nick by XcNames.mine.collectAsState()
+            SurfCard(name, nick, user?.email) { rename = true }
+            SurfLights()
+        } else Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Avatar(name, Color(connectColor(Social.me)), false, 64.dp, Social.me)
             Spacer(Modifier.width(14.dp))
             Column {
@@ -193,6 +213,11 @@ private fun ConnectYou() {
             }
         }
         YouHeader("Privacy")
+        if (XcSurf.look) {
+            val nowN by XcNow.changed.collectAsState(); val now = remember(nowN) { XcNow.sharing(ctx) }
+            YouRow(Icons.Outlined.Headphones, "What I watch and hear", if (now) "Friends see it under Right now while it plays" else "Off: friends don't see what you play") {
+                Switch(now, { XcNow.setSharing(ctx, it) }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent)) }
+        }
         YouRow(Icons.Outlined.DoneAll, "Read receipts", if (receipts) "Friends see when you've read their messages" else "Off: you won't send read times either") {
             Switch(receipts, { ConnectLocal.readReceipts = it }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
         }
@@ -229,13 +254,15 @@ private fun ConnectYou() {
 }
 
 @Composable
-private fun YouHeader(text: String) =
+private fun YouHeader(text: String) = if (XcSurf.look) XcHead(text) else
     Text(text, Modifier.padding(start = 18.dp, top = 18.dp, bottom = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = XcColors.Accent)
 
 @Composable
 private fun YouRow(icon: ImageVector, title: String, line: String, onClick: (() -> Unit)? = null, end: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(22.dp), tint = XcColors.Sub)
+    val look = XcSurf.look
+    Row((if (look) Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).then(if (onClick != null) Modifier.xcPress(onClick) else Modifier).clip(RoundedCornerShape(22.dp)).background(Color(0x12FFFFFF)).heightIn(min = 60.dp)
+        else Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(22.dp), tint = if (look) Color.White else XcColors.Sub)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 16.sp, color = Color.White)

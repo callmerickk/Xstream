@@ -337,10 +337,10 @@ object XcCalls {
         entries.forEach { (k, v) ->
             val o = v as? JsonObject ?: return@forEach
             val t = o["t"]?.jsonPrimitive?.contentOrNull
-            if (t != "typing" && t != "pic") return@forEach
+            if (t != "typing" && t != "pic" && t != "now") return@forEach
             val m = runCatching { Api.json.decodeFromJsonElement(SocialMsg.serializer(), o) }.getOrNull() ?: return@forEach
             io.launch { runCatching { Social.send("DELETE", "inbox/${Together.me}/$k", quiet = true) } }
-            if (t == "typing") SocialXcStore.heardTyping(m) else app?.let { c -> io.launch { runCatching { XcFaces.heard(c, m) } } }
+            if (t == "typing") SocialXcStore.heardTyping(m) else if (t == "now") XcNow.heard(m) else app?.let { c -> io.launch { runCatching { XcFaces.heard(c, m) } } }
         }
         entries.mapNotNull { (k, v) ->
             val o = v as? JsonObject ?: return@mapNotNull null

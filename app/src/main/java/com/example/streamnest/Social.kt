@@ -270,6 +270,7 @@ object Social {
                 "msg" -> { arrived.tryEmit(m.item); gotMessage(m.item); ConnectLocal.init(ctx); if (!ChatState.open(m.item) && !ConnectLocal.muted(ctx, m.item)) if (Feature.xconnect && XcPriv.hidden(m.item)) { if (!XcPriv.open) XcPrivNotes.show(ctx, m.item, m.fromName.ifBlank { "Friend" }, m.aboutName.ifBlank { "New message" }, call = false) } else if (Feature.xconnect) XcChatNotes.message(ctx, m) else SocialNotes.post(ctx, if (m.title.isNotBlank()) "${m.fromName} · ${m.title}" else m.fromName, m.aboutName.ifBlank { "New message" }, "chat_" + m.item, chat = m.item) }
                 // 0.9.43: heard live by XcCalls.take; what is left here is old. Nothing to reload for these.
                 "typing" -> { send("DELETE", "inbox/$me/$id", quiet = true); continue }
+                "now" -> { XcNow.heard(m); send("DELETE", "inbox/$me/$id", quiet = true); continue }
                 "pic" -> { XcFaces.heard(ctx, m); send("DELETE", "inbox/$me/$id", quiet = true); continue }
                 "chat" -> send("PUT", "mychats/$me/${m.item}", JsonPrimitive(true))
                 // 0.9.37 (Xconnect calls v1): ring / accept / decline / busy / cancel / missed / end. XcCalls deletes it.
@@ -309,6 +310,20 @@ object Social {
         with.forEach { inbox(it.uid, SocialMsg(t = "item", item = id, title = m.name)) }
         refresh()
         return id
+    }
+
+    /** 0.9.76: "Watch together" on a film in a chat: shared with them and planned for now, with no notes of its own. Xstream then
+     *  opens the film, tells them you want to watch it now ([watchNow]) and the room starts with the video. */
+    suspend fun nowTogether(m: Meta, with: Map<String, String>): Pair<String, String>? {
+        if (me.isBlank()) return null
+        val all = with.filterKeys { it != me } + (me to myName)
+        val names = buildJsonObject { all.forEach { (u, n) -> put(u, nameJson(n)) } }
+        val r = send("POST", "items", buildJsonObject { put("meta", Api.json.encodeToString(m)); put("by", me); put("members", names) }) ?: return null
+        val id = runCatching { Api.json.parseToJsonElement(r).jsonObject["name"].str() }.getOrNull() ?: return null
+        send("PUT", "myitems/$me/$id", JsonPrimitive(true))
+        val pid = "p${System.currentTimeMillis()}"
+        send("PUT", "items/$id/plans/$pid", buildJsonObject { put("at", System.currentTimeMillis()); put("by", me); put("byName", myName); put("with", names) }) ?: return null
+        return id to pid
     }
 
     /** Plans [item] at [at] with [with] (or only you). Everyone in it gets the reminder at the same time. */
@@ -487,7 +502,7 @@ object Social {
     internal suspend fun preview(chat: String, from: String): String {
         val c = chat(chat) ?: return ""
         val l = read(c, get("msgs/$chat", quiet = true, q = "&orderBy=%22%24key%22&limitToLast=3")).lastOrNull { it.from == from && !it.system } ?: return ""
-        return if (l.img) "Photo" else com.example.streamnest.xconnect.XcRich.plain(l.text).take(120)
+        return if (l.img) "Photo" else com.example.streamnest.xconnect.XcRich.short(l.text).take(120)
     }
     /** 0.9.49: takes your own message back for everyone, with its photo or voice. */
     suspend fun deleteLine(chat: String, id: String): Boolean {

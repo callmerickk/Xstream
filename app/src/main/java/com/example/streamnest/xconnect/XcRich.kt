@@ -20,6 +20,26 @@ object XcRich {
     fun voice(ms: Long, wave: List<Float>) =
         "${M}v:$ms:${wave.take(48).joinToString("") { LETTERS[(it.coerceIn(0f, 1f) * 25).toInt()].toString() }}$M🎤 Voice message (${durationLabel(ms)})"
 
+    // 0.9.76: a song, a film and a poll. Read from the words themselves, so an older app shows all of it (and can vote: the
+    // votes are the reactions 1️⃣ 2️⃣ 3️⃣ 4️⃣ on the message).
+    class Song(val id: String, val title: String, val by: String)
+    class Film(val type: String, val id: String, val title: String)
+    class Poll(val ask: String, val options: List<String>)
+    val votes = listOf("1️⃣", "2️⃣", "3️⃣", "4️⃣")
+    private fun line(s: String, n: Int) = s.replace('\n', ' ').replace(M.toString(), "").trim().take(n)
+    fun song(id: String, title: String, by: String) = "${M}n:$id$M🎵 ${line(title, 90)}\n${line(by, 70)}\nhttps://music.youtube.com/watch?v=$id"
+    fun film(type: String, id: String, title: String) = "${M}m:$type:$id$M🎬 ${line(title, 110)}\nhttps://www.imdb.com/title/$id"
+    fun poll(ask: String, options: List<String>) = "${M}q:${options.size}$M📊 ${line(ask, 120)}\n" + options.take(4).mapIndexed { i, o -> "${votes[i]} ${line(o, 60)}" }.joinToString("\n")
+    private fun after(t: String) = t.substring(t.indexOf(M, 1) + 1)
+    private val ytId = Regex("""[\w-]{11}"""); private val tt = Regex("""(movie|series):tt\d{5,10}""")
+    fun songOf(t: String): Song? = mark(t)?.takeIf { it.startsWith("n:") }?.drop(2)?.takeIf { ytId.matches(it) }?.let { id -> val l = after(t).lines(); Song(id, l.getOrElse(0) { "" }.removePrefix("🎵 "), l.getOrElse(1) { "" }.takeIf { !it.startsWith("http") }.orEmpty()) }
+    fun filmOf(t: String): Film? = mark(t)?.takeIf { it.startsWith("m:") }?.drop(2)?.takeIf { tt.matches(it) }?.let { p -> Film(p.substringBefore(':'), p.substringAfter(':'), after(t).lines().first().removePrefix("🎬 ")) }
+    fun pollOf(t: String): Poll? = mark(t)?.takeIf { it.startsWith("q:") }?.let { val l = after(t).lines(); val o = l.drop(1).mapIndexedNotNull { i, s -> votes.getOrNull(i)?.let { v -> s.takeIf { it.startsWith(v) }?.removePrefix(v)?.trim() } }; if (o.size < 2) null else Poll(l[0].removePrefix("📊 "), o) }
+    /** Not plain words: nothing to copy or edit. */
+    fun special(t: String) = mark(t) != null
+    /** One line for the chat list, a quote or a notification. */
+    fun short(t: String): String = songOf(t)?.let { "🎵 ${it.title}" } ?: filmOf(t)?.let { "🎬 ${it.title}" } ?: pollOf(t)?.let { "📊 ${it.ask}" } ?: plain(t)
+
     private fun mark(t: String): String? = if (t.length > 3 && t[0] == M) t.indexOf(M, 1).takeIf { it > 0 }?.let { t.substring(1, it) } else null
 
     /** The sticker's id, or null for any other message. */

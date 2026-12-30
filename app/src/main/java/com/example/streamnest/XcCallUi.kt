@@ -146,7 +146,7 @@ class XcCallActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (live()) small() else finish() }
         })
-        setContent { StreamNestTheme { XcCallScreen(asked, inSmall, onSmall = ::small, onClose = { finish() }) } }
+        setContent { remember { XcSurf.init(this); true }; StreamNestTheme { XcType { XcCallScreen(asked, inSmall, onSmall = ::small, onClose = { finish() }) } } }
     }
 
     /** 0.9.41: the call in Android's small floating window (over any app; drag it anywhere, tap it to return). */
@@ -237,7 +237,10 @@ private fun XcCallScreen(asked: MutableStateFlow<Intent?>, inSmall: MutableState
     LaunchedEffect(notice) { notice?.let { XcToast.show(it); XcCalls.notice.value = null; onClose() } }
 
     val c = call
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2A070C), Color(0xFF14060A), XcColors.Bg)))) {
+    val look = remember { XcSurf.init(ctx); XcSurf.look }
+    Box(Modifier.fillMaxSize().then(if (look) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color(0xFF2A070C), Color(0xFF14060A), XcColors.Bg))))) {
+        // Surf UI: the call is in your friend's own light, which drifts slowly.
+        if (look) XcLight(c?.let { XcLights.of(it.peer, connectColor(it.peer)) } ?: XcSurf.mine, live = !tiny)
         if (c != null) CallBody(c, camNote, tiny, withCam, onWithCam = { withCam = it }, onSmall = onSmall, onAccept = { acceptNow() }, onCam = { on ->
             if (!on || has(ctx, Manifest.permission.CAMERA)) XcCalls.camera(ctx, on)
             else { camFor = true; waiting = true; (ctx as? XcCallActivity)?.asking = true; perms.launch(arrayOf(Manifest.permission.CAMERA)) }
@@ -343,13 +346,14 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         val selfFull = self != null && remote == null && !linked
         if (remote == null && self == null || remote == null && !selfFull || tiny && remote == null) Box(Modifier.fillMaxSize(), Alignment.Center) {
             val ringing = c.phase == XcCallPhase.Ringing || c.phase == XcCallPhase.Calling
-            val size = if (tiny) 64.dp else 128.dp
+            val look = XcSurf.look; val ringColour = if (look) androidx.compose.ui.graphics.lerp(XcLights.of(c.peer, connectColor(c.peer)), Color.White, 0.3f) else Color(0xFFFF6F79)
+            val size = if (tiny) 64.dp else if (look) 172.dp else 128.dp
             val t = rememberInfiniteTransition(label = "ring").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = androidx.compose.animation.core.LinearEasing)), label = "p")
             val live = ringing || c.peer in talking
             val ring = androidx.compose.animation.core.animateFloatAsState(if (live) 1f else 0f, tween(300), label = "ringOn")
             // The picture glides up once the call is answered.
             Box(Modifier.graphicsLayer { val k = if (tiny) 1f else moved.value; translationY = if (tiny) 0f else (-14.dp.toPx() - 56.dp.toPx() * k); val z = 1.14f - 0.14f * k; scaleX = z; scaleY = z }, Alignment.Center) {
-                for (i in 0..1) Box(Modifier.size(size).graphicsLayer { val p = (t.value + i * 0.5f) % 1f; scaleX = 1f + p; scaleY = scaleX; alpha = (1f - p) * 0.6f * ring.value }.border(2.dp, Color(0xFFFF6F79), CircleShape))
+                for (i in 0..(if (look) 2 else 1)) Box(Modifier.size(size).graphicsLayer { val p = (t.value + i * (if (look) 0.334f else 0.5f)) % 1f; scaleX = 1f + p * (if (look) 0.85f else 1f); scaleY = scaleX; alpha = (1f - p) * 0.6f * ring.value }.border(2.dp, ringColour, CircleShape))
                 XcAvatar(c.peerName, Color(connectColor(c.peer)), false, size, c.peer)
             }
         }
@@ -385,7 +389,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                     val k = moved.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                     scaleX = 1.22f - 0.22f * k; scaleY = scaleX; translationY = 46.dp.toPx() * (1f - k)
                 }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(c.peerName, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(c.peerName, fontSize = if (XcSurf.look) 28.sp else 24.sp, letterSpacing = if (XcSurf.look) (-0.7).sp else 0.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(statusLine(c, nowMs), fontSize = 15.sp, color = if (c.phase.over) XcColors.Seen else Color(0xE0FFFFFF), textAlign = TextAlign.Center)
                     Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x55000000)).padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         val weak = linked && (quality[c.peer] == 1 || c.phase == XcCallPhase.Reconnecting && nowMs - c.phaseAt > 6_000)
@@ -463,7 +467,7 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                     SwipeAnswer(video = c.video && withCam, onAccept = onAccept, onDecline = { XcCalls.decline() }, onMessage = { texting = true })
                 }
                 c.phase.over -> {}
-                else -> Row(Modifier.graphicsLayer { translationY = (1f - moved.value) * 180.dp.toPx(); alpha = moved.value.coerceIn(0f, 1f) }.fillMaxWidth().clip(RoundedCornerShape(34.dp)).background(Color(0xE614161F)).padding(horizontal = 10.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                else -> Row(Modifier.graphicsLayer { translationY = (1f - moved.value) * 180.dp.toPx(); alpha = moved.value.coerceIn(0f, 1f) }.fillMaxWidth().then(if (XcSurf.look) Modifier.xcGlass(RoundedCornerShape(38.dp), Color(0xD91D161B)) else Modifier.clip(RoundedCornerShape(34.dp)).background(Color(0xE614161F))).padding(horizontal = if (XcSurf.look) 6.dp else 10.dp, vertical = if (XcSurf.look) 11.dp else 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     val mineOn = cam && !sharing
                     SmallButton(if (mineOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (mineOn) "Stop video" else "Video", mineOn) { onCam(!mineOn) }
                     SmallButton(routeIcon(route), route.label, route != XcAudio.Route.Earpiece) { XcAudio.next(ctx) }
@@ -517,7 +521,7 @@ private fun statusLine(c: XcCallInfo, now: Long): String = when {
 @Composable
 private fun SmallButton(icon: ImageVector, label: String, on: Boolean, colour: Color? = null, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(colour ?: if (on) Color.White else Color(0x2EFFFFFF), tween(200), label = "callBtn")
-    Box(Modifier.size(48.dp).xcPress(onClick).clip(CircleShape).background(bg), Alignment.Center) {
+    Box(Modifier.size(if (XcSurf.look) 52.dp else 48.dp).xcPress(onClick).clip(CircleShape).background(bg), Alignment.Center) {
         Icon(icon, label, Modifier.size(24.dp), tint = if (on && colour == null) Color(0xFF14060A) else Color.White)
     }
 }

@@ -99,7 +99,7 @@ internal fun WithBar(vm: AppViewModel, tab: Int, key: String, content: @androidx
         var sum = 0f
         override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
             val dy = if (available.y > 0f) consumed.y + available.y else consumed.y
-            if (dy != 0f && !(key == "xpress" && SurfChrome.sections[key]?.on == 1)) {   // swiping through Shorts leaves the bar alone
+            if (dy != 0f && SurfChrome.sections[key]?.hidden != true && !(key == "xpress" && SurfChrome.sections[key]?.on == 1)) {   // swiping through Shorts leaves the bar alone
                 sum = if ((sum < 0f && dy > 0f) || (sum > 0f && dy < 0f)) dy else sum + dy
                 if (sum < -60f && !away) { away = true; sum = 0f } else if (sum > 40f && away) { away = false; sum = 0f }
             }

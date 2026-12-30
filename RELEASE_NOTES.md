@@ -1,3 +1,15 @@
+Xstream 0.9.76
+
+• Surf UI: Xconnect has a new look. Every friend has a light of their own, taken from their picture. It fills their chat, your bubbles in it and their calls.
+• A chat opens out of its row and goes back into it with your finger. Slide a chat right to pin it, left to mute it, hold it for more.
+• Hold a message: it lifts, the reactions come up beside it and everything else is at the top. Slide it to reply, tap it twice for a heart.
+• New in the paperclip: send a song that plays in the chat, a film with Watch together, or a poll.
+• Right now: see what your friends watch or listen to. Your own is off until you turn it on in Xconnect, You.
+• New Calls, Rooms and You pages, and your own light for your Xconnect. The emoji, GIF and sticker panel can be pulled down to close.
+• Chat backgrounds, voice notes, disappearing messages, starred messages, the private space and the rest work as before. Every other theme stays as it was.
+
+---
+
 Xstream 0.9.75
 
 • Eleven new 3D logos, each with the X: film reel, clapper, projector, popcorn, TV, headphones, gold vinyl, chip, dark chat, rocket and speed.

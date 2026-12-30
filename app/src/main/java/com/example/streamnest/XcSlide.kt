@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -95,7 +96,7 @@ private fun XcBack(on: Boolean, x: Animatable<Float, AnimationVector1D>, reach: 
 @Composable
 internal fun <T : Any> BoxScope.XcSlide(
     target: T?, onBack: () -> Unit, x: Animatable<Float, AnimationVector1D> = remember { Animatable(if (target != null) 0f else 1f) },
-    anywhere: Boolean = false, onGone: () -> Unit = {}, page: @Composable (T) -> Unit,
+    anywhere: Boolean = false, onGone: () -> Unit = {}, grow: Boolean = false, page: @Composable (T) -> Unit,
 ) {
     var shown by remember { mutableStateOf(target) }
     var speed by remember { mutableFloatStateOf(0f) }
@@ -104,14 +105,18 @@ internal fun <T : Any> BoxScope.XcSlide(
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     LaunchedEffect(target) {
-        if (target != null) { shown = target; x.animateTo(0f, move()) }
-        else if (shown != null) { focus.clearFocus(); val v = speed; speed = 0f; x.animateTo(1f, move(), v.coerceIn(0f, 12f)); shown = null; gone() }
+        if (target != null) { shown = target; if (grow) repeat(2) { androidx.compose.runtime.withFrameNanos { } }   // drawn once while unseen, so its first frame never eats the movement
+            x.animateTo(0f, if (grow) surfSpring(0.46f, 0.86f) else move()) }
+        else if (shown != null) { focus.clearFocus(); val v = speed; speed = 0f; x.animateTo(1f, if (grow) surfSpring(0.40f, 1f) else move(), v.coerceIn(0f, if (grow) 5f else 12f)); shown = null; gone() }
     }
     val s = shown ?: return
     XcBack(target != null, x, 1f, { w.toInt() }) { back() }
     val open = rememberUpdatedState(target != null)
-    Box(Modifier.matchParentSize().onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }.graphicsLayer { translationX = x.value * size.width }
-        .drawBehind { val v = x.value; if (v > 0f) drawRect(Color.Black.copy(alpha = 0.35f * (1f - v)), Offset(-10.dp.toPx(), 0f), size.copy(width = 10.dp.toPx())) }
+    Box(Modifier.matchParentSize().onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }.graphicsLayer {
+        // Surf UI: the page grows out of the row it was tapped on and goes back into it, under the finger.
+        if (grow) { val v = x.value.coerceIn(0f, 1f); if (v > 0.0005f) { shape = XcGrow(XcFly.row, v); clip = true; alpha = ((1f - v) * 6f).coerceAtMost(1f); translationX = xcSway(v, size.width) } }
+        else translationX = x.value * size.width }
+        .drawBehind { val v = x.value; if (v > 0f && !grow) drawRect(Color.Black.copy(alpha = 0.35f * (1f - v)), Offset(-10.dp.toPx(), 0f), size.copy(width = 10.dp.toPx())) }
         .pointerInput(anywhere) {
             val edge = 48.dp.toPx(); val slop = viewConfiguration.touchSlop
             val pass = if (anywhere) PointerEventPass.Main else PointerEventPass.Initial
@@ -119,7 +124,7 @@ internal fun <T : Any> BoxScope.XcSlide(
                 val d = awaitFirstDown(requireUnconsumed = false, pass = pass)
                 if (!open.value || !anywhere && d.position.x > edge) return@awaitEachGesture
                 // The page itself moves, so the finger's place is counted on the screen, not on the page.
-                fun at(px: Float) = px + x.value * w
+                fun at(px: Float) = px + if (grow) xcSway(x.value.coerceIn(0f, 1f), w) else x.value * w
                 val from = at(d.position.x); val fromY = d.position.y; var start = 0f; var going = false
                 val vt = VelocityTracker()
                 while (true) {
@@ -141,12 +146,11 @@ internal fun <T : Any> BoxScope.XcSlide(
 
 /** A page over [base]: what is behind moves a little and is darker, and comes back as the page leaves. It isn't drawn while covered. */
 @Composable
-internal fun <T : Any> XcPages(target: T?, onBack: () -> Unit, modifier: Modifier = Modifier, base: @Composable () -> Unit, page: @Composable (T) -> Unit) {
-    val x = remember { Animatable(if (target != null) 0f else 1f) }
+internal fun <T : Any> XcPages(target: T?, onBack: () -> Unit, modifier: Modifier = Modifier, grow: Boolean = false, x: Animatable<Float, AnimationVector1D> = remember { Animatable(if (target != null) 0f else 1f) }, base: @Composable () -> Unit, page: @Composable (T) -> Unit) {
     Box(modifier) {
-        Box(Modifier.matchParentSize().graphicsLayer { val v = x.value; translationX = -(1f - v) * size.width * 0.25f; alpha = if (v <= 0f) 0f else 0.45f + 0.55f * v }
+        Box(Modifier.matchParentSize().graphicsLayer { val v = x.value; if (grow) { val z = 0.94f + 0.06f * v.coerceIn(0f, 1f); scaleX = z; scaleY = z } else translationX = -(1f - v) * size.width * 0.25f; alpha = if (v <= 0f) 0f else 0.45f + 0.55f * v }
             .then(if (target != null) Modifier.clearAndSetSemantics {} else Modifier)) { base() }
-        XcSlide(target, onBack, x) { page(it) }
+        XcSlide(target, onBack, x, grow = grow) { page(it) }
     }
 }
 
@@ -160,7 +164,7 @@ internal fun XcSheet(open: Boolean, onClose: () -> Unit, onGone: () -> Unit = {}
     val close by rememberUpdatedState(onClose); val gone by rememberUpdatedState(onGone); val isOpen by rememberUpdatedState(open)
     val scope = rememberCoroutineScope()
     LaunchedEffect(open) {
-        if (open) { shown = true; y.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f)) }
+        if (open) { shown = true; y.animateTo(0f, if (XcSurf.look) surfSpring(0.44f, 0.80f) else spring(dampingRatio = 0.86f, stiffness = 420f)) }
         else if (shown) { val v = speed; speed = 0f; y.animateTo(1f, move(), v.coerceIn(0f, 14f)); shown = false; gone() }
     }
     if (!shown) return
@@ -182,11 +186,11 @@ internal fun XcSheet(open: Boolean, onClose: () -> Unit, onGone: () -> Unit = {}
     }
     val still = remember { MutableInteractionSource() }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - y.value).coerceIn(0f, 1f) }.background(Color(0x8C000000)).then(if (open) Modifier.clickable(still, null) { close() } else Modifier))
-    Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().then(if (XcSurf.look) Modifier.imePadding() else Modifier), Alignment.BottomCenter) {
         Column(
             Modifier.fillMaxWidth().onSizeChanged { h = it.height.toFloat().coerceAtLeast(1f) }.graphicsLayer { translationY = y.value * size.height }
                 .heightIn(max = 560.dp).drawBehind { if (y.value < 0f) drawRect(XcColors.Card, Offset(0f, size.height), size.copy(height = 40.dp.toPx())) }   // the small bounce at the top shows no gap below
-                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(XcColors.Card)
+                .clip(RoundedCornerShape(topStart = if (XcSurf.look) 34.dp else 26.dp, topEnd = if (XcSurf.look) 34.dp else 26.dp)).background(XcColors.Card)
                 .nestedScroll(nest).draggable(rememberDraggableState { drag(it) }, Orientation.Vertical, enabled = open, onDragStopped = { drop(it) })
                 .clickable(remember { MutableInteractionSource() }, null) {}
                 .navigationBarsPadding().padding(18.dp),

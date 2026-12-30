@@ -13,6 +13,15 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.76", "30 Dec 2026", "Surf UI: the new Xconnect", listOf(
+        "Surf UI: Xconnect has a new look. Every friend has a light of their own, taken from their picture. It fills their chat, your bubbles in it and their calls",
+        "A chat opens out of its row and goes back into it with your finger. Slide a chat right to pin it, left to mute it, hold it for more",
+        "Hold a message: it lifts, the reactions come up beside it and everything else is at the top. Slide it to reply, tap it twice for a heart",
+        "New in the paperclip: send a song that plays in the chat, a film with Watch together, or a poll",
+        "Right now: see what your friends watch or listen to. Your own is off until you turn it on in Xconnect, You",
+        "New Calls, Rooms and You pages, and your own light for your Xconnect. The emoji, GIF and sticker panel can be pulled down to close",
+        "Chat backgrounds, voice notes, disappearing messages, starred messages, the private space and the rest work as before. Every other theme stays as it was",
+    )),
     Release("0.9.75", "30 Dec 2026", "3D logos for every app", listOf(
         "Eleven new 3D logos, each with the X: film reel, clapper, projector, popcorn, TV, headphones, gold vinyl, chip, dark chat, rocket and speed",
         "Any logo for any app: Settings > Layout > App Icon. Pick Xstream, Music, Xpress or Xconnect, then tap a logo",
@@ -990,6 +999,10 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.76", "30 Dec 2026", "Surf UI: Xconnect", listOf(
+        "SurfXc.kt (XcSurf look/light, XcLights colour from the picture, XcLight, XcFly/XcGrow row to page), SurfXcHome.kt, SurfXcChat.kt; XcSlide/XcPages grow",
+        "XcRich song (n:), film (m:) and poll (q:, votes are the reactions 1-4); Social.nowTogether; XcNow: inbox type now, 3 places per friend, off by default",
+    )),
     Release("0.9.75", "30 Dec 2026", "Logo chooser for the family (versionCode 137)", listOf(
         "FamilyIcons.kt: FamApp x AppIcons.all; Xc* / Xp* launcher aliases in the brand manifest (tools/family-icons.py); shortcuts carry setActivity(the alias that is on), pushed again after 2.5 s and re-enabled",
         "art_*.webp are full 108 dp layers, ic_art_* the adaptive icons; rendered in Blender",

@@ -4989,6 +4989,7 @@ fun PlayerScreen(
         }
         DisposableEffect(Unit) { onDispose { Cloud.nowPlaying(vm.current.value?.id, null) } }
     }
+    if (!BuildConfig.IS_TV) XcNowFilm(playing && firstFrame, p.key, p.title)
     LaunchedEffect(playing) { if (!playing && firstFrame) { delay(800); saveNow() } }
     LaunchedEffect(saveSoon) { if (saveSoon > 0) { delay(1_500); saveNow() } }
     LaunchedEffect(creditsReached) { if (creditsReached) saveNow() }

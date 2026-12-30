@@ -196,7 +196,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 return Offset.Zero
             }
             private fun moved(dy: Float) {
-                if (dy == 0f) return
+                if (dy == 0f || SurfChrome.sections["xconnect"]?.hidden == true) return   // scrolling inside a chat leaves the bar alone
                 acc = if ((acc < 0f && dy > 0f) || (acc > 0f && dy < 0f)) dy else acc + dy
                 if (acc < -60f && !scrolledDown) { scrolledDown = true; acc = 0f }
                 else if (acc > 40f && scrolledDown) { scrolledDown = false; acc = 0f }
@@ -204,6 +204,8 @@ fun App(vm: AppViewModel = viewModel()) {
         }
     }
     SideEffect { scrollWatcher.surf = Surf.on(texts) }
+    val surfCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(texts["liquid"], profile?.id) { if (profile != null) { XcSurf.set(surfCtx, Surf.on(texts)); XcNow.start(surfCtx) } }   // Xconnect's calls and private space open on their own
     val homeList = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
