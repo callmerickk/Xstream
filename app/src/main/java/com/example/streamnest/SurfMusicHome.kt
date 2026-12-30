@@ -335,17 +335,24 @@ private suspend fun lookUp(m: Mine) {
     }
 }
 
+/** 0.9.78: Music's Home as it was last shown, so coming back to the tab finds it whole and at the same place. */
+private object SurfHomeKeep { var who = ""; var at = 0L; var shelves: List<YtmShelf>? = null; var chips: List<Pair<String, String>> = emptyList() }
+
 @Composable
 internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, speed: @Composable () -> Unit, room: @Composable () -> Unit) {
     val now by MusicPlayer.now.collectAsStateWithLifecycle()
     val account = YtmAuth.cacheScope()
     val acct by MusicAccountLibrary.data.collectAsStateWithLifecycle()
     var chip by rememberSaveable { mutableStateOf<String?>(null) }
-    var chips by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var shelves by remember { mutableStateOf<List<YtmShelf>?>(null) }
     val who = MusicLibraryStore.currentProfileId().orEmpty() + account
+    val kept = remember(who) { SurfHomeKeep.takeIf { it.who == who } }
+    var chips by remember { mutableStateOf(kept?.chips.orEmpty()) }
+    var shelves by remember { mutableStateOf(if (chip == null) kept?.shelves else null) }
     val mine = remember(who) { if (SurfMine.at != who) { SurfMine.at = who; SurfMine.mine = Mine() }; SurfMine.mine }
     LaunchedEffect(chip, account) {
+        // Shown a short while ago: it stays as it is, nothing is loaded again.
+        val k = SurfHomeKeep.takeIf { chip == null && it.who == who && !it.shelves.isNullOrEmpty() && System.currentTimeMillis() - it.at < 30 * 60_000L }
+        if (k != null) { shelves = k.shelves; chips = k.chips; return@LaunchedEffect }
         shelves = null
         var p = runCatching { YtMusic.home(params = chip) }.getOrNull() ?: YtmPage(emptyList())
         shelves = p.shelves; if (chip == null && p.chips.isNotEmpty()) chips = p.chips
@@ -358,6 +365,7 @@ internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, sp
             if (nx.continuation == c) break
             p = nx
         }
+        if (chip == null && !shelves.isNullOrEmpty()) { SurfHomeKeep.who = who; SurfHomeKeep.shelves = shelves; SurfHomeKeep.chips = chips; SurfHomeKeep.at = System.currentTimeMillis() }
     }
     LaunchedEffect(mine, libVersion) { if (!mine.done && MusicLibraryStore.active().history.isNotEmpty()) { delay(900); lookUp(mine) } }
     val own = remember(libVersion, acct) { ownRows(acct) }

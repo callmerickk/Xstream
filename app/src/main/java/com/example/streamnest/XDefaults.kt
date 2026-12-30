@@ -129,13 +129,21 @@ object DevDefaults {
                 if (!k.startsWith("a_")) return@forEach
                 val key = k.removePrefix("a_"); if (key !in publicKeys) return@forEach
                 val value = runCatching { v.jsonPrimitive.contentOrNull }.getOrNull() ?: return@forEach
-                val v2 = if (key in HomeHide.KEYS) HomeHide.merged(key, vm.texts.value[key], value) else value
+                val v2 = homeValue(vm, key, value)
                 if (vm.texts.value[key] != v2) { vm.setText(key, v2); n++; if (key == "homeRows") rows = true }
             }
             vm.storePut("homePublicAt", at.toString())
             if (rows) vm.refresh()
         }
         ActLog.add("APP", "published Home (signed out) applied: $n changed")
+    }
+
+    /** A published value as this profile takes it; for Home's on/off settings the published one is remembered. */
+    private fun homeValue(vm: AppViewModel, key: String, value: String): String {
+        if (key !in HomeHide.KEYS) return value
+        val v = HomeHide.merged(key, vm.texts.value[key], value, vm.store("pubHome_$key"))
+        vm.storePut("pubHome_$key", value)
+        return v
     }
 
     /** Applies the published defaults on this phone (keys that changed only). */
@@ -155,7 +163,7 @@ object DevDefaults {
                     if (!k.startsWith("a_")) return@forEach
                     val key = k.removePrefix("a_"); val value = runCatching { v.jsonPrimitive.contentOrNull }.getOrNull() ?: return@forEach
                     // 0.9.78: Home's on/off settings never turn on what this profile turned off (HomeHide.merged).
-                    val v2 = if (key in HomeHide.KEYS) HomeHide.merged(key, vm.texts.value[key], value) else value
+                    val v2 = homeValue(vm, key, value)
                     if (vm.texts.value[key] != v2) { vm.setText(key, v2); n++ }
                     vm.storePut("ownKey_$key", null)
                 }

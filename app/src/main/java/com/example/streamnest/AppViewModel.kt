@@ -2073,7 +2073,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
                 val merged = if (field == "set") {
                     // 0.9.78 (phone): the look arriving from another device (a TV's theme) never replaces this phone's,
                     // and neither do Home's on/off settings (a row turned off here stays off).
-                    val dev = deviceOnlyKeys(remote) + (if (BuildConfig.IS_TV) emptySet() else LookDeviceKeys + HomeDeviceKeys)
+                    val dev = deviceOnlyKeys(remote) + (if (BuildConfig.IS_TV) emptySet() else LookDeviceKeys +
+                        // …but a phone that has none yet (new, or installed again) gets them back from the account.
+                        HomeDeviceKeys.filter { it in local })
                     local.filterKeys { it in dev } + remote.filterKeys { it !in dev }
                 } else {
                     val dev = deviceOnlyKeys(local)

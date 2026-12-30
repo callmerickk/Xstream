@@ -77,7 +77,9 @@ internal object XpKeep {
     private var pid: String? = null
     val feeds = HashMap<String, Feed>()
     var tab = 0
-    fun of(profileId: String): XpKeep { if (pid != profileId) { feeds.clear(); tab = 0; pid = profileId }; return this }
+    /** When the page was left: after half an hour the lists are asked for again. */
+    var leftAt = 0L
+    fun of(profileId: String): XpKeep { if (pid != profileId || (leftAt > 0 && System.currentTimeMillis() - leftAt > 30 * 60_000L)) { feeds.clear(); tab = 0; pid = profileId }; return this }
 }
 
 /** One scrolling list and what it has loaded; it outlives its screen, so Back returns to the same place. */
@@ -307,9 +309,11 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
     var ready by remember(profileId) { mutableStateOf(MusicAccount.activeId == profileId) }
     LaunchedEffect(profileId) { if (MusicAccount.activeId != profileId) MusicAccount.use(ctx.applicationContext, profileId); ready = true }
     if (!ready) { Box(Modifier.fillMaxSize().background(XpBg)); return }
-    val kept = remember(profileId) { XpKeep.of(profileId) }
+    // Only the tab in Xstream: Xpress's own window has lists of its own (two windows must not share one list).
+    val kept = remember(profileId) { if (onSwitch == null) XpKeep.of(profileId) else null }
+    DisposableEffect(kept) { onDispose { kept?.leftAt = System.currentTimeMillis() } }
     val st = remember(profileId) { XpressStore(ctx.applicationContext, profileId).let { XpState(ctx.applicationContext, scope, it, XpressPlayer(ctx.applicationContext, scope, it), kept) } }
-    LaunchedEffect(st) { snapshotFlow { st.tab }.collect { kept.tab = it } }
+    LaunchedEffect(st) { snapshotFlow { st.tab }.collect { kept?.tab = it } }
     DisposableEffect(st) {
         // Playing on in the background: the phone's media card drives the same player.
         val act = generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()

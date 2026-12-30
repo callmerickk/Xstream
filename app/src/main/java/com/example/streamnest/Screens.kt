@@ -455,7 +455,7 @@ fun App(vm: AppViewModel = viewModel()) {
                     val move = surfSpring<androidx.compose.ui.unit.IntOffset>(0.42f)
                     (androidx.compose.animation.slideInHorizontally(move) { way * it / 4 } + androidx.compose.animation.fadeIn(tween(210, 40)) + androidx.compose.animation.scaleIn(surfSpring(0.42f), initialScale = 0.97f)) togetherWith
                         (androidx.compose.animation.slideOutHorizontally(move) { -way * it / 4 } + androidx.compose.animation.fadeOut(tween(150)) + androidx.compose.animation.scaleOut(surfSpring(0.42f), targetScale = 0.97f))
-                }, label = "surfPages") { t -> Box(Modifier.fillMaxSize()) { if (t == Surf.MUSIC || t == Surf.XPRESS || t == 4) keepTabs.SaveableStateProvider("tab$t") { tabPage(t) } else tabPage(t) } }
+                }, label = "surfPages") { t -> Box(Modifier.fillMaxSize()) { if (t == Surf.MUSIC || t == Surf.XPRESS || t == 4) keepTabs.SaveableStateProvider("tab$t:${profile?.id}") { tabPage(t) } else tabPage(t) } }
                 else tabPage(tab)
                 }
                 val navHidden by NavHide.on.collectAsState()
@@ -601,7 +601,11 @@ fun App(vm: AppViewModel = viewModel()) {
         // Built-in servers (CNCVerse / HdHub links published from Developer's Corner) and the Connect PenguPlay card.
         // The look everyone shares (app logo, AI logo, X's voice) first — it's quick, and it used to wait behind the rest.
         // 0.9.78: the profile's music account is read once here, so the Music and Xpress tabs start ready.
-        LaunchedEffect(profile?.id) { val pid = profile?.id; if (pid != null && Feature.music && !BuildConfig.IS_TV) runCatching { MusicAccount.use(vm.appContext, pid) } }
+        LaunchedEffect(profile?.id) { val pid = profile?.id; if (pid != null && Feature.music && !BuildConfig.IS_TV) {
+            runCatching { MusicAccount.use(vm.appContext, pid) }
+            // Music's first page is fetched once Home has settled, so the first visit doesn't start with a wait either.
+            if (Surf.on(vm.texts.value) && Feature.musicOrbit && MusicAccount.current.value.mode.isNotEmpty()) { kotlinx.coroutines.delay(6_000); runCatching { YtMusic.home() } }
+        } }
         LaunchedEffect(profile?.id) { if (profile != null) { Public.vm = vm; runCatching { AppLook.fetch(vm.appContext) }; runCatching { BuiltIns.sync(vm) }; runCatching { DevDefaults.sync(vm) }; runCatching { Official.apply(vm, vm.appContext) } } }
         // Back in front: the shared look (AI logo) and the developer's defaults (row names…) again, so changes show without a restart.
         val lo = androidx.lifecycle.compose.LocalLifecycleOwner.current
