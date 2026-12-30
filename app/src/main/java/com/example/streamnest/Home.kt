@@ -226,10 +226,13 @@ fun HomeScreen(
     val showRecs = isOn(t("showRecs"))
     // 0.9.1 (tasteRows): rows from this profile's taste (Anime / K-Drama), from TMDB.
     val tasteKey = t("tasteLangs") + "|" + t("tasteTypes")
-    var tasteExtras by remember { mutableStateOf<List<Shelf>>(emptyList()) }
+    var tasteAll by remember { mutableStateOf<List<Shelf>>(emptyList()) }
     if (Feature.tasteRows && !BuildConfig.IS_TV) LaunchedEffect(tasteKey, profile?.id) {
-        tasteExtras = runCatching { TasteRows.extras(vm) }.getOrDefault(emptyList())
+        tasteAll = runCatching { TasteRows.extras(vm) }.getOrDefault(emptyList())
     }
+    // 0.9.78: the taste rows have an off switch too (Home Layout), kept in rowsHidden like every row.
+    val tasteHidden = t("rowsHidden")
+    val tasteExtras = remember(tasteAll, tasteHidden) { val h = HomeHide.set(tasteHidden); tasteAll.filter { !HomeHide.hidden(it, h) } }
     // 0.8: StreamX's order — Pick up where you left off → Trending → AIDEN picked for you → the rest.
     val recsFirst = false
     // Old default names (kept by phones that saved them) give way to the new ones.
@@ -253,10 +256,11 @@ fun HomeScreen(
     val adultOk = t("adultOn") == "yes"
     val cinemaFrozen = remember(allShelves, cinemaHidden, adultIds, adultOk) { HomeFreeze.hidden(cinemaHidden) + (if (adultOk) emptySet() else adultIds) }
     val arranged = remember(allShelves, rowsOrder, rowsHidden, shuffleOn, cinemaFrozen) {
-        val hidden = rowsHidden.split("|").toSet()
+        val hidden = HomeHide.set(rowsHidden)
         // Fresh every time the app starts (same order while it stays open): each row is shuffled once per launch.
         // A catalogue can list the same title twice; a row with two equal cards crashed Home (0.9.55), so repeats go first.
-        arrangeShelves(allShelves, rowsOrder).filter { it.pinned || it.title !in hidden }
+        // 0.9.78: a row turned off stays off, also a published (pinned) one and one whose add-on renamed it (HomeHide).
+        arrangeShelves(allShelves, rowsOrder).filter { !HomeHide.hidden(it, hidden) }
             .map { sh -> sh.copy(items = sh.items.distinctBy { it.type + it.id }.filter { it.id.substringBefore(":") !in cinemaFrozen }) }.filter { it.items.isNotEmpty() }
             .map { sh -> if (shuffleOn) sh.copy(items = sh.items.shuffled(java.util.Random(HomeShuffle.seed xor sh.title.hashCode().toLong()))) else sh }
     }

@@ -34,7 +34,7 @@ object DevDefaults {
         "navBar", "navStyle", "nextThreshold", "notifyOn", "parallelDl", "pauseInfo", "picMatch", "picPref", "playerChoice", "playerEngine",
         "posterCorner", "posterPattern", "posterWidth", "qpUrl", "qsAddons", "qsHideDupes", "qsLangs", "qsOn", "qsPreload", "qsQuality",
         "qsUpgrade", "recsAfterCw", "reuseLastLink", "rowsHidden", "rowsOrder", "showAddonName", "showAdvisory", "showCollections", "showHero",
-        "showRecs", "shuffleRows", "skipIntro", "slideSeconds", "splash", "srcAutoManage", "srcMode", "startBright", "startBrightLevel",
+        "showRecs", "shuffleRows", "svcRows", "skipIntro", "slideSeconds", "splash", "srcAutoManage", "srcMode", "startBright", "startBrightLevel",
         "startBrightMode", "startVol", "startVolLevel", "startVolMode", "subAutoSync", "subBg", "subBold", "subColor", "subFollow", "subLangs",
         "subNetflix", "subOutline", "subOutlineColor", "subSize", "testedOnly", "theme", "userRegexIn", "userRegexOut",
     )
@@ -73,7 +73,9 @@ object DevDefaults {
                 o.forEach { (k, v) ->
                     if (!k.startsWith("a_")) return@forEach
                     val key = k.removePrefix("a_"); val value = runCatching { v.jsonPrimitive.contentOrNull }.getOrNull() ?: return@forEach
-                    if (vm.texts.value[key] != value) { vm.setText(key, value); n++ }
+                    // 0.9.78: Home's on/off settings never turn on what this profile turned off (HomeHide.merged).
+                    val v2 = if (key in HomeHide.KEYS) HomeHide.merged(key, vm.texts.value[key], value) else value
+                    if (vm.texts.value[key] != v2) { vm.setText(key, v2); n++ }
                     vm.storePut("ownKey_$key", null)
                 }
                 vm.storePut("devSettingsAt", at.toString())

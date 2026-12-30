@@ -370,9 +370,9 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
     val texts by vm.texts.collectAsStateWithLifecycle()
     val all by vm.shelves.collectAsStateWithLifecycle()
     fun v(k: String) = texts[k] ?: Defaults[k] ?: ""
-    val hidden = v("rowsHidden").split("|").filter { it.isNotBlank() }.toSet()
+    val hidden = HomeHide.set(v("rowsHidden"))
     val rows = arrangeShelves(all, v("rowsOrder"))
-    val visibleCount = rows.count { it.title !in hidden }
+    val visibleCount = rows.count { !HomeHide.hidden(it, hidden) }
 
     Page("Home Layout", onBack) {
         SettingsCard {
@@ -405,6 +405,25 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
         SettingsCard {
             ToggleRow("Show Hero Section", "Display the sliding cards at the top of Home.", isOn(v("showHero"))) { vm.setText("showHero", if (it) "yes" else "no") }
             RowDivider(20.dp)
+            // 0.9.78: every section of Home has its own off switch here (HomeHide); what is off stays off.
+            ToggleRow("Continue Watching", "What you started, near the top of Home.", isOn(v("cwShow"))) { vm.setText("cwShow", if (it) "yes" else "no") }
+            RowDivider(20.dp)
+            ToggleRow("Picks for you", "A row built from what you watch and like.", isOn(v("showRecs"))) { vm.setText("showRecs", if (it) "yes" else "no") }
+            RowDivider(20.dp)
+            ToggleRow("Collections", "Your collection rows on Home.", isOn(v("showCollections"))) { vm.setText("showCollections", if (it) "yes" else "no") }
+            RowDivider(20.dp)
+            if (!BuildConfig.IS_TV) {
+                ToggleRow("Top on streaming services", "Rows like Top Movies on Netflix, Prime Video and JioHotstar.", texts["svcRows"] != "off") {
+                    vm.setText("svcRows", if (it) "on" else "off"); vm.refresh()
+                }
+                RowDivider(20.dp)
+                // The taste rows (Anime / K-Drama) of this profile.
+                if (Feature.tasteRows) listOf("anime" to "Anime for you", "kdrama" to "K-Drama for you").filter { it.first in vm.tasteTypes() }.forEach { (_, title) ->
+                    val sh = Shelf(title, emptyList())
+                    ToggleRow(title, "From the taste you picked.", !HomeHide.hidden(sh, hidden)) { vm.setText("rowsHidden", HomeHide.toggled(sh, hidden, it)) }
+                    RowDivider(20.dp)
+                }
+            }
             if (BuildConfig.IS_TV) {
                 ToggleRow("Trailers on the big card", "Off by default. On: the big card's trailer plays after 5 s on it, with sound — try it on your TV.", isOn(texts["tvTrailers"] ?: "no")) { vm.setText("tvTrailers", if (it) "yes" else "no") }
                 RowDivider(20.dp)
@@ -465,7 +484,7 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                     val x = own.removeAt(f - pinnedN); own.add((to - pinnedN).coerceIn(0, own.size), x)
                     vm.setText("rowsOrder", own.joinToString("|"))
                 }) { shelf, i, dragging, handle ->
-                    val visible = shelf.pinned || shelf.title !in hidden
+                    val visible = !HomeHide.hidden(shelf, hidden)
                     var renaming by remember(shelf.title) { mutableStateOf(false) }
                     Column(Modifier.background(if (dragging) Color(0xFF26262C) else Color.Transparent)) {
                         if (i > 0) RowDivider(20.dp)
@@ -473,7 +492,7 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                             if (shelf.pinned) Icon(Icons.Default.Lock, "Set by ${Brand.NAME}", Modifier.padding(end = 10.dp).size(18.dp), tint = Accent)
                             Column(Modifier.weight(1f)) {
                                 Text(rowName(shelf.title) ?: shelf.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (dev && rowName(shelf.title) != null) "Was: ${shelf.title}" else "${shelf.items.size} titles · ${if (shelf.pinned) "Set by ${Brand.NAME}" else if (visible) "Visible" else "Hidden"}",
+                                Text(if (dev && rowName(shelf.title) != null) "Was: ${shelf.title}" else "${shelf.items.size} titles · ${if (shelf.pinned) "Set by ${Brand.NAME}" + (if (visible) "" else " · Hidden") else if (visible) "Visible" else "Hidden"}",
                                     fontSize = 13.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (dev) IconButton({ renaming = !renaming }) { Icon(Icons.Default.Edit, "Rename row", tint = if (renaming) Accent else Color.White) }
@@ -482,13 +501,9 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                                 FilterChip(on, { push = if (on) push - shelf.src else push + shelf.src }, { Text("Push") })
                                 Spacer(Modifier.width(6.dp))
                             }
-                            if (!shelf.pinned) {
-                                Switch(visible, { on ->
-                                    val h = hidden.toMutableSet(); if (on) h.remove(shelf.title) else h.add(shelf.title)
-                                    vm.setText("rowsHidden", h.joinToString("|"))
-                                })
-                                DragGrip(handle)
-                            }
+                            // 0.9.78: published (locked) rows can be turned off too; only their place stays locked.
+                            Switch(visible, { on -> vm.setText("rowsHidden", HomeHide.toggled(shelf, hidden, on)) })
+                            if (!shelf.pinned) DragGrip(handle)
                         }
                         if (dev && renaming) {
                             var nm by remember(shelf.title) { mutableStateOf(rowName(shelf.title) ?: shelf.title) }
