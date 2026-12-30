@@ -833,7 +833,7 @@ fun LibraryScreen(vm: AppViewModel, onOpen: (Meta) -> Unit) {
 // ───────────── Live TV tab (M3U playlist) ─────────────
 
 @Composable
-fun LiveTvScreen(vm: AppViewModel, onBack: () -> Unit, onPlay: (Screen.Player) -> Unit) {
+fun LivePlaylistScreen(vm: AppViewModel, onBack: () -> Unit, onPlay: (Screen.Player) -> Unit) {
     val channels by vm.channels.collectAsStateWithLifecycle()
     val saved by vm.tvUrl.collectAsStateWithLifecycle()
     val loading by vm.tvLoading.collectAsStateWithLifecycle()
@@ -842,7 +842,7 @@ fun LiveTvScreen(vm: AppViewModel, onBack: () -> Unit, onPlay: (Screen.Player) -
     var q by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize()) {
-        PageHeader("Live TV", onBack)
+        PageHeader("My M3U playlist", onBack)
         if (channels.isEmpty()) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("Paste the link of an M3U playlist to watch live channels.", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(bottom = 12.dp))

@@ -13,6 +13,11 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("1.0.11", "31 Dec 2026", "Live TV, faster Live server", listOf(
+        "New Live TV: channels from many live sources in one list, with groups, search, favourites and recent",
+        "Play tries a channel's sources one after another, so a dead one no longer stops the channel",
+        "The Live server searches, starts and seeks faster again",
+    )),
     Release("1.0.10", "30 Dec 2026", "Cleaner TV logo", listOf(
         "The TV logo on the opening screen, Home, About and the Continue widget no longer sits in a dark square box",
     )),
@@ -533,6 +538,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("1.0.11", "31 Dec 2026", "Live TV section, Live server speed", listOf(
+        "Live TV (test): every CloudStream plugin with tvTypes Live from recloudstream/cs-repos repos-db.json + our repos; main-page rows = channels (12 rows, 400 per plugin, 3 plugins at a time); same-name channels merged; Play tries sources two at a time, best first by past results; all links found go to the player as fallbacks; cached 6 h; LIVETV lines in the log",
+        "Surf UI look for Live TV only: glass capsules, round glass buttons, Groups panel from its button, rising rows, channel card with its sources",
+        "Live server: no forced --workers 4 --inflight 8 / PM_PIPELINE (server's own 10 x 2 since 3.1.7); mobile data read-ahead PM_STREAM_PREFETCH 6",
+        "Server updates no longer publish an app update; the new server comes with the next tested app update",
+    )),
     Release("0.8.4", "6 Nov 2026", "Xstream Music activity log", listOf(
         "MUSIC lines: every song started (source, reason, time to start, audio format), finished / left at, jumps, pauses with the reason, buffering, errors, quality changes",
         "Song address lookups timed; radio and pages timed (empty pages flagged); searches",

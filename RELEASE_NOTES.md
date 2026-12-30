@@ -1,3 +1,7 @@
+Xstream Live 1.0.11 (test): new Live TV section with every CloudStream live source, tried one after another; the Live server is faster again.
+
+---
+
 Xstream Live 1.0.10: the TV logo on the opening screen, Home and About no longer sits in a dark square box.
 
 ---
