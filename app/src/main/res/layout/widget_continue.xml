@@ -12,7 +12,7 @@
         android:layout_width="52dp"
         android:layout_height="52dp"
         android:contentDescription="Xstream"
-        android:src="@mipmap/ic_art_tv" />
+        android:src="@drawable/logo_tv" />
 
     <LinearLayout
         android:layout_width="0dp"

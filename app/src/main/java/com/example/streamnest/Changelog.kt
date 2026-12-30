@@ -13,6 +13,9 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("1.0.10", "30 Dec 2026", "Cleaner TV logo", listOf(
+        "The TV logo on the opening screen, Home, About and the Continue widget no longer sits in a dark square box",
+    )),
     Release("1.0.9", "30 Dec 2026", "New app icon", listOf(
         "Xstream Live has a new 3D TV icon; the other icons stay in Settings > Layout > App Icon",
     )),

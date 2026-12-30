@@ -141,7 +141,7 @@ fun StartupSplash(onDone: () -> Unit) {
                 alpha = (v.coerceIn(0f, 1f)) * out.value
                 scaleX = 0.5f + 0.5f * v; scaleY = scaleX
             }
-            // 1.0.9: the default logo is the 3D TV picture, so every logo pops in (the drawn Signal X is gone).
+            // The default logo is the cut-out 3D TV (logo_tv, no background, 1.0.10); every logo pops in, no box behind it.
             Image(painterResource(AppLook.logoRes(lookLogo)), null, Modifier.size(76.dp).then(markMod))
             Spacer(Modifier.width(14.dp))
             ZoomX(44f, { x.value }, { zoom.value }, { xAlpha.value })

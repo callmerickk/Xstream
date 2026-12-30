@@ -55,7 +55,11 @@ object AppLook {
         anim.value = prefs(ctx).getString("anim", null) ?: "broadcast_living"
     }
 
-    fun logoRes(id: String): Int = AppIcons.all.firstOrNull { it.id == id }?.res ?: R.drawable.logo_signal
+    /** The logo shown inside the app. 1.0.10: the default ("signal") is the cut-out TV (logo_tv, no background);
+     *  art_tv keeps its dark square only for the launcher icon and the icon chooser. */
+    fun logoRes(id: String): Int =
+        if (id == "signal") R.drawable.logo_tv
+        else AppIcons.all.firstOrNull { it.id == id }?.res ?: R.drawable.logo_signal
 
     /** On this phone (Developer's Corner "Use on this phone", or what the cloud says). */
     fun set(ctx: Context, l: String, a: String) {

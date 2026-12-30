@@ -1,3 +1,7 @@
+Xstream Live 1.0.10: the TV logo on the opening screen, Home and About no longer sits in a dark square box.
+
+---
+
 Xstream Live 1.0.9: new 3D TV app icon.
 
 ---
