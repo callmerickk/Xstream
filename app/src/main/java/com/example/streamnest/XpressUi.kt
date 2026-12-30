@@ -67,6 +67,19 @@ import kotlinx.coroutines.launch
 
 // ───────────── state ─────────────
 
+/**
+ * 0.9.78: what Xpress has loaded (every list and where it was left, and the tab) while the app runs, so switching
+ * away from the Xpress tab and back finds the same lists and places. One profile at a time. The player is NOT kept:
+ * it is released when the page is left, as before.
+ */
+internal object XpKeep {
+    val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+    private var pid: String? = null
+    val feeds = HashMap<String, Feed>()
+    var tab = 0
+    fun of(profileId: String): XpKeep { if (pid != profileId) { feeds.clear(); tab = 0; pid = profileId }; return this }
+}
+
 /** One scrolling list and what it has loaded; it outlives its screen, so Back returns to the same place. */
 internal class Feed(private val scope: CoroutineScope, private val first: suspend () -> XpPage?, private val moreOf: suspend (String) -> XpPage?) {
     val list = LazyListState()
@@ -125,8 +138,8 @@ internal sealed interface XpRoute {
 }
 
 @Stable
-internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, val store: XpressStore, val play: XpressPlayer) {
-    var tab by mutableIntStateOf(0)
+internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, val store: XpressStore, val play: XpressPlayer, private val kept: XpKeep? = null) {
+    var tab by mutableIntStateOf(kept?.tab ?: 0)
     val pages = mutableStateListOf<XpRoute>()
     private var bigNow by mutableStateOf(false)
     /** The video page is open (false + a video = small player). Setting it springs the picture there. */
@@ -200,11 +213,13 @@ internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, 
         if (!open) { full = false; panel.close() }
         scope.launch { page.animateTo(if (open) 1f else 0f, xpSpring(0.40f, 0.85f), speed) }
     }
-    private val feeds = HashMap<String, Feed>()
+    // 0.9.78: kept between visits (XpKeep), loading in a scope that outlives the page.
+    private val feeds = kept?.feeds ?: HashMap()
+    private val feedScope = kept?.scope ?: scope
     /** Channels already looked up. */
     val channels = mutableStateMapOf<String, XpChannel>()
 
-    fun feed(key: String, moreOf: suspend (String) -> XpPage? = { XpressApi.more(it) }, first: suspend () -> XpPage?): Feed = feeds.getOrPut(key) { Feed(scope, first, moreOf) }
+    fun feed(key: String, moreOf: suspend (String) -> XpPage? = { XpressApi.more(it) }, first: suspend () -> XpPage?): Feed = feeds.getOrPut(key) { Feed(feedScope, first, moreOf) }
     fun forget() { feeds.clear(); channels.clear(); shortAt.clear() }
     /** A finished list (a shuffled playlist). */
     fun feedOf(title: String, items: List<XpItem>): Feed = Feed(scope, { XpPage(items, null, title) }, { null }).also { it.fill(items, title) }
@@ -288,10 +303,13 @@ internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, 
 fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: XpItem? = null, onStarted: () -> Unit = {}, onSwitch: (() -> Unit)? = null, onExit: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var ready by remember(profileId) { mutableStateOf(false) }
-    LaunchedEffect(profileId) { MusicAccount.use(ctx.applicationContext, profileId); ready = true }
+    // 0.9.78: the account already read for this profile = ready at once (no empty page on every visit to the tab).
+    var ready by remember(profileId) { mutableStateOf(MusicAccount.activeId == profileId) }
+    LaunchedEffect(profileId) { if (MusicAccount.activeId != profileId) MusicAccount.use(ctx.applicationContext, profileId); ready = true }
     if (!ready) { Box(Modifier.fillMaxSize().background(XpBg)); return }
-    val st = remember(profileId) { XpressStore(ctx.applicationContext, profileId).let { XpState(ctx.applicationContext, scope, it, XpressPlayer(ctx.applicationContext, scope, it)) } }
+    val kept = remember(profileId) { XpKeep.of(profileId) }
+    val st = remember(profileId) { XpressStore(ctx.applicationContext, profileId).let { XpState(ctx.applicationContext, scope, it, XpressPlayer(ctx.applicationContext, scope, it), kept) } }
+    LaunchedEffect(st) { snapshotFlow { st.tab }.collect { kept.tab = it } }
     DisposableEffect(st) {
         // Playing on in the background: the phone's media card drives the same player.
         val act = generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
@@ -328,6 +346,8 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
     }
     val view = LocalView.current
     LaunchedEffect(st.play.playing) { view.keepScreenOn = st.play.playing }
+    // 0.9.78: leaving the page (another tab) never leaves the screen kept awake.
+    DisposableEffect(view) { onDispose { view.keepScreenOn = false } }
     // ONE picture surface, moved between the watch page, the mini player and Shorts without a reload.
     val surface = remember(st) { movableContentOf { XpSurface(st.play) } }
     val shortsOpen = ((st.tab == 1 && st.pages.isEmpty()) || st.pages.lastOrNull() is XpRoute.Shorts) && !st.big
