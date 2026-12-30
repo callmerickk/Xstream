@@ -62,7 +62,7 @@ fun PermissionIntro() {
         .clickable(enabled = true, onClick = {}), Alignment.Center) {
         Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(painterResource(AppLook.logoRes(AppLook.logo.value)), null, Modifier.size(58.dp))
+            AppMark(58.dp)
             Text("Watch together, properly", Modifier.padding(top = 14.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold)
             Text("Allow these once so friends can ring you and you can talk and see each other while you watch.",
                 Modifier.padding(top = 6.dp), fontSize = 13.sp, color = Color(0xFF9AA3B5), textAlign = TextAlign.Center)

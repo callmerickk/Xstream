@@ -135,6 +135,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
         if (!BuildConfig.IS_TV) SearchState.forProfile(p.id)
         current.value = p
         lib = prefsFor(p)
+        Surf.startWith(this)
         progress.value = lib.getString("progress", null)?.let { runCatching { warm("p:${p.id}", it) { r -> Api.json.decodeFromString<List<Progress>>(r) } }.getOrNull() } ?: emptyList()
         epProgress.value = lib.getString("eprog", null)?.let { runCatching { Api.json.decodeFromString<Map<String, Progress>>(it) }.getOrNull() } ?: emptyMap()
         Cloud.profileOpened(p.id)

@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.sp
  * choice shows it moving, full screen; "Use this" keeps it, Back returns to the choices. Skipped = Live + Midnight.
  */
 fun lookDue(texts: Map<String, String>, p: Profile?): Boolean =
-    !BuildConfig.IS_TV && p != null && texts["look0976"].isNullOrBlank()
+    !BuildConfig.IS_TV && !Surf.EVERYONE && p != null && texts["look0976"].isNullOrBlank()
 
 private data class LookOpt(val key: String, val name: String, val desc: String)
 

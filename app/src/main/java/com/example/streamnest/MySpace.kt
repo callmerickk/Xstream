@@ -96,6 +96,7 @@ fun MySpaceScreen(
     onTogether: () -> Unit = {},
     onWatchlist: () -> Unit = {},
     onNotifications: () -> Unit = {},
+    onCalendar: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val profile by vm.current.collectAsStateWithLifecycle()
@@ -107,7 +108,9 @@ fun MySpaceScreen(
     var statOpen by remember { mutableStateOf<String?>(null) }
     val alerts = remember { EpisodeAlerts.inbox(ctx).size }
 
-    Box(Modifier.fillMaxSize()) {
+    val surfOn = Surf.on(vm.texts.collectAsStateWithLifecycle().value)
+    if (surfOn) SurfMe(vm, profile, st.tracked, st.finished, st.loved, st.streak, st.tags, alerts + pending.size, onSettings, onProfile, onSwitchProfile, onOpen, onLibrary, onTogether, onWatchlist, onCalendar, onNotifications, { statOpen = it }, { confirmClear = true })
+    else Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(520.dp).background(Brush.verticalGradient(listOf(Color(0xFF14091E), Palette.tint.copy(alpha = 0.55f), Bg))))
         LazyColumn(Modifier.fillMaxSize()) {
             item {

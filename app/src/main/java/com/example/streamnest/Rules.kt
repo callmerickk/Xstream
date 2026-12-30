@@ -381,7 +381,7 @@ object Rules {
         put(PublishedRules(published.version + 1, System.currentTimeMillis(), e.before), t, "publish", "Undo of v${e.version} (${e.what})", published.values, (e.before.keys + e.after.keys))
     }
 
-    fun fmt(at: Long): String = if (at <= 0) "—" else SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date(at))
+    fun fmt(at: Long): String = if (at <= 0) "—" else SimpleDateFormat("dd MMM h:mm a", Locale.US).format(Date(at))
 
     /** Every rule and its value (for the AI and the logs). */
     fun describe(group: String? = null): String = defs.filter { group == null || it.group == group }.joinToString("\n") { d ->

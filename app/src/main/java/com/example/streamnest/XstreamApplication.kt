@@ -14,6 +14,8 @@ import com.lagradost.cloudstream3.CommonActivity
 class XstreamApplication : Application() {
     private val wrapped = java.util.concurrent.ConcurrentHashMap<ActivityLifecycleCallbacks, ActivityLifecycleCallbacks>()
 
+    override fun onCreate() { super.onCreate(); if (!BuildConfig.IS_TV) runCatching { XcSurf.init(this) } }
+
     override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
         val loader = callback.javaClass.classLoader
         if (loader == null || loader !in PluginShield.loaders) { super.registerActivityLifecycleCallbacks(callback); return }

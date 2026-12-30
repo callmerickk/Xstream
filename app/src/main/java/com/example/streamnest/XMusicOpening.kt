@@ -112,7 +112,7 @@ fun MusicLogoOpening(onDone: () -> Unit) {
                     scaleX = 0.5f + 0.5f * v; scaleY = scaleX
                 }) {
                     // Tile + headphones + X + waves (no pill: the pill pops in beside the wordmark), with the pulses on top.
-                    Canvas(Modifier.size(76.dp)) {
+                    if (XcSurf.look) FamLogo(FamApp.MUSIC, 76.dp) else Canvas(Modifier.size(76.dp)) {
                         val k = size.minDimension / 1024f
                         withTransform({ scale(k, k, Offset.Zero) }) {
                             xLogoTile()

@@ -507,8 +507,60 @@ fun DetailScreen(
 
     // 0.9.77: Glass (phones) — the page itself is see-through, like Home, so the blurred backdrop shows (it was a second
     // dark layer on top of the app's own, and looked plain black). Every other theme: exactly as before.
-    Box(Modifier.fillMaxSize().background(if (Palette.glass && !BuildConfig.IS_TV) Color.Transparent else Bg)) {
-        Column(Modifier.fillMaxSize()) {
+    val surfPage = LocalSurfPage.current
+    Box(Modifier.fillMaxSize().background(if (surfPage != null || Palette.glass && !BuildConfig.IS_TV) Color.Transparent else Bg)) {
+        // 0.9.77: Surf UI has a page of its own (SurfFilm.kt); what is found, readied and started is the same.
+        if (surfPage != null) {
+            val dls by Downloads.list.collectAsStateWithLifecycle()
+            val dl = dls.lastOrNull { it.key == playTarget.target.videoId }
+            var dlPct by remember(dl?.dmId) { mutableIntStateOf(-1) }
+            LaunchedEffect(dl?.dmId) { while (dl != null) { val st = Downloads.status(ctx, dl); dlPct = if (st.done) 100 else if (st.total > 0) (st.bytes * 100 / st.total).toInt() else 0; if (st.done || st.failed) break; delay(1500) } }
+            val startWt = if (Feature.wt2) rememberWatchTogether(key = playTarget.target.videoId, title = meta.name, image = meta.poster, type = meta.type) else null
+            val inRoom by Together.code.collectAsStateWithLifecycle()
+            LaunchedEffect(showPrepInfo) { if (showPrepInfo) { delay(8000); showPrepInfo = false } }
+            val lastInSeason = shown.filter { (it.season ?: 0) > 0 }.maxByOrNull { it.episode ?: 0 }?.id
+            val ended = remember(meta.releaseInfo) { Regex("\\d{4}\\s*[–-]\\s*\\d{4}").containsMatchIn(meta.releaseInfo ?: "") }
+            val pickMetas = remember(picks, more) { if (picks.isNotEmpty()) picks.map { val r = it.rec; Meta(id = "tmdb:${if (r.kind == "tv") "tv" else "movie"}:${r.tmdbId}", type = if (r.kind == "tv") "series" else "movie", name = r.title, poster = r.poster, genres = listOf("${it.match}% match")) } else more }
+            val ct = cardTrailer
+            SurfFilmPage(SurfFilmData(
+                meta = meta, words = tm?.overview ?: meta.description,
+                facts = listOfNotNull((tm?.release ?: meta.releaseInfo)?.take(4), meta.genres?.firstOrNull(), if (seasons.isNotEmpty()) seasons.count { it > 0 }.let { if (it == 1) "1 season" else "$it seasons" } else (tm?.runtime ?: meta.runtime)).joinToString(" · "),
+                cert = tm?.certification?.takeIf { it.isNotBlank() }, rating = (ratings.firstOrNull { it.source == "IMDb" }?.value ?: meta.imdbRating)?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" },
+                playLabel = if (waitingFor != null) "Getting ready… ${((prep?.progress ?: 0f) * 100).toInt()}%" else playTarget.label, playPart = playTarget.frac,
+                saved = saved, downloadLabel = if (dl == null) "Download" else if (dlPct >= 100) "Saved" else "${dlPct.coerceAtLeast(0)}%", downloadOn = dl != null, trailer = hasTrailer, inRoom = inRoom != null,
+                seasons = seasons, season = season, episodes = shown,
+                cast = if (isOn(texts["detailCast"] ?: "yes")) tm?.cast?.takeIf { it.isNotEmpty() } ?: meta.cast.orEmpty().take(21).map { TmCast(it, "", null) } else emptyList(),
+                more = if (isOn(texts["detailMore"] ?: "yes")) pickMetas else emptyList(), moreWhy = if (picks.isEmpty()) "In the same genres" else if (aiPicked) "Chosen for you from what you watch" else "People who liked this also liked",
+                onBack = onBack, onPlay = { if (waitingFor == null) start(playTarget.target) }, onHoldPlay = { actions = true }, onList = { WatchlistAsk.toggle(vm, meta) }, onTogether = startWt, onTrailer = { playTrailer() }, onTrailers = { holdTrailer() },
+                onDownload = {
+                    if (dl == null) { val tg = playTarget.target; Snack.show("Finding the best file to download…"); scope.launch { Snack.show(Downloads.start(vm, ctx, meta, tg), millis = 4500) } }
+                    else if (dlPct >= 100) Snack.show("Downloaded: plays without internet. Remove it in Downloads.") else Snack.show("Downloading… ${dlPct.coerceAtLeast(0)}%")
+                },
+                onShare = { share() }, onSeason = { season = it }, onPerson = { c -> if (c.id.isNotEmpty()) onPerson(c) else Snack.show("Add a TMDB key in Integrations to see actor pages") },
+                onMore = { m ->
+                    val r = picks.firstOrNull { m.id.endsWith(":" + it.rec.tmdbId) }?.rec
+                    if (r == null) onOpen(m) else { val at = PosterOrigin.rect
+                        scope.launch { val id = vm.tmdbToImdb(r); if (id.isNullOrBlank()) Snack.show("This title isn't available to open yet") else { PosterOrigin.rect = at; PosterOrigin.at = System.currentTimeMillis(); onOpen(Meta(id = id, type = m.type, name = r.title, poster = r.poster)) } } }
+                },
+                playAt = { playRect.value = it },
+                light = { val st = prep; val playerUp by TrailerHold.on.collectAsStateWithLifecycle(); if (instantOn && !playerUp && st != null && st.key == playTarget.target.videoId) PrepDot(st, Modifier) { showPrepInfo = !showPrepInfo } },
+                note = prep?.takeIf { showPrepInfo && it.key == playTarget.target.videoId }?.let { Public.say(it.status) },
+                ratings = { if (isOn(texts["detailRatings"] ?: "yes") && ratings.size > 1) RatingsRow(ratings, meta.imdbRating) },
+                episode = { ep ->
+                    val p = progress.firstOrNull { it.key == ep.id }; val watched = ep.id in done
+                    if (Feature.askAhead && !watched) LaunchedEffect(ep.id) { kotlinx.coroutines.delay(1_000); if (airsIn(ep.released) == null) CwAhead.ask(ctx, meta.id, listOf(ep.id), null) }
+                    SurfEpisode(ep, watched, if (p != null && p.durationMs > 0) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f, ep.id == playTarget.target.videoId,
+                        when { ep.season == 1 && ep.episode == 1 -> "PILOT"; ep.id == lastInSeason && ended && ep.season == seasons.maxOrNull() -> "SERIES FINALE"; ep.id == lastInSeason -> "SEASON FINALE"; else -> null },
+                        onClick = { start(target(ep)) }, onHold = { start(target(ep), forceSources = true) })
+                },
+                clip = if (!TrailerInCard || ct == null) null else ({
+                    Box(Modifier.fillMaxSize()) {
+                        key(ct.key) { TrailerVideo(ct.key, cardMuted, Modifier.fillMaxSize(), fitWhole = false, backdrop = backdrop, onPlaying = { cardPlaying = true }, onEnded = { cardTrailer = null; cardPlaying = false }, onError = { cardTrailer = null; cardPlaying = false; Snack.show("This trailer couldn't play") }) }
+                        SurfClipButtons(cardMuted, { cardMuted = !cardMuted }, { val chain = trailerChain(); val i = chain.indexOfFirst { it.key == ct.key }; cardTrailer = null; cardPlaying = false; if (i >= 0) openTrailers(chain, i) else launchTrailer(listOf(ct.key), listOf(ct.name), 0, meta.name) }, { cardTrailer = null; cardPlaying = false })
+                    }
+                }),
+            ))
+        } else Column(Modifier.fillMaxSize()) {
             // ── Top bar (stays put while the page scrolls) ──
             val glassPage = Palette.glass && !BuildConfig.IS_TV
             // 0.9.2: Glass — the top bar's own small shade, behind the bar only (it never reaches the poster card).

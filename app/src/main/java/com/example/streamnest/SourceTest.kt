@@ -168,7 +168,7 @@ object SourceTester {
     private suspend fun runTest(vm: AppViewModel, ctx: Context, addons: Set<String>) {
         val net = if (isOnWifi(ctx)) "Wi-Fi" else "mobile data"
         w("${Brand.NAME} Source Test log")
-        w("Started: ${SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US).format(Date())}")
+        w("Started: ${SimpleDateFormat("dd MMM yyyy h:mm a", Locale.US).format(Date())}")
         w("App: ${vm.appVersion} · Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · Network: $net")
         w("Addons tested: ${addons.joinToString(", ")}")
         w("Your languages: ${vm.qsLangs().joinToString(" → ")}")
@@ -752,7 +752,7 @@ fun SourceTestScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Text(if (past.isEmpty()) "The log is ready when a test finishes (or is stopped). The last three are kept here." else "Your last ${past.size} test log(s):",
                     fontSize = 13.sp, color = Muted)
                 past.forEach { lf ->
-                    Text(SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.US).format(Date(lf.lastModified())) + "  ·  ${lf.length() / 1024} KB",
+                    Text(SimpleDateFormat("dd MMM yyyy · h:mm a", Locale.US).format(Date(lf.lastModified())) + "  ·  ${lf.length() / 1024} KB",
                         Modifier.padding(top = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SmallBtn("Save") { msg = SourceTester.saveToDownloads(ctx, lf) ?: "Saved to Downloads: ${lf.name}" }
@@ -768,7 +768,7 @@ fun SourceTestScreen(vm: AppViewModel, onBack: () -> Unit) {
                     }
                 }
                 val rf = Ranker.file
-                Text(if (rf.entries.isEmpty()) "No ranking in use yet." else "Ranking in use: ${rf.entries.size} groups · ${SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date(rf.at))}" +
+                Text(if (rf.entries.isEmpty()) "No ranking in use yet." else "Ranking in use: ${rf.entries.size} groups · ${SimpleDateFormat("dd MMM h:mm a", Locale.US).format(Date(rf.at))}" +
                     (if (rf.author.isNotBlank()) " · by ${rf.author}" else ""), Modifier.padding(top = 14.dp), fontSize = 13.sp)
                 val texts by vm.texts.collectAsStateWithLifecycle()
                 val hideDead = isOn(texts["hideDead"] ?: "yes")

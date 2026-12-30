@@ -245,7 +245,7 @@ object PlaybackLog {
     private const val KEY = "lines"
     fun add(ctx: Context, line: String) {
         val p = ctx.getSharedPreferences("playback_log", Context.MODE_PRIVATE)
-        val stamp = java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US).format(java.util.Date())
+        val stamp = java.text.SimpleDateFormat("dd MMM h:mm a", java.util.Locale.US).format(java.util.Date())
         val all = listOf("$stamp  $line") + all(ctx)
         p.edit().putString(KEY, all.take(60).joinToString("\n")).apply()
     }

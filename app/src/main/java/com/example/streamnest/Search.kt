@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
@@ -731,7 +732,18 @@ fun PremiumSearch(vm: AppViewModel, initial: String, onOpen: (Meta) -> Unit) {
         onClose = { voiceSheet = false },
     )
 
+    val surfOn = Surf.on(vm.texts.collectAsStateWithLifecycle().value)
+    // 0.9.77: Surf UI: the page has the light of the film on "Surprise me", its name at the top, and pictures in threes.
+    var mood by rememberSaveable { mutableIntStateOf(-1) }
+    val surfList = androidx.compose.foundation.lazy.rememberLazyListState()
+    val poolNow = DiscoverPool.ready.collectAsStateWithLifecycle().value.orEmpty()
+    var spun by remember { mutableStateOf<Meta?>(null) }
+    if (surfOn) SurfRoom(rememberSurfLight((spun ?: poolNow.firstOrNull())?.let { TmdbPosters.fallback(it) ?: it.poster }, Color(0xFF3D6F94)))
+    if (surfOn) androidx.activity.compose.BackHandler(mood >= 0 || q.isNotEmpty() || fieldFocused) { if (fieldFocused) { keyboard?.hide(); focus.clearFocus() } else if (q.isNotEmpty()) setQuery("") else mood = -1 }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        if (surfOn) androidx.compose.animation.AnimatedVisibility(!fieldFocused && q.isEmpty(), enter = androidx.compose.animation.expandVertically(surfSpring(0.4f, 0.9f)) + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically(surfSpring(0.36f)) + androidx.compose.animation.fadeOut()) {
+            Text("Search", Modifier.padding(start = 18.dp, top = 9.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.2).sp, color = Color.White)
+        }
         // Search field
         BasicTextField(
             value = q,
@@ -745,10 +757,11 @@ fun PremiumSearch(vm: AppViewModel, initial: String, onOpen: (Meta) -> Unit) {
                 .onFocusChanged { fieldFocused = it.isFocused },
             decorationBox = { inner ->
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(FieldBg)
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
+                    Modifier.fillMaxWidth().height(if (surfOn) 56.dp else 52.dp)
+                        .then(if (surfOn) Modifier.surfEdge(28.dp, 12.dp) else Modifier)
+                        .clip(RoundedCornerShape(if (surfOn) 28.dp else 24.dp))
+                        .background(if (surfOn) Color(0x26FFFFFF) else FieldBg)
+                        .border(1.dp, Color.White.copy(alpha = if (surfOn) 0.16f else 0.08f), RoundedCornerShape(if (surfOn) 28.dp else 24.dp))
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -814,7 +827,8 @@ fun PremiumSearch(vm: AppViewModel, initial: String, onOpen: (Meta) -> Unit) {
                 LaunchedEffect(shelvesNow) { DiscoverPool.ensure(vm, shelvesNow) }
                 val built by DiscoverPool.ready.collectAsStateWithLifecycle()
                 val pool = built.orEmpty()
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 18.dp, bottom = 140.dp)) {
+                val moodList = remember(mood, shelvesNow, pool) { if (mood < 0) emptyList() else SurfMoods[mood].from(shelvesNow, pool) }
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), state = surfList, contentPadding = PaddingValues(top = if (surfOn) 6.dp else 18.dp, bottom = 180.dp)) {
                     // Search bar tapped: your recent searches. Otherwise Discover, with Surprise me.
                     if (fieldFocused && recent.isNotEmpty()) {
                         item(key = "recentHead") {
@@ -832,6 +846,17 @@ fun PremiumSearch(vm: AppViewModel, initial: String, onOpen: (Meta) -> Unit) {
                                 Text(r, Modifier.weight(1f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                        return@LazyColumn
+                    }
+                    if (surfOn) {
+                        if (mood >= 0) {
+                            item(key = "moodHead") { SurfHead(SurfMoods[mood].name, "${moodList.size} for you", action = "Other mood") { mood = -1 } }
+                            surfGrid(moodList, "md", onOpen)
+                            return@LazyColumn
+                        }
+                        if (pool.isNotEmpty()) item(key = "spin") { SurfSpin(vm, pool, onLight = { spun = it }, onOpen = onOpen) }
+                        item(key = "moods") { SurfHead("What's the mood?"); SurfMoodTiles { mood = it } }
+                        if (pool.isNotEmpty()) { item(key = "forYou") { SurfHead("Something for you", if (built != null) DiscoverPool.because?.let { "Because you watched $it" } else null) }; surfGrid(pool, "d", onOpen) }
                         return@LazyColumn
                     }
                     if (pool.isNotEmpty()) item(key = "discoverHead") {
@@ -888,7 +913,8 @@ fun PremiumSearch(vm: AppViewModel, initial: String, onOpen: (Meta) -> Unit) {
                             .padding(vertical = 6.dp), fontSize = 16.sp, color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold)
                     }
                     if (groups.isNotEmpty()) item(key = "groups") { Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) { GroupWidgets(groups) { openGroup = it } } }
-                    discoverMosaic(hits.map { it.meta }, "s:$shownQuery", wide = { backs[it.id] }) { m -> addRecent(q); onOpen(m) }
+                    if (surfOn) { item(key = "found") { SurfHead("${hits.size} found") }; surfGrid(hits.map { it.meta }, "s:$shownQuery") { m -> addRecent(q); onOpen(m) } }
+                    else discoverMosaic(hits.map { it.meta }, "s:$shownQuery", wide = { backs[it.id] }) { m -> addRecent(q); onOpen(m) }
                 }
                 if (loading) LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(2.dp).align(Alignment.TopCenter),

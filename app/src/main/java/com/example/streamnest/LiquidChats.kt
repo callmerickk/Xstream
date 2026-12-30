@@ -118,7 +118,7 @@ private fun dayLabel(t: Long): String {
     val today = dayKey(System.currentTimeMillis()); val k = dayKey(t)
     return when { k == today -> "Today"; k == dayKey(System.currentTimeMillis() - 86_400_000L) -> "Yesterday"; else -> SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(t)) }
 }
-private fun clock(t: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
+private fun clock(t: Long) = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(t))
 private fun listTime(t: Long): String = when (dayLabel(t)) { "Today" -> clock(t); "Yesterday" -> "Yesterday"; else -> SimpleDateFormat("dd/MM/yy", Locale.getDefault()).format(Date(t)) }
 
 private fun ChatInfo.title() = if (group) name else members.filterKeys { it != Social.me }.values.firstOrNull() ?: name

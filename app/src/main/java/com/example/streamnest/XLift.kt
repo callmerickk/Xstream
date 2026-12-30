@@ -67,7 +67,7 @@ fun Modifier.titleTap(m: Meta, onOpen: () -> Unit): Modifier = composed {
 @Composable
 fun TitleLiftMenu(vm: AppViewModel, m: Meta, from: Rect, onDetails: () -> Unit, onManual: () -> Unit, onWatchlist: () -> Unit, onClose: () -> Unit,
                   /** The title page's long-press on Play: its own full list instead of the three poster actions. */
-                  actions: List<TitleAction>? = null, subtitle: String? = null) {
+                  actions: List<TitleAction>? = null, subtitle: String? = null, surf: Boolean = false) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -114,7 +114,7 @@ fun TitleLiftMenu(vm: AppViewModel, m: Meta, from: Rect, onDetails: () -> Unit, 
             val top = srcR.top + (targetTop - srcR.top) * t
             val w = srcR.width + (targetW - srcR.width) * t
             val h = srcR.height + (targetH - srcR.height) * t
-            val cardShape = RoundedCornerShape(20.dp)
+            val cardShape = RoundedCornerShape(if (surf) 28.dp else 20.dp)
             Box(
                 Modifier.offset { IntOffset(l.roundToInt(), top.roundToInt()) }
                     .size(with(density) { w.toDp() }, with(density) { h.toDp() })
@@ -170,7 +170,7 @@ fun TitleLiftMenu(vm: AppViewModel, m: Meta, from: Rect, onDetails: () -> Unit, 
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF17181D))
+                Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).then(if (surf) Modifier.surfEdge(28.dp) else Modifier).clip(RoundedCornerShape(if (surf) 28.dp else 18.dp)).background(if (surf) Color(0xF5221920) else Color(0xFF17181D))
                     .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                     val acts = actions?.map { a -> Triple(a.label, a.icon) { close(a.onClick) } } ?: listOf(
                         Triple("Go to details", Icons.Default.Info) { close(onDetails) },

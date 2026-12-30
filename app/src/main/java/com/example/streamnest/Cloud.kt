@@ -702,7 +702,7 @@ object Cloud {
         withContext(Dispatchers.Main) { runCatching { h.cloudApply(scope, pid, field, v?.takeIf { it.isNotEmpty() }) } }
     }
 
-    private fun clock(): String = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+    private fun clock(): String = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date())
 }
 
 /** Keeps the sign-in token encrypted with a key that never leaves this device's secure hardware (Android Keystore). */

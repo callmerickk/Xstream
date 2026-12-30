@@ -619,7 +619,7 @@ private fun UpdateCard(i: UpdateInfo, p: Float?, err: String?, updateFr: FocusRe
                 // Every update remembers where it started.
                 if (!BuildConfig.IS_TV) Box(Modifier.fillMaxWidth().padding(top = 16.dp).height(1.dp).background(Color(0x12FFFFFF)))
                 if (!BuildConfig.IS_TV) Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(AppLook.logoRes(AppLook.logo.value)), null, Modifier.size(18.dp))
+                    AppMark(18.dp)
                     Text("${Brand.NAME} · born 10 October 2026 · it all started here", Modifier.padding(start = 8.dp), fontSize = 12.5.sp, color = Color(0xFF9AA3B5))
                 }
             }

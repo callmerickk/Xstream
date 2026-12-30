@@ -139,7 +139,42 @@ object SocialXcStore : XcStore {
         ConnectLocal.init(ctx); ConnectCalls.init(ctx); XcE2e.init(ctx)
         // 0.9.41: opened from the shortcut, Xstream's profile isn't loaded: the name you used last is remembered.
         if (Together.myName.isBlank()) Together.myName = ConnectLocal.myName else ConnectLocal.myName = Together.myName
+        restore()
+        io.launch { keptDir()?.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > XcRich.PHOTO_MS) it.delete() } }
     }
+
+    // ── 0.9.77: the chats as you last saw them, so the page opens with them already in place ──
+    @Serializable private class Seen(val chats: List<ChatInfo>, val lines: Map<String, List<SocialLine>>, val got: Map<String, Map<String, List<Long>>>)
+    @Volatile private var restored = ""
+    private var saving: kotlinx.coroutines.Job? = null
+    /** Read once per account, before the first frame of the list. */
+    @Synchronized private fun restore() {
+        val me = Social.me; if (me.isBlank() || restored == me) return
+        val other = restored.isNotEmpty(); restored = me
+        if (other) { synchronized(infos) { infos.clear() }; synchronized(lines) { lines.clear() }; synchronized(receipts) { receipts.clear() } }
+        val s = XcE2e.readLocal("chat-list")?.let { runCatching { Api.json.decodeFromString<Seen>(String(it)) }.getOrNull() }
+        if (s != null) {
+            val now = System.currentTimeMillis()
+            synchronized(infos) { s.chats.forEach { infos.getOrPut(it.id) { it } } }
+            synchronized(lines) { s.chats.forEach { c -> if (lines[c.id] == null) lines[c.id] = s.lines[c.id].orEmpty().filter { it.at > now - c.ttlH * 3_600_000L } } }
+            synchronized(receipts) { s.got.forEach { (c, m) -> if (receipts[c] == null) receipts[c] = m.mapValues { (_, v) -> (v.getOrElse(0) { 0L }) to (v.getOrElse(1) { 0L }) } } }
+        }
+        if (s != null || other) rebuild()
+    }
+    private fun saveSoon() {
+        if (restored.isEmpty()) return
+        val me = restored
+        saving?.cancel(); saving = io.launch {
+            delay(1_500); if (Social.me != me) return@launch
+            val cs = synchronized(infos) { infos.values.toList() }.filter { !ConnectLocal.has("priv", it.id) }   // the private space leaves nothing here
+            val l = synchronized(lines) { cs.associate { it.id to lines[it.id].orEmpty().filter { x -> !XcE2e.waits(x.text) }.takeLast(60) } }
+            val r = synchronized(receipts) { cs.associate { it.id to receipts[it.id].orEmpty().mapValues { (_, v) -> listOf(v.first, v.second) } } }
+            XcE2e.keepLocal("chat-list", Api.json.encodeToString(Seen(cs, l, r)).toByteArray())
+        }
+    }
+    private fun know(cs: List<ChatInfo>) { if (cs.isEmpty() && !Social.asked) return; synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } } }
+    /** Xstream is open: the newest messages are fetched before you go to the chats. */
+    suspend fun warm(ctx: Context) { init(ctx); restore(); if (Social.me.isBlank()) return; know(Social.chats.value); loadAll() }
 
     override val calls: StateFlow<List<XcCall>> by lazy {
         combine(ConnectCalls.list, ConnectCalls.joined, chatState) { l, j, _ ->
@@ -153,10 +188,12 @@ object SocialXcStore : XcStore {
 
     /** Keeps everything fresh while the Connect tab shows: the list every 8 s, the open chat every 3 s. */
     suspend fun live() = try { ChatState.openId = openChat; coroutineScope {
+        restore()
+        launch { Cloud.user.collect { restore() } }
         if (Feature.smallSync) {
             // The list: once, then a chat when a message for it arrives. The open chat and its ticks: live.
             launch { runCatching { Social.refresh() } }
-            launch { Social.chats.collectLatest { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; runCatching { loadAll() } } }
+            launch { Social.chats.collectLatest { cs -> know(cs); runCatching { loadAll() } } }
             launch { Social.arrived.collect { id -> if (id != openChat) info(id)?.let { c -> runCatching { loadLines(c); rebuild() } } } }
             launch { while (isActive) { delay(8_000); runCatching { waitingTicks() } } }
             launch { openState.collectLatest { id -> if (id != null) coroutineScope {
@@ -172,7 +209,7 @@ object SocialXcStore : XcStore {
         // 0.9.54: this phone's key is put next to every chat, so chats become encrypted as soon as both have the new app.
         launch { delay(1_500); while (isActive) { Social.chats.value.take(40).forEach { if (it.id != openChat) runCatching { XcE2e.key(it) } }; delay(10 * 60_000) } }
         launch { ConnectLocal.changed.collect { rebuild() } }
-        launch { Social.chats.collect { cs -> synchronized(infos) { infos.clear(); cs.forEach { infos[it.id] = it } }; rebuild() } }
+        launch { Social.chats.collect { cs -> know(cs); rebuild() } }
         Unit
     } } finally { ChatState.openId = null }
 
@@ -189,11 +226,12 @@ object SocialXcStore : XcStore {
 
     private suspend fun loadAll() {
         val cs = synchronized(infos) { infos.values.toList() }
-        cs.forEach { c -> if (c.id != openChat) {
+        // Side by side, and shown together at the end: the list changes its order once, not chat by chat.
+        cs.filter { it.id != openChat }.chunked(8).forEach { part -> coroutineScope { part.forEach { c -> launch { runCatching {
             loadLines(c)
             // 0.9.42: the list's ticks move too, while your last message there isn't read yet.
             if (synchronized(lines) { lines[c.id] }?.lastOrNull { !it.system }?.from == Social.me) readRc(c.id)
-        } }
+        } } } } }
         rebuild()
     }
 
@@ -241,7 +279,7 @@ object SocialXcStore : XcStore {
             wroteGot[c.id] = newest
             Social.send("PATCH", "chats/${c.id}/rc/${Social.me}", buildJsonObject { put("d", System.currentTimeMillis()) })
         }
-        fetchVoices(c, l)
+        fetchVoices(c, l); fetchPhotos(c, l)
         // Sends that are now in the cloud list leave the local list; the bubble keeps its key, so it doesn't blink.
         synchronized(local) {
             local[c.id]?.let { pend ->
@@ -279,12 +317,13 @@ object SocialXcStore : XcStore {
         val allGot = others.isNotEmpty() && (got.all { it >= l.at } || allRead)
         val tick = when { !mine -> XcTick.Read; l.seen || allRead -> XcTick.Read; allGot -> XcTick.Delivered; else -> XcTick.Sent }
         val note = XcRich.voiceOf(body)
+        val kept = if (note == null) XcRich.photoOf(body) else null
         return XcMessage(
             l.id, c.id, if (l.system) XcStore.SYSTEM else if (mine) XcStore.ME else l.from, if (mine) "You" else l.name.ifBlank { "Friend" }, l.at,
-            text = if (note != null) "" else body,
+            text = if (note != null || kept != null) "" else body,
             voice = note?.let { (ms, w) -> XcVoice(ms, w, voiceFile(l.id)?.takeIf { it.exists() }?.absolutePath) },
             key = synchronized(local) { keyOf[l.id] } ?: l.id,
-            photo = if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
+            photo = if (kept != null) { val f = keptFile(l.id)?.takeIf { it.exists() }; XcPhoto(f?.absolutePath, if (f == null) "Loading…" else leftOf(l.at), kept) } else if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
             reply = reply, reactions = reacts, tick = tick, forwarded = fwd, starred = ConnectLocal.has("star", "${c.id}/${l.id}"),
             deliveredAt = if (mine && allGot) got.maxOrNull() ?: 0L else 0L, readAt = if (mine && allRead) read.maxOrNull() ?: 0L else 0L,
             viewOnce = l.img, edited = l.edited,
@@ -299,7 +338,7 @@ object SocialXcStore : XcStore {
     private fun rebuild() {
         val cs = synchronized(infos) { infos.values.toList() }
         val out = cs.map { c ->
-            val msgs = (synchronized(lines) { lines[c.id] }.orEmpty().filter { !ConnectLocal.has("hidden", "${c.id}/${it.id}") }.map { toMsg(c, it) } +
+            val msgs = (synchronized(lines) { lines[c.id] }.orEmpty().filter { !ConnectLocal.has("hidden", "${c.id}/${it.id}") && !(it.at < System.currentTimeMillis() - XcRich.PHOTO_MS && XcRich.photoOf(it.text) != null) }.map { toMsg(c, it) } +
                 synchronized(local) { local[c.id] }.orEmpty()).sortedBy { it.at }
             flowFor(c.id).value = msgs
             val readAt = ConnectLocal.readAt(c.id)
@@ -315,6 +354,7 @@ object SocialXcStore : XcStore {
         // 0.9.45: chats moved into the private space show only there.
         chatState.value = out.filter { !ConnectLocal.has("priv", it.id) }
         hiddenState.value = out.filter { ConnectLocal.has("priv", it.id) }
+        saveSoon()
     }
     private val hiddenState = MutableStateFlow<List<XcChat>>(emptyList())
     internal val hiddenChats: StateFlow<List<XcChat>> = hiddenState.asStateFlow()
@@ -340,7 +380,7 @@ object SocialXcStore : XcStore {
         val bytes = withContext(Dispatchers.IO) { photoUpTo3Mb(ctx, android.net.Uri.fromFile(file)) }
         val ok = bytes != null && withContext(Dispatchers.IO) { runCatching { Social.postPhoto(c, bytes) }.getOrDefault(false) }
         file.delete()
-        toast(if (ok) "Photo sent · view once" else "Couldn't send the photo")
+        toast(if (ok) "One-time photo sent" else "Couldn't send the photo")
         withContext(Dispatchers.IO) { runCatching { loadChat(chatId) } }
     }
 
@@ -355,6 +395,40 @@ object SocialXcStore : XcStore {
         if (id != null) { withContext(Dispatchers.IO) { runCatching { file.copyTo(voiceFile(id)!!, true) } } }
         else { synchronized(local) { local[chatId] = local[chatId].orEmpty().filter { it.id != tmp.id } }; rebuild(); toast("Voice note not sent. Check the connection") }
         withContext(Dispatchers.IO) { runCatching { loadChat(chatId) } }
+    }
+
+    // ── 0.9.77: photos that stay 24 hours ──
+    override val keepsPhotos: Boolean get() = true
+    private fun keptDir(): File? = app?.let { File(it.cacheDir, "xc-kept").apply { mkdirs() } }
+    private fun keptFile(id: String): File? = keptDir()?.let { File(it, "p-$id.jpg") }
+    private fun leftOf(at: Long): String { val m = ((at + XcRich.PHOTO_MS - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1); return if (m >= 60) "${m / 60} h left" else "$m min left" }
+
+    override suspend fun sendKept(chatId: String, file: File, reply: XcQuote?) {
+        val c = info(chatId) ?: return
+        val pic = withContext(Dispatchers.IO) { photoForChat(file) }
+        if (pic == null) { file.delete(); toast("Couldn't open that photo"); return }
+        val text = XcRich.photo(pic.second, pic.third)
+        val shown = File(keptDir()!!, "local-${System.nanoTime()}.jpg").apply { withContext(Dispatchers.IO) { writeBytes(pic.first) } }
+        val tmp = XcMessage("local-${System.nanoTime()}", chatId, XcStore.ME, "You", System.currentTimeMillis(), photo = XcPhoto(shown.absolutePath, "Sending…", pic.second.toFloat() / pic.third), tick = XcTick.Pending)
+        synchronized(local) { local[chatId] = local[chatId].orEmpty() + tmp; sentAs[tmp.id] = text }
+        rebuild()
+        // Its place is taken by the sent one only when that one's picture is here too: nothing blinks.
+        val id = withContext(Dispatchers.IO) { runCatching { Social.postVoice(c, text, pic.first) { id -> shown.copyTo(keptFile(id)!!, true) } }.getOrNull() }
+        file.delete()
+        if (id == null) { synchronized(local) { local[chatId] = local[chatId].orEmpty().filter { it.id != tmp.id } }; shown.delete(); rebuild(); toast("Photo not sent. Check the connection") }
+        withContext(Dispatchers.IO) { runCatching { loadChat(chatId) } }
+    }
+
+    private fun fetchPhotos(c: ChatInfo, l: List<SocialLine>) = l.filter { XcRich.photoOf(it.text) != null && it.at > System.currentTimeMillis() - XcRich.PHOTO_MS }.forEach { line ->
+        val f = keptFile(line.id) ?: return@forEach
+        if (f.exists() || !voiceBusy.add(line.id)) return@forEach
+        io.launch {
+            try {
+                var b: ByteArray? = null
+                for (i in 0..6) { b = runCatching { Social.photo(c, line) }.getOrNull(); if (b != null) break; delay(2_000L * (i + 1)) }
+                if (b != null) { val part = File(f.path + ".part"); part.writeBytes(b); part.renameTo(f); f.setLastModified(line.at); rebuild() } else delay(5_000)
+            } finally { voiceBusy.remove(line.id) }
+        }
     }
 
     private fun voiceFile(id: String): File? = app?.let { File(File(it.cacheDir, "xc-voice").apply { mkdirs() }, "note-$id.m4a") }
@@ -468,6 +542,8 @@ object SocialXcStore : XcStore {
 
     override suspend fun forward(toChatId: String, m: XcMessage): Boolean {
         val c = info(toChatId) ?: return false
+        val pic = m.photo?.takeIf { !m.viewOnce }?.file?.let(::File)?.takeIf { it.exists() }
+        if (pic != null) { val copy = File(pic.parentFile, "copy-${System.nanoTime()}.jpg"); withContext(Dispatchers.IO) { pic.copyTo(copy, true) }; io.launch { sendKept(toChatId, copy, null) }; return true }
         if (m.photo != null || m.voice != null) { toast(if (m.voice != null) "Voice notes can't be forwarded yet" else "View-once photos can't be forwarded"); return false }
         val ok = withContext(Dispatchers.IO) { runCatching { Social.post(c, FWD + m.text) }.getOrDefault(false) }
         if (!ok) toast("Not sent. Check the connection")
@@ -485,6 +561,7 @@ object SocialXcStore : XcStore {
     override suspend fun photoFile(chatId: String, m: XcMessage): File? {
         val c = info(chatId) ?: return null
         val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == m.id } ?: return null
+        if (!l.img) return keptFile(l.id)?.takeIf { it.exists() }.also { if (it == null) toast("The photo is still loading") }
         if (l.seen) { toast("This photo was opened already"); return null }
         val ctx = app ?: return null
         return withContext(Dispatchers.IO) {
@@ -494,6 +571,7 @@ object SocialXcStore : XcStore {
     }
 
     override fun photoClosed(chatId: String, m: XcMessage) {
+        if (!m.viewOnce) return
         val ctx = app
         ctx?.let { File(File(it.cacheDir, "xc-photos"), "view-${m.id}.jpg").delete() }
         if (m.mine) return

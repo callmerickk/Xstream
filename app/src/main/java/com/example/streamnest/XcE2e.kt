@@ -57,6 +57,9 @@ object XcE2e {
     private var vaultOf: Pair<String, XcVault>? = null
     private fun vault(): XcVault? { val c = app ?: return null; val me = Social.me; if (me.isBlank()) return null
         return vaultOf?.takeIf { it.first == me }?.second ?: XcVault(File(c.filesDir, "xc-e2e"), h(me)).also { vaultOf = me to it; mem.clear(); ready.clear() } }
+    /** Something this phone keeps for itself, locked with this phone's own key (the chat list as you last saw it). */
+    internal fun keepLocal(name: String, b: ByteArray) { runCatching { vault()?.write(name, b) } }
+    internal fun readLocal(name: String): ByteArray? = runCatching { vault()?.read(name) }.getOrNull()
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
     private fun un(s: String): ByteArray? = runCatching { Base64.decode(s, Base64.NO_WRAP) }.getOrNull()
 

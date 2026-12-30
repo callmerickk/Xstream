@@ -322,6 +322,9 @@ fun App(vm: AppViewModel = viewModel()) {
             // 0.9.31: pages open and close with a spring: a new page grows in from slightly smaller and fades in, the one
             // behind sinks back a little; going back does the reverse. The video player and trailers open instantly.
             val target = stack.lastOrNull()
+            // Surf UI: pages keep their place (rows, scrolling) while another one is open above them.
+            val surfAll = Surf.on(texts)
+            val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             val depth = stack.size
             var lastDepth by remember { mutableIntStateOf(depth) }
             val forward = depth >= lastDepth
@@ -329,7 +332,10 @@ fun App(vm: AppViewModel = viewModel()) {
             androidx.compose.animation.AnimatedContent(target,
                 transitionSpec = {
                     val instant = !Feature.motion31 || initialState is Screen.Player || targetState is Screen.Player || initialState is Screen.Trailer || targetState is Screen.Trailer
-                    if (instant) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                    if (!instant && surfAll && (if (forward) targetState else initialState) is Screen.Detail)
+                        // A film's page moves by itself: out of its picture, or back into it. The page behind stays where it is.
+                        (androidx.compose.animation.EnterTransition.None togetherWith (if (forward) androidx.compose.animation.ExitTransition.KeepUntilTransitionsFinished else androidx.compose.animation.ExitTransition.KeepUntilTransitionsFinished)).apply { targetContentZIndex = depth.toFloat() }
+                    else if (instant) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                     else if (forward) (androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.scaleIn(spring(dampingRatio = 0.82f, stiffness = 380f), initialScale = 0.92f) +
                             androidx.compose.animation.slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 380f)) { it / 6 }) togetherWith
                         (androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.scaleOut(tween(220), targetScale = 0.96f))
@@ -359,11 +365,15 @@ fun App(vm: AppViewModel = viewModel()) {
                 })
             }
             is Screen.Detail -> key(top) {
-                PosterZoomIn {
+                val film: @Composable () -> Unit = {
                     DetailScreen(vm, top.meta, onBack = pop, onOpen = open, sourcesFor = top.sourcesFor, onPlay = { stack.add(it) },
                         onPerson = { c -> stack.add(Screen.Person(c.id, c.name, c.photo)) },
                         onTrailer = { stack.add(it) })
                 }
+                val me = remember { "film${stack.size}:${top.meta.id}" }
+                DisposableEffect(me) { onDispose { if (stack.none { it == top }) places.removeState(me) } }   // closed: it opens at its top again
+                if (surfAll) places.SaveableStateProvider(me) { SurfFilmFrame(top.meta, born = forward, gone = { stack.none { it === top || it == top } }, onBack = pop) { film() } }
+                else PosterZoomIn { film() }
             }
             is Screen.Person -> key(top) { PersonScreen(vm, top, onBack = pop, onOpen = open) }
             is Screen.Trailer -> key(top) {
@@ -382,7 +392,7 @@ fun App(vm: AppViewModel = viewModel()) {
             Screen.Library -> GlassSheet { LibraryPage(vm, onBack = pop, onOpen = open, onPlay = { stack.add(it) }) }
             is Screen.Watchlist -> key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
             Screen.Notes -> GlassSheet { NotificationsPage(onBack = pop, onTogether = { stack.add(Screen.Together()) }, onOpen = open) }
-            null -> {
+            null -> places.SaveableStateProvider("tabs") {
             // 0.9.25 Liquid glass: the tab pages are recorded once, and the bar and the Island bend them.
             val liquid = Liquid.on(texts)
             val surf = Surf.on(texts)
@@ -429,6 +439,7 @@ fun App(vm: AppViewModel = viewModel()) {
                         onLibrary = { stack.add(Screen.Library) },
                         onTogether = { stack.add(Screen.Together()) },
                         onWatchlist = { stack.add(Screen.Watchlist()) },
+                        onCalendar = { stack.add(Screen.Watchlist(true)) },
                         onNotifications = { stack.add(Screen.Notes) },
                     )
                 }
@@ -522,6 +533,7 @@ fun App(vm: AppViewModel = viewModel()) {
             ConnectLocal.init(joinCtxForName); ConnectLocal.myName = Together.myName   // 0.9.41: Xconnect's own shortcut uses this name too
             profile?.let { p -> runCatching { XcFaces.mine(joinCtxForName, vm.avatarFile(p), p.avatar, p.ver) } }   // 0.9.43: the picture friends see
             Social.publishCard(); runCatching { Social.refresh() }
+            if (Feature.xconnect) runCatching { SocialXcStore.warm(joinCtxForName) }   // 0.9.77: the chats are up to date before you open them
         }
         val socialChat by SocialIntent.chat.collectAsState()
         val socialPlan by SocialIntent.plan.collectAsState()
@@ -556,8 +568,8 @@ fun App(vm: AppViewModel = viewModel()) {
             stack.add(Screen.Detail(Meta(id = base, type = if (series) "series" else "movie", name = title.substringBefore("  S"))))
             pendingDetailPlay.value = base
         }
-        // First-time visual tour, one screen at a time (after the short start guide).
-        if (profile != null && !texts["guideDone"].isNullOrEmpty() && !showSplash && !BuildConfig.IS_TV) {
+        // First-time visual tour, one screen at a time (after the short start guide). 0.9.77: not with Surf UI, which shows its film instead.
+        if (!Surf.EVERYONE && profile != null && !texts["guideDone"].isNullOrEmpty() && !showSplash && !BuildConfig.IS_TV) {
             val topScreen = stack.lastOrNull()
             when {
                 topScreen == null && tab == 0 -> TourOverlay("home", HomeTour)
@@ -566,7 +578,8 @@ fun App(vm: AppViewModel = viewModel()) {
                 topScreen is Screen.Player -> TourOverlay("player", PlayerTour)
             }
         }
-        if (profile != null && texts["guideDone"].isNullOrEmpty()) QuickGuide { vm.setText("guideDone", "1") }
+        if (Surf.EVERYONE && profile != null && !showSplash) GuideGate(stack.isEmpty() && (!Feature.tasteRows || !texts["tasteDone"].isNullOrEmpty()) && !tasteTitlesDue(texts, profile))
+        if (!Surf.EVERYONE && profile != null && texts["guideDone"].isNullOrEmpty()) QuickGuide { vm.setText("guideDone", "1") }
         // First start on a profile: Turbo or Classic (each profile chooses once; Settings › Sources & Extensions later).
         // 0.9.9 (addonFirst): no Turbo / Classic question — one merged pipeline.
         if (!BuildConfig.IS_TV && !Feature.addonFirst && profile != null && texts["srcMode"].isNullOrEmpty()) FirstWatchChooser(vm)
@@ -872,7 +885,7 @@ private fun RestoreScreen(busy: Boolean, onDifferent: () -> Unit, onContinue: ()
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B10)).statusBarsPadding().navigationBarsPadding().padding(28.dp), Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(AppLook.logoRes(AppLook.logo.value)), null, Modifier.size(40.dp))
+                AppMark(40.dp)
                 Spacer(Modifier.width(10.dp)); Wordmark("${Brand.NAME}", 26.sp)
             }
             if (busy) {

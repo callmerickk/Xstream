@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 
 /** Launcher icon choices. Each one is an <activity-alias> in AndroidManifest.xml. */
-data class AppIconOpt(val id: String, val alias: String, val label: String, val res: Int, val mip: Int = R.mipmap.ic_launcher_signal)
+data class AppIconOpt(val id: String, val alias: String, val label: String, val res: Int, val mip: Int = R.mipmap.ic_launcher_signal) {
+    /** Its name in the launcher entries of Xconnect and Xpress ("Xc" / "Xp" in front). */
+    val fam get() = when (id) { "carousel" -> "Icon3dCarousel"; "signal" -> "IconSignalX"; else -> alias }
+}
 
 object AppIcons {
     private val classic = listOf(
@@ -24,7 +27,7 @@ object AppIcons {
     /** 3D set (30 Dec 2026), phones only. Its launcher aliases are in the brand manifest, made by tools/family-icons.py. */
     private val art = listOf(
         // The owner's approved ones first (30 Dec 2026)
-        AppIconOpt("carousel", "Icon3dCarousel", "Poster Carousel", R.drawable.art_carousel, R.mipmap.ic_art_carousel),
+        AppIconOpt("carousel", "IconSignalX", "Poster Carousel", R.drawable.art_carousel, R.mipmap.ic_art_carousel),
         AppIconOpt("popcorn", "Icon3dPopcorn", "Popcorn", R.drawable.art_popcorn, R.mipmap.ic_art_popcorn),
         AppIconOpt("videos", "Icon3dVideos", "Video Stack", R.drawable.art_videos, R.mipmap.ic_art_videos),
         AppIconOpt("chatgold", "Icon3dChatgold", "Gold Chat", R.drawable.art_chatgold, R.mipmap.ic_art_chatgold),
@@ -53,7 +56,13 @@ object AppIcons {
         AppIconOpt("xpress", "IconFamXpress", "Xpress X", R.drawable.logo_signal, R.mipmap.ic_xpress),
         AppIconOpt("xconnect", "IconFamXconnect", "Xconnect X", R.drawable.logo_signal, R.mipmap.ic_xconnect),
     )
-    val all = if (BuildConfig.IS_TV || BuildConfig.APPLICATION_ID != "com.example.xstream") classic else classic.take(1) + art + classic.drop(1)
+    /** Xstream on phones (0.9.77): the poster carousel is its own logo. It sits on the entry that was always switched on
+     *  (IconSignalX, its picture changed in the brand manifest), so icons already on the home screen keep their place and
+     *  nobody ever has two; Signal X itself moved to an entry of its own. */
+    private val family = !BuildConfig.IS_TV && BuildConfig.APPLICATION_ID == "com.example.xstream"
+    val all = if (!family) classic else art + classic.map { if (it.id == "signal") it.copy(alias = "IconSignalOwn") else it }
+    /** The logo of the entry that is on in the manifest. */
+    val OWN = if (family) "carousel" else "signal"
     private const val PREFS = "app_icon"
 
     private fun cn(ctx: Context, o: AppIconOpt) = ComponentName(ctx.packageName, "com.example.streamnest.${o.alias}") // the class namespace, not the package (TV app = ...streamnest.tv)
@@ -61,16 +70,20 @@ object AppIcons {
     /** The launcher entry that is on right now. */
     fun component(ctx: Context): ComponentName = cn(ctx, all.firstOrNull { it.id == active(ctx) } ?: all.first())
 
+    @Volatile private var now: String? = null
+    /** [active], remembered: for the app's own pages that show the logo. */
+    fun shown(ctx: Context): String = now ?: active(ctx).also { now = it }
+
     /** The icon the launcher shows right now. */
     fun active(ctx: Context): String {
         val pm = ctx.packageManager
         return all.firstOrNull { o ->
             when (runCatching { pm.getComponentEnabledSetting(cn(ctx, o)) }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)) {
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> o.id == "signal" // manifest default
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> o.id == OWN // manifest default
                 else -> false
             }
-        }?.id ?: "signal"
+        }?.id ?: OWN
     }
 
     /** The person chose an icon themselves (then the developer's app-wide icon doesn't replace it). */
@@ -86,6 +99,7 @@ object AppIcons {
 
     /** Switch the launcher alias. Enables the new one first so there is always a launcher entry. */
     private fun switchTo(ctx: Context, id: String) {
+        now = null
         val pm = ctx.packageManager
         val target = all.firstOrNull { it.id == id } ?: return
         runCatching {
@@ -101,19 +115,28 @@ object AppIcons {
         val p = ctx.getSharedPreferences(PREFS, 0)
         if (p.getBoolean("signalOnce", false)) return
         p.edit().putBoolean("signalOnce", true).apply()
-        if (pending(ctx) == null && !picked(ctx)) switchTo(ctx, "signal")
+        if (pending(ctx) == null && !picked(ctx)) switchTo(ctx, OWN)
     }
+
+    /** 0.9.77: someone who had picked Signal X themselves keeps it (its old entry now shows the carousel). Once. */
+    fun keepSignal(ctx: Context) {
+        val p = ctx.getSharedPreferences(PREFS, 0)
+        if (!family || p.getBoolean("own77", false)) return
+        p.edit().putBoolean("own77", true).apply()
+        if (updated(ctx) && picked(ctx) && pending(ctx) == null && active(ctx) == OWN) switchTo(ctx, "signal")
+    }
+    private fun updated(ctx: Context) = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { it.lastUpdateTime > it.firstInstallTime + 1_000 } }.getOrDefault(false)
 
     /**
      * Only one StreamX icon on the home screen. (Updating from 0.9.37 could leave the old icon switched on next to the
-     * new Signal X: two icons for the same app.) Keeps the icon the person picked, else Signal X.
+     * new one: two icons for the same app.) Keeps the icon the person picked, else its own.
      */
     fun keepOne(ctx: Context) {
         val pm = ctx.packageManager
         fun state(o: AppIconOpt) = runCatching { pm.getComponentEnabledSetting(cn(ctx, o)) }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        val on = all.filter { o -> state(o).let { it == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (it == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && o.id == "signal") } }
-        if (on.size <= 1) { if (on.isEmpty()) switchTo(ctx, "signal"); return }
-        val keep = if (picked(ctx)) on.firstOrNull { it.id != "signal" && state(it) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED } ?: on.first() else all.first { it.id == "signal" }
+        val on = all.filter { o -> state(o).let { it == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || (it == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && o.id == OWN) } }
+        if (on.size <= 1) { if (on.isEmpty()) switchTo(ctx, OWN); return }
+        val keep = if (picked(ctx)) on.firstOrNull { it.id != OWN && state(it) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED } ?: on.first() else all.first { it.id == OWN }
         switchTo(ctx, keep.id)
     }
 

@@ -52,7 +52,7 @@ private fun ApPill(text: String, on: Boolean = false, enabled: Boolean = true, o
         fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (enabled) Color.White else Color(0x66FFFFFF))
 }
 
-private fun apFmt(t: Long) = if (t <= 0) "—" else SimpleDateFormat("dd MMM · HH:mm", Locale.US).format(Date(t))
+private fun apFmt(t: Long) = if (t <= 0) "—" else SimpleDateFormat("dd MMM · h:mm a", Locale.US).format(Date(t))
 
 // ───────────── Auto-play logic ─────────────
 

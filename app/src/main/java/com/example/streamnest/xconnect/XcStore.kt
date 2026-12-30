@@ -26,7 +26,8 @@ enum class XcTick { Pending, Sent, Delivered, Read }
 /** The message a reply points at, as the bubble shows it. */
 data class XcQuote(val messageId: String, val who: String, val what: String)
 
-data class XcPhoto(val file: String?, val label: String)
+/** [ratio]: width ÷ height, 0 = not known. */
+data class XcPhoto(val file: String?, val label: String, val ratio: Float = 0f)
 
 data class XcVoice(val durationMs: Long, val wave: List<Float>, val file: String?)
 
@@ -60,7 +61,7 @@ data class XcMessage(
     /** One line for the chat list, a reply's quote or a notification. */
     fun summary(): String = when {
         voice != null -> "🎤 Voice message (${durationLabel(voice.durationMs)})"
-        photo != null -> if (text.isNotBlank()) "📷 $text" else "📷 Photo"
+        photo != null -> if (viewOnce) "① Photo" else if (text.isNotBlank()) "📷 $text" else "📷 Photo"
         else -> XcRich.short(text)
     }
 }
@@ -110,6 +111,9 @@ interface XcStore {
     suspend fun sendText(chatId: String, text: String, reply: XcQuote?)
     suspend fun sendPhoto(chatId: String, file: File, caption: String, reply: XcQuote?)
     suspend fun sendVoice(chatId: String, file: File, durationMs: Long, wave: List<Float>, reply: XcQuote?)
+    /** 0.9.77: ordinary photos (they stay 24 hours) next to the ones that open once. */
+    val keepsPhotos: Boolean get() = false
+    suspend fun sendKept(chatId: String, file: File, reply: XcQuote?) = sendPhoto(chatId, file, "", reply)
 
     /** Adds your reaction, or takes it off if it is the one you already gave. One reaction per person. */
     fun react(chatId: String, messageId: String, emoji: String)

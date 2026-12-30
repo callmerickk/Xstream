@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -45,9 +47,9 @@ data class WatchPlan(val id: String, val at: Long, val with: Map<String, String>
 data class SharedItem(val id: String, val meta: Meta, val by: String, val members: Map<String, String>, val plans: List<WatchPlan>)
 
 /** A chat: one-to-one (photos allowed, keep time 1–7 days) or a group (text only, cleared after 24 hours). */
-data class ChatInfo(val id: String, val members: Map<String, String>, val group: Boolean, val name: String, val ttlH: Int, val by: String)
+@Serializable data class ChatInfo(val id: String, val members: Map<String, String>, val group: Boolean, val name: String, val ttlH: Int, val by: String)
 
-data class SocialLine(val id: String, val from: String, val name: String, val text: String, val img: Boolean, val at: Long, val seen: Boolean, val system: Boolean = false,
+@Serializable data class SocialLine(val id: String, val from: String, val name: String, val text: String, val img: Boolean, val at: Long, val seen: Boolean, val system: Boolean = false,
     /** 0.9.33 (batch 2 B2): reactions, uid -> emoji (msgs/<chat>/<id>/r). Older apps don't read or write them. */
     val reacts: Map<String, String> = emptyMap(),
     /** 0.9.49: changed after it was sent (msgs/<chat>/<id>/ed). */
@@ -78,6 +80,8 @@ object Social {
     val pending = MutableStateFlow<List<Pair<String, SocialMsg>>>(emptyList())
     val items = MutableStateFlow<List<SharedItem>>(emptyList())
     val chats = MutableStateFlow<List<ChatInfo>>(emptyList())
+    /** The cloud has said which chats there are (an empty list before that means nothing). */
+    @Volatile var asked = false
     val error = MutableStateFlow<String?>(null)
     /** A plan whose room this phone should start when its video plays (item id, plan id). */
     @Volatile var hostPlan: Pair<String, String>? = null
@@ -157,8 +161,11 @@ object Social {
         iCanSee.value = names(get("icansee/$me").obj()).map { Person(it.key, it.value) }
         val ids = get("myitems/$me").obj()?.keys.orEmpty()
         items.value = ids.mapNotNull { id -> loadItem(id) }.sortedByDescending { it.plans.maxOfOrNull { p -> p.at } ?: 0L }
-        val cids = get("mychats/$me").obj()?.keys.orEmpty()
-        chats.value = cids.mapNotNull { id -> loadChat(id) }
+        // No answer = no connection: the chats you have stay.
+        val cids = (get("mychats/$me") ?: return).obj()?.keys.orEmpty()
+        val had = chats.value.associateBy { it.id }
+        val now = kotlinx.coroutines.coroutineScope { cids.map { id -> async { loadChat(id) ?: had[id] } }.awaitAll() }.filterNotNull()
+        asked = true; chats.value = now
     }
 
     // ───────────── friends ─────────────
@@ -448,7 +455,12 @@ object Social {
             val sys = (m["sys"] as? JsonPrimitive)?.booleanOrNull == true; val from = m.s("from") ?: ""; val raw = m.s("text") ?: ""
             // A sealed text that is there twice was copied by someone in the middle: once is enough.
             if (XcE2e.sealed(raw) && !twice.add(raw)) continue
-            out += SocialLine(id, from, m.s("n") ?: "", XcE2e.openText(c, id, from, at, sys, raw), (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
+            val words = XcE2e.openText(c, id, from, at, sys, raw)
+            // An ordinary photo leaves after 24 hours, also in a chat that keeps its messages longer.
+            if (at < System.currentTimeMillis() - com.example.streamnest.xconnect.XcRich.PHOTO_MS && com.example.streamnest.xconnect.XcRich.photoOf(words) != null) {
+                if (dropped.add(id)) { send("DELETE", "msgs/${c.id}/$id", quiet = true); send("DELETE", "imgs/${c.id}/$id", quiet = true); XcE2e.drop(c.id, id, raw) }; continue
+            }
+            out += SocialLine(id, from, m.s("n") ?: "", words, (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
                 (m["seen"] as? JsonPrimitive)?.booleanOrNull == true, (m["sys"] as? JsonPrimitive)?.booleanOrNull == true,
                 m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { XcE2e.openValue(c, k, "re:$id", it) }?.let { k to it } }?.toMap().orEmpty(),
                 (m["ed"] as? JsonPrimitive)?.booleanOrNull == true)
@@ -523,10 +535,11 @@ object Social {
 
     /** 0.9.41: a voice note: a text line ([text] = XcRich.voice) and its sound where photos are kept, so it clears with the
      *  message. Returns the message's id, or null when it couldn't be sent (then nothing is left behind). */
-    suspend fun postVoice(c: ChatInfo, text: String, sound: ByteArray): String? {
+    suspend fun postVoice(c: ChatInfo, text: String, sound: ByteArray, first: (String) -> Unit = {}): String? {
         val words = XcE2e.sealText(c, text) ?: return null; val body = XcE2e.sealBytes(c, "media", sound) ?: return null
         val r = send("POST", "msgs/${c.id}", buildJsonObject { put("from", me); put("n", myName); put("text", words); put("at", System.currentTimeMillis()) }) ?: return null
         val id = runCatching { Api.json.parseToJsonElement(r).jsonObject["name"].str() }.getOrNull() ?: return null
+        runCatching { first(id) }
         if (send("PUT", "imgs/${c.id}/$id", JsonPrimitive(android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP))) == null) { send("DELETE", "msgs/${c.id}/$id"); return null }
         c.members.keys.filter { it != me }.forEach { inbox(it, SocialMsg(t = "msg", item = c.id, title = if (c.group) c.name else "", aboutName = if (XcE2e.on(c.id)) "" else com.example.streamnest.xconnect.XcRich.plain(text))) }
         return id

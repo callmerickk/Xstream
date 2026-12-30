@@ -102,7 +102,7 @@ object XcChatNotes {
         val sid = "chat_$chat"
         if (person != null) runCatching {
             ShortcutManagerCompat.pushDynamicShortcut(ctx, ShortcutInfoCompat.Builder(ctx, sid).setLongLived(true).setShortLabel(title).setPerson(person).setRank(1)
-                .apply { if (pic != null) setIcon(IconCompat.createWithBitmap(pic)) else setIcon(IconCompat.createWithResource(ctx, R.mipmap.ic_xconnect)) }.setIntent(open(ctx, chat)).build())
+                .apply { if (pic != null) setIcon(IconCompat.createWithBitmap(pic)) else setIcon(IconCompat.createWithResource(ctx, FamilyIcons.icon(ctx, FamApp.XCONNECT))) }.setIntent(open(ctx, chat)).build())
         }
         val reply = NotificationCompat.Action.Builder(0, "Reply", act(ctx, REPLY, chat, title, group, answer = true))
             .addRemoteInput(RemoteInput.Builder(TEXT).setLabel("Message").build()).setAllowGeneratedReplies(true)

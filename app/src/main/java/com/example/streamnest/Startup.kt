@@ -135,7 +135,8 @@ fun StartupSplash(onDone: () -> Unit) {
                 scaleX = 0.5f + 0.5f * v; scaleY = scaleX
             }
             // Signal X draws itself and its waves ripple out; any other logo pops in as before.
-            if (lookLogo == "signal") Box(markMod) { SignalMark(76.dp, "broadcast", standalone = true) }
+            if (XcSurf.look) FamLogo(FamApp.MAIN, 76.dp, markMod)
+            else if (lookLogo == "signal") Box(markMod) { SignalMark(76.dp, "broadcast", standalone = true) }
             else Image(painterResource(AppLook.logoRes(lookLogo)), null, Modifier.size(76.dp).then(markMod))
             Spacer(Modifier.width(14.dp))
             // Brand: StreamX = "Stream" + red X, Xstream = red X + "stream".
@@ -255,7 +256,7 @@ fun WhoIsWatchingScreen(vm: AppViewModel, active: Boolean = true, music: Boolean
 
         // Top bar: small logo, Edit.
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 18.dp, end = 10.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(AppLook.logoRes(AppLook.logo.value)), null, Modifier.size(30.dp))
+            AppMark(30.dp)
             Spacer(Modifier.weight(1f))
             Row(
                 Modifier.clip(RoundedCornerShape(12.dp)).clickable { editMode = !editMode; cancelled = true }.padding(8.dp),

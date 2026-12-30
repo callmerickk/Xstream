@@ -265,7 +265,7 @@ object Ranker {
     fun clearPlayFails() { prefs?.edit()?.remove("playFails")?.apply() }
     private fun logPlayFail(item: StreamItem, reason: String) {
         val p = prefs ?: return
-        val t = java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US).format(java.util.Date())
+        val t = java.text.SimpleDateFormat("dd MMM h:mm a", java.util.Locale.US).format(java.util.Date())
         val line = "$t · ${labelOf(groupKey(item))} · ${Prepare.qualityName(item.resolution())} · ${reason.replace('\n', ' ').take(140)} · ${item.stream.url.orEmpty().take(90)}"
         p.edit().putString("playFails", (playFails() + line).takeLast(150).joinToString("\n")).apply()
     }

@@ -38,7 +38,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         lastCfg = android.content.res.Configuration(resources.configuration)
         CrashLog.logExitReasons(this)
         // App icon picked with "Later": apply it now that the app was fully closed and opened again.
-        if (!started) { started = true; AppIcons.signalOnce(this); AppIcons.applyPendingOnColdStart(this); AppIcons.keepOne(this) }
+        if (!started) { started = true; AppIcons.keepSignal(this); AppIcons.signalOnce(this); AppIcons.applyPendingOnColdStart(this); AppIcons.keepOne(this) }
         // Image loader that can also play GIFs and show video thumbnails (for profile pictures).
         XcImages.ready = true
         Coil.setImageLoader(
@@ -101,7 +101,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
                     UpdatePrompt()
                     ProfileLockDialog()
                     // 10 Dec 2026 (owner rule): after an update, an animated "New feature" showcase, once per version.
-                    if (!BuildConfig.IS_TV) {
+                    if (!BuildConfig.IS_TV && !Surf.EVERYONE) {
                         val ctxW = androidx.compose.ui.platform.LocalContext.current
                         val feats = remember { ReleaseFeatures.current() }
                         var showNew by remember { mutableStateOf(feats.isNotEmpty() && WhatsNew.pending(ctxW, BuildConfig.VERSION_CODE, feats)) }

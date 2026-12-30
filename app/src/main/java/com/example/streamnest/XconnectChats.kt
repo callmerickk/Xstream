@@ -224,7 +224,7 @@ private fun dayLabel(t: Long): String {
         else -> SimpleDateFormat("d MMMM yyyy", Locale.getDefault()).format(Date(t))
     }
 }
-private fun clock(t: Long) = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
+private fun clock(t: Long) = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(t))
 internal fun xcListTime(t: Long): String = listTime(t)
 private fun listTime(t: Long): String = when (dayLabel(t)) {
     "Today" -> clock(t)
@@ -670,6 +670,8 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     LaunchedEffect(messages.size) { if (messages.isNotEmpty() && !searching) list.animateScrollToItem(0) }
     LaunchedEffect(chat.typing.isNotEmpty()) { if (chat.typing.isNotEmpty() && list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0) }
 
+    /** A photo that is about to be sent: it asks how. */
+    var askPhoto by rememberSaveable { mutableStateOf<String?>(null) }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         val r = reply; reply = null
@@ -681,7 +683,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                     out
                 }.getOrNull()
             }
-            if (f == null) XcToast.show("Couldn't open that photo") else store.sendPhoto(chatId, f, "", r)
+            if (f == null) XcToast.show("Couldn't open that photo") else if (store.keepsPhotos) { reply = r; askPhoto = f.path } else store.sendPhoto(chatId, f, "", r)
         }
     }
 
@@ -709,7 +711,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
         val f = shot?.let(::File); shot = null
         if (!ok || f == null || f.length() == 0L) { f?.delete(); return@rememberLauncherForActivityResult }
         val r = reply; reply = null
-        scope.launch { store.sendPhoto(chatId, f, "", r) }
+        if (store.keepsPhotos) { reply = r; askPhoto = f.path } else scope.launch { store.sendPhoto(chatId, f, "", r) }
     }
     fun openCamera() = runCatching {
         val f = File(File(ctx.cacheDir, "xc-photos").apply { mkdirs() }, "${UUID.randomUUID()}.jpg")
@@ -718,7 +720,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     }.onFailure { XcToast.show("Couldn't open the camera") }.let { }
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) openCamera() else XcToast.show("Allow the camera to take a photo") }
     fun camera() {
-        if (chat.group) { XcToast.show("Photos go in one-to-one chats (view once)"); return }
+        if (chat.group && !store.keepsPhotos) { XcToast.show("Photos go in one-to-one chats (view once)"); return }
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera() else askCamera.launch(Manifest.permission.CAMERA)
     }
 
@@ -736,7 +738,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             Composer(
                 text = text, onText = { text = it.take(4000); if (editing == null) store.typing(chatId, it.isNotBlank()) }, reply = editing?.let { XcQuote("", "Editing your message", it.text) } ?: reply, onCancelReply = { if (editing != null) { editing = null; text = "" } else reply = null },
                 onSend = ::send,
-                onAttach = { if (panels != null) panels.show("xcClip", 316.dp) { SurfAttach(panels, { if (chat.group) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }) } else attach = true }, light = light, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
+                onAttach = { if (panels != null) panels.show("xcClip", 316.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }) } else attach = true }, light = light, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
                 onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
                 voice = store.voiceNotes, editing = editing != null,
             ) { barPad ->
@@ -900,7 +902,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                         Text(label, Modifier.padding(top = 6.dp), fontSize = 13.sp, color = Color.White)
                     }
                 }
-                pick(0, "Photo", Icons.Outlined.Image, Color(0xFF8A5FBF)) { if (chat.group) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }
+                pick(0, "Photo", Icons.Outlined.Image, Color(0xFF8A5FBF)) { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }
                 pick(1, "Camera", Icons.Outlined.PhotoCamera, Color(0xFFB3446C)) { camera() }
             }
         }
@@ -920,6 +922,23 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             XcSheet(pickSong, { pickSong = false }) { SurfSongPick { id, t, by -> pickSong = false; val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.song(id, t, by), r) } } }
             XcSheet(pickFilm, { pickFilm = false }) { SurfFilmPick { series, id, t -> pickFilm = false; val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.film(if (series) "series" else "movie", id, t), r) } } }
             XcSheet(makePoll, { makePoll = false }) { SurfPollMake { q, o -> makePoll = false; focusMan.clearFocus(); XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.poll(q, o), null) } } }
+        }
+        // ── A photo: stays 24 hours, or opens once ──
+        val photoLast = xcLast(askPhoto)
+        XcSheet(askPhoto != null, { askPhoto?.let { File(it).delete() }; askPhoto = null }) {
+            photoLast?.let { path ->
+                fun go(once: Boolean) { val r = reply; reply = null; askPhoto = null; XcSound.sent(ctx); scope.launch { if (once) store.sendPhoto(chatId, File(path), "", r) else store.sendKept(chatId, File(path), r) } }
+                Text("Send photo", Modifier.padding(bottom = 12.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Box(Modifier.fillMaxWidth().height(290.dp).clip(RoundedCornerShape(24.dp)).background(Color(0x40000000)), Alignment.Center) { AsyncImage(File(path), "The photo", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!chat.group) Column(Modifier.weight(1f).xcPress { go(true) }.clip(RoundedCornerShape(24.dp)).background(Color(0x1FFFFFFF)).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("One time", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White); Text("Opens once", fontSize = 13.sp, color = XcColors.Sub)
+                    }
+                    Column(Modifier.weight(1f).xcPress { go(false) }.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Send", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF141012)); Text("Stays 24 hours", fontSize = 13.sp, color = Color(0xFF5A5055))
+                    }
+                }
+            }
         }
         // ── Any emoji as a reaction ──
         val reactAt = xcLast(reactTo)
@@ -1104,7 +1123,7 @@ private fun XcBubble(m: XcMessage, group: Boolean, first: Boolean, onReply: () -
                             }
                         }
                     }
-                    m.photo?.let { p -> PhotoBox(p.file, p.label, Modifier.padding(top = 2.dp, bottom = 4.dp)) }
+                    m.photo?.let { p -> if (m.viewOnce) XcOncePill(p.label) else PhotoBox(p.file, p.label, Modifier.padding(top = 2.dp, bottom = 4.dp)) }
                     m.voice?.let { v -> VoiceRow(m.id, v, mine) }
                     when {
                         m.text.isNotBlank() -> Row(verticalAlignment = Alignment.Bottom) {
@@ -1146,6 +1165,21 @@ internal fun XcMeta(m: XcMessage) {
         if (m.starred) Text("★ ", fontSize = 10.sp, color = XcColors.Sub)
         Text(if (m.edited) "edited · ${clock(m.at)}" else clock(m.at), fontSize = 11.sp, color = XcColors.Sub)
         if (m.mine) { Spacer(Modifier.width(3.dp)); Ticks(m.tick, 12) }
+    }
+}
+
+/** A photo that opens once: a small line, no picture. */
+@Composable
+internal fun XcOncePill(label: String) {
+    val open = label.contains("tap", true); val gone = label.startsWith("Opened")
+    Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(30.dp).then(if (open) Modifier.clip(CircleShape).background(Color.White) else Modifier.border(1.5.dp, Color(if (gone) 0x66FFFFFF else 0xB3FFFFFF), CircleShape)), Alignment.Center) {
+            Text("1", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (open) Color(0xFF141012) else Color(if (gone) 0x99FFFFFF else 0xFFFFFFFF))
+        }
+        Column(Modifier.padding(start = 10.dp, end = 6.dp)) {
+            Text(if (gone) "Opened" else "Photo", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(if (gone) 0xA6FFFFFF else 0xFFFFFFFF))
+            if (!gone) Text(if (open) "Tap to open once" else "One time", fontSize = 12.sp, color = Color(0xB3FFFFFF))
+        }
     }
 }
 
@@ -1560,7 +1594,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                                 .background(Brush.linearGradient(listOf(Color(0xFF333355), Color(0xFF11AA66), Color(0xFFDD9933)))).clickable { onPhoto(m) }, Alignment.Center) {
                                 val f = m.photo?.file
                                 if (f != null) AsyncImage(File(f), "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                else Text(if (m.viewOnce) "① ${m.photo?.label.orEmpty()}" else "📷", fontSize = 11.sp, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(6.dp))
+                                else Text(if (m.viewOnce) "① ${m.photo?.label.orEmpty()}" else m.photo?.label.orEmpty(), fontSize = 11.sp, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(6.dp))
                             }
                         }
                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }

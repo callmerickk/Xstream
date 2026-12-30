@@ -54,7 +54,7 @@ fun LogBrowser(onClose: () -> Unit) {
     LaunchedEffect(Unit) { all = ActLog.logIndex() }
     LaunchedEffect(dev) { val d = dev ?: return@LaunchedEffect; text = null; text = ActLog.logOf(d) }
     fun back() { when { dev != null -> dev = null; ver != null -> ver = null; app != null -> app = null; else -> onClose() } }
-    val fmt = remember { SimpleDateFormat("d MMM HH:mm", Locale.US) }
+    val fmt = remember { SimpleDateFormat("d MMM h:mm a", Locale.US) }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BackHandler { back() }

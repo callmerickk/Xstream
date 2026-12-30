@@ -156,7 +156,7 @@ object AutoPlayRules {
 
     /** Saves the current logic before something changes it (Source Test, shared ranking, a new rule). */
     fun checkpoint(vm: AppViewModel?, reason: String) {
-        val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date())
+        val stamp = SimpleDateFormat("dd MMM h:mm a", Locale.US).format(Date())
         push("$reason · $stamp", capture(vm))
     }
 
@@ -170,7 +170,7 @@ object AutoPlayRules {
     /** Brings back a saved logic. What is in use now is saved first ("Undone: …"), so this can be undone too. */
     fun restore(vm: AppViewModel?, cp: AutoPlayCheckpoint) {
         val now = capture(vm)
-        val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date())
+        val stamp = SimpleDateFormat("dd MMM h:mm a", Locale.US).format(Date())
         history.value = history.value.filter { it.id != cp.id }
         push("Undone: ${cp.reason.substringBefore(" · ")} · $stamp", now)
         val s = cp.state

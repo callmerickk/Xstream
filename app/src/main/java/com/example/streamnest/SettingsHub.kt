@@ -566,7 +566,7 @@ private fun ContinueWatchingPage(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
         SettingsCard {
-            SettingRow(null, "Replay the app guide", "Shows the quick tips again (home, menu, player, subtitles).") { vm.setText("guideDone", "") }
+            if (Surf.EVERYONE) SettingRow(null, "Watch the guide again", "A short film: what to touch and what happens.") { GuideFilms.again() } else SettingRow(null, "Replay the app guide", "Shows the quick tips again (home, menu, player, subtitles).") { vm.setText("guideDone", "") }
         }
         SectionLabel("Cache")
         SettingsCard { SettingRow(Icons.Default.DeleteSweep, "Clear Continue Watching", "Remove everything from this profile's Continue Watching.") { confirm = true } }
@@ -1121,7 +1121,7 @@ private fun UpdateLogPage(vm: AppViewModel, onBack: () -> Unit, open: (String) -
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(listOf(Color(0x24E50914), Color(0x08E50914)))).border(1.dp, Color(0x59E50914), RoundedCornerShape(18.dp)).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(AppLook.logoRes(AppLook.logo.value)), null, Modifier.size(44.dp))
+            AppMark(44.dp)
             Column(Modifier.padding(start = 14.dp)) {
                 Text("10 October 2026 · ${Brand.NAME} was born ✦", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text("Where it all started. Made by Rick.", Modifier.padding(top = 2.dp), fontSize = 12.5.sp, color = Muted)
@@ -1792,7 +1792,7 @@ private fun NotificationsPage(vm: AppViewModel, onBack: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(a.show, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(a.text, fontSize = 13.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(a.at)), fontSize = 11.sp, color = Muted)
+                        Text(java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(a.at)), fontSize = 11.sp, color = Muted)
                     }
                 }
             }

@@ -186,25 +186,28 @@ private fun SurfBody(m: XcMessage, group: Boolean, first: Boolean, light: Color,
             }
             song != null -> Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) { name(); SongCard(song, m, Modifier.touch()) }
             film != null -> Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) { name(); FilmCard(film, m, live, Modifier.touch()) { onFilm(film) } }
-            else -> Column(Modifier.widthIn(min = 78.dp, max = 296.dp).clip(shape).then(if (mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).touch { if (m.photo != null) onPhoto() }.padding(start = 14.dp, end = 13.dp, top = 9.dp, bottom = 8.dp)) {
+            else -> Column(Modifier.widthIn(min = 78.dp, max = 296.dp).clip(shape).then(if (mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).touch { if (m.photo != null) onPhoto() }.then(if (m.photo != null && !m.viewOnce && m.reply == null) Modifier.padding(start = 5.dp, end = 5.dp, top = 3.dp, bottom = 5.dp) else Modifier.padding(start = 14.dp, end = 13.dp, top = 9.dp, bottom = 8.dp))) {
                 name()
                 if (m.forwarded) Row(Modifier.padding(bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Filled.Forward, null, Modifier.size(13.dp), tint = Soft); Text(" Forwarded", fontSize = 12.sp, color = Soft) }
                 m.reply?.let { q -> Column(Modifier.padding(top = 1.dp, bottom = 7.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x33000000)).padding(horizontal = 11.dp, vertical = 6.dp)) {
                     Text(q.who, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (mine) Color.White else androidx.compose.ui.graphics.lerp(light, Color.White, 0.4f), maxLines = 1)
                     Text(q.what, fontSize = 13.sp, color = Color(0xD1FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 m.photo?.let { p ->
-                    val open = p.label.contains("tap", true)
-                    Box(Modifier.padding(bottom = 6.dp).size(228.dp, 150.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(XcSurf.deep(light, 0.8f), Color(0xFF241A21), XcSurf.deep(light, 0.4f)))), Alignment.Center) {
-                        if (p.file != null) AsyncImage(java.io.File(p.file), "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(52.dp).clip(CircleShape).background(if (open) Color.White else Color(0x33FFFFFF)), Alignment.Center) { Icon(Icons.Outlined.Image, null, Modifier.size(25.dp), tint = if (open) Dark else Color.White) }
-                            Text(p.label, Modifier.padding(top = 9.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
+                    if (m.viewOnce) XcOncePill(p.label)
+                    else {
+                        // An ordinary photo in its own shape; how long it still stays is on it.
+                        val r = (if (p.ratio > 0f) p.ratio else 1.4f).coerceIn(0.62f, 1.9f); val w = if (r < 0.9f) 212.dp else 250.dp
+                        Box(Modifier.padding(top = 2.dp, bottom = 5.dp).size(w, w / r).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(XcSurf.deep(light, 0.6f), Color(0xFF241A21)))), Alignment.Center) {
+                            if (p.file != null) AsyncImage(java.io.File(p.file), "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else androidx.compose.material3.CircularProgressIndicator(Modifier.size(30.dp), color = Color.White, strokeWidth = 2.5.dp)
+                            if (p.file != null && p.label.isNotBlank()) Text(p.label, Modifier.align(Alignment.BottomStart).padding(8.dp).clip(CircleShape).background(Color(0x99000000)).padding(horizontal = 9.dp, vertical = 3.dp), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
                     }
                 }
                 m.voice?.let { v -> SurfVoice(m.id, v) }
                 if (poll != null) PollCard(poll, m, light, live, onReaction)
                 else if (m.text.isNotBlank()) Row(verticalAlignment = Alignment.Bottom) { Text(XcRich.plain(m.text), Modifier.weight(1f, fill = false), fontSize = 15.5.sp, color = Color.White, lineHeight = 21.sp); Spacer(Modifier.width(9.dp)); XcMeta(m) }
-                if (m.text.isBlank() || poll != null) Box(Modifier.align(Alignment.End).padding(top = 3.dp)) { XcMeta(m) }
+                if (m.text.isBlank() || poll != null) Box(Modifier.align(Alignment.End).padding(top = 3.dp, end = if (m.photo != null && !m.viewOnce) 8.dp else 0.dp)) { XcMeta(m) }
             }
         }
     }

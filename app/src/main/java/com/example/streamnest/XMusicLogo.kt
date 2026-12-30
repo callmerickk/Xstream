@@ -102,6 +102,7 @@ internal fun DrawScope.xLogoPill() {
 /** The one Music logo, [size] square (tile included). */
 @Composable
 fun XMusicLogo(size: Dp, modifier: Modifier = Modifier, tile: Boolean = true) {
+    if (XcSurf.look && tile) { FamLogo(FamApp.MUSIC, size, modifier); return }
     LaunchedEffect(Unit) {
         if (!XLogoState.logged) { XLogoState.logged = true; MusicLog.add("New Music logo on: X ribbon + headphones + MUSIC pill (musicLogo2)") }
     }

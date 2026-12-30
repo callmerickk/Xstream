@@ -175,7 +175,7 @@ fun CloudGate(onDone: () -> Unit, allowSkip: Boolean = true, onPhone: (() -> Uni
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(AppLook.logoRes(AppLook.logo.value)), null, Modifier.size(40.dp))
+                AppMark(40.dp)
                 Spacer(Modifier.width(10.dp))
                 Wordmark("${Brand.NAME}", 28.sp)
             }

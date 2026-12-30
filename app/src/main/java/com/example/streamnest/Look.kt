@@ -61,7 +61,8 @@ object AppLook {
     fun set(ctx: Context, l: String, a: String) {
         logo.value = l; anim.value = a
         prefs(ctx).edit().putString("logo", l).putString("anim", a).apply()
-        if (!AppIcons.picked(ctx) && AppIcons.all.any { it.id == l } && AppIcons.active(ctx) != l) AppIcons.setPending(ctx, l)
+        val icon = if (l == "signal") AppIcons.OWN else l   // "signal" was everyone's own logo until 0.9.76
+        if (!AppIcons.picked(ctx) && AppIcons.all.any { it.id == icon } && AppIcons.active(ctx) != icon) AppIcons.setPending(ctx, icon)
     }
 
     /** Call relay for Watch together voice / video (TURN): url(s), username, password. Set in Developer's Corner. */

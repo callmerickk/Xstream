@@ -289,7 +289,7 @@ object ComboTest {
 
     private fun fullReport(vm: AppViewModel, rec: ComboRecording): String = buildString {
         appendLine("${Brand.NAME} Combined source test (addons + CloudStream + Nuvio, all at once)")
-        appendLine("Started: ${SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US).format(Date(rec.at))} · App ${rec.app} · ${Build.MANUFACTURER} ${Build.MODEL} · ${rec.net}")
+        appendLine("Started: ${SimpleDateFormat("dd MMM yyyy h:mm a", Locale.US).format(Date(rec.at))} · App ${rec.app} · ${Build.MANUFACTURER} ${Build.MODEL} · ${rec.net}")
         appendLine("Per source: first link · first playable (one-byte check answered) · first picture (player) · links · files only it found")
         appendLine()
         rec.titles.forEach { t ->
@@ -373,7 +373,7 @@ fun ComboTestTab(vm: AppViewModel) {
             SettingsCard {
                 Column(Modifier.padding(16.dp)) {
                     past.forEach { f ->
-                        Text(SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.US).format(Date(f.lastModified())) + " · ${f.length() / 1024} KB", Modifier.padding(top = 6.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(SimpleDateFormat("dd MMM yyyy · h:mm a", Locale.US).format(Date(f.lastModified())) + " · ${f.length() / 1024} KB", Modifier.padding(top = 6.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Save", Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF)).clickable { msg = SourceTester.saveToDownloads(ctx, f) ?: "Saved to Downloads: ${f.name}" }.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 13.sp)
                             Text("Share", Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0x1FFFFFFF)).clickable { SourceTester.shareLog(ctx, f) }.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 13.sp)

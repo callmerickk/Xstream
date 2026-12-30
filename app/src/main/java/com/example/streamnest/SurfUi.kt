@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -90,6 +91,15 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 object Surf {
+    /** 0.9.77: on phones Surf UI is the theme everybody starts with; whoever had another one is moved over once. */
+    val EVERYONE = Feature.surf && Brand.IS_BETA && !BuildConfig.IS_TV
+    /** Once per profile, before its first frame. After that the theme is the person's own choice. */
+    fun startWith(vm: AppViewModel) {
+        if (!EVERYONE || vm.texts.value["surf0977"] == "1") return
+        vm.setText("liquid", "surf"); vm.setText("surf0977", "1"); vm.setText("guideDone", "1")
+        ActLog.add("APP", "look: Surf UI set (once)")
+    }
+
     /** Surf UI keeps the Liquid glass Home, Me and player glass ([Liquid.on] is true for it too) and replaces the bar and the panels. */
     fun on(texts: Map<String, String>?): Boolean = Feature.surf && !BuildConfig.IS_TV && texts?.get("liquid") == "surf"
     const val MUSIC = 5
@@ -572,6 +582,8 @@ fun SurfPop(open: Boolean, from: Rect?, width: Dp, onClose: () -> Unit, modifier
     val side = remember { Animatable(0f) }
     var held by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val edge = rememberSurfEdge()
+    val hap = androidx.compose.ui.platform.LocalHapticFeedback.current
     val shut by rememberUpdatedState(onClose)
     LaunchedEffect(open) {
         if (open) { there = true; if (!held) p.animateTo(1f, surfSpring(0.40f, 0.84f)) }
@@ -608,7 +620,9 @@ fun SurfPop(open: Boolean, from: Rect?, width: Dp, onClose: () -> Unit, modifier
             val hh = lerp(b.height, high, v)
             return Offset(lerp(if (right) b.left else b.right, if (right) left else left + w, v) - n.second * e * k, (if (up) b.bottom - hh else b.top + hh) + n.first * e * k)
         }
-        val cornerNow by rememberUpdatedState(::corner); val wayNow by rememberUpdatedState(::way)
+        /** The open panel on this layer. */
+        fun place(): Rect { val y = if (up) b.bottom - high else b.top; return Rect(left, y, left + w, y + high) }
+        val cornerNow by rememberUpdatedState(::corner); val wayNow by rememberUpdatedState(::way); val placeNow by rememberUpdatedState(::place)
         // The finger is read on this still layer (the mark itself moves with the panel).
         Box(Modifier.fillMaxSize().then(if (!grip || !open) Modifier else Modifier.pointerInput(right, up) {
             val reach = 50.dp.toPx(); val px = density
@@ -617,7 +631,25 @@ fun SurfPop(open: Boolean, from: Rect?, width: Dp, onClose: () -> Unit, modifier
                 val at = cornerNow(p.value, side.value)
                 val dx = if (right) d0.position.x - at.x else at.x - d0.position.x
                 val dy = if (up) d0.position.y - at.y else at.y - d0.position.y
-                if (dx < -14 * px || dy < -14 * px || dx > reach || dy > reach || (dx > 34 * px && dy > 34 * px)) return@awaitEachGesture
+                if (dx < -14 * px || dy < -14 * px || dx > reach || dy > reach || (dx > 34 * px && dy > 34 * px)) {
+                    // Any other place on the panel's edge: a light under the finger, and the edge hangs on it.
+                    val r = placeNow(); val l = d0.position - r.topLeft; val rim = 18 * px
+                    val out = l.x < -12 * px || l.y < -12 * px || l.x > r.width + 12 * px || l.y > r.height + 12 * px
+                    if (out || p.value < 0.9f || minOf(l.x, r.width - l.x, l.y, r.height - l.y) > rim) return@awaitEachGesture
+                    edge.grab(l, r.size, rim); hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    var mine = false
+                    try {
+                        while (true) {
+                            val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == d0.id } ?: break
+                            if (!c.pressed) { if (mine) c.consume(); break }
+                            val g = c.position - d0.position
+                            if (!mine && g.getDistance() > viewConfiguration.touchSlop) mine = true
+                            if (mine) c.consume()
+                            edge.pull(g, c.position - r.topLeft, 64 * px)
+                        }
+                    } finally { edge.drop() }
+                    return@awaitEachGesture
+                }
                 d0.consume(); held = true
                 val n = wayNow(); val v0 = p.value; val e0 = side.value
                 var v = v0; var far = 0f; var last = v0; var lastAt = d0.uptimeMillis; var speed = 0f
@@ -658,7 +690,8 @@ fun SurfPop(open: Boolean, from: Rect?, width: Dp, onClose: () -> Unit, modifier
                 alpha = (p.value * 9f).coerceIn(0f, 1f)
                 shape = RoundedCornerShape(lerp(b.height / 2f, 28f * den.density, v)); clip = true
                 shadowElevation = 18f * den.density * v
-            }.background(Color(0xF7221A1D)),
+                edge.shape(this)
+            }.background(Color(0xFF221A1D)),
         ) {
             // Laid out once at its full size and scaled with the panel: nothing re-wraps while it moves.
             Box(Modifier.layout { m, c ->
@@ -673,7 +706,7 @@ fun SurfPop(open: Boolean, from: Rect?, width: Dp, onClose: () -> Unit, modifier
                     }
                 }
             }.pointerInput(Unit) { detectTapGestures { } }) { content() }
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.value.coerceIn(0f, 1f) }.border(1.dp, Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x1FFFFFFF))), RoundedCornerShape(28.dp)))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.value.coerceIn(0f, 1f) }.border(1.dp, Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x1FFFFFFF))), RoundedCornerShape(28.dp)).drawBehind { edge.light(this, 28.dp.toPx()) })
             if (grip) {
                 Box(Modifier.align(if (up) (if (right) Alignment.TopStart else Alignment.TopEnd) else if (right) Alignment.BottomStart else Alignment.BottomEnd).size(46.dp)
                     .graphicsLayer { alpha = part(p.value, 0.4f, 0.3f) }
@@ -701,7 +734,7 @@ private fun soft(v: Float, most: Float) = v * most * 0.55f / (most + 0.55f * abs
 class SurfPanels {
     var key by mutableStateOf<String?>(null); private set
     var open by mutableStateOf(false); private set
-    internal val places = HashMap<String, Rect>()
+    internal val places = androidx.compose.runtime.mutableStateMapOf<String, Rect>()   // seen by the open panel: it goes along when its button moves (the keyboard closes)
     internal var width by mutableStateOf(346.dp)
     internal var body by mutableStateOf<(@Composable () -> Unit)?>(null)
     fun show(k: String, wide: Dp = 346.dp, content: @Composable () -> Unit) {
@@ -714,7 +747,7 @@ val LocalSurfPanels = staticCompositionLocalOf<SurfPanels?> { null }
 
 /** The button panel [k] grows out of. It hides while its panel is there: the panel is the button. */
 fun Modifier.surfSource(s: SurfPanels?, k: String): Modifier = if (s == null) this else
-    onGloballyPositioned { s.places[k] = it.boundsInRoot() }.graphicsLayer { alpha = if (s.open && s.key == k) 0f else 1f }
+    onGloballyPositioned { val r = it.boundsInRoot(); if (s.places[k] != r) s.places[k] = r }.graphicsLayer { alpha = if (s.open && s.key == k) 0f else 1f }
 
 @Composable
 fun SurfPanelHost(s: SurfPanels) {

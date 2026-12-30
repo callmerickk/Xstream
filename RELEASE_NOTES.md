@@ -1,3 +1,17 @@
+Xstream 0.9.77
+
+• Xstream has a new look in Surf UI: big pictures you swipe through, and the whole page takes the colour of the film in front. New Home, film page, Search and Me.
+• A film opens out of its picture. Pull the page down and it goes back into it. Hold a picture for play, my list, watch together and not for me.
+• Touch a panel or a card at its edge: it lights up under your finger, follows it and springs back.
+• Surf UI is on for everyone from this update. Your own theme is one tap away in Settings > Layout > Theme.
+• A short film shows what is new instead of the old tips. Watch it again in Settings.
+• New logos: a poster carousel for Xstream, headphones for Music, a video stack for Xpress, a gold chat for Xconnect. 14 more to choose from in Settings > Layout > App Icon. A logo you picked yourself stays, and Reset brings back the new ones.
+• Xconnect photos: Send keeps a photo in the chat for 24 hours, also in groups. One time opens once and shows only a small line.
+• Xconnect opens with your chats already in place and the newest on top. The attach panel goes down together with the keyboard.
+• Times are 12-hour everywhere.
+
+---
+
 Xstream 0.9.76
 
 • Surf UI: Xconnect has a new look. Every friend has a light of their own, taken from their picture. It fills their chat, your bubbles in it and their calls.

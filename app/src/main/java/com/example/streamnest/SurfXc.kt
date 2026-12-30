@@ -79,10 +79,10 @@ object XcSurf {
     fun init(ctx: Context) {
         if (sp != null) return
         val p = ctx.applicationContext.getSharedPreferences("xcSurf", Context.MODE_PRIVATE); sp = p
-        look = Feature.surf && !BuildConfig.IS_TV && p.getBoolean("on", false)
+        look = Feature.surf && !BuildConfig.IS_TV && (p.getBoolean("on", false) || (Surf.EVERYONE && !p.getBoolean("s77", false)))   // 0.9.77: Surf UI is everyone's theme until they pick another
         mine = Color(p.getInt("light", Ruby.toArgb()))
     }
-    fun set(ctx: Context, on: Boolean) { init(ctx); if (look != on) { look = on; sp?.edit()?.putBoolean("on", on)?.apply() } }
+    fun set(ctx: Context, on: Boolean) { init(ctx); if (look != on || sp?.getBoolean("s77", false) != true) { look = on; sp?.edit()?.putBoolean("on", on)?.putBoolean("s77", true)?.apply() } }
     fun light(ctx: Context, c: Color) { init(ctx); mine = c; sp?.edit()?.putInt("light", c.toArgb())?.apply() }
 
     /** The same colour, dark enough for white words on it. */

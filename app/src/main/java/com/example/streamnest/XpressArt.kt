@@ -78,6 +78,7 @@ internal fun DrawScope.xpressArt(pulse: Float = 0f) {
 
 @Composable
 fun XpressLogo(size: Dp, modifier: Modifier = Modifier, pulse: () -> Float = { 0f }) {
+    if (XcSurf.look) { FamLogo(FamApp.XPRESS, size, modifier); return }
     val clip = remember { Path() }
     Canvas(modifier.size(size)) {
         val k = this.size.minDimension / 1024f

@@ -109,7 +109,8 @@ private fun SectionTitle(text: String) =
 fun AppLogo(vm: AppViewModel, size: Dp, modifier: Modifier = Modifier) {
     val ver by vm.imgVersion.collectAsStateWithLifecycle()
     val custom = remember(ver) { vm.logoFile().takeIf { it.exists() } }
-    if (custom != null) AsyncImage(custom, null, modifier.size(size).clip(RoundedCornerShape(size * 0.22f)), contentScale = ContentScale.Crop)
+    if (custom == null && XcSurf.look) FamLogo(FamApp.MAIN, size, modifier)
+    else if (custom != null) AsyncImage(custom, null, modifier.size(size).clip(RoundedCornerShape(size * 0.22f)), contentScale = ContentScale.Crop)
     else {
         val look by AppLook.logo.collectAsStateWithLifecycle()
         Image(painterResource(AppLook.logoRes(look)), null, modifier.size(size))
@@ -260,10 +261,13 @@ fun HomeScreen(
             .map { sh -> if (shuffleOn) sh.copy(items = sh.items.shuffled(java.util.Random(HomeShuffle.seed xor sh.title.hashCode().toLong()))) else sh }
     }
     val shelves = remember(arranged, filter) {
-        arranged.filter { s ->
+        val y = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        // "New" (Surf UI): what came out this year or last year.
+        (if (filter == "new") arranged.map { s -> s.copy(items = s.items.filter { m -> (Regex("\\d{4}").findAll(m.releaseInfo.orEmpty()).lastOrNull()?.value?.toIntOrNull() ?: 0) >= y - 1 }) }.filter { it.items.size > 2 } else arranged).filter { s ->
             when (filter) {
                 null -> true
                 "sports" -> s.title.contains("sport", ignoreCase = true)
+                "new" -> true
                 else -> s.items.firstOrNull()?.type == filter
             }
         }
@@ -273,7 +277,7 @@ fun HomeScreen(
     val deck = remember(shelves, recs, filter) {
         val a = shelves.getOrNull(0)?.let { s -> s.items.map { DeckItem(it, s.title) } }.orEmpty()
         val b = shelves.getOrNull(1)?.let { s -> s.items.map { DeckItem(it, s.title) } }.orEmpty()
-        val r = recs.filter { filter == null || filter == "sports" || it.type == filter }.map { DeckItem(it, AIDEN_PICK) }
+        val r = recs.filter { filter == null || filter == "sports" || filter == "new" && it.releaseInfo.orEmpty().contains(Regex("202[5-9]")) || it.type == filter }.map { DeckItem(it, AIDEN_PICK) }
         val n = shelves.drop(2).firstOrNull { sh -> listOf("new", "latest", "fresh", "release", "arriv").any { sh.title.contains(it, true) } }
             ?.let { sh -> sh.items.map { DeckItem(it, sh.title) } }.orEmpty()
         // Most of the top cards are AIDEN's picks for you; a few popular / new titles keep it fresh.
@@ -363,6 +367,37 @@ fun HomeScreen(
     val onTop: () -> Unit = remember(listState, scope) { { scope.launch { listState.animateScrollToItem(0) }; Unit } }
 
     Box(Modifier.fillMaxSize()) {
+        val surfOn = Surf.on(Public.vm?.texts?.value)
+        val surfPanels0 = LocalSurfPanels.current
+        // 0.9.77: Surf UI has a Home of its own (SurfHome.kt); everything it shows comes from here.
+        if (surfOn) CompositionLocalProvider(LocalTitleHold provides { m, r -> holdFor = m to r }) {
+            val notesPending by Social.pending.collectAsStateWithLifecycle()
+            val year = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
+            fun style(sh: Shelf, i: Int) = RowStyles.of(sh.title, i).let { s -> if (s != "auto" && s != "portrait") s else if (s == "auto" && sh.items.any { it.posterShape.equals("landscape", true) || it.posterShape.equals("square", true) }) "addon" else "portrait" }
+            val surfRows = remember(shelves, recs, tasteExtras, filter, showRecs, rowsOrder) {
+                val own = shelves.mapIndexed { i, sh -> SurfShelf("shelf:$i:${sh.title}", rowName(sh.title) ?: if (sh.title.startsWith("New")) "$newOn · ${sh.title.removePrefix("New ").trim()}" else sh.title, null, style(sh, i),
+                    if (style(sh, i) == "numbered") sh.copy(items = sh.items.shuffled(java.util.Random(HomeShuffle.seed xor sh.title.hashCode().toLong()))) else sh) }
+                if (filter != null) own else own.take(2) +
+                    (if (recs.isNotEmpty() && showRecs) listOf(SurfShelf("recs", recTitle, "From what you watch", "portrait", Shelf(recTitle, recs))) else emptyList()) +
+                    (if (Feature.tasteRows) tasteExtras.mapIndexed { i, sh -> SurfShelf("taste:$i:${sh.title}", sh.title, "Because you like it", "portrait", sh) } else emptyList()) + own.drop(2)
+            }
+            SurfHome(vm, listState, if (showHero) deck else emptyList(), surfRows, loading, if (cwShow) progress else emptyList(), continueTitle, filter, { filter = it }, onOpen, { cwAll = true },
+                cw = { p ->
+                    Box(Modifier.onGloballyPositioned { cwRects[p.key] = it.boundsInRoot() }.graphicsLayer { alpha = if (lifted == p.key) 0f else 1f }) {
+                        ContinueCard(p, "surf", vm = vm, onClick = { if (p.finished()) onOpen(p.toMeta()) else onPlay(Screen.Player(p.title, SavedLinks.url(p.url), p.subs, p.key, p.image, p.positionMs, source = p.source, addon = p.addon)) },
+                            onRemove = { vm.removeProgress(p.key) }, onLongClick = { actionsFor = p })
+                    }
+                },
+                bell = {
+                    Box(Modifier.size(42.dp).surfSource(surfPanels0, "bell").press(0.88f) { surfPanels0?.show("bell") { NotesBody(onClose = { surfPanels0.close() }, onAll = { surfPanels0.close(); onNotes() }, onTogether = { surfPanels0.close(); onTogether() }, surf = true) } }
+                        .clip(CircleShape).background(Color(0x99101420)).border(1.dp, Color(0x33FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Notifications, "Notifications", Modifier.size(22.dp), tint = Color.White)
+                        if (notesPending.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(8.dp).clip(CircleShape).background(Color(0xFFFF3B46)))
+                    }
+                },
+                downloads = { DownloadsButton(onPlay) },
+                collections = { CollectionsRows(vm) { c, f -> onOpenCollection(c, f) } })
+        } else {
         // 0.9.75: Glass theme (phones): the top card's picture, small and blurred, behind the whole page (like the TV).
         val liquidOn = Liquid.on(Public.vm?.texts?.value)
         if (liquidOn) LiquidPageTint()   // 0.9.25: the page takes the front poster's colour
@@ -502,6 +537,8 @@ fun HomeScreen(
         }
         }
 
+        }
+
         // 0.9.76: the AI button sits fully above whichever bottom bar is on (it overlapped the Orbit bar's top edge):
         // the bar's real height + its bottom margin + a 12 dp gap. Orbit 70+14, Capsule 68+14, Horizon 14+66.
         val barTexts by vm.texts.collectAsState()
@@ -522,7 +559,16 @@ fun HomeScreen(
             (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
                 SideEffect { w.setDimAmount(0f); w.setWindowAnimations(0) }
             }
-            TitleLiftMenu(vm, m, r,
+            val surfHold = Surf.on(Public.vm?.texts?.value)
+            val startWt = if (surfHold && Feature.wt2 && m.type == "movie") rememberWatchTogether(key = m.id, title = m.name, image = m.poster, type = m.type) else null
+            TitleLiftMenu(vm, m, r, surf = surfHold,
+                actions = if (!surfHold) null else buildList {
+                    add(TitleAction("Play", Icons.Default.PlayArrow) { pendingDetailPlay.value = m.id; onOpen(m) })
+                    add(if (myList.any { it.id == m.id }) TitleAction("Take off my list", Icons.Default.Check) { vm.toggleList(m) } else TitleAction("Add to my list", Icons.Default.Add) { addFor = m })
+                    add(TitleAction("Choose the source", Icons.Default.Tune) { if (m.type == "series") onOpen(m) else onManual(m, m.id) })
+                    startWt?.let { w -> add(TitleAction("Watch together", Icons.Default.Groups) { w() }) }
+                    add(TitleAction("Not for me", Icons.Default.ThumbDown) { vm.vote(m, -1); Snack.show("You'll see less like this") })
+                },
                 onDetails = { onOpen(m) },
                 onManual = { if (m.type == "series") onOpen(m) else onManual(m, m.id) },
                 onWatchlist = { addFor = m },
@@ -597,7 +643,7 @@ object RowStyles {
 
 /** Top 10 style: tall rounded posters (real portrait art from TMDB), a big solid number beside each one (1, 2, 3 …). */
 @Composable
-fun NumberedRow(items: List<Meta>, onOpen: (Meta) -> Unit, rowKey: String = "") {
+fun NumberedRow(items: List<Meta>, onOpen: (Meta) -> Unit, rowKey: String = "", surf: Boolean = false) {
     val corner = Palette.corner.dp.coerceAtMost(18.dp)
     val shape = remember(corner) { RoundedCornerShape(corner) }
     // Bollywood mixed in: the newest popular Hindi titles of the same kind take every third place.
@@ -626,6 +672,7 @@ fun NumberedRow(items: List<Meta>, onOpen: (Meta) -> Unit, rowKey: String = "") 
     // Like Netflix: each number has its own space to the left of its poster; the poster only just touches its edge.
     // A fresh scroll position for every list: it always opens at 1.
     val rowState = remember(top) { androidx.compose.foundation.lazy.LazyListState() }
+    if (surf) { SurfTen(top, rowState, onOpen); return }
     LazyRow(state = rowState, contentPadding = PaddingValues(start = 6.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         itemsIndexed(top, key = { _, m -> "n" + m.type + m.id }, contentType = { _, _ -> "num" }) { i, m ->
             val num = "${i + 1}"
@@ -1270,6 +1317,7 @@ fun ContinueCard(p: Progress, style: String = "card", vm: AppViewModel? = null, 
         }
     }
     when (style) {
+        "surf" -> SurfGoOn(img, ttl, left, frac, if (upNext) "Up next" else null, go, long)
         // 0.9.2: the full page's card (as Xstream's): picture, progress bar under it, title, time left, ▶ and ⋮.
         "grid" -> Column(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(corner)).then(tap)) {

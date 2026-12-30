@@ -20,6 +20,12 @@ object XcRich {
     fun voice(ms: Long, wave: List<Float>) =
         "${M}v:$ms:${wave.take(48).joinToString("") { LETTERS[(it.coerceIn(0f, 1f) * 25).toInt()].toString() }}$M🎤 Voice message (${durationLabel(ms)})"
 
+    /** 0.9.77: a photo that stays 24 hours (kept where voice notes are, so an older app shows a readable line): its width and height. */
+    fun photo(w: Int, h: Int) = "${M}p:${w.coerceIn(1, 9999)}x${h.coerceIn(1, 9999)}$M📷 Photo"
+    /** Width ÷ height of a photo that stays 24 hours; null for any other message. */
+    fun photoOf(t: String): Float? = mark(t)?.takeIf { it.startsWith("p:") }?.drop(2)?.split('x')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 && it.all { n -> n > 0 } }?.let { it[0].toFloat() / it[1] }
+    const val PHOTO_MS = 24 * 3_600_000L
+
     // 0.9.76: a song, a film and a poll. Read from the words themselves, so an older app shows all of it (and can vote: the
     // votes are the reactions 1️⃣ 2️⃣ 3️⃣ 4️⃣ on the message).
     class Song(val id: String, val title: String, val by: String)

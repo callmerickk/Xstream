@@ -51,10 +51,10 @@ import kotlinx.coroutines.withContext
  * aliases again with "Xc" / "Xp" in front (brand manifest), plus their home-screen shortcuts. Music has only its shortcut.
  */
 enum class FamApp(val key: String, val label: String, val own: String, val prefix: String, val launcher: String?) {
-    MAIN("main", Brand.NAME, "signal", "", null),
-    MUSIC("music", "Music", "music", "", null),
-    XPRESS("xpress", "Xpress", "xpress", "Xp", "XpressLauncher"),
-    XCONNECT("xconnect", "Xconnect", "xconnect", "Xc", "XconnectLauncher"),
+    MAIN("main", Brand.NAME, AppIcons.OWN, "", null),
+    MUSIC("music", "Music", "phones", "", null),
+    XPRESS("xpress", "Xpress", "videos", "Xp", "XpressLauncher"),
+    XCONNECT("xconnect", "Xconnect", "chatgold", "Xc", "XconnectLauncher"),
 }
 
 object FamilyIcons {
@@ -91,9 +91,9 @@ object FamilyIcons {
             if (pm.getComponentEnabledSetting(cn) != want) pm.setComponentEnabledSetting(cn, want, PackageManager.DONT_KILL_APP)
         }.isSuccess
         val pick = AppIcons.all.firstOrNull { it.id == id && it.id != app.own }
-        val ok = on && pick != null && put(app.prefix + pick.alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+        val ok = on && pick != null && put(app.prefix + pick.fam, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
         put(own, if (on && !ok) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT else PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
-        AppIcons.all.forEach { if (it.id != app.own && !(ok && it.id == id)) put(app.prefix + it.alias, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+        AppIcons.all.forEach { if (it.id != app.own && !(ok && it.id == id)) put(app.prefix + it.fam, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
     }
 
     private fun shortcuts(ctx: Context) {
@@ -203,4 +203,27 @@ private fun LogoPicture(o: AppIconOpt) {
         value = withContext(Dispatchers.Default) { runCatching { androidx.core.content.ContextCompat.getDrawable(ctx, o.mip)?.toBitmap(168, 168)?.asImageBitmap() }.getOrNull() }
     }
     pic?.let { Image(it, o.label, Modifier.size(56.dp)) }
+}
+
+/** An app of the family by the logo it has now, for the app's own pages (Surf UI): openings, headers, About. */
+@Composable
+fun FamLogo(app: FamApp, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val o = remember(app) { val id = if (app == FamApp.MAIN) AppIcons.shown(ctx) else FamilyIcons.chosen(ctx, app); AppIcons.all.firstOrNull { it.id == id } ?: AppIcons.all.first() }
+    // Drawn at once, so an opening never starts with an empty place.
+    val pic = remember(o.id, size) { runCatching { val px = (size.value * ctx.resources.displayMetrics.density).toInt().coerceIn(48, 420)
+        val d = androidx.core.content.ContextCompat.getDrawable(ctx, o.mip)
+        // The whole square of an adaptive icon, cut by us: the same round corners on every phone.
+        if (android.os.Build.VERSION.SDK_INT >= 26 && d is android.graphics.drawable.AdaptiveIconDrawable) {
+            val big = px * 108 / 72; val b = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(b); val i = (big - px) / 2
+            listOfNotNull(d.background, d.foreground).forEach { l -> l.setBounds(-i, -i, px + i, px + i); l.draw(c) }; b
+        } else d?.toBitmap(px, px) }.getOrNull()?.asImageBitmap() }
+    Box(modifier.size(size).clip(RoundedCornerShape(size * 0.24f))) { pic?.let { Image(it, null, Modifier.size(size)) } }
+}
+
+/** Xstream's logo on its pages: in Surf UI the one on the home screen, in every other theme the one it always had. */
+@Composable
+fun AppMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    if (XcSurf.look) FamLogo(FamApp.MAIN, size, modifier)
+    else Image(androidx.compose.ui.res.painterResource(AppLook.logoRes(AppLook.logo.value)), null, modifier.size(size))
 }

@@ -92,7 +92,7 @@ internal fun DrawScope.xconnectLogo(tile: Boolean = true, bubble: Float = 1f, le
 }
 
 @Composable
-fun XconnectLogo(size: Dp, modifier: Modifier = Modifier) { Canvas(modifier.size(size)) { xconnectLogo() } }
+fun XconnectLogo(size: Dp, modifier: Modifier = Modifier) { if (XcSurf.look) FamLogo(FamApp.XCONNECT, size, modifier) else Canvas(modifier.size(size)) { xconnectLogo() } }
 
 // ───────────── Stickers and loops ─────────────
 

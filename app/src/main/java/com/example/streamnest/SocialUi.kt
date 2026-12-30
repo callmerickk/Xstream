@@ -525,6 +525,19 @@ internal fun OnceViewer(bytes: ByteArray, onClose: () -> Unit) {
 }
 
 /** The picked photo as it is when it's 3 MB or less; else re-saved (and if needed made smaller) until it fits 3 MB. */
+/** A photo for a chat: upright, its long side at most 1600, as JPEG. The bytes, the width and the height. */
+internal fun photoForChat(f: java.io.File): Triple<ByteArray, Int, Int>? = runCatching {
+    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(f.path, o); if (o.outWidth <= 0) return null
+    var n = 1; while (maxOf(o.outWidth, o.outHeight) / (n * 2) >= 1600) n *= 2
+    val raw = android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = n }) ?: return null
+    val turn = when (runCatching { android.media.ExifInterface(f.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1)) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }
+    val z = minOf(1f, 1600f / maxOf(raw.width, raw.height))
+    val b = android.graphics.Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, android.graphics.Matrix().apply { postScale(z, z); postRotate(turn) }, true)
+    val out = java.io.ByteArrayOutputStream(); b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, out)
+    Triple(out.toByteArray(), b.width, b.height)
+}.getOrNull()
+
 fun photoUpTo3Mb(ctx: android.content.Context, uri: android.net.Uri): ByteArray? = runCatching {
     val raw = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
     val max = 3 * 1024 * 1024

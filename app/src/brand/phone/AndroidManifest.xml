@@ -2,7 +2,7 @@
 <!-- 0.9.1: Xstream's own phone manifest (brand file, never synced to StreamX). Merged over the shared app/src/main
      manifest for the phone flavor only (app/build.gradle.kts: sourceSets phone manifest). Holds what the Xstream build
      adds: Music (launcher entry, background playback, widget) and the 0.8.x invite links. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- 0.9.37 Xconnect calls v1 (XcCalls.kt / XcCallUi.kt): a call stays alive in the background (microphone, and the
          camera in a video call), the incoming-call page can show over the lock screen, the phone rings and vibrates,
@@ -23,7 +23,7 @@
         <!-- 0.9.58: the add-on for phone control in calls (module control/). Xstream itself must never declare an accessibility service. -->
         <package android:name="com.example.xstream.control" />
     </queries>
-    <application>
+    <application android:icon="@mipmap/ic_art_carousel" android:roundIcon="@mipmap/ic_art_carousel" tools:replace="android:icon,android:roundIcon">
         <!-- 0.9.6: Google Play services downloads the face model ("Follow the speaker") when the app is installed. -->
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="face" />
         <!-- 0.9.7: the Xstream icon always shows the main app: one instance in its own task (Music keeps its own task). -->
@@ -58,8 +58,8 @@
             android:name="com.example.streamnest.MusicActivity"
             android:taskAffinity="${applicationId}.music"
             android:label="${brandName} Music"
-            android:icon="@mipmap/ic_music_x"
-            android:roundIcon="@mipmap/ic_music_x_round"
+            android:icon="@mipmap/ic_art_phones"
+            android:roundIcon="@mipmap/ic_art_phones"
             android:launchMode="singleTask"
             android:allowTaskReparenting="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
@@ -106,8 +106,8 @@
             android:enableOnBackInvokedCallback="true"
             android:taskAffinity="${applicationId}.xconnect"
             android:label="Xconnect"
-            android:icon="@mipmap/ic_xconnect"
-            android:roundIcon="@mipmap/ic_xconnect_round"
+            android:icon="@mipmap/ic_art_chatgold"
+            android:roundIcon="@mipmap/ic_art_chatgold"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
             android:windowSoftInputMode="adjustResize"
@@ -163,8 +163,8 @@
             android:enabled="true"
             android:exported="true"
             android:label="Xconnect"
-            android:icon="@mipmap/ic_xconnect"
-            android:roundIcon="@mipmap/ic_xconnect_round">
+            android:icon="@mipmap/ic_art_chatgold"
+            android:roundIcon="@mipmap/ic_art_chatgold">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -175,8 +175,8 @@
             android:name="com.example.streamnest.XpressActivity"
             android:taskAffinity="${applicationId}.xpress"
             android:label="Xpress"
-            android:icon="@mipmap/ic_xpress"
-            android:roundIcon="@mipmap/ic_xpress_round"
+            android:icon="@mipmap/ic_art_videos"
+            android:roundIcon="@mipmap/ic_art_videos"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|density|fontScale|keyboard|navigation"
@@ -189,14 +189,20 @@
             android:enabled="true"
             android:exported="true"
             android:label="Xpress"
-            android:icon="@mipmap/ic_xpress"
-            android:roundIcon="@mipmap/ic_xpress_round">
+            android:icon="@mipmap/ic_art_videos"
+            android:roundIcon="@mipmap/ic_art_videos">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
         <!-- FAMILY-ICONS start (tools/family-icons.py) -->
+        <activity-alias android:name="com.example.streamnest.IconSignalX" android:targetActivity="com.example.streamnest.MainActivity"
+            android:icon="@mipmap/ic_art_carousel" android:roundIcon="@mipmap/ic_art_carousel" tools:replace="android:icon,android:roundIcon" />
+        <activity-alias android:name="com.example.streamnest.IconSignalOwn" android:targetActivity="com.example.streamnest.MainActivity" android:enabled="false"
+            android:exported="true" android:label="@string/app_name" android:icon="@mipmap/ic_launcher_signal" android:roundIcon="@mipmap/ic_launcher_signal_round">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
         <activity-alias android:name="com.example.streamnest.Icon3dReel" android:targetActivity="com.example.streamnest.MainActivity" android:enabled="false"
             android:exported="true" android:label="@string/app_name" android:icon="@mipmap/ic_art_reel" android:roundIcon="@mipmap/ic_art_reel">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
@@ -239,10 +245,6 @@
         </activity-alias>
         <activity-alias android:name="com.example.streamnest.Icon3dGauge" android:targetActivity="com.example.streamnest.MainActivity" android:enabled="false"
             android:exported="true" android:label="@string/app_name" android:icon="@mipmap/ic_art_gauge" android:roundIcon="@mipmap/ic_art_gauge">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name="com.example.streamnest.Icon3dCarousel" android:targetActivity="com.example.streamnest.MainActivity" android:enabled="false"
-            android:exported="true" android:label="@string/app_name" android:icon="@mipmap/ic_art_carousel" android:roundIcon="@mipmap/ic_art_carousel">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
         <activity-alias android:name="com.example.streamnest.Icon3dCards" android:targetActivity="com.example.streamnest.MainActivity" android:enabled="false"
@@ -417,10 +419,6 @@
             android:exported="true" android:label="Xpress" android:icon="@mipmap/ic_art_signal3d" android:roundIcon="@mipmap/ic_art_signal3d">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
-        <activity-alias android:name="com.example.streamnest.XpIcon3dVideos" android:targetActivity="com.example.streamnest.XpressActivity" android:enabled="false"
-            android:exported="true" android:label="Xpress" android:icon="@mipmap/ic_art_videos" android:roundIcon="@mipmap/ic_art_videos">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
         <activity-alias android:name="com.example.streamnest.XpIcon3dPlayer" android:targetActivity="com.example.streamnest.XpressActivity" android:enabled="false"
             android:exported="true" android:label="Xpress" android:icon="@mipmap/ic_art_player" android:roundIcon="@mipmap/ic_art_player">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
@@ -447,6 +445,10 @@
         </activity-alias>
         <activity-alias android:name="com.example.streamnest.XpIconFamMusic" android:targetActivity="com.example.streamnest.XpressActivity" android:enabled="false"
             android:exported="true" android:label="Xpress" android:icon="@mipmap/ic_music_x" android:roundIcon="@mipmap/ic_music_x_round">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="com.example.streamnest.XpIconFamXpress" android:targetActivity="com.example.streamnest.XpressActivity" android:enabled="false"
+            android:exported="true" android:label="Xpress" android:icon="@mipmap/ic_xpress" android:roundIcon="@mipmap/ic_xpress_round">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
         <activity-alias android:name="com.example.streamnest.XpIconFamXconnect" android:targetActivity="com.example.streamnest.XpressActivity" android:enabled="false"
@@ -573,10 +575,6 @@
             android:exported="true" android:label="Xconnect" android:icon="@mipmap/ic_art_playx" android:roundIcon="@mipmap/ic_art_playx">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
-        <activity-alias android:name="com.example.streamnest.XcIcon3dChatgold" android:targetActivity="com.example.streamnest.XconnectActivity" android:enabled="false"
-            android:exported="true" android:label="Xconnect" android:icon="@mipmap/ic_art_chatgold" android:roundIcon="@mipmap/ic_art_chatgold">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
         <activity-alias android:name="com.example.streamnest.XcIcon3dChatred" android:targetActivity="com.example.streamnest.XconnectActivity" android:enabled="false"
             android:exported="true" android:label="Xconnect" android:icon="@mipmap/ic_art_chatred" android:roundIcon="@mipmap/ic_art_chatred">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
@@ -595,6 +593,10 @@
         </activity-alias>
         <activity-alias android:name="com.example.streamnest.XcIconFamXpress" android:targetActivity="com.example.streamnest.XconnectActivity" android:enabled="false"
             android:exported="true" android:label="Xconnect" android:icon="@mipmap/ic_xpress" android:roundIcon="@mipmap/ic_xpress_round">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name="com.example.streamnest.XcIconFamXconnect" android:targetActivity="com.example.streamnest.XconnectActivity" android:enabled="false"
+            android:exported="true" android:label="Xconnect" android:icon="@mipmap/ic_xconnect" android:roundIcon="@mipmap/ic_xconnect_round">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
         <!-- FAMILY-ICONS end -->
