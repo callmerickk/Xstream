@@ -10,7 +10,7 @@ let known = { at: 0, list: [] };
 function knownSecrets() {
   if (Date.now() - known.at < 5 * 60_000) return known.list;
   const out = new Set();
-  for (const r of all('SELECT secret_enc FROM accounts WHERE secret_enc IS NOT NULL')) {
+  for (const r of all('SELECT secret_enc FROM main.accounts WHERE secret_enc IS NOT NULL')) {
     let v = ''; try { v = decrypt(r.secret_enc); } catch { continue; }
     try { const j = JSON.parse(v); for (const x of Object.values(j)) if (typeof x === 'string' && x.length >= 12 && !/^https?:\/\//.test(x)) out.add(x); } catch { if (v.length >= 12) out.add(v); }
   }

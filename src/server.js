@@ -40,6 +40,7 @@ import { mountAppApi4 } from './appapi4.js';
 import { mountAppApi5 } from './appapi5.js';
 import { mountXconnect } from './xconnect.js';
 import { mountGuest } from './guest.js';
+import { mountFriend, selfTest as friendSelfTest } from './friend.js';
 import { fcmReady, saveKey } from './fcm.js';
 import { mountLinks, mountLinksOwner } from './llmlinks.js';
 
@@ -406,6 +407,8 @@ mountAppApi3(app);
 mountAppApi4(app);
 mountAppApi5(app);
 mountLinksOwner(app);
+// Aiden / June in Xstream: friend/chat and friend/hear for signed-in phones, on Groq accounts kept for them (src/friend.js).
+try { mountFriend(app); friendSelfTest(); } catch (e) { logEvent('error', `friend doors are off: ${e.message}`); }
 mountXconnect(app);   // Xconnect: Firebase-signed-in phones, not the owner key
 // Usernames and the private space. A fault in here must never stop the hub from starting.
 try { mountGuest(app); } catch (e) { logEvent('error', `xconnect private space is off: ${e.message}`); }

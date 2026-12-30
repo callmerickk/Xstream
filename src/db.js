@@ -213,12 +213,35 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_key_hash ON accounts(provider, 
 
 db.exec("UPDATE accounts SET channel = kind WHERE channel IS NULL OR channel = ''");
 
+// 31 Dec 2026: accounts kept for one use (reserved = 'friend': Aiden / June in Xstream, see src/friend.js).
+// Every read of `accounts` through all() / get() below leaves them out, so no worker choice, test run, fallback or
+// health check can take them. Code that must see them names `main.accounts` on purpose (the Accounts page, key
+// checks, the friend door). Writes through run() are not changed.
+ensureColumn('accounts', 'reserved', "TEXT DEFAULT ''");
+const ACC_READ = /\b(FROM|JOIN)\s+accounts\b(\s+(?:AS\s+)?([A-Za-z_]\w*))?/gi;
+const SQL_WORDS = new Set(['where', 'order', 'group', 'limit', 'left', 'right', 'inner', 'cross', 'full', 'outer', 'natural', 'join', 'on', 'using', 'union', 'except', 'intersect', 'having', 'window', 'as']);
+const hidden = new Map();
+export function hideKept(sql) {
+  const s = String(sql);
+  if (!/\baccounts\b/i.test(s)) return s;
+  let out = hidden.get(s);
+  if (out === undefined) {
+    out = s.replace(ACC_READ, (m, kw, tail, alias) => {
+      const own = alias && !SQL_WORDS.has(alias.toLowerCase());
+      return `${kw} (SELECT * FROM main.accounts WHERE COALESCE(reserved, '') = '') AS ${own ? alias : `accounts${tail || ''}`}`;
+    });
+    if (hidden.size > 2000) hidden.clear();
+    hidden.set(s, out);
+  }
+  return out;
+}
+
 export function all(sql, ...params) {
-  return db.prepare(sql).all(...params);
+  return db.prepare(hideKept(sql)).all(...params);
 }
 
 export function get(sql, ...params) {
-  return db.prepare(sql).get(...params) ?? null;
+  return db.prepare(hideKept(sql)).get(...params) ?? null;
 }
 
 export function run(sql, ...params) {
@@ -243,7 +266,7 @@ export function randomAlias(short) {
     let tail = '';
     for (let i = 0; i < 4; i += 1) tail += ALPHABET[crypto.randomInt(ALPHABET.length)];
     const alias = `${prefix}-${tail}`;
-    if (!get('SELECT 1 AS x FROM accounts WHERE alias = ?', alias)) return alias;
+    if (!get('SELECT 1 AS x FROM main.accounts WHERE alias = ?', alias)) return alias;
   }
   throw new Error('could not allocate a unique alias');
 }
@@ -253,7 +276,7 @@ export function listAccounts() {
 }
 
 export function getAccount(id) {
-  return get('SELECT * FROM accounts WHERE id = ?', Number(id));
+  return get('SELECT * FROM main.accounts WHERE id = ?', Number(id));
 }
 
 export function insertAccount({ provider, alias, kind, channel = '', secretEnc = null, homeDir = null, status = 'ready', keyHash = null }) {

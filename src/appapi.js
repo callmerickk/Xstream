@@ -284,7 +284,7 @@ export function mountAppApi(app) {
     if (!d.provider) { res.status(400).json({ error: 'Add the host for this key (for example api.example.com/v1).' }); return; }
     const provider = getProvider(d.provider);
     const hash = keyHash(key);
-    if (get('SELECT 1 AS x FROM accounts WHERE provider = ? AND key_hash = ?', d.provider, hash)) { res.status(409).json({ error: 'This key is already added.' }); return; }
+    if (get('SELECT 1 AS x FROM main.accounts WHERE provider = ? AND key_hash = ?', d.provider, hash)) { res.status(409).json({ error: 'This key is already added.' }); return; }
     const secretClear = d.provider === 'custom' ? JSON.stringify({ base: d.base, key }) : key;
     const alias = randomAlias(provider.short);
     // Test before saving: list models, then one tiny call. A limit/quota answer still proves the key works.

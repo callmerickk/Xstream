@@ -11,6 +11,7 @@ import { addDiscoveredModels, discoverAll, bestModelFor } from './models.js';
 import { testAllInBackground, isTesting } from './testall.js';
 import { keyHash, rebalanceReserves } from './scale.js';
 import { listPlate } from './plate.js';
+import { keepForFriend } from './friend.js';
 import { addReplyAsTask } from './appjobs.js';
 import { loadPlaybook, savePlaybook, playbookVersion } from './playbook.js';
 import { listStaged, diffsForTask, applyStaged, rollbackLast } from './staging.js';
@@ -65,7 +66,7 @@ function accountRow(a, now) {
   return {
     id: a.id, alias: a.alias, status: st, limitPct: pct, usesToday: Number(a.uses_today) || 0,
     lastError: a.last_error ? String(a.last_error).slice(0, 160) : '', masked: maskedKey(a), hasKey: Boolean(a.secret_enc),
-    channel: a.channel || a.kind,
+    channel: a.channel || a.kind, friend: a.reserved === 'friend',
   };
 }
 
@@ -102,7 +103,7 @@ export function mountAppApi3(app) {
     const since = dayStart();
     const inUse = inUseProvider();
     const busy = busyProviders();
-    const accounts = all('SELECT * FROM accounts ORDER BY provider ASC, id ASC');
+    const accounts = all('SELECT * FROM main.accounts ORDER BY provider ASC, id ASC');   // main.: kept (Aiden) accounts are shown too
     const reqToday = new Map(all('SELECT provider, COUNT(*) AS c FROM app_requests WHERE at >= ? GROUP BY provider', since).map((r) => [r.provider, Number(r.c)]));
     const providers = listProviders().filter((p) => !PAUSED.includes(p.id)).map((p) => {
       const rows = accounts.filter((a) => a.provider === p.id).map((a) => accountRow(a, now));
@@ -140,9 +141,9 @@ export function mountAppApi3(app) {
     }
     const alias = String(req.body?.alias || '').trim() || randomAlias(provider.short);
     if (!ALIAS_RE.test(alias)) { res.status(400).json({ error: 'The name must look like ab-CD12.' }); return; }
-    if (get('SELECT 1 AS x FROM accounts WHERE alias = ?', alias)) { res.status(409).json({ error: 'That name is taken — roll the dice.' }); return; }
+    if (get('SELECT 1 AS x FROM main.accounts WHERE alias = ?', alias)) { res.status(409).json({ error: 'That name is taken — roll the dice.' }); return; }
     const hash = keyHash(key);
-    if (get('SELECT 1 AS x FROM accounts WHERE provider = ? AND key_hash = ?', providerId, hash)) { res.status(409).json({ error: 'This key is already added.' }); return; }
+    if (get('SELECT 1 AS x FROM main.accounts WHERE provider = ? AND key_hash = ?', providerId, hash)) { res.status(409).json({ error: 'This key is already added.' }); return; }
     const secretClear = providerId === 'custom' ? JSON.stringify({ base, key }) : key;
     const tmp = { id: 0, alias, provider: providerId, kind: 'api', channel: 'api' };
     let models = [];
@@ -182,6 +183,13 @@ export function mountAppApi3(app) {
       logEvent('warn', `app test ${account.alias}: ${detail.slice(0, 120)}`);
       res.json({ ok: false, error: detail });
     }
+  });
+
+  // Kept for Aiden (src/friend.js): on = only the friend door uses it, off = back to the workers.
+  app.post('/api/app/accounts/:id/friend', (req, res) => {
+    const r = keepForFriend(req.params.id, Boolean(req.body?.on));
+    if (r.error) { res.status(r.error === 'Account not found.' ? 404 : 400).json(r); return; }
+    res.json(r);
   });
 
   app.post('/api/app/accounts/:id/toggle', (req, res) => {
