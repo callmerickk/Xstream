@@ -372,10 +372,16 @@ def s6():
 F=dict(StreamX=streamx,Xstream=xstream,Live=live,XMusic=xmusic,Xcoder=xcoder,SMusic=smusic,Xconnect=xconnect,Xpress=xpress,SX1=streamx1,SX2=streamx2,XS1=xstream1,XS2=xstream2,XP1=xpress1,XP2=xpress2,SX3=streamx3,V1=video1,V2=video2,V3=video3,V4=video4,C1=chat1,C2=chat2,C3=chat3,C4=chat4,S1=s1,S2=s2,S3=s3,S4=s4,S5=s5,S6=s6)
 WIDE='wide' in sys.argv
 if WIDE:sys.argv.remove('wide')
+CUT='cut' in sys.argv   # no background: for use inside the app (opening screen, headers)
+if CUT:sys.argv.remove('cut')
 res,spp=int(sys.argv[1]),int(sys.argv[2])
 for n in(sys.argv[3:] or F):
     s=reset();F[n]()
     c=bpy.data.cameras.new('c');c.lens=100*(72/108 if WIDE else 1);c.sensor_width=36;o=bpy.data.objects.new('c',c);s.collection.objects.link(o);o.location=(0,0,12.2);s.camera=o
     s.cycles.samples=spp;s.cycles.use_denoising=True;s.cycles.max_bounces=10;s.cycles.transmission_bounces=8;s.cycles.sample_clamp_indirect=6
     s.render.resolution_x=s.render.resolution_y=res;s.render.filepath=f'/home/claude/icons3d/{"w_" if WIDE else ""}{n}.png';s.render.image_settings.file_format='PNG'
+    if CUT:
+        s.render.film_transparent=True;s.render.image_settings.color_mode='RGBA';s.render.filepath=f'/home/claude/icons3d/cut_{n}.png'
+        for q in s.objects:
+            if q.type=='MESH' and max(q.dimensions)>20:q.visible_camera=False
     bpy.ops.render.render(write_still=True)
