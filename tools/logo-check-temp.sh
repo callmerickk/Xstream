@@ -35,6 +35,10 @@ adb exec-out screencap -p > shots/after-skip.png
 sleep 12
 adb exec-out screencap -p > shots/after-skip-2.png
 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml shots/ui2.xml > /dev/null 2>&1; grep -o 'text="[^"]*"' shots/ui2.xml | head -30
+cp shots/ui2.xml shots/ui.xml; tap "Continue with"; sleep 8
+adb exec-out screencap -p > shots/after-pick.png
+sleep 10
+adb exec-out screencap -p > shots/after-pick-2.png
 echo "running pid: $(adb shell pidof $P)" >> shots/report.txt
 echo "new launcher entries (after opening):" >> shots/report.txt; q >> shots/report.txt
 adb logcat -d -b crash > shots/crash.txt || true

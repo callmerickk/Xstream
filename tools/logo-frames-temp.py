@@ -22,10 +22,13 @@ for mp4 in sorted(glob.glob(os.path.join(d, 'open-*.mp4'))):
         emit('%s-sheet-%02d-frames-%03d-%03d' % (os.path.basename(mp4), s // per, s + 1, s + len(part)), sheet, w=1080, q=60)
     # full-size frames of the opening itself: from the first frame that is not black, 22 frames, every other one
     from PIL import ImageStat
-    start = next((i for i, f in enumerate(frames) if ImageStat.Stat(Image.open(f).convert('L').crop((0, 300, 1080, 2100))).mean[0] > 12), None)
+    def splash(f):
+        m = ImageStat.Stat(Image.open(f).convert('RGB').crop((0, 300, 1080, 2100))).mean
+        return m[0] > 25 and m[0] > m[1] + 12  # the red / purple opening background, not the launcher
+    start = next((i for i, f in enumerate(frames) if splash(f)), None)
     print('opening starts at frame', start)
     if start is not None:
-        for i in range(start, min(start + 22, len(frames)), 2):
+        for i in range(start, min(start + 26, len(frames)), 2):
             emit('%s-full-%03d' % (os.path.basename(mp4), i + 1), Image.open(frames[i]), w=1080, q=90)
 for p in sorted(glob.glob(os.path.join(d, '*.png'))):
     emit(os.path.basename(p), Image.open(p), w=540)
