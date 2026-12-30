@@ -470,7 +470,7 @@ private fun HomeLayoutPage(vm: AppViewModel, onBack: () -> Unit) {
                     val out = rows.filter { it.src != null && it.src in push }.map { PushedRow(it.title, it.src!!, it.items.firstNotNullOfOrNull { m -> m.posterShape }) }
                     vm.setText("homeRows", Api.json.encodeToString(kotlinx.serialization.builtins.ListSerializer(PushedRow.serializer()), out))
                     pubMsg = "Publishing ${out.size} row(s)…"
-                    scope.launch { pubMsg = DevDefaults.publish(vm) ?: "Published ${out.size} row(s) — every account gets them the next time a profile opens." }
+                    scope.launch { pubMsg = DevDefaults.publish(vm) ?: "Published ${out.size} row(s) for signed-in and signed-out people — they get them the next time a profile opens." }
                 }, Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914), contentColor = Color.White)) { Text("Publish ${push.size} row(s) + row names", fontWeight = FontWeight.Bold) }
                 pubMsg?.let { Text(it, Modifier.padding(top = 8.dp), fontSize = 13.sp, color = Muted) }

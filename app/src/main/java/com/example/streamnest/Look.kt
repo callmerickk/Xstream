@@ -90,6 +90,8 @@ object AppLook {
             str("aiVoice")?.let { v -> if (vm.store("aiVoice") != v) { vm.storePut("aiVoice", v); vm.storePut(if (str("aiVoiceHindi") == "yes") "aiVoiceHi" else "aiVoiceEn", v) } }
             str("aiVoiceRate")?.let { r -> if (r.toFloatOrNull() != null) vm.storePut("aiVoiceRate", r) }
         }
+        // 0.9.78: the Home layout published for signed-out phones (DevDefaults.syncPublic applies it).
+        homePublic.value = str("homePublic")
         turn.value = Triple(str("turnUrl") ?: "", str("turnUser") ?: "", str("turnPass") ?: "")
         vpnJson.value = str("vpnServers") ?: "[]"
         Vpn.setShared(vpnJson.value)
@@ -120,6 +122,11 @@ object AppLook {
         vm?.store("aiVoiceRate")?.takeIf { it.isNotBlank() }?.let { f["aiVoiceRate"] = it }
         return patch(f)
     }
+
+    /** 0.9.78: the public Home copy (layout and look only, no keys) from the last fetch; null = none published. */
+    val homePublic = MutableStateFlow<String?>(null)
+    /** Developer's Corner: the Home copy for phones that are not signed in (DevDefaults.publish). Null = done. */
+    suspend fun publishHome(json: String): String? = patch(mapOf("homePublic" to json))
 
     /** StreamX VPN servers for everyone (JSON list of SxServer: name, country, address, public key — no secrets). */
     val vpnJson = MutableStateFlow("[]")
