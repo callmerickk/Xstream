@@ -120,19 +120,19 @@ object LiveServer {
         val root = File(ctx.filesDir, "live").apply { mkdirs() }
         val tmp = File(ctx.cacheDir, "live-tmp").apply { mkdirs() }
         state.value = State("Starting", false, port)
-        // Data: like Nuvio — only what is about to play is fetched. 8 × 32 parts with 32 MB read-ahead pulled ~20 MB/s and
-        // threw it away at every seek. Wi-Fi: the server's own defaults (4 × 8, 8 windows); mobile data: lighter (2 × 4, 4).
+        // 1.0.11: connections and parts per connection are the server's own (10 × 2 since server 3.1.7). The old forced
+        // 4 × 8 put 8 parts on one socket; the server's authors measured that the file source then goes silent
+        // (12 s part stalls), which made searches, starts and seeks slow. Only the read-ahead of one response is
+        // lighter on mobile data (6 parts); Wi-Fi uses the server's default (12).
         val metered = runCatching { (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered }.getOrDefault(true)
-        // 1.0.3 lesson: with only 2 × 4 slots one slow file held every slot, so searches failed and other links were
-        // refused at once. Slots stay at the server's normal 4 × 8; only the read-ahead is smaller on mobile data.
-        val (wk, inf, pipe) = if (metered) Triple(4, 8, 4) else Triple(4, 8, 8)
-        note("Speed: $wk connections × $inf parts, $pipe MB ahead (${if (metered) "mobile data" else "Wi-Fi"})")
+        val ahead = if (metered) "6" else null
+        ActLog.add("LIVE", "speed: server defaults, read-ahead ${ahead ?: "default"} (${if (metered) "mobile data" else "Wi-Fi"})")
         val pb = ProcessBuilder(binary(ctx).absolutePath, "--port", "$port", "--host", "127.0.0.1", "--no-open",
-            "--workers", "$wk", "--inflight", "$inf",
             "--app-version", BuildConfig.VERSION_NAME).directory(root).redirectErrorStream(true)
         pb.environment().apply {
             put("PM_APP_ROOT", root.absolutePath); put("HOME", root.absolutePath); put("TMPDIR", tmp.absolutePath)
-            put("PM_NO_TRAY", "1"); put("PM_PIPELINE", "$pipe")
+            put("PM_NO_TRAY", "1")
+            if (ahead != null) put("PM_STREAM_PREFETCH", ahead)
         }
         val p = runCatching { pb.start() }.getOrElse { e ->
             state.value = State("Could not start", note = e.message ?: ""); note("Could not start: ${e.message}"); return
