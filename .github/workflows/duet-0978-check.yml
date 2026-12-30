@@ -1,0 +1,38 @@
+name: Duet 0978 compile check
+# Branch-only check for the 0.9.78 fixes: builds the phone APK and publishes NOTHING (no release, no tag, no upload).
+# Remove this file before merging duet-0978.
+on:
+  push:
+    branches: [duet-0978]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Nuvio runtime libraries
+        run: |
+          cd tools/nuvio && npm install --no-audit --no-fund --silent
+          mkdir -p ../../app/src/main/assets/nuvio
+          npx esbuild entry.js --bundle --minify --platform=browser --format=iife --outfile=../../app/src/main/assets/nuvio/libs.js
+      - name: Compile (phone, no publish)
+        run: |
+          set -o pipefail
+          gradle assemblePhoneDebug --no-daemon 2>&1 | tee build.log
+      - name: Errors
+        if: failure()
+        run: |
+          grep -E "^e: |What went wrong" build.log | head -80 || true
