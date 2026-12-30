@@ -351,7 +351,7 @@ fun HomeScreen(
                         val lookAnim by AppLook.anim.collectAsStateWithLifecycle()
                         val imgVer by vm.imgVersion.collectAsStateWithLifecycle()
                         val customLogo = remember(imgVer) { vm.logoFile().exists() }
-                        val signalAnim = !customLogo && lookLogo == "signal" && lookAnim != "hanging" && lookAnim != "none"
+                        val signalAnim = false // 1.0.9: the default logo is the 3D TV picture, not the drawn Signal X
                         var wordIn by remember { mutableStateOf(!signalAnim || !(lookAnim == "broadcast" || lookAnim == "broadcast_living") ) }
                         val wordA by androidx.compose.animation.core.animateFloatAsState(if (wordIn) 1f else 0f, androidx.compose.animation.core.tween(500), label = "wordIn")
                         if (signalAnim) SignalMark(28.dp, lookAnim, paused = listState.isScrollInProgress) { wordIn = true }

@@ -11,7 +11,7 @@ data class AppIconOpt(val id: String, val alias: String, val label: String, val 
 
 object AppIcons {
     val all = listOf(
-        AppIconOpt("signal", "IconSignalX", "Signal X", R.drawable.logo_signal),
+        AppIconOpt("signal", "IconSignalX", "Live TV", R.drawable.art_tv), // 1.0.9: the 3D TV; the id and alias stay so icons on home screens keep working
         AppIconOpt("forward", "IconForwardX", "Forward X", R.drawable.logo_forward),
         AppIconOpt("weave", "IconRibbonWeave", "Ribbon Weave", R.drawable.logo_weave),
         AppIconOpt("mono", "IconSxMonogram", "SX Monogram", R.drawable.logo_mono),
