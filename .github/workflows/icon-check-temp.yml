@@ -36,6 +36,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download xstream-live -p Xstream-Live.apk -p versions.json -R ${{ github.repository }} -D old && cat old/versions.json
+      - name: Free disk space for the emulator
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL && df -h /
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -48,6 +50,10 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash tools/icon-check-temp.sh
+      - name: Screenshots into the log (small JPEGs, base64)
+        if: always()
+        run: |
+          for f in shots/*.png; do echo "=====BEGIN $f"; convert "$f" -resize 360x -quality 55 jpg:- | base64 -w0; echo; echo "=====END $f"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
