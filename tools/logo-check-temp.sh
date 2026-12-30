@@ -9,8 +9,10 @@ adb shell am start -n $P/com.example.streamnest.MainActivity; sleep 20
 adb shell input keyevent HOME; sleep 2
 echo "old launcher entries:" > shots/report.txt; q >> shots/report.txt
 adb install -r app/build/outputs/apk/phone/debug/*.apk > shots/install-new.txt 2>&1; cat shots/install-new.txt
+for perm in android.permission.POST_NOTIFICATIONS android.permission.RECORD_AUDIO android.permission.CAMERA; do adb shell pm grant $P $perm; done
 adb shell dumpsys package $P | grep -m2 -E "versionName|versionCode" >> shots/report.txt
 echo "new launcher entries (right after update):" >> shots/report.txt; q >> shots/report.txt
+adb shell wm size >> shots/size.txt
 for run in 1 2; do
   adb shell am force-stop $P; sleep 2
   adb logcat -c
@@ -24,8 +26,9 @@ for run in 1 2; do
   adb pull /sdcard/open.mp4 shots/open-$run.mp4
   adb exec-out screencap -p > shots/after-$run.png
 done
-sleep 20
+sleep 15
 adb exec-out screencap -p > shots/home.png
+adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml shots/ui.xml > /dev/null 2>&1; grep -o 'text="[^"]*"' shots/ui.xml | head -40
 echo "running pid: $(adb shell pidof $P)" >> shots/report.txt
 echo "new launcher entries (after opening):" >> shots/report.txt; q >> shots/report.txt
 adb logcat -d -b crash > shots/crash.txt || true
