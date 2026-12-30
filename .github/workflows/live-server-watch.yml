@@ -1,6 +1,7 @@
 name: Xstream Live server updates
-# Once a day: when PencariMovie Server has a newer release tag, Xstream Live (branch "live") is rebuilt with it and
-# published, so phones get it through the in-app update (Android doesn't let the app replace the server by itself).
+# Once a day: when PencariMovie Server has a newer release tag, only tools/live-server.tag is moved to it.
+# Nothing is built or published here: the new server ships inside the next Xstream Live app update (owner, 31 Dec 2026),
+# after that update has been tested.
 on:
   schedule:
     - cron: "17 22 * * *"
@@ -22,16 +23,9 @@ jobs:
           echo "current $CUR, newest $LATEST"
           echo "LATEST=$LATEST" >> $GITHUB_ENV
           if [ -n "$LATEST" ] && [ "$LATEST" != "$CUR" ] && [ "$(printf '%s\n%s\n' "$CUR" "$LATEST" | sort -V | tail -1)" = "$LATEST" ]; then echo "NEW=1" >> $GITHUB_ENV; fi
-      - name: Bump and publish
+      - name: Note the newer server for the next app update
         if: env.NEW == '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           echo "$LATEST" > tools/live-server.tag
-          G=app/build.gradle.kts
-          CODE=$(grep 'versionCode = ' $G | sed -n 1p | grep -o '[0-9]\+')
-          sed -i "0,/versionCode = $CODE/s//versionCode = $((CODE+1))/" $G
-          { echo "Live server updated to ${LATEST#v}."; echo; echo "---"; echo; cat RELEASE_NOTES.md; } > rn.tmp && mv rn.tmp RELEASE_NOTES.md
           git config user.name "xstream-bot"; git config user.email "actions@users.noreply.github.com"
-          git commit -am "Live server ${LATEST}" && git push origin HEAD:live
-          gh workflow run build-live.yml --ref live -f publish=true
+          git commit -am "Live server ${LATEST} noted for the next Xstream Live update" && git push origin HEAD:live
