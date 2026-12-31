@@ -23,7 +23,7 @@ private val UserReleases get() = listOf(
         "Song words in Hindi and Punjabi are written better in Roman letters.",
         "Xpress on weak internet: your last page is there at once, the player waits, and links in a description can be tapped.",
         "Xconnect: listen to a voice message before you send it, a call shows only once, and earbuds switch during a call.",
-        "Xconnect: hold a message and everything fits on the bar, the rest is under More, also Pin.",
+        "Xconnect: hold a message and everything fits on the bar. The rest is under More.",
         "Back brings you to the exact place you came from.",
     )),
     Release("0.9.81", "31 Dec 2026", "Trailers in the Xpress player", listOf(

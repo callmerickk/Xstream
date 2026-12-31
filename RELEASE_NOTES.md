@@ -9,7 +9,7 @@ Xstream 0.9.82
 • Song words in Hindi and Punjabi are written better in Roman letters.
 • Xpress on weak internet: your last page is there at once, the player waits, and links in a description can be tapped.
 • Xconnect: listen to a voice message before you send it, a call shows only once, and earbuds switch during a call.
-• Xconnect: hold a message and everything fits on the bar, the rest is under More, also Pin.
+• Xconnect: hold a message and everything fits on the bar. The rest is under More.
 • Back brings you to the exact place you came from.
 
 ---
