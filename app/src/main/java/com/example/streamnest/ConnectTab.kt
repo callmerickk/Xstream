@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Devices
@@ -217,6 +218,10 @@ private fun ConnectYou() {
             val nowN by XcNow.changed.collectAsState(); val now = remember(nowN) { XcNow.sharing(ctx) }
             YouRow(Icons.Outlined.Headphones, "What I watch and hear", if (now) "Friends see it under Right now while it plays" else "Off: friends don't see what you play") {
                 Switch(now, { XcNow.setSharing(ctx, it) }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent)) }
+        }
+        val onl = remember(changed) { ConnectLocal.showOnline }
+        YouRow(Icons.Outlined.Circle, "Show when I'm online", if (onl) "Friends see it, and you see theirs" else "Nobody sees it, and you can't see theirs") {
+            Switch(onl, { ConnectLocal.showOnline = it }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
         }
         YouRow(Icons.Outlined.DoneAll, "Read receipts", if (receipts) "Friends see when you've read their messages" else "Off: you won't send read times either") {
             Switch(receipts, { ConnectLocal.readReceipts = it }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
