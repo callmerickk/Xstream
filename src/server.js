@@ -410,6 +410,8 @@ mountLinksOwner(app);
 // Aiden / June in Xstream: friend/chat and friend/hear for signed-in phones, on Groq accounts kept for them (src/friend.js).
 try { mountFriend(app); friendSelfTest(); } catch (e) { logEvent('error', `friend doors are off: ${e.message}`); }
 mountXconnect(app);   // Xconnect: Firebase-signed-in phones, not the owner key
+// Xconnect files for 24 hours (H1): only locked pieces, deleted after a day. Off by itself if it can't start.
+try { const xf = await import('./xfiles.js'); xf.mountXfiles(app); xf.selfTest(); } catch (e) { logEvent('error', `xconnect files are off: ${e.message}`); }
 // Usernames and the private space. A fault in here must never stop the hub from starting.
 try { mountGuest(app); } catch (e) { logEvent('error', `xconnect private space is off: ${e.message}`); }
 
