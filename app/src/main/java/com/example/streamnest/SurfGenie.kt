@@ -146,13 +146,13 @@ internal fun GenieHost(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
     val knock by Genie.knock.collectAsStateWithLifecycle()
     LaunchedEffect(knock) { while (knock) { delay(5_000); Genie.stale() } }
     val open by Genie.open.collectAsStateWithLifecycle()
-    if (open) GenieLayer(vm, onPlay)
+    if (open) GenieLayer(vm, free, onPlay)
 }
 
 private enum class Step { Hello, Time, Mood, Who, Duel, Spin, Result }
 
 @Composable
-private fun GenieLayer(vm: AppViewModel, onPlay: (Meta) -> Unit) {
+private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) {
     val ctx = LocalContext.current; val dens = LocalDensity.current
     val texts by vm.texts.collectAsStateWithLifecycle(); val june = Friend.june(texts)
     val small = remember { phoneIsSmall(ctx) }
@@ -180,6 +180,8 @@ private fun GenieLayer(vm: AppViewModel, onPlay: (Meta) -> Unit) {
     LaunchedEffect(Unit) { if (still) g.snapTo(1f) else g.animateTo(1f, androidx.compose.animation.core.spring(0.78f, 70f)) }
     LaunchedEffect(Unit) { delay(if (still) 0 else 900); say(if (films.isEmpty()) "I can't see any films on your Home yet." else "Can't decide? I'll help you choose."); delay(500); showOptions = true }
     BackHandler { leave() }
+    // Another app or page opened under him (a tab, a notification, Aiden's chat): he goes back the same way.
+    LaunchedEffect(free) { if (!free) leave() }
 
     fun fits(f: GenieFilm): Int {
         var s = 0; val gs = f.genres.map { it.lowercase() }
