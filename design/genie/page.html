@@ -46,7 +46,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 @media(max-width:900px){.in{grid-template-columns:minmax(0,1fr);gap:22px}.top{padding:24px 0 34px}.tx{padding:0 20px}#ph{zoom:var(--z,1)}}
 </style>
 <section class="top"><div class="in"><div class="tx"><h1>Can't choose? He comes out of his window.</h1><p class="lead">Scroll in the phone as if you can't decide. First his window glows and he knocks. If you scroll on, he comes out.</p>
-<div class="try"><button class="m" id="now">Call him now</button><button id="who">Switch to June</button></div>
+<div class="try"><button class="m" id="now">Call him now</button><button id="who">Switch to June</button><button id="nw">New 3D look</button></div>
 <div class="meter" id="mt">Undecided<i></i></div></div>
 <div id="ph"><div class="st"><span>9:12</span><span>77%</span></div><div id="home"></div><button id="win" aria-label="Aiden"><img id="wi" alt=""></button><div class="bar"><b>Home</b><i></i><i></i><i></i><i></i></div><div id="aur"></div><canvas id="cv" width="780" height="1600"></canvas><div id="ring"></div><div id="ui"><div id="say"></div><div id="op"></div><button id="no">Not now</button></div><div id="to" role="status"></div></div></div></section>
 <style>
@@ -76,12 +76,12 @@ F.forEach(f=>f.a=art(f));const po=f=>`<div class="po" style='background-image:${
 const rot=(n)=>F.slice(n).concat(F.slice(0,n));
 home.innerHTML=`<div class="hd"><b>X</b>stream</div><div class="hero po" style='background-image:${F[3].a};width:300px;height:400px'><div class="ti">Orbit Nine</div></div>`+['Pick up where you left off','Popular films','Because you liked Kite Season','Short ones','New this week','Late night','Made you laugh','Top ten today'].map((h,i)=>`<h3>${h}</h3><div class="row">${rot(i*5%12).slice(0,8).map(po).join('')}</div>`).join('');
 // ---------- him
-let me='a',face='smile',g=0,gT=0,gv=0,open=0,talk=0;const img={};for(const k in IM){img[k]=new Image();img[k].src=IM[k]}
+let nw=0,me='a',face='smile',g=0,gT=0,gv=0,open=0,talk=0;const img={};for(const k in IM){img[k]=new Image();img[k].src=IM[k]}
 const cv=$('#cv'),x=cv.getContext('2d');x.scale(2,2);const off=document.createElement('canvas');off.width=640;off.height=768;const o=off.getContext('2d');
-const wear=()=>{$('#wi').src=IM[me+'_smile'];$('#who').textContent=me=='a'?'Switch to June':'Switch to Aiden';win.setAttribute('aria-label',me=='a'?'Aiden':'June')};wear();
+const wear=()=>{$('#wi').src=IM[(nw?'n':'')+me+'_smile'];$('#who').textContent=me=='a'?'Switch to June':'Switch to Aiden';win.setAttribute('aria-label',me=='a'?'Aiden':'June')};wear();
 const S={x:331,y:665},W0=[331,665],W1=[195,744],H=338,Wd=H*640/768;const P=[];
 const ez=t=>t<0?0:t>1?1:t*t*(3-2*t);
-function bust(){o.globalCompositeOperation='source-over';o.clearRect(0,0,640,768);const b=img[me+'_smile'];if(b.complete)o.drawImage(b,0,0,640,768);const f=img[me+'_'+face];if(face!='smile'&&f&&f.complete)o.drawImage(f,128,108,384,430);
+function bust(){o.globalCompositeOperation='source-over';o.clearRect(0,0,640,768);const z=nw&&(img['n'+me+'_'+face]||img['n'+me+'_smile']);if(z&&z.complete)o.drawImage(z,0,0,640,768);else{const b=img[me+'_smile'];if(b.complete)o.drawImage(b,0,0,640,768);const f=img[me+'_'+face];if(face!='smile'&&f&&f.complete)o.drawImage(f,128,108,384,430)}
 o.globalCompositeOperation='destination-in';const q=o.createLinearGradient(0,560,0,768);q.addColorStop(0,'#000');q.addColorStop(1,'#0000');o.fillStyle=q;o.fillRect(0,0,640,768)}
 let T0=performance.now();const blinkAt={t:2};
 function draw(now){requestAnimationFrame(draw);const dt=Math.min(.033,(now-T0)/1000);T0=now;const t=now/1000;
@@ -131,7 +131,7 @@ stop(){rT=.1;const l=[...F].sort(()=>Math.random()-.5);say('Hm...');op.innerHTML
 play(){toast(`${seq[0].n} starts`);go()},more(){result([...seq.slice(1),seq[0]],result.w)}};const f0=null;
 op.onclick=e=>{const b=e.target.closest('[data-d]');if(b)D[b.dataset.d](b.dataset.v,b)};
 $('#no').onclick=()=>{go();toast('See you tomorrow. Tap my window if you need me.')};win.onclick=()=>open||come();$('#now').onclick=()=>{ph.scrollIntoView({block:'nearest',behavior:'smooth'});come()};$('#who').onclick=()=>{me=me=='a'?'j':'a';wear()};
-let sy=0;$('#ui').addEventListener('pointerdown',e=>{sy=e.target.closest('#op')?0:e.clientY});$('#ui').addEventListener('pointerup',e=>{if(sy&&e.clientY-sy>90)go()});
+$('#nw').onclick=()=>{nw=1-nw;$('#nw').textContent=nw?'Look in the app now':'New 3D look';wear()};let sy=0;$('#ui').addEventListener('pointerdown',e=>{sy=e.target.closest('#op')?0:e.clientY});$('#ui').addEventListener('pointerup',e=>{if(sy&&e.clientY-sy>90)go()});
 // ---------- undecided
 let und=0,last=0;const meter=()=>$('#mt').style.setProperty('--w',Math.min(100,und/42)+'%');
 home.addEventListener('scroll',()=>{if(open)return;und+=Math.min(120,Math.abs(home.scrollTop-last));last=home.scrollTop;win.classList.toggle('k',und>1700);meter();if(und>4200)come()},{passive:true});
