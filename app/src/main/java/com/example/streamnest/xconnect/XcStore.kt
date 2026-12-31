@@ -54,6 +54,8 @@ data class XcMessage(
     val viewOnce: Boolean = false,
     /** 0.9.49: changed after it was sent. */
     val edited: Boolean = false,
+    /** 0.9.83 (C7): when it was changed (0 = not known). */
+    val editedAt: Long = 0L,
     /** 0.9.41: stays the same when a sent message gets its cloud id, so its bubble isn't drawn as a new one. */
     val key: String = id,
 ) {

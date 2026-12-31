@@ -1181,7 +1181,8 @@ internal fun nameColor(name: String) = nameColors[(name.hashCode() and 0x7ffffff
 internal fun XcMeta(m: XcMessage) {
     Row(Modifier.padding(bottom = 1.dp), verticalAlignment = Alignment.CenterVertically) {
         if (m.starred) Text("★ ", fontSize = 10.sp, color = XcColors.Sub)
-        Text(if (m.edited) "edited · ${clock(m.at)}" else clock(m.at), fontSize = 11.sp, color = XcColors.Sub)
+        // 0.9.83 (C7): "edited" with the time it was changed (an older app's change shows the sending time).
+        Text(if (m.edited) "edited ${clock(if (m.editedAt > 0L) m.editedAt else m.at)}" else clock(m.at), fontSize = 11.sp, color = XcColors.Sub)
         if (m.mine) { Spacer(Modifier.width(3.dp)); Ticks(m.tick, 12) }
     }
 }

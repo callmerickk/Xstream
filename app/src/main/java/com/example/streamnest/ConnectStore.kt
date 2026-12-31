@@ -326,7 +326,7 @@ object SocialXcStore : XcStore {
             photo = if (kept != null) { val f = keptFile(l.id)?.takeIf { it.exists() }; XcPhoto(f?.absolutePath, if (f == null) "Loading…" else leftOf(l.at), kept) } else if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
             reply = reply, reactions = reacts, tick = tick, forwarded = fwd, starred = ConnectLocal.has("star", "${c.id}/${l.id}"),
             deliveredAt = if (mine && allGot) got.maxOrNull() ?: 0L else 0L, readAt = if (mine && allRead) read.maxOrNull() ?: 0L else 0L,
-            viewOnce = l.img, edited = l.edited,
+            viewOnce = l.img, edited = l.edited, editedAt = l.editedAt,
         )
     }
 
@@ -458,7 +458,7 @@ object SocialXcStore : XcStore {
         val shown = toMsg(c, l).text; val t = text.trim(); if (t.isEmpty() || t == shown || !l.text.endsWith(shown)) return
         val full = (l.text.removeSuffix(shown) + t).take(1000)
         fun show(x: SocialLine) { synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) x else it } }; rebuild() }
-        show(l.copy(text = full, edited = true))
+        show(l.copy(text = full, edited = true, editedAt = System.currentTimeMillis()))
         io.launch { if (!Social.editLine(c, messageId, full)) { show(l); toast("Not changed. Check the connection") } }
     }
 

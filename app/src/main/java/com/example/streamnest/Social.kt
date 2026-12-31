@@ -53,7 +53,9 @@ data class SharedItem(val id: String, val meta: Meta, val by: String, val member
     /** 0.9.33 (batch 2 B2): reactions, uid -> emoji (msgs/<chat>/<id>/r). Older apps don't read or write them. */
     val reacts: Map<String, String> = emptyMap(),
     /** 0.9.49: changed after it was sent (msgs/<chat>/<id>/ed). */
-    val edited: Boolean = false)
+    val edited: Boolean = false,
+    /** 0.9.83 (C7): when it was changed (msgs/<chat>/<id>/eda); 0 = not known (an older app changed it). */
+    val editedAt: Long = 0L)
 
 /**
  * Watch together's circle of people, kept in the cloud (Firebase, under social/…).
@@ -463,7 +465,7 @@ object Social {
             out += SocialLine(id, from, m.s("n") ?: "", words, (m["img"] as? JsonPrimitive)?.booleanOrNull == true, at,
                 (m["seen"] as? JsonPrimitive)?.booleanOrNull == true, (m["sys"] as? JsonPrimitive)?.booleanOrNull == true,
                 m["r"].obj()?.mapNotNull { (k, v) -> v.str()?.let { XcE2e.openValue(c, k, "re:$id", it) }?.let { k to it } }?.toMap().orEmpty(),
-                (m["ed"] as? JsonPrimitive)?.booleanOrNull == true)
+                (m["ed"] as? JsonPrimitive)?.booleanOrNull == true, (m["eda"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L)
         }
         return out.sortedBy { it.at }
     }
@@ -499,7 +501,9 @@ object Social {
     /** 0.9.49: changes the words of your own message, for everyone. Rules that don't know "ed" still take the new words. */
     suspend fun editLine(c: ChatInfo, id: String, text: String): Boolean {
         val old = XcE2e.refOf(id); val t = XcE2e.sealText(c, text.take(1000)) ?: return false
-        val ok = send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t); put("ed", true) }, quiet = true) != null || send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t) }) != null
+        // 0.9.83 (C7): with the time it was changed; rules that don't know "eda" (or "ed") still take the rest.
+        val ok = send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t); put("ed", true); put("eda", System.currentTimeMillis()) }, quiet = true) != null ||
+            send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t); put("ed", true) }, quiet = true) != null || send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("text", t) }) != null
         if (ok && old != null) send("DELETE", "imgs/${c.id}/b_$old", quiet = true)   // only when the new words are there
         return ok
     }
