@@ -28,7 +28,9 @@ object AppFront {
         })
     }
     /** Waits until the app is on screen (TV: never waits). */
-    suspend fun await() { if (!BuildConfig.IS_TV) on.first { it } }
+    suspend fun await() { if (BuildConfig.IS_TV) return; val away = !on.value; on.first { it }
+        // Back on the screen with a song playing: the picture and the sound first, the looking-up a moment later.
+        if (away && MusicPlayer.now.value.playing) kotlinx.coroutines.delay(1_500) }
 }
 
 /** 0.9.42: Continue watching links that were checked on Home and are gone; Play looks for a new one at once. */

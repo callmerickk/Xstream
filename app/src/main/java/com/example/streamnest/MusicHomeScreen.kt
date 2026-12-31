@@ -36,9 +36,12 @@ object MusicShortcut {
         if (BuildConfig.IS_TV || !Feature.music) return   // 0.9.1: Feature.music
         // 0.9.18: a shortcut already on the home screen gets the new Music logo too (it kept the old one).
         runCatching { FamilyIcons.publish(ctx, builder(ctx), FamApp.MUSIC) }
+        FamilyIcons.launchers(ctx, FamApp.MUSIC, Feature.music)
     }
 
     fun pin(ctx: Context) {
+        // Its own icon in the app list has no small logo on it; a pinned shortcut would.
+        if (FamApp.MUSIC.launcher != null) { Snack.show("Open your app list, hold “${Brand.NAME} Music” and drag it to your home screen", millis = 5_000); return }
         val ok = runCatching { ShortcutManagerCompat.isRequestPinShortcutSupported(ctx) && ShortcutManagerCompat.requestPinShortcut(ctx, info(ctx), null) }.getOrDefault(false)
         if (!ok) Snack.show("Hold the ${Brand.NAME} icon and drag “${Brand.NAME} Music” to your home screen")
     }

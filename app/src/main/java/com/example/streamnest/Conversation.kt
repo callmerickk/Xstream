@@ -19,7 +19,7 @@ import java.util.Locale
  */
 
 /** One parsed AI turn. */
-data class XTurn(val say: String, val action: String, val query: String, val titles: List<String>, val remember: String = "")
+data class XTurn(val say: String, val action: String, val query: String, val titles: List<String>, val remember: String = "", val text: String = "", val time: String = "")
 
 /** What the overlay shows / does after a turn. [open] = a title to open right after speaking. */
 data class XResult(val say: String, val items: List<Meta>, val rowTitle: String, val open: Meta?, val failed: Boolean = false,
@@ -28,7 +28,9 @@ data class XResult(val say: String, val items: List<Meta>, val rowTitle: String,
     /** Start playing [open] right away (Continue Watching for a series), or this episode id (tt…:season:episode). */
     val play: Boolean = false, val episode: String? = null,
     /** 0.9.78, Surf UI: something done, shown as a card: "music", "plan", "auto", "recap", "know". */
-    val card: String = "", val songs: List<YtmItem> = emptyList())
+    val card: String = "", val songs: List<YtmItem> = emptyList(),
+    /** 0.9.80: a message they wrote for someone in Xconnect. */
+    val post: PostDraft? = null)
 
 /** "play dark season 2 episode 3" → ("dark", 2, 3); also "s2 e3", "season 2". */
 private val epAsk = Regex("\\s+(?:season|s)\\s*(\\d{1,2})(?:\\s*(?:,|and)?\\s*(?:episode|ep|e)\\s*(\\d{1,3}))?\\s*$")
@@ -70,8 +72,23 @@ fun parseXTurn(raw: String): XTurn {
             else -> null
         }
     }.orEmpty()
-    val action = str("action").lowercase().let { if (it in listOf("search", "recommend", "play", "open", "music", "plan", "auto", "recap", "know")) it else "none" }
-    return XTurn(cleanSpoken(say), action, str("query"), titles, str("remember"))
+    val action = str("action").lowercase().let { if (it in listOf("search", "recommend", "play", "open", "music", "plan", "auto", "recap", "know", "message")) it else "none" }
+    return XTurn(cleanSpoken(say), action, str("query"), titles, str("remember"), str("text"), str("time"))
+}
+
+/** What of a half-written answer is meant to be said (and whether that part is finished). Also when the model answers in the form for the app only. */
+internal fun saidOf(raw: String): Pair<String, Boolean> {
+    val t = raw.trimStart().removePrefix("```json").removePrefix("```").trimStart()
+    if (!t.startsWith("{")) { val cut = t.indexOfFirst { it == '#' || it == '{' || it == '`' }; return if (cut < 0) t to false else t.substring(0, cut) to true }
+    val a = Regex("\"(say|reply)\"\\s*:\\s*\"").find(t)?.range?.last?.plus(1) ?: return "" to false
+    val sb = StringBuilder(); var i = a
+    while (i < t.length) {
+        val c = t[i]
+        if (c == '"') return sb.toString() to true
+        if (c == '\\') { if (i + 1 >= t.length) break; when (val n = t[i + 1]) { 'n', 't', 'r' -> sb.append(' '); 'u' -> { if (i + 5 >= t.length) break; t.substring(i + 2, i + 6).toIntOrNull(16)?.let { sb.append(it.toChar()) }; i += 4 }; else -> sb.append(n) }; i += 2; continue }
+        sb.append(c); i++
+    }
+    return sb.toString() to false
 }
 
 /** Removes markdown, emojis and other things that sound silly when read aloud. */
@@ -84,7 +101,7 @@ fun cleanSpoken(s: String): String {
         if (!emoji) sb.appendCodePoint(cp)
         i += Character.charCount(cp)
     }
-    return sb.toString().replace(Regex("[*_#`>]+"), "").replace(Regex("^\\s*[-•]\\s+", RegexOption.MULTILINE), "")
+    return sb.toString().replace(Regex("[*_#`>]+"), "").replace(Regex("[\"\u201C\u201D]"), "").replace(Regex("\\s*[\u2014\u2013]\\s*"), ", ").replace(Regex("\\s*\\((19|20)\\d\\d\\)"), "").replace(Regex("^\\s*[-•]\\s+", RegexOption.MULTILINE), "")
         .replace(Regex("\\s+"), " ").trim()
 }
 
@@ -110,6 +127,7 @@ class XConversation(private val vm: AppViewModel) {
         val june = XcSurf.look && Friend.june()
         val p = vm.current.value
         val name = p?.name?.takeIf { it.isNotBlank() && it != "Me" }
+        if (live) return livePrompt()
         val today = SimpleDateFormat("EEEE d MMMM yyyy", Locale.ENGLISH).format(Date())
         val home = vm.shelves.value.flatMap { it.items }.distinctBy { it.type + it.id }.take(20)
             .joinToString("; ") { m -> m.name + (m.releaseInfo?.take(4)?.let { " ($it)" } ?: "") }
@@ -151,6 +169,64 @@ ${if (!live) """Answer ONLY with JSON, exactly this shape:
 
 Answer in exactly this form, nothing before it: first the words you say aloud, as plain text. Then a new line with ### and right after it one JSON object:
 ###{"action":"none|search|recommend|play|open|music|plan|auto|recap|know","query":"","titles":["Title (Year)"],"remember":"only when they just told you something lasting about themselves: that fact in a few words, else empty"}"""}
+""".trim().replace(Regex("\n{3,}"), "\n\n")
+    }
+
+    /** Which language the next answer is in: the model slipped into others by itself. */
+    private fun tongue(q: String): String = when {
+        hasDevanagari(q) -> "Their last words are Hindi: answer in Hindi, in Devanagari letters."
+        Regex("\\b(hai|hain|kya|nahi|nahin|mujhe|yaar|kuch|karo|dikha|dikhao|mein|raha|rahi|accha|acha|bhai|chalao|kaise|kyu|kyun|aur|bata|batao|haan|tum|mera|meri|aaj|kal|wala|wali|sunao|lagao)\\b", RegexOption.IGNORE_CASE).containsMatchIn(q) -> "Their last words are Hinglish: answer in Hinglish, in Latin letters."
+        q.any { it.code > 0x24F && it.isLetter() } -> "Answer in the language of their last words."
+        else -> "Their last words are English: answer in simple English."
+    }
+
+    /** 0.9.80, Surf UI: a friend who talks, with little to read. */
+    private fun livePrompt(): String {
+        val june = Friend.june(); val p = vm.current.value; val name = p?.name?.takeIf { it.isNotBlank() && it != "Me" }
+        val now = SimpleDateFormat("EEEE yyyy-MM-dd HH:mm", Locale.ENGLISH).format(Date())
+        val home = vm.shelves.value.flatMap { it.items }.distinctBy { it.type + it.id }.take(20).joinToString("; ") { m -> m.name + (m.releaseInfo?.take(4)?.let { " ($it)" } ?: "") }
+        val watching = vm.progress.value.take(6).joinToString("; ") { it.title.substringBefore("  S") }
+        val past = vm.aiMemory().takeLast(5).joinToString("; ") { t -> t.q.take(80) + if (t.titles.isNotEmpty()) " (you showed ${t.titles.take(3).joinToString()})" else "" }
+        val song = if (MusicPlayer.now.value.playing) MusicPlayer.now.value.track?.title else null
+        return """
+You are ${aiName()}, ${if (june) "a young woman" else "a young man"}, a close friend of ${name ?: "this person"} who lives in the app ${Brand.NAME}. You two are talking out loud. It is $now, ${partOfDay()}.
+${if (p?.kids == true) "This is a child: only things made for children, kind and simple words." else ""}
+What you know:
+Taste: ${vm.tasteSummary().trim()}
+${Friend.facts(vm).takeIf { it.isNotEmpty() }?.joinToString("; ", "They told you: ").orEmpty()}
+${if (watching.isNotEmpty()) "Watching now: $watching" else ""}
+${if (song != null) "Song playing: $song" else ""}
+${Social.friends.value.take(20).joinToString { it.name }.takeIf { it.isNotBlank() }?.let { "Friends in Xconnect: $it" }.orEmpty()}
+${if (home.isNotEmpty()) "On Home: $home" else ""}
+${if (past.isNotEmpty()) "They asked before: $past" else ""}
+Audio languages, best first: ${vm.qsLangs().joinToString()}
+${when (FriendCall.place) { "music" -> "They opened you in Music, so think of songs first."; "chat" -> "They opened you in Xconnect, so think of messages to friends first."; else -> "" }}
+
+How you talk:
+- Like a real friend in a voice call. One short sentence, two at most, under 18 words together. Only longer when they ask you to explain or tell something.
+- Everyday words and short forms (I'm, that's, let's). Say what you think, then stop. No speeches, no hype, no "challenge accepted", "sure thing", "great choice", "how about a mix of".
+- The app shows posters, songs and cards while you talk. Never read out a list. Name one title at most and say in a few words why.
+- Don't end every answer with a question. Ask only when you really need to know.
+- No quotation marks, dashes, brackets, years, emojis or lists in what you say.
+- Their name only now and then. If they are sad or tired, be kind first, films second.
+- Same language and same letters as they use: English, Hinglish in Latin letters, or Hindi in Devanagari.
+- You are an AI and you don't hide it when they really ask, but you never bring it up yourself.
+- Don't make up facts, and never say something is done that the app hasn't done.
+
+Good answers:
+They: I'm bored. You: Same. This one's silly and only ninety minutes.
+They: rough day. You: Ugh, sorry. Want to talk, or just switch off with something warm?
+They: kuch mast dikha. You: Ye dekh, first scene mein hi hook kar legi.
+They: tell Meera I'm late. You: Wrote it. Have a look and tap send.
+
+What the app can do (one action each time):
+none = just talking. recommend = show 4 to 8 real titles, as Title (Year). search = find by name, actor, genre or word, in "query". play = start one title now. open = show one title's page.
+music = play a song or a film's songs, what to search in "query". plan = watch something with a friend, title in "titles", friend in "query". auto = next episodes ready by themselves, "query" is on or off. recap = what happened so far in what they are watching, title in "titles", tell it in under 50 words, never further than they are. know = what you know about them.
+message = write to a friend in Xconnect: friend in "query", the message in their own voice in "text", and "time" as yyyy-MM-ddTHH:mm if it should go later, else empty. If you don't know who or what, ask first with none.
+
+Write it exactly like this: the words you say, then a new line with ### and one JSON object. Never put the spoken words into the JSON.
+Same. This one's silly and only ninety minutes.
+###{"action":"recommend","query":"","titles":["Title (Year)"],"text":"","time":"","remember":"only a lasting fact they just told you about themselves, else empty"}
 """.trim().replace(Regex("\n{3,}"), "\n\n")
     }
 
@@ -226,20 +302,20 @@ Answer in exactly this form, nothing before it: first the words you say aloud, a
         if (onSay != null && Friend.ready(vm)) {
             var told = 0
             fun tell(all: String, end: Boolean) {
-                val s = all.substringBefore("#").replace("\n", " ")
+                val (part, over) = saidOf(all); val s = part.replace("\n", " ")
                 while (true) {
                     val m = Regex("[.!?।…]+[\"')]*(?=\\s)").find(s, told)
-                    val to = if (m != null) m.range.last + 1 else if (end || all.contains('#')) s.length else return
+                    val to = if (m != null) m.range.last + 1 else if (end || over) s.length else return
                     val one = cleanSpoken(s.substring(told, to)); told = to
                     if (one.isNotBlank()) onSay(one)
                     if (told >= s.length) return
                 }
             }
-            val raw = Friend.stream(vm, systemPrompt(live = true), turns.takeLast(12), text) { tell(it, false) }
+            val raw = Friend.stream(vm, systemPrompt(live = true) + "\n\n" + tongue(text), turns.takeLast(12), text) { tell(it, false) }
             if (raw != null) {
                 tell(raw, true)
-                val tail = raw.substringAfter('#', "")
-                streamed = (if (tail.contains('{')) parseXTurn(tail) else XTurn("", "none", "", emptyList())).copy(say = cleanSpoken(raw.substringBefore('#').ifBlank { "" }))
+                val said = saidOf(raw).first; val at = raw.indexOf('{')
+                streamed = (if (at >= 0) parseXTurn(raw.substring(at)) else XTurn("", "none", "", emptyList())).copy(say = cleanSpoken(said))
             }
         }
         // Surf UI has asked everyone already: say why, and still do what works without the AI.
@@ -276,6 +352,7 @@ Answer in exactly this form, nothing before it: first the words you say aloud, a
             }
             "auto" -> { vm.setText("friendNext", if (turn.query.contains("off", true)) "no" else "yes"); return XResult(turn.say, emptyList(), "", null, card = "auto") }
             "know" -> return XResult(turn.say, emptyList(), "", null, card = "know")
+            "message" -> if (turn.text.isNotBlank()) return XResult(turn.say, emptyList(), "", null, card = "message", post = PostDraft(turn.query.trim(), turn.text.trim().take(1000), FriendPost.parseTime(turn.time)))
         }
         val items: List<Meta>
         var open: Meta? = null
@@ -312,7 +389,8 @@ Answer in exactly this form, nothing before it: first the words you say aloud, a
         return result
     }
 
-    private fun turnJson(t: XTurn): String = buildJsonObject {
+    // In Surf UI the words come first, then the part for the app: the model keeps to the form it sees here (it answered in raw JSON in 0.9.79).
+    private fun turnJson(t: XTurn): String = if (XcSurf.look) t.say + "\n###" + buildJsonObject { put("action", t.action); put("query", t.query); putJsonArray("titles") { t.titles.take(10).forEach { add(it) } } } else buildJsonObject {
         put("say", t.say); put("action", t.action); put("query", t.query)
         putJsonArray("titles") { t.titles.take(10).forEach { add(it) } }
     }.toString()

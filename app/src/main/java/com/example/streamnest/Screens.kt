@@ -496,6 +496,10 @@ fun App(vm: AppViewModel = viewModel()) {
         // The AI card: over any screen (the wake word can call it during a movie). Playing a title leaves the player.
         // A question from the search or a film's page. On top of that page too (it used to open behind it).
         val voiceAsk by VoiceAskBus.pending.collectAsState()
+        val called by FriendCall.wants.collectAsState()
+        LaunchedEffect(called) { if (called) { FriendCall.wants.value = false; voiceOpen = true } }
+        DisposableEffect(profile != null) { FriendCall.host = profile != null; onDispose { FriendCall.host = false } }
+        LaunchedEffect(profile?.id) { if (profile != null && !BuildConfig.IS_TV) { delay(8_000); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { FriendPost.due(vm.appContext) } } } }
         if (profile != null) voiceAsk?.let { said -> key(said) { VoiceAssistant(vm, onClose = { VoiceAskBus.pending.value = null }, onOpen = { VoiceAskBus.pending.value = null; open(it) }, firstAsk = said) } }
         if (profile != null && voiceOpen) VoiceAssistant(vm, onClose = { voiceOpen = false; AiPlayerBus.unduck() }, onOpen = { m ->
             voiceOpen = false

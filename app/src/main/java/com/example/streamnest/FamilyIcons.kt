@@ -48,11 +48,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * Any logo for any app of the family (phones). Xstream itself: the launcher aliases of [AppIcons]. Xconnect and Xpress: the same
- * aliases again with "Xc" / "Xp" in front (brand manifest), plus their home-screen shortcuts. Music has only its shortcut.
+ * aliases again with "Xc" / "Xp" in front (brand manifest), plus their home-screen shortcuts. Music the same since 0.9.80 ("Mu"): a launcher entry has no small Xstream logo on it, a pinned shortcut always has.
  */
 enum class FamApp(val key: String, val label: String, val own: String, val prefix: String, val launcher: String?) {
     MAIN("main", Brand.NAME, AppIcons.OWN, "", null),
-    MUSIC("music", "Music", if (Brand.X_FIRST) "phones" else "vinyl", "", null),
+    MUSIC("music", "Music", if (Brand.X_FIRST) "phones" else "vinyl", "Mu", if (Brand.X_FIRST) "MusicLauncher" else null),
     XPRESS("xpress", "Xpress", "videos", "Xp", "XpressLauncher"),
     XCONNECT("xconnect", "Xconnect", "chatgold", "Xc", "XconnectLauncher"),
 }
@@ -162,6 +162,8 @@ fun FamilyIconPicker() {
             }
             Text("Your phone may take a few seconds to show a new logo. If an icon leaves the home screen, add it again from the app list.",
                 Modifier.padding(top = 14.dp, start = 4.dp, end = 4.dp), fontSize = 12.sp, color = Muted)
+            Text("A small ${Brand.NAME} logo on an icon? Your phone adds it to shortcuts. Take that icon off your home screen, then hold the app in your app list and drag it out: it stays clean.",
+                Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp), fontSize = 12.sp, color = Muted)
             if (remember(tick) { FamilyIcons.changed(ctx) }) OutlinedButton({ reset = true }, Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))) { Text("Reset all logos", color = Color.White, fontWeight = FontWeight.SemiBold) }
         }

@@ -119,6 +119,7 @@ object LookAhead {
         job?.cancel(); last = key; only = null
         job = vm.viewModelScope.launch {
             kotlinx.coroutines.delay(restMs)
+            AfterPlayer.settled()
             for ((m, id) in todo) {
                 AppFront.await()
                 if (PlayingSrc.open > 0 || only != null) return@launch

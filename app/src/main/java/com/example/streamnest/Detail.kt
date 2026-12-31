@@ -237,6 +237,7 @@ fun DetailScreen(
     // 0.9.10 (askAhead): the next 3 unwatched episodes after the Play target + the first 2 of the open season are asked ahead.
     if (Feature.askAhead && !BuildConfig.IS_TV && meta.type == "series") LaunchedEffect(playTarget.target.videoId, season, episodes.size) {
         if (episodes.isEmpty()) return@LaunchedEffect
+        AfterPlayer.settled()
         kotlinx.coroutines.delay(2_000)   // the page's own preparing goes first
         val at = episodes.indexOfFirst { it.id == playTarget.target.videoId }
         val next = if (at < 0) emptyList() else episodes.drop(at + 1)
@@ -251,6 +252,7 @@ fun DetailScreen(
     val instantOn = !external && (quick || autoMode != "manual")
     LaunchedEffect(playTarget.target.videoId, quick, level) {
         AppFront.await()
+        AfterPlayer.settled()   // just back from the video: the page first
         // CNCVerse (Vegamovies…) is asked from the moment the page opens, alongside MovieBox: its server needs time to
         // collect the links, so they are there for the HD upgrade once the video plays.
         SlowAddons.watch(vm, meta.type, playTarget.target.videoId)
@@ -267,6 +269,7 @@ fun DetailScreen(
     // can ready the 4K file the moment the first picture of Quick Play is on.
     LaunchedEffect(playTarget.target.videoId) {
         if (!vm.pluginMode()) return@LaunchedEffect
+        AfterPlayer.settled()
         PluginSources.noteMeta(meta)
         val names = vm.qs4kNames()
         if (names.isNotEmpty()) runCatching { vm.streamsFlow(meta.type, playTarget.target.videoId, only = names).collect { } }

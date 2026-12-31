@@ -50,12 +50,13 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
     @androidx.compose.runtime.Composable
     private fun Content(gate: Boolean) {
         var opened by rememberSaveable { mutableStateOf(false) }
+        var under by rememberSaveable { mutableStateOf(false) }
         var picked by rememberSaveable { mutableStateOf(!gate && !(BuildConfig.SMOKE && intent.getBooleanExtra("pick", false))) }   // "pick": the emulator check looks at the profile page too
         var switching by rememberSaveable { mutableStateOf(false) }
         var start by androidx.compose.runtime.remember { mutableStateOf<XpItem?>(null) }
         Box(Modifier.fillMaxSize().background(XpBg)) {
             when {
-                !opened -> XpressOpening { opened = true }
+                !opened && !under -> {}
                 !picked -> {
                     // Xstream's own profile page. The choice is remembered for Xpress alone: Xstream keeps its own last profile.
                     val vm = viewModel<AppViewModel>()
@@ -68,7 +69,7 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
                         val p = if (switching) null else vm.profiles.value.firstOrNull { it.id == id }?.takeIf { !ProfileLock.hasPin(it.id) }
                         if (p != null) { vm.selectProfile(p); done(p.id); if (BuildConfig.SMOKE) vm.setText("liquid", "surf"); picked = true } else ready = true
                     }
-                    if (ready) HorizonWhoIsWatching(vm, active = true, onPicked = { done(vm.current.value?.id); switching = false; picked = true }, onPlay = {}, onOpen = {}, xpress = true, onVideo = { start = it })
+                    if (ready) HorizonWhoIsWatching(vm, active = opened, onPicked = { done(vm.current.value?.id); switching = false; picked = true }, onPlay = {}, onOpen = {}, xpress = true, onVideo = { start = it })
                 }
                 !gate -> WithBar(viewModel<AppViewModel>(), Surf.XPRESS, "xpress") { XpressApp("smoke", "Test", null) { finish() } }
                 else -> {
@@ -77,7 +78,8 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
                     WithBar(vm, Surf.XPRESS, "xpress") { XpressApp(p?.id ?: XpressProfile.last(this@XpressActivity) ?: "p1", p?.name ?: "You", vm, start = start, onStarted = { start = null }, onSwitch = { switching = true; picked = false }) { finish() } }
                 }
             }
-            ProfileLockDialog()
+            if (!opened) XpressOpening({ under = true }) { opened = true }
+            if (opened) ProfileLockDialog()
             SnackHost()
         }
     }

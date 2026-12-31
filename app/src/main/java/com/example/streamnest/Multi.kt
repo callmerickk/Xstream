@@ -34,6 +34,8 @@ object Multi {
             .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 80; maxRequestsPerHost = MAX + 4 })
             .readTimeout(30, TimeUnit.SECONDS).callTimeout(0, TimeUnit.SECONDS).build().also { base = b; made = it }
     }
+    /** The video is closed: its open connections go too, away from the screen's thread. */
+    fun rest() { val h = made ?: return; Thread({ runCatching { h.connectionPool.evictAll() } }, "multi-rest").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start() }
     private val cap = ConcurrentHashMap<String, Int>()
     private fun hostOf(url: String) = runCatching { android.net.Uri.parse(url).host }.getOrNull().orEmpty()
     fun cap(url: String): Int { val h = hostOf(url); return if (h.contains("pixeldrain")) 2 else cap[h] ?: MAX }

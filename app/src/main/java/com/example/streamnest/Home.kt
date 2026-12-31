@@ -1431,7 +1431,7 @@ private fun FloatingFilters(
             }
             Icon(Icons.Default.KeyboardArrowUp, "Back to top", Modifier.clip(CircleShape).clickable(onClick = onTop).padding(horizontal = 8.dp, vertical = 10.dp).size(24.dp))
         }
-        Box(Modifier.align(Alignment.CenterEnd).tourTarget("ai")) { if (Surf.on(vm.texts.collectAsStateWithLifecycle().value)) FriendButton(Modifier.graphicsLayer { val v = hide.value; translationY = v * 150.dp.toPx(); alpha = if (v >= 0.999f) 0f else 1f - v }, onAi) else AiOrbButton(vm, 52.dp, hide, onAi) }
+        Box(Modifier.align(Alignment.CenterEnd).tourTarget("ai")) { if (Surf.on(vm.texts.collectAsStateWithLifecycle().value)) Box(Modifier.size(62.dp).wrapContentSize(Alignment.BottomEnd, unbounded = true)) { FriendWindow(Modifier.graphicsLayer { val v = hide.value; translationY = v * 210.dp.toPx(); alpha = if (v >= 0.999f) 0f else 1f - v; compositingStrategy = CompositingStrategy.ModulateAlpha }, onAi) } else AiOrbButton(vm, 52.dp, hide, onAi) }
         // AIDEN wakes up when the app opens: slides out of the button, says hello, and goes back to sleep.
         Box(Modifier.align(Alignment.CenterEnd).padding(end = 56.dp).offset(y = (-58).dp)) { AidenWake(vm, onAi) }
     }

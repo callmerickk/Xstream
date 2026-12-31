@@ -98,7 +98,7 @@ object Friend {
         fun failed(who: String, e: Exception) { if (why.isEmpty()) why = "net"; ActLog.add("AI", "$who: ${e.javaClass.simpleName}") }
         suspend fun provider(p: AiProvider, key: String, model: String): String? = try {
             val body = buildJsonObject {
-                put("model", model); put("temperature", 0.7); put("stream", true); put("max_tokens", 900)
+                put("model", model); put("temperature", 0.85); put("stream", true); put("max_tokens", 900)
                 if (p.id == "groq" && model.contains("gpt-oss")) put("reasoning_effort", "low")
                 talk()
             }
@@ -221,5 +221,8 @@ internal class Visemes(text: String) {
         w[text.length] = t; at = a.toIntArray(); shape = s.toTypedArray(); total = t; when_ = w
     }
     fun timeOf(i: Int) = when_[i.coerceIn(0, when_.size - 1)]
-    fun mouth(t: Float): String { if (t < 0f || t > total) return ""; var i = at.binarySearch(t.toInt()).let { if (it < 0) -it - 2 else it }; while (i >= 0) { shape.getOrNull(i)?.let { return it }; i-- }; return "" }
+    /** The letter that is being said at [t]. */
+    fun letterAt(t: Float): Float { if (at.isEmpty()) return 0f; val i = at.binarySearch(t.toInt()).let { if (it < 0) -it - 2 else it }.coerceIn(0, at.size - 1); val a = at[i]; val b = if (i + 1 < at.size) at[i + 1] else total; return i + ((t - a) / (b - a).coerceAtLeast(1)).coerceIn(0f, 1f) }
+    /** The voice can be slower than the estimate: the mouth goes on with the last words until the voice really stops. */
+    fun mouth(t0: Float): String { if (t0 < 0f || total < 200) return ""; val back = minOf(1_500, total - 60); val t = if (t0 < total - 300) t0 else (total - 300 - back) + ((t0 - (total - 300 - back)) % back).let { if (it < 0) 0f else it }; var i = at.binarySearch(t.toInt()).let { if (it < 0) -it - 2 else it }; while (i >= 0) { shape.getOrNull(i)?.let { return it }; i-- }; return "" }
 }

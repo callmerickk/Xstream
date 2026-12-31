@@ -14,7 +14,7 @@ A, B = "        <!-- FAMILY-ICONS start (tools/family-icons.py) -->\n", "       
 s = open(F).read()
 if A in s: s = s[:s.index(A)] + s[s.index(B) + len(B):]
 # Each app's own logo is on the entry that was always there (IconSignalX, XpressLauncher, XconnectLauncher): no alias of its own.
-OWN, XP, XC = "carousel", "videos", "chatgold"
+OWN, XP, XC, MU = "carousel", "videos", "chatgold", "phones"
 pic = {i: m for i, _, m in NEW}
 out = f"""        <activity-alias android:name="com.example.streamnest.IconSignalX" android:targetActivity="com.example.streamnest.MainActivity"
             android:icon="@mipmap/{pic[OWN]}" android:roundIcon="@mipmap/{pic[OWN]}" tools:replace="android:icon,android:roundIcon" />
@@ -23,7 +23,8 @@ out += alias("IconSignalOwn", "MainActivity", "@string/app_name", "ic_launcher_s
 out += "".join(alias(n, "MainActivity", "@string/app_name", m) for i, n, m in NEW if i != OWN)
 out += "".join(alias("Xp" + n, "XpressActivity", "Xpress", m) for i, n, m in CLASSIC + NEW if i != XP)
 out += "".join(alias("Xc" + n, "XconnectActivity", "Xconnect", m) for i, n, m in CLASSIC + NEW if i != XC)
-for own, i in (("XpressLauncher", XP), ("XconnectLauncher", XC)):
+out += "".join(alias("Mu" + n, "MusicActivity", "${brandName} Music", m) for i, n, m in CLASSIC + NEW if i != MU)
+for own, i in (("XpressLauncher", XP), ("XconnectLauncher", XC), ("MusicLauncher", MU)):
     a = s.index("streamnest." + own); b = s.index(">", a)
     s = s[:a] + re.sub(r'(android:(?:icon|roundIcon)=")@mipmap/\w+', lambda k: k.group(1) + "@mipmap/" + pic[i], s[a:b]) + s[b:]
 i = s.index("    </application>")

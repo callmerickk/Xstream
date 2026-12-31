@@ -271,6 +271,7 @@ private fun SurfPage(title: String?, nav: MusicNav, state: LazyListState, tint: 
                     } else Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
                 }
                 extra()
+                FriendHere("music")
                 XpRoundIcon(Icons.Default.Search, "Search") { nav.push(MPage.Search) }
             }
             // See all: grows out of its own button.

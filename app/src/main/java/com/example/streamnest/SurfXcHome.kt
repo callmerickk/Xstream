@@ -260,6 +260,7 @@ internal fun SurfChats(
                 if (archived) { XcGlassIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") { onArchived(false) }; Spacer(Modifier.width(12.dp)); Text("Archived", Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = Color.White) }
                 else {
                     Box(Modifier.weight(1f)) { Box(Modifier.graphicsLayer { val z = 1f - 0.24f * fold(); scaleX = z; scaleY = z; transformOrigin = TransformOrigin(0f, 0.5f) }) { XcBrand(31.sp) } }
+                    com.example.streamnest.FriendHere("chat")
                     XcGlassIcon(Icons.Outlined.Search, "Search") { finding = !finding; if (!finding) onQuery("") }
                     Spacer(Modifier.width(9.dp))
                     XcGlassIcon(Icons.Filled.Add, "New", Modifier.surfSource(panels, "xcNew")) {

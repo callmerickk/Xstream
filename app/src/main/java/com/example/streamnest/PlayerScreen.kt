@@ -714,7 +714,7 @@ fun PlayerScreen(
     LaunchedEffect(firstFrame) { if (firstFrame && Feature.cloudPrep) now?.let { n -> CloudPrep.good(vm, type, p.key, n.url, n.addon, PlayTiming.sinceStartMs()) } }
     var status by remember { mutableStateOf(if (p.url.isBlank() && pre == null) "Finding stream source" else "Buffering…") }
     var failure by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(Unit) { TrailerHold.on.value = true; onDispose { TrailerHold.on.value = false } }
+    DisposableEffect(Unit) { TrailerHold.on.value = true; onDispose { } }   // AfterPlayer lets the trailers go on
     // 0.9.77: the title playing keeps its source searches when another title page opens.
     DisposableEffect(p.key) { PluginSources.playingKey = p.key; onDispose { if (PluginSources.playingKey == p.key) PluginSources.playingKey = null } }
     LaunchedEffect(Unit) { SourceHealth.init(ctx) }
@@ -1144,7 +1144,7 @@ fun PlayerScreen(
         (langFit(c) == LangLock.Fit.UNKNOWN && now?.url?.let { itemFor(it) }?.languagesOrOriginal() == c.languagesOrOriginal())
 
     LaunchedEffect(now) { now?.let { n -> PlayingSrc.url = n.url; PlayingSrc.source = n.source; PlayingSrc.addon = n.addon } }
-    DisposableEffect(Unit) { PlayingSrc.open++; PlayingSrc.count++; onDispose { PlayingSrc.open-- } }
+    DisposableEffect(Unit) { PlayingSrc.open++; PlayingSrc.count++; onDispose { PlayingSrc.open--; if (PlayingSrc.open == 0) AfterPlayer.left() } }
     // 0.9.7: per-play data line when the player closes; a hand-picked stream's head saving stops with it.
     DisposableEffect(Unit) {
         if (Feature.dataDiet && !BuildConfig.IS_TV) DataDiet.beginPlay(p.title)

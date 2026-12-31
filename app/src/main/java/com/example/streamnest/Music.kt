@@ -79,7 +79,13 @@ class MusicService : MediaSessionService() {
             spec.withUri(Uri.parse(url))
         }
         // FFmpeg audio decoders too (FLAC / ALAC / Opus files play on every phone).
-        val renderers = FfRenderers(ctx)
+        // 0.9.80: about a second of sound is always ready. Unlocking the phone wakes the whole screen at once, and with a quarter of a
+        // second the music stuttered.
+        val renderers = object : FfRenderers(ctx) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioTrackBufferSizeProvider(androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder().setMinPcmBufferDurationUs(900_000).setMaxPcmBufferDurationUs(1_400_000).build()).build()
+        }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val player = ExoPlayer.Builder(ctx, renderers)
             // "ytmpd://track/<id>": a song with a video, as one DASH manifest made on the spot (see YtDirect.dashManifest).

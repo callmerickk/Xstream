@@ -65,7 +65,7 @@ class GuideScene(val title: String, val words: String, val secs: Float, val draw
 class GuideFilm(val version: Int, val scenes: List<GuideScene>)
 
 object GuideFilms {
-    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141))
+    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141), GuideFilm(142, film142))
     var show by mutableStateOf(false); private set
     private fun sp(ctx: Context) = ctx.getSharedPreferences("guideFilm", Context.MODE_PRIVATE)
     fun due(ctx: Context) = all.maxOf { it.version }.let { it <= BuildConfig.VERSION_CODE && sp(ctx).getInt("seen", 0) < it }
@@ -87,7 +87,7 @@ fun GuideGate(ready: Boolean) {
 private fun GuidePlayer(film: GuideFilm, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val words = rememberTextMeasurer(cacheSize = 64)
-    val logos = remember { FamApp.entries.map { a -> runCatching { androidx.core.content.ContextCompat.getDrawable(ctx, AppIcons.pictures.first { it.id == a.own }.res)?.toBitmap(256, 256)?.asImageBitmap() }.getOrNull() } + listOf(R.drawable.friend_a_face, R.drawable.friend_j_face).map { r -> runCatching { android.graphics.BitmapFactory.decodeResource(ctx.resources, r).asImageBitmap() }.getOrNull() } }
+    val logos = remember { FamApp.entries.map { a -> runCatching { androidx.core.content.ContextCompat.getDrawable(ctx, AppIcons.pictures.first { it.id == a.own }.res)?.toBitmap(256, 256)?.asImageBitmap() }.getOrNull() } + listOf(R.drawable.friend_a_face, R.drawable.friend_j_face, R.drawable.fw_a_grin, R.drawable.fw_a_body, R.drawable.fw_a_arm1).map { r -> runCatching { android.graphics.BitmapFactory.decodeResource(ctx.resources, r, android.graphics.BitmapFactory.Options().apply { inScaled = false }).asImageBitmap() }.getOrNull() } }
     var i by remember { mutableIntStateOf(0) }
     var t by remember { mutableFloatStateOf(0f) }
     var hold by remember { mutableStateOf(false) }

@@ -13,6 +13,21 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.80", "31 Dec 2026", "Aiden and June at the window", listOf(
+        "Aiden and June live in a round window on Home. The frame is hard: they bump into it and only come out where they fit.",
+        "They wave, blow you a kiss, look around and sometimes doze off. Push them with your finger and the frame still stops them.",
+        "Open them and they are busy: typing, reading or on a call. They put it away and look up at you.",
+        "They talk like a friend now: short, simple sentences, and no more code or quotation marks on the screen.",
+        "Their words rise letter by letter with the voice, like the lyrics in Music, one short line at a time. The lips move until the voice stops.",
+        "More to see, less to read: posters come up while they talk, and the one they name steps forward.",
+        "Ask them to write to a friend in Xconnect, now or later. You see the message first and tap to send it.",
+        "Find them in Music and Xconnect too: tap the small face at the top.",
+        "Xconnect, Xpress and Music have clean icons of their own in your app list, without the small Xstream logo.",
+        "The openings don't stop half way any more when the name comes in.",
+        "Music: Next fades like the end of a song. The old song goes on softly until the new one sounds, with no hole between them.",
+        "Music keeps playing smoothly when you unlock the phone.",
+        "Coming back from a video is smooth: the page comes first, and searching for links starts a moment later.",
+    )),
     Release("0.9.79", "31 Dec 2026", "Aiden and June answer again", listOf(
         "Aiden and June answer again, and faster: they ask Groq directly, and if it is busy or can't be reached, the next one answers.",
         "They hear you with their own ear. Tap once when you are done talking.",
@@ -1032,6 +1047,21 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.80", "31 Dec 2026", "Aiden and June at the window", listOf(
+        "Aiden and June live in a round window on Home. The frame is hard: they bump into it and only come out where they fit.",
+        "They wave, blow you a kiss, look around and sometimes doze off. Push them with your finger and the frame still stops them.",
+        "Open them and they are busy: typing, reading or on a call. They put it away and look up at you.",
+        "They talk like a friend now: short, simple sentences, and no more code or quotation marks on the screen.",
+        "Their words rise letter by letter with the voice, like the lyrics in Music, one short line at a time. The lips move until the voice stops.",
+        "More to see, less to read: posters come up while they talk, and the one they name steps forward.",
+        "Ask them to write to a friend in Xconnect, now or later. You see the message first and tap to send it.",
+        "Find them in Music and Xconnect too: tap the small face at the top.",
+        "Xconnect, Xpress and Music have clean icons of their own in your app list, without the small Xstream logo.",
+        "The openings don't stop half way any more when the name comes in.",
+        "Music: Next fades like the end of a song. The old song goes on softly until the new one sounds, with no hole between them.",
+        "Music keeps playing smoothly when you unlock the phone.",
+        "Coming back from a video is smooth: the page comes first, and searching for links starts a moment later.",
+    )),
     Release("0.9.79", "31 Dec 2026", "Aiden and June answer again", listOf(
         "Aiden and June answer again, and faster: they ask Groq directly, and if it is busy or can't be reached, the next one answers.",
         "They hear you with their own ear. Tap once when you are done talking.",

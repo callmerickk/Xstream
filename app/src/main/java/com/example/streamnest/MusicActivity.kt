@@ -100,10 +100,12 @@ class MusicActivity : ComponentActivity() {
                     runCatching { YtMusic.home() }
                 }
 
+                var under by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                 when {
-                    !openingDone -> MusicOpening { openingDone = true }
+                    !openingDone && !under -> {}
                     // 0.9.14: today's Xstream profile page (Horizon), music themed: the profile's recent songs above the profiles.
-                    !picked && !skipIntro -> HorizonWhoIsWatching(vm, active = true, onPicked = {
+                    !picked && !skipIntro -> HorizonWhoIsWatching(vm, active = openingDone, onPicked = {
                         picked = true
                         vm.current.value?.id?.let { id -> scope.launch { MusicLibraryStore.open(this@MusicActivity, id) } }
                     }, onPlay = {}, onOpen = {}, music = true, onSong = { list, i ->
@@ -125,6 +127,8 @@ class MusicActivity : ComponentActivity() {
                         // Surf UI: the same bar as in Xstream, with the X to go anywhere else.
                         if (current != null && Surf.on(texts)) WithBar(vm, Surf.MUSIC, "music", body) else body()
                     }
+                }
+                if (!openingDone) MusicOpening({ under = true }) { openingDone = true }
                 }
                 SnackHost()   // 0.9.39: "Couldn't play …" is shown in Music too
             } }
@@ -173,8 +177,8 @@ fun XMusicMark(size: Dp, withNote: Boolean = false, modifier: Modifier = Modifie
  * under "eam" in a serif italic, then the logo's red X zooms toward you into the profile picker.
  */
 @Composable
-private fun MusicOpening(onDone: () -> Unit) {
-    if (XcSurf.look) { SurfOpening(FamApp.MUSIC, onDone = onDone); return }
+private fun MusicOpening(onLanded: () -> Unit = {}, onDone: () -> Unit) {
+    if (XcSurf.look) { SurfOpening(FamApp.MUSIC, onLanded, onDone); return }
     if (Feature.musicLogo2) { MusicLogoOpening(onDone); return }   // Music prompt 4: Xstream-style opening with the new logo
     val mark = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }

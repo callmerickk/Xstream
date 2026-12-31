@@ -184,7 +184,7 @@ object AiPlayerBus {
 
 internal enum class XState { Idle, Listening, Thinking, Speaking }
 
-internal class ChatLine(val id: Long, val user: Boolean, val text: String, val items: List<Meta> = emptyList(), val rowTitle: String = "", val card: String = "", val songs: List<YtmItem> = emptyList())
+internal class ChatLine(val id: Long, val user: Boolean, val text: String, val items: List<Meta> = emptyList(), val rowTitle: String = "", val card: String = "", val songs: List<YtmItem> = emptyList(), val post: PostDraft? = null)
 
 /** Kept for compatibility: X now says hello every time you open it. */
 private var greetedThisSession = false
@@ -215,6 +215,15 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
     var rangeSeen by mutableStateOf(false)
     val speechRate: Float get() = (vm.store("aiVoiceRate")?.toFloatOrNull() ?: 0.96f).coerceIn(0.7f, 1.3f)
     val revealed = HashSet<Long>()
+    /** How much faster this voice is than our estimate; learned from every sentence it says. */
+    var pace = Pace.of ?: speechRate
+    private object Pace { @Volatile var of: Float? = null }
+    private val texts = HashMap<String, String>(); private var clockId = ""; private var clockAt = 0L
+    private fun learned(id: String?) {
+        val t = texts.remove(id ?: return) ?: return; if (id != clockId || clockAt == 0L || t.length < 12) return
+        val real = android.os.SystemClock.elapsedRealtime() - clockAt; if (real < 400) return
+        val k = (Visemes(t).total.toFloat() / real).coerceIn(0.55f, 1.9f); pace = if (Pace.of == null) k else pace * 0.5f + k * 0.5f; Pace.of = pace
+    }
 
     var onOpen: (Meta) -> Unit = {}
     var requestMic: () -> Unit = {}
@@ -235,7 +244,8 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
     private var utt: String? = null
     /** 0.9.78: an answer said in pieces: where each piece begins in the line, and whether more is coming. */
     private val pieces = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    private var more = false
+    var more by mutableStateOf(false)
+        private set
     /** The word being said starts at this letter, since this moment (the mouth follows it). */
     var spokenFrom by mutableIntStateOf(0)
     var spokenSince by mutableLongStateOf(0L)
@@ -294,8 +304,8 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
             runCatching { t.setSpeechRate((vm.store("aiVoiceRate")?.toFloatOrNull() ?: if (surfOn) 1.02f else 0.96f).coerceIn(0.7f, 1.3f)); t.setPitch(1.0f) }
             runCatching {
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) { main.post { if (utteranceId != null && (utteranceId == utt || pieces.containsKey(utteranceId))) { val n = android.os.SystemClock.elapsedRealtime(); if (speechStartedAt == 0L) speechStartedAt = n; spokenFrom = pieces[utteranceId] ?: 0; spokenSince = n; if (surfOn) state = XState.Speaking } } }
-                    override fun onDone(utteranceId: String?) { main.post { if (utteranceId != null && utteranceId == utt) { if (more) { spokenSince = 0L; state = XState.Thinking; restless = true } else afterSpeech() } } }
+                    override fun onStart(utteranceId: String?) { main.post { if (utteranceId != null && (utteranceId == utt || pieces.containsKey(utteranceId))) { val n = android.os.SystemClock.elapsedRealtime(); clockId = utteranceId; clockAt = n; if (speechStartedAt == 0L) speechStartedAt = n; spokenFrom = pieces[utteranceId] ?: 0; spokenSince = n; if (surfOn) state = XState.Speaking } } }
+                    override fun onDone(utteranceId: String?) { main.post { learned(utteranceId); if (utteranceId != null && utteranceId == utt) { if (more) { spokenSince = 0L; state = XState.Thinking; restless = true } else afterSpeech() } } }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) { main.post { if (utteranceId != null && utteranceId == utt) afterSpeech() } }
                     override fun onError(utteranceId: String?, errorCode: Int) { main.post { if (utteranceId != null && utteranceId == utt) afterSpeech() } }
@@ -523,17 +533,17 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
             if (pieceLine >= 0L) {
                 kotlinx.coroutines.yield()
                 val i = lines.indexOfFirst { it.id == pieceLine }
-                if (i >= 0) lines[i] = lines[i].let { ChatLine(it.id, false, it.text, r.items, r.rowTitle, r.card, r.songs) }
+                if (i >= 0) lines[i] = lines[i].let { ChatLine(it.id, false, it.text, r.items, r.rowTitle, r.card, r.songs, r.post) }
                 did(r)
                 closeAfterSpeech = r.closeAfter; pendingOpen = r.open; pendingPlay = if (r.open != null && r.play) (r.episode ?: "") else null
                 more = false; pieceLine = -1L
-                if (restless || utt == null) { restless = false; if (utt != null) afterSpeech() else { state = XState.Idle; postAfter(700) { finishTurn() } } }
+                if (restless || utt == null) { restless = false; if (utt != null) afterSpeech() else { state = XState.Idle; postAfter(if (surfOn) 900L + (lines.lastOrNull { !it.user }?.text?.length ?: 0) * 30L else 700L) { finishTurn() } } }
                 return@launch
             }
             // The bubble shows exactly the words the voice says (same text), so they can light up together.
             val say = humanize(r.say)
             val id = addLine(false, say, r.items, r.rowTitle)
-            if (r.card.isNotEmpty()) { val i = lines.lastIndex; lines[i] = ChatLine(id, false, say, r.items, r.rowTitle, r.card, r.songs) }
+            if (r.card.isNotEmpty()) { val i = lines.lastIndex; lines[i] = ChatLine(id, false, say, r.items, r.rowTitle, r.card, r.songs, r.post) }
             did(r)
             closeAfterSpeech = r.closeAfter
             speak(id, say, r.open, if (r.play) (r.episode ?: "") else null)
@@ -556,7 +566,7 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
         if (!voiceOut || t == null || !ttsReady) { state = XState.Speaking; return }
         if (first) pickVoice(t, hasDevanagari(text))
         val id = "p_${System.nanoTime()}"
-        pieces[id] = at
+        pieces[id] = at; texts[id] = text
         if (runCatching { t.speak(text, if (first) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), id) }.getOrDefault(TextToSpeech.ERROR) == TextToSpeech.SUCCESS) { utt = id; speakingId = pieceLine; restless = false; if (state != XState.Speaking) state = XState.Speaking }
     }
 
@@ -597,6 +607,9 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
     // ── speaking ──
 
     private fun greet() {
+        // Surf UI: they put away what they were doing first.
+        val w = if (surfOn) FriendBusy.until - android.os.SystemClock.elapsedRealtime() else 0L
+        if (w > 0) { postAfter(w) { if (state == XState.Idle) greet() }; return }
         greetedThisSession = true
         val name = vm.current.value?.name?.trim()?.takeIf { it.isNotBlank() && it != "Me" }
         val n = name?.let { " $it" } ?: ""
@@ -640,7 +653,7 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
         speechStartedAt = 0L
         rangeSeen = false
         pieces.clear(); more = false; pieceLine = -1L; spokenFrom = 0; spokenSince = 0L
-        speakingId = lineId
+        speakingId = lineId; texts.clear(); texts[id] = spoken
         state = XState.Speaking
         val res = try { t.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), id) } catch (e: Exception) { TextToSpeech.ERROR }
         if (res != TextToSpeech.SUCCESS) {

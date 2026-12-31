@@ -12,6 +12,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -84,47 +85,65 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
 
     private fun out(go: () -> Unit) {
         val before = pending
-        if (before != null) { pending = null; stopMainRamp(); before(); go(); return }   // tapped again: no waiting
+        if (before != null) {
+            // Tapped again. Surf UI: one more song further, still in the same fade; else without waiting.
+            if (SurfTune.on && tail != null) { pending = { before(); go() }; return }
+            pending = null; stopMainRamp(); before(); go(); return
+        }
         if (!on() || !main.isPlaying || phase == 3) { go(); return }
         if (SurfTune.on) { blend(go); return }
         pending = go
         rampMain(0f, 260) { pending?.let { pending = null; it() } }
     }
 
+    /** The old song has been handed over and waits, a little softer, until the new one can really be heard. */
+    private var holding = false
+    /** From a tap on Next to the sound of the second player (learned, like [lag]). */
+    private var skipLag = 700L
+
     /**
-     * Surf UI: the song you leave plays on and fades slowly while the next one comes in under it (2.4 s together). The
-     * second player takes over the old song first; if it isn't ready in 0.45 s, the old one fades out a little faster.
+     * Surf UI: the song you leave plays on and fades slowly while the next one comes in under it. A second player takes the old
+     * song over. 0.9.80: it says it plays long before it is heard (~0.7 s), so the old song stopped, and its end came back over
+     * the new one. Now it is taken over only when it really sounds, at the same place in the song; the main player goes on until
+     * then. And the end is held until the new song sounds, so there is no hole between them.
      */
     private fun blend(go: () -> Unit) {
         val item = main.currentMediaItem
-        if (item == null || main.duration - main.currentPosition < 4_000L) { pending = go; rampMain(0f, 420) { pending?.let { pending = null; it() } }; return }
-        dropTail(); phase = 0
+        if (item == null || main.duration - main.currentPosition < 6_000L) { pending = go; rampMain(0f, 700) { pending?.let { pending = null; it() } }; return }
+        dropTail(); phase = 0; holding = false
+        var at = main.currentPosition + skipLag
         val t = runCatching { make().apply {
             audioSessionId = main.audioSessionId; playbackParameters = main.playbackParameters; volume = 0f
-            setMediaItem(item, main.currentPosition + 220L); playWhenReady = true; prepare()
+            setMediaItem(item, at); playWhenReady = true; prepare()
         } }.getOrNull()
-        tail = t
-        pending = go
-        val from = SystemClock.elapsedRealtime()
+        tail = t; pending = go
+        // You hear at once that the tap counted.
+        rampMain(0.62f, 900)
+        val from = SystemClock.elapsedRealtime(); var moved = 0
         val r = object : Runnable { override fun run() {
-            if (pending == null) return   // tapped again meanwhile
-            when {
-                t != null && t.isPlaying && t.playbackState == Player.STATE_READY -> {
-                    pending = null; phase = 3; crossing = true
-                    t.volume = 1f; stopMainRamp(); main.volume = 0f
-                    go()
-                    ramp(1f, 0f, BLEND, { v -> tail?.volume = v }, { tailRamp = it }) { dropTail(); if (phase == 3) phase = 0 }
-                    // There was no next song after all: the old one stays.
-                    h.postDelayed({ if (crossing) { crossing = false; dropTail(); phase = 0; rampMain(1f, 300) } }, 1_800L)
-                }
-                SystemClock.elapsedRealtime() - from > 450L -> { dropTail(); rampMain(0f, 420) { pending?.let { pending = null; it() } } }
-                else -> h.postDelayed(this, 16)
-            }
+            if (pending == null || tail !== t) return
+            val took = SystemClock.elapsedRealtime() - from
+            if (t != null && t.isPlaying && t.currentPosition > at + 40L) {
+                val behind = main.currentPosition - t.currentPosition
+                if (moved == 0) skipLag = (skipLag + behind).coerceIn(200L, 1_600L)
+                if (abs(behind) > 45L && moved < 2 && took < 1_500L) { moved++; at = main.currentPosition + 140L; t.seekTo(at); h.postDelayed(this, 12); return }
+                val act = pending; pending = null; phase = 3; crossing = true; holding = true
+                val v = main.volume; stopMainRamp(); t.volume = v; main.volume = 0f
+                MusicLog.add("fade: next, handed over after $took ms, $behind ms apart")
+                act?.invoke()
+                ramp(v, v * 0.7f, 3_500L, { x -> tail?.volume = x }, { tailRamp = it }) {}
+                // The new song doesn't come (no internet): the old one goes out by itself.
+                h.postDelayed({ if (holding && tail === t) { holding = false; letGo(1_500L) } }, 6_000L)
+                // There was no next song after all: the old one stays.
+                h.postDelayed({ if (crossing) { crossing = false; holding = false; dropTail(); phase = 0; rampMain(1f, 300) } }, 1_800L)
+            } else if (took > 2_200L || t == null) { dropTail(); rampMain(0f, 700) { pending?.let { pending = null; it() } } }
+            else h.postDelayed(this, 12)
         } }
         r.run()
     }
+    private fun letGo(ms: Long) { val t = tail ?: return; tailRamp?.let(h::removeCallbacks); ramp(t.volume, 0f, ms, { v -> tail?.volume = v }, { tailRamp = it }) { dropTail(); if (phase == 3) phase = 0 } }
 
-    private fun startIn() { needIn = false; rampMain(1f, if (phase == 3) (if (SurfTune.on) BLEND else sec.value * 600L) else if (SurfTune.on) 1_600L else 750L) }
+    private fun startIn() { needIn = false; if (holding) { holding = false; letGo(BLEND) }; rampMain(1f, if (phase == 3) (if (SurfTune.on) BLEND else sec.value * 600L) else if (SurfTune.on) 1_600L else 750L) }
 
     /** Looks where the song is; returns when to look again. */
     private fun step(): Long {
@@ -138,7 +157,7 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
         if (needIn && mainRamp == null) startIn()
         val ending = ok && phase == -1 && rem <= 1_800L
         // Never left quiet by accident.
-        if (!ending && !needIn && pending == null && mainRamp == null && main.volume < 1f) rampMain(1f, 300)
+        if (!ending && !needIn && !crossing && !holding && pending == null && mainRamp == null && main.volume < 1f) rampMain(1f, 300)
         if (!ok) { if (phase in 1..2) { dropTail(); phase = 0 }; return 500L }
         if (phase == 3) return 500L
         when {
@@ -155,7 +174,7 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
                     // is heard twice.
                     val behind = main.currentPosition - t.currentPosition
                     if (!aligned) { aligned = true; lag = (lag + behind).coerceIn(0L, 1_300L); prefs(ctx).edit().putLong("fadeLag", lag).apply()
-                        if (kotlin.math.abs(behind) > 60L) { mark = main.currentPosition + 120L; since = now; t.seekTo(mark); return 12L } }
+                        if (abs(behind) > 60L) { mark = main.currentPosition + 120L; since = now; t.seekTo(mark); return 12L } }
                     cross(t)
                 } else if (now - since > 2_500L) { MusicLog.add("fade: the second player didn't start in time, only fading out"); dropTail(); phase = -1 }
             }
@@ -214,7 +233,7 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
     }
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (playWhenReady || pending != null) return
-        dropTail(); phase = 0; crossing = false
+        dropTail(); phase = 0; crossing = false; holding = false
         if (!needIn) { stopMainRamp(); main.volume = 1f }
     }
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {

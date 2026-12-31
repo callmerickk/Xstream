@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.hypot
@@ -117,16 +118,23 @@ private fun lookOf(s: XSession, words: Visemes?, rate: Float, now: Long, blink: 
 }
 
 @Composable
-private fun FriendBody(s: XSession, june: Boolean, text: String, modifier: Modifier) {
+private fun FriendBody(s: XSession, june: Boolean, text: String, doing: String?, modifier: Modifier) {
     val ctx = LocalContext.current
     val art by produceState<FriendArt?>(null, june) { value = null; value = withContext(Dispatchers.Default) { loadFriend(ctx, june) } }
     val words = remember(text) { if (text.isBlank()) null else Visemes(text) }
-    val rate = s.speechRate * 1.04f
     var look by remember { mutableStateOf("") }
     val time = remember { mutableFloatStateOf(0f) }; val lean = remember { mutableFloatStateOf(0f) }; val gx = remember { mutableFloatStateOf(0f) }; val gy = remember { mutableFloatStateOf(0f) }
+    // What they hold when you open them; it goes down out of the picture.
+    val first = remember { june }; val thing by produceState<BusyArt?>(null, doing) { value = doing?.let { d -> withContext(Dispatchers.Default) { loadBusy(ctx, first, d) } } }
+    val away = remember { Animatable(0f) }; var busy by remember { mutableStateOf(doing != null) }; var thumb by remember { mutableStateOf(false) }
+    if (doing != null) {
+        LaunchedEffect(s.state, june) { if (s.state != XState.Idle || june != first) busy = false }
+        LaunchedEffect(Unit) { launch { kotlinx.coroutines.delay(650); repeat(6) { thumb = !thumb; kotlinx.coroutines.delay(120) } }; kotlinx.coroutines.delay(1_550); busy = false }
+        LaunchedEffect(busy) { if (!busy) away.animateTo(1f, surfSpring(0.42f, 1f)) }
+    }
     var tx by remember { mutableFloatStateOf(0f) }; var ty by remember { mutableFloatStateOf(0f) }
     val small = remember { phoneIsSmall(ctx) }
-    val wordsNow by rememberUpdatedState(words); val rateNow by rememberUpdatedState(rate)
+    val wordsNow by rememberUpdatedState(words)
     val still = remember { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     LaunchedEffect(Unit) {
         val t0 = android.os.SystemClock.elapsedRealtime(); var next = 1_700L; var shut = -1_000L; var n = 0
@@ -134,7 +142,7 @@ private fun FriendBody(s: XSession, june: Boolean, text: String, modifier: Modif
             n++; if (small && n % 2 == 1) return@withFrameNanos   // 30 pictures a second are enough there
             val now = android.os.SystemClock.elapsedRealtime(); val t = now - t0
             if (t > next) { shut = t; next = t + 2_300L + (Math.random() * 3_000).toLong() }
-            look = lookOf(s, wordsNow, rateNow, now, t - shut < 130)
+            look = lookOf(s, wordsNow, s.pace, now, t - shut < 130)
             if (!still) {
                 time.floatValue = t / 1000f
                 val to = when (s.state) { XState.Listening -> -3.2f; XState.Thinking -> 2.4f; else -> 0f }
@@ -152,14 +160,17 @@ private fun FriendBody(s: XSession, june: Boolean, text: String, modifier: Modif
         val a = art ?: return@Canvas
         val w = size.width.roundToInt(); val h = (size.width * 1.2f).roundToInt()
         drawImage(a.body, dstSize = IntSize(w, h), filterQuality = FilterQuality.Medium)
-        a.parts[look]?.let { drawImage(it, dstOffset = IntOffset((w * 0.2f).roundToInt(), (h * 108f / 768f).roundToInt()), dstSize = IntSize((w * 0.6f).roundToInt(), (h * 430f / 768f).roundToInt()), filterQuality = FilterQuality.Medium) }
+        val th = thing?.takeIf { away.value < 0.999f }
+        val now = if (busy && th != null) (if (doing == "call") a.parts[if ((time.floatValue * 6f).toInt() % 3 == 0) "eh" else if ((time.floatValue * 6f).toInt() % 3 == 1) "mbp" else "ah"] else th.down) else a.parts[look]
+        now?.let { drawImage(it, dstOffset = IntOffset((w * 0.2f).roundToInt(), (h * 108f / 768f).roundToInt()), dstSize = IntSize((w * 0.6f).roundToInt(), (h * 430f / 768f).roundToInt()), filterQuality = FilterQuality.Medium) }
+        if (th != null) drawImage(if (thumb) th.b else th.a, dstOffset = IntOffset(0, (away.value * h * 0.62f).roundToInt()), dstSize = IntSize(w, h), filterQuality = FilterQuality.Medium)
     }
 }
 
 /** A round hole that opens from the button they live in. */
 private class FriendDoor(val at: Offset, val k: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val far = maxOf(hypot(at.x, at.y), hypot(size.width - at.x, at.y), hypot(at.x, size.height - at.y)); val r = 28 * density.density + (far - 28 * density.density) * k
+        val far = maxOf(hypot(at.x, at.y), hypot(size.width - at.x, at.y), hypot(at.x, size.height - at.y)); val r = 49 * density.density + (far - 49 * density.density) * k
         return Outline.Rounded(androidx.compose.ui.geometry.RoundRect(Rect(at, r), androidx.compose.ui.geometry.CornerRadius(r, r)))
     }
 }
@@ -167,10 +178,25 @@ private class FriendDoor(val at: Offset, val k: Float) : Shape {
 /** Where the round button stands (their page grows out of it). */
 internal object FriendSpot { var at: Offset? = null }
 
+/** 0.9.80: they are doing something when you open them (typing, reading, on a call), then look up at you. The hello waits for it. */
+internal object FriendBusy {
+    @Volatile var until = 0L; private var turn = (0..2).random()
+    fun next(): String? = if (VoiceAskBus.pending.value != null || AiPlayerBus.open) { until = 0L; null } else { until = android.os.SystemClock.elapsedRealtime() + 1_900L; listOf("phone", "book", "call")[turn++ % 3] }
+}
+private class BusyArt(val down: ImageBitmap, val a: ImageBitmap, val b: ImageBitmap)
+private fun loadBusy(ctx: android.content.Context, june: Boolean, what: String): BusyArt? = runCatching {
+    val o = android.graphics.BitmapFactory.Options().apply { inScaled = false; inSampleSize = if (phoneIsSmall(ctx)) 2 else 1 }
+    fun pic(id: Int) = android.graphics.BitmapFactory.decodeResource(ctx.resources, id, o).apply { prepareToDraw() }.asImageBitmap()
+    val a = pic(when (what) { "phone" -> if (june) R.drawable.fb_j_phone0 else R.drawable.fb_a_phone0; "book" -> if (june) R.drawable.fb_j_book else R.drawable.fb_a_book; else -> if (june) R.drawable.fb_j_call else R.drawable.fb_a_call })
+    BusyArt(pic(if (june) R.drawable.fb_j_down else R.drawable.fb_a_down), a, if (what == "phone") pic(if (june) R.drawable.fb_j_phone1 else R.drawable.fb_a_phone1) else a)
+}.getOrNull()
+
 @Composable
 internal fun SurfFriend(vm: AppViewModel, s: XSession, onClose: () -> Unit, onOpen: (Meta) -> Unit) {
     val texts by vm.texts.collectAsStateWithLifecycle(); val june = Friend.june(texts)
     val friends by Social.friends.collectAsStateWithLifecycle(); val progress by vm.progress.collectAsStateWithLifecycle()
+    val doing = remember { FriendBusy.next() }
+    DisposableEffect(Unit) { FriendRest.on.value = true; onDispose { FriendRest.on.value = false; FriendCall.place = "" } }
     val pop = remember { Animatable(0f) }; var going by remember { mutableStateOf(false) }
     LaunchedEffect(going) { if (going) { pop.animateTo(0f, surfSpring(0.34f)); onClose() } else pop.animateTo(1f, surfSpring(0.5f, 0.9f)) }
     s.onClose = { going = true }
@@ -179,7 +205,10 @@ internal fun SurfFriend(vm: AppViewModel, s: XSession, onClose: () -> Unit, onOp
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current; val den = LocalDensity.current
     BackHandler { if (typing) typing = false else going = true }
     val line = s.lines.lastOrNull { !it.user }; val asked = s.lines.lastOrNull { it.user }
-    val words = when (s.state) { XState.Listening -> s.partial; XState.Thinking -> asked?.text?.let { "\u201C$it\u201D" }.orEmpty(); else -> line?.text.orEmpty() }
+    val waiting = s.lines.lastOrNull()?.user != false; val told = remember { mutableFloatStateOf(0f) }
+    val vis = remember(line?.text) { line?.text?.takeIf { it.isNotBlank() }?.let { Visemes(it) } }
+    if (line != null) FollowVoice(s, line.id, line.text, vis, told)
+    val words = when (s.state) { XState.Listening -> s.partial; XState.Thinking -> if (waiting) asked?.text.orEmpty() else line?.text.orEmpty(); else -> line?.text.orEmpty() }
     val tall = cfg.screenHeightDp; val wide = minOf(cfg.screenWidthDp * 1.1f, (tall - 330) / 1.05f)
     Box(Modifier.fillMaxSize().graphicsLayer {
         val at = FriendSpot.at ?: Offset(size.width * 0.88f, size.height - 130 * density); val k = pop.value.coerceIn(0f, 1f)
@@ -188,7 +217,7 @@ internal fun SurfFriend(vm: AppViewModel, s: XSession, onClose: () -> Unit, onOp
         val fade by androidx.compose.animation.core.animateFloatAsState(if (june) 1f else 0f, tween(700), label = "who")
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - fade }.background(Brush.linearGradient(listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)))))
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade }.background(Color(0xFF3A1A3E)).background(Brush.radialGradient(listOf(Color(0xFFB03A86), Color.Transparent), Offset(0f, cfg.screenHeightDp * den.density * 0.12f), cfg.screenWidthDp * den.density * 0.95f)).background(Brush.radialGradient(listOf(Color(0xFF1F9AA8), Color.Transparent), Offset(cfg.screenWidthDp * den.density, cfg.screenHeightDp * den.density * 0.3f), cfg.screenWidthDp * den.density * 0.85f)))
-        FriendBody(s, june, line?.text.orEmpty(), Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 46.dp).requiredWidth(wide.dp).requiredHeight((wide * 1.2f).dp).semantics { contentDescription = if (june) "June" else "Aiden" })
+        FriendBody(s, june, line?.text.orEmpty(), doing, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 46.dp).requiredWidth(wide.dp).requiredHeight((wide * 1.2f).dp).semantics { contentDescription = if (june) "June" else "Aiden" })
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height((tall * 0.56f).dp).background(Brush.verticalGradient(0f to Color.Transparent, 0.26f to Color(0xC40A080B), 0.44f to SurfNight)))
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { AiNameMark(25.sp) }
@@ -200,15 +229,16 @@ internal fun SurfFriend(vm: AppViewModel, s: XSession, onClose: () -> Unit, onOp
             SurfRound(Icons.Default.KeyboardArrowDown, "Close", wide = 44.dp) { going = true }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 24.dp).padding(bottom = 10.dp), Alignment.Center) {
-                val big = words.length < 90
-                Text(words.ifBlank { if (s.state == XState.Listening) "I\u2019m listening" else s.hint }, Modifier.quietClick { if (s.state == XState.Speaking) s.tapOrb() }, fontSize = if (big) 22.sp else 18.sp, lineHeight = if (big) 26.sp else 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
-                    color = if (s.state == XState.Thinking || (s.state == XState.Listening && words.isBlank())) Color(0xB3FFFFFF) else Color.White, textAlign = TextAlign.Center, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 24.dp).padding(bottom = 10.dp), Alignment.Center) {
+                val saying = line != null && s.state != XState.Listening && !(s.state == XState.Thinking && waiting)
+                if (saying) SaidWords(line!!.text, told, Modifier.quietClick { if (s.state == XState.Speaking) s.tapOrb() })
+                else Text(words.ifBlank { if (s.state == XState.Listening) "I\u2019m listening" else s.hint }, fontSize = if (words.length < 70) 22.sp else 18.sp, lineHeight = if (words.length < 70) 26.sp else 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
+                    color = if (s.state == XState.Thinking || (s.state == XState.Listening && words.isBlank())) Color(0xB3FFFFFF) else Color.White, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             if (!typing) Box(Modifier.fillMaxWidth().height(156.dp), Alignment.TopCenter) {
-                val busy = s.state == XState.Thinking || (s.state == XState.Listening && s.partial.isNotBlank())
+                val busy = (s.state == XState.Thinking && waiting) || (s.more && line?.items.isNullOrEmpty()) || (s.state == XState.Listening && s.partial.isNotBlank())
                 AnimatedContent(if (busy) null else line?.takeIf { it.items.isNotEmpty() || it.card.isNotEmpty() }, transitionSpec = { (fadeIn(tween(220)) + slideInVertically(surfSpring(0.42f, 0.74f)) { it / 5 }) togetherWith fadeOut(tween(140)) }, contentKey = { it?.id ?: if (busy) -2L else -1L }, label = "did") { l ->
-                    if (l != null) FriendDid(vm, l, texts, onOpen = { s.openTitle(it) }, onPlan = { plan = it }) else if (!busy) FriendIdeas(vm, s, friends, progress) else Box(Modifier.fillMaxSize())
+                    if (l != null) FriendDid(vm, l, texts, onOpen = { s.openTitle(it) }, onPlan = { plan = it }, told = told) else if (!busy) FriendIdeas(vm, s, friends, progress) else Box(Modifier.fillMaxSize())
                 }
             }
             if (typing) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
@@ -242,7 +272,10 @@ private fun Mic(s: XSession) {
 @Composable
 private fun FriendIdeas(vm: AppViewModel, s: XSession, friends: List<Person>, progress: List<Progress>) {
     val last = progress.firstOrNull(); val name = last?.title?.substringBefore("  S")?.trim().orEmpty(); val pal = friends.firstOrNull()?.name?.substringBefore(" ")
+    val place = FriendCall.place; val song = MusicPlayer.now.value.track?.title
     val all = buildList<Triple<ImageVector, String, () -> Unit>> {
+        if (place == "music") { if (song != null) add(Triple(Icons.Default.MusicNote, "More like this") { s.handleUser("Play songs like $song", voice = false) }); add(Triple(Icons.Default.Favorite, "Something calm") { s.handleUser("Play something calm", voice = false) }) }
+        if (friends.isNotEmpty() && place != "music") { add(Triple(Icons.Default.ChatBubble, "Message $pal") { s.handleUser("Write a message to ${friends.first().name}", voice = false) }); if (place == "chat") add(Triple(Icons.Default.Schedule, "Send later") { s.handleUser("I want to send a message later", voice = false) }) }
         add(Triple(Icons.Default.Movie, "Pick for tonight") { s.handleUser("Pick something for me tonight", voice = false) })
         add(Triple(Icons.Default.Groups, "Film with ${pal ?: "a friend"}") { s.handleUser("Plan a film tonight with ${pal ?: "a friend"}", voice = false) })
         add(Triple(Icons.Default.Download, "Next episodes") { val on = vm.texts.value["friendNext"] != "yes"; vm.setText("friendNext", if (on) "yes" else "no"); s.local("Get my next episodes ready", if (on) "Done. When you open the app on Wi-Fi, I\u2019ll have the next episode ready." else "Okay, I won\u2019t download by myself any more.", "auto") })
@@ -263,7 +296,7 @@ private fun FriendIdeas(vm: AppViewModel, s: XSession, friends: List<Person>, pr
 /** What they found or did. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FriendDid(vm: AppViewModel, l: ChatLine, texts: Map<String, String>, onOpen: (Meta) -> Unit, onPlan: (Meta) -> Unit) {
+private fun FriendDid(vm: AppViewModel, l: ChatLine, texts: Map<String, String>, onOpen: (Meta) -> Unit, onPlan: (Meta) -> Unit, told: androidx.compose.runtime.MutableFloatState) {
     val ctx = LocalContext.current
     when {
         l.card == "know" -> {
@@ -284,14 +317,20 @@ private fun FriendDid(vm: AppViewModel, l: ChatLine, texts: Map<String, String>,
         l.card == "music" -> { val now by MusicPlayer.now.collectAsStateWithLifecycle(); val song = l.songs.first()
             FriendCard(now.track?.takeIf { t -> l.songs.any { it.id == t.id } }?.let { t -> l.songs.first { it.id == t.id }.thumb } ?: song.thumb, Icons.Default.MusicNote, now.track?.title ?: song.title, "${l.songs.size} songs, playing in ${Brand.NAME} Music") { SurfRound(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", wide = 48.dp) { MusicPlayer.toggle() } } }
         l.card == "plan" -> { val m = l.items.firstOrNull(); if (m == null) FriendIdeasNone() else FriendCard(m.poster, Icons.Default.Groups, m.name, "Pick the time and who comes") { Box(Modifier.height(44.dp).press(0.94f) { onPlan(m) }.clip(CircleShape).background(Color.White).padding(horizontal = 18.dp), Alignment.Center) { Text("Plan it", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SurfInk) } } }
-        l.items.isNotEmpty() -> LazyRow(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(l.items, key = { it.type + it.id }) { m ->
-                Box(Modifier.width(100.dp).height(146.dp).surfTap(m) { onOpen(m) }.clip(RoundedCornerShape(24.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))) {
+        l.post != null -> FriendPostCard(l.post)
+        l.items.isNotEmpty() -> { val row = androidx.compose.foundation.lazy.rememberLazyListState()
+        // The one they are talking about comes to the front.
+        val hot by remember(l.items, l.text) { androidx.compose.runtime.derivedStateOf { val sofar = l.text.take(told.floatValue.toInt()); if (told.floatValue > l.text.length + 2f) -1 else l.items.indices.map { it to sofar.lastIndexOf(l.items[it].name, ignoreCase = true) }.filter { it.second >= 0 }.maxByOrNull { it.second }?.first ?: -1 } }
+        LaunchedEffect(hot) { if (hot >= 0) row.animateScrollToItem(hot) }
+        LazyRow(state = row, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(l.items, key = { _, m -> m.type + m.id }) { i, m ->
+                val up by androidx.compose.animation.core.animateFloatAsState(if (hot == i) 1f else 0f, surfSpring(0.4f, 0.6f), label = "hot")
+                Box(Modifier.width(100.dp).height(146.dp).graphicsLayer { scaleX = 1f + 0.07f * up; scaleY = scaleX; rotationZ = -2f * up }.surfTap(m) { onOpen(m) }.clip(RoundedCornerShape(24.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))) {
                     SurfArt(m, Modifier.fillMaxSize())
                     m.imdbRating?.toFloatOrNull()?.takeIf { it > 0 }?.let { Text("%.1f".format(java.util.Locale.ENGLISH, it), Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFF5C518)).padding(horizontal = 7.dp, vertical = 2.dp), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = SurfInk) }
                 }
             }
-        }
+        } }
         else -> FriendIdeasNone()
     }
 }
@@ -299,19 +338,45 @@ private fun FriendDid(vm: AppViewModel, l: ChatLine, texts: Map<String, String>,
 @Composable private fun FriendIdeasNone() = Box(Modifier.fillMaxWidth().height(20.dp))
 
 @Composable
-private fun FriendCard(pic: String?, icon: ImageVector, a: String, b: String, end: @Composable () -> Unit) {
+private fun FriendCard(pic: String?, icon: ImageVector, a: String, b: String, lines: Int = 2, end: @Composable () -> Unit) {
     Row(Modifier.padding(horizontal = 18.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Color(0x1FFFFFFF)).border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(32.dp)).padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(78.dp, 96.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x24FFFFFF)), Alignment.Center) { if (pic != null) AsyncImage(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Icon(icon, null, Modifier.size(32.dp), tint = Color.White) }
+        Box(Modifier.size(if (lines > 2) 48.dp else 78.dp, if (lines > 2) 48.dp else 96.dp).clip(RoundedCornerShape(20.dp)).background(Color(0x24FFFFFF)), Alignment.Center) { if (pic != null) AsyncImage(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else Icon(icon, null, Modifier.size(32.dp), tint = Color.White) }
         Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
-            Text(a, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(a, fontSize = if (lines > 2) 15.sp else 17.sp, lineHeight = if (lines > 2) 19.sp else 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, color = Color.White, maxLines = lines, overflow = TextOverflow.Ellipsis)
             Text(b, Modifier.padding(top = 2.dp), fontSize = 13.sp, lineHeight = 17.sp, color = Color(0xC2FFFFFF), maxLines = 2)
         }
         end()
     }
 }
 
-/** The round button on Home: their face, looking at you. */
+/** A message they wrote for you. It goes out only when you tap. */
 @Composable
-internal fun FriendButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.size(62.dp).onGloballyPositioned { val p = it.positionInRoot(); FriendSpot.at = Offset(p.x + it.size.width / 2f, p.y + it.size.height / 2f) }.press(0.9f, onClick).border(2.dp, Color(0x99FFFFFF), CircleShape).padding(2.dp)) { FriendFace(58.dp) }
+private fun FriendPostCard(p: PostDraft) {
+    val ctx = LocalContext.current; val friends by Social.friends.collectAsStateWithLifecycle(); val scope = rememberCoroutineScope()
+    var who by remember(p) { mutableStateOf(friends.filter { it.name.equals(p.to, true) || it.name.substringBefore(" ").equals(p.to, true) }.singleOrNull()) }
+    var state by remember(p) { mutableStateOf("") }; val f = who
+    if (f == null) Column { Text(if (friends.isEmpty()) "Add friends in Xconnect first" else "Who is it for?", Modifier.fillMaxWidth().padding(bottom = 10.dp), fontSize = 15.sp, color = SurfSoft, textAlign = TextAlign.Center)
+        LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { itemsIndexed(friends, key = { _, x -> x.uid }) { _, x -> SurfChip(x.name, false) { who = x } } } }
+    else FriendCard(null, if (p.at > 0) Icons.Default.Schedule else Icons.Default.ChatBubble, p.text, "To ${f.name}" + if (p.at > 0) ", ${FriendPost.say(p.at)}" else "", lines = 4) {
+        Box(Modifier.height(44.dp).press(0.94f) { if (state.isEmpty() || state == "Try again") { state = "\u2026"; scope.launch { state = if (FriendPost.send(ctx.applicationContext, f, p.text, p.at)) (if (p.at > 0) "Waiting" else "Sent") else "Try again" } } }.clip(CircleShape).background(if (state == "Sent" || state == "Waiting") Color(0xFF2FB866) else Color.White).padding(horizontal = 18.dp), Alignment.Center) {
+            Text(state.ifEmpty { if (p.at > 0) "Schedule" else "Send" }, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (state == "Sent" || state == "Waiting") Color.White else SurfInk)
+        }
+    }
+}
+
+/** 0.9.80: they can be called from other parts of the app too, and know where you are. */
+internal object FriendCall {
+    /** The part that can show them is on the screen (not when Music or Xconnect runs as an app of its own). */
+    var host by mutableStateOf(false)
+    @Volatile var place = ""
+    val wants = kotlinx.coroutines.flow.MutableStateFlow(false)
+}
+
+@Composable
+internal fun FriendHere(place: String, modifier: Modifier = Modifier) {
+    if (!FriendCall.host || BuildConfig.IS_TV || !XcSurf.look) return
+    var at by remember { mutableStateOf<Offset?>(null) }
+    Box(modifier.size(44.dp).onGloballyPositioned { val p = it.positionInRoot(); at = Offset(p.x + it.size.width / 2f, p.y + it.size.height / 2f) }.press(0.88f) { FriendSpot.at = at; FriendCall.place = place; FriendCall.wants.value = true }.semantics { contentDescription = "Ask ${if (Friend.june()) "June" else "Aiden"}" }, Alignment.Center) {
+        Box(Modifier.size(34.dp).border(1.5.dp, Color(0xCCFFFFFF), CircleShape).padding(1.5.dp)) { FriendFace(31.dp) }
+    }
 }

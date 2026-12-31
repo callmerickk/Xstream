@@ -115,8 +115,8 @@ private fun XpressPill(width: Dp, modifier: Modifier = Modifier) {
  * slides in, the red X pops, the PLAY pill pops under the "ss" and runs out to the right; then the red X flies at you.
  */
 @Composable
-fun XpressOpening(onDone: () -> Unit) {
-    if (XcSurf.look) { SurfOpening(FamApp.XPRESS, onDone = onDone); return }
+fun XpressOpening(onLanded: () -> Unit = {}, onDone: () -> Unit) {
+    if (XcSurf.look) { SurfOpening(FamApp.XPRESS, onLanded, onDone); return }
     val bg = remember { Animatable(0f) }
     val mark = remember { Animatable(0f) }
     val word = remember { Animatable(0f) }

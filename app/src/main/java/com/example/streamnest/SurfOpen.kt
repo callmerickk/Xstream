@@ -130,8 +130,9 @@ internal fun SurfOpening(app: FamApp, onLanded: () -> Unit = {}, onDone: () -> U
     val ctx = LocalContext.current
     val pics = remember(app) { OpenPics.get(ctx, app.key) }
     val name = when (app) { FamApp.MAIN -> 1.72f; FamApp.MUSIC -> 1.6f; FamApp.XPRESS -> 1.5f; else -> 1.62f }
-    val out = name + 0.92f
-    val clock = openClock(out + 0.42f, name + 0.2f, onLanded, onDone)
+    // The page below is built only when everything stands still: building it takes a moment, and it stopped the logo half way.
+    val land = name + 0.74f; val out = land + 0.14f
+    val clock = openClock(out + 0.42f, land, onLanded, onDone)
     val pop = when (app) { FamApp.MAIN -> 1.28f; FamApp.MUSIC -> 1.05f; FamApp.XPRESS -> 1.0f; else -> 1.12f }
     val hap = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(Unit) { snapshotFlow { clock.floatValue >= pop }.collect { if (it) hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) } }
@@ -171,13 +172,16 @@ internal fun SurfOpening(app: FamApp, onLanded: () -> Unit = {}, onDone: () -> U
     }
 }
 
+/** Too faint to see, but drawn: the letters and the logo are ready for the screen before they have to move. */
+private const val READY = 0.005f
+
 /** The logo pops in the middle, then makes place for the name. */
 @Composable
 internal fun BoxScope.OpenLogo(clock: FloatState, pop: Float, name: Float, fall: Boolean = false, turn: Boolean = false, logo: @Composable (Modifier) -> Unit, word: @Composable (Modifier) -> Unit) {
     var wide by remember { mutableIntStateOf(0) }
     val place = Modifier.graphicsLayer {
         val t = clock.floatValue; val p = springAt(t - pop, 0.44f, 0.58f); val k = springAt(t - name, 0.5f, 0.82f)
-        alpha = part01(t, pop, 0.14f)
+        alpha = part01(t, pop, 0.14f).coerceAtLeast(READY)
         val full = 74.dp.toPx() + 10.dp.toPx() + wide
         translationX = (-full / 2f + 37.dp.toPx()) * k
         if (fall) translationY = -62.dp.toPx() * (1f - springAt(t - pop, 0.5f, 0.55f))
@@ -191,7 +195,7 @@ internal fun BoxScope.OpenLogo(clock: FloatState, pop: Float, name: Float, fall:
     logo(place)
     word(Modifier.onSizeChanged { wide = it.width }.graphicsLayer {
         val t = clock.floatValue; val k = springAt(t - name - 0.04f, 0.5f, 0.8f); val full = 74.dp.toPx() + 10.dp.toPx() + wide
-        translationX = full / 2f - wide / 2f - 30.dp.toPx() * (1f - k); alpha = part01(t, name + 0.03f, 0.26f)
+        translationX = full / 2f - wide / 2f - 30.dp.toPx() * (1f - k); alpha = part01(t, name + 0.03f, 0.26f).coerceAtLeast(READY)
     })
 }
 
