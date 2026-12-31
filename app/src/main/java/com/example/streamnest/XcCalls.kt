@@ -74,6 +74,7 @@ object XcCalls {
             app = ctx.applicationContext
         }
         Call.init(ctx)
+        (ctx.applicationContext as? android.app.Application)?.registerActivityLifecycleCallbacks(Front)
         loadHistory()
         io.launch { for (list in effects) list.forEach { e -> runCatching { run(e) }.onFailure { ActLog.add("XCALL", "step failed: ${it.javaClass.simpleName} ${it.message}") } } }
         inbox = io.launch { listen() }
@@ -184,12 +185,16 @@ object XcCalls {
             }
             XcCallEffect.CloseRoom -> if (Together.callMode) Together.leave()
             is XcCallEffect.Media -> if (e.on) mediaOn(ctx, e.video) else mediaOff(ctx)
-            is XcCallEffect.Ring -> if (e.on) XcRinger.start(ctx, state.value?.peer.orEmpty()) else { XcRinger.stop(); XcCallNotify.cancelIncoming(ctx) }
+            is XcCallEffect.Ring -> if (e.on) XcRinger.start(ctx, state.value?.peer.orEmpty()) else { XcRinger.stop(); XcCallNotify.cancelIncoming(ctx); XcCallNotify.quiet = false }
             is XcCallEffect.ShowIncoming -> {
+                // 0.9.81: the call showed twice (the full-screen page and the banner over it, also in Music or Xpress).
+                // Inside Xconnect: only the full-screen page, its notification stays quiet. Anywhere else: only the banner
+                // (Android still opens the full page by itself when the phone is locked).
+                val inside = Front.inXconnect()
+                XcCallNotify.quiet = inside
+                ActLog.add("XCALL", "incoming · ${if (inside) "full screen (inside Xconnect)" else "banner only (${Front.name()})"}")
                 if (!XcRingService.start(ctx)) XcCallNotify.incoming(ctx, e.call)
-                // In front (the app is open): the full-screen page straight away. In the background Android only allows
-                // the notification's full-screen page; a blocked start does nothing.
-                runCatching { ctx.startActivity(Intent(ctx, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                if (inside) runCatching { ctx.startActivity(Intent(ctx, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
             is XcCallEffect.Hold -> { Call.hold(e.on); ActLog.add("XCALL", if (e.on) "held (phone call)" else "resumed") }
             is XcCallEffect.Log -> {
@@ -199,6 +204,20 @@ object XcCalls {
                 ActLog.add("XCALL", "call over: ${e.record.outcome.name.lowercase()}${if (e.record.durationMs > 0) " · ${e.record.durationMs / 1000} s" else ""}")
             }
         }
+    }
+
+    /** Which of Xstream's pages is in front, so an incoming call knows where it is. */
+    private object Front : android.app.Application.ActivityLifecycleCallbacks {
+        @Volatile private var top: Class<*>? = null
+        fun inXconnect() = top == XconnectActivity::class.java || top == XcPrivateActivity::class.java || top == XcCallActivity::class.java
+        fun name() = top?.simpleName ?: "nothing in front"
+        override fun onActivityResumed(a: android.app.Activity) { top = a.javaClass }
+        override fun onActivityPaused(a: android.app.Activity) { if (top == a.javaClass) top = null }
+        override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+        override fun onActivityStarted(a: android.app.Activity) {}
+        override fun onActivityStopped(a: android.app.Activity) {}
+        override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+        override fun onActivityDestroyed(a: android.app.Activity) {}
     }
 
     private fun granted(ctx: Context, p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED

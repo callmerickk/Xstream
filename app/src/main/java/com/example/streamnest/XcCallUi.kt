@@ -706,6 +706,9 @@ class CallVideoView(ctx: Context) : TextureView(ctx), TextureView.SurfaceTexture
 
 object XcCallNotify {
     private const val RING = "xc_ring"; private const val ONGOING = "xc_ongoing"; private const val MISSED = "xc_missed"
+    /** 0.9.81: the call screen is already open (inside Xconnect): its notification makes no banner over it. */
+    private const val RING_QUIET = "xc_ring_quiet"
+    @Volatile var quiet = false
     const val ID_RING = 7101; const val ID_ONGOING = 7102
 
     private fun channels(ctx: Context) {
@@ -713,6 +716,9 @@ object XcCallNotify {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(RING) == null) nm.createNotificationChannel(NotificationChannel(RING, "Xconnect calls", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null); enableVibration(false); description = "Incoming Xconnect calls (the ringtone is played by the app)"
+        })
+        if (nm.getNotificationChannel(RING_QUIET) == null) nm.createNotificationChannel(NotificationChannel(RING_QUIET, "Xconnect calls while Xconnect is open", NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null); enableVibration(false); description = "The call screen is already open, so no banner"
         })
         if (nm.getNotificationChannel(ONGOING) == null) nm.createNotificationChannel(NotificationChannel(ONGOING, "Xconnect call in progress", NotificationManager.IMPORTANCE_LOW))
         if (nm.getNotificationChannel(MISSED) == null) nm.createNotificationChannel(NotificationChannel(MISSED, "Xconnect missed calls", NotificationManager.IMPORTANCE_DEFAULT))
@@ -728,11 +734,12 @@ object XcCallNotify {
     fun incomingNote(ctx: Context, c: XcCallInfo): android.app.Notification {
         channels(ctx)
         val face = XcChatNotes.face(ctx, c.peer, c.peerName)
-        fun base() = NotificationCompat.Builder(ctx, RING).setSmallIcon(R.drawable.ic_stat_signal).setColor(0xFFE8323F.toInt()).setLargeIcon(face)
+        val q = quiet
+        fun base() = NotificationCompat.Builder(ctx, if (q) RING_QUIET else RING).setSmallIcon(R.drawable.ic_stat_signal).setColor(0xFFE8323F.toInt()).setLargeIcon(face)
             .setContentTitle(c.peerName).setContentText(if (c.video) "Incoming Xconnect video call" else "Incoming Xconnect voice call")
-            .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(if (q) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setOngoing(true).setAutoCancel(false).setTimeoutAfter(com.example.streamnest.xconnect.XcCallMachine.RING_MS + 5_000)
-            .setContentIntent(screen(ctx, req = 1)).setFullScreenIntent(screen(ctx, req = 2), true)
+            .setContentIntent(screen(ctx, req = 1)).apply { if (!q) setFullScreenIntent(screen(ctx, req = 2), true) }
         val no = action(ctx, XcCallReceiver.DECLINE, 3); val yes = screen(ctx, accept = true, req = 4)
         // 0.9.43: Android's own call notification with the friend's picture; a plain one if this phone refuses it.
         val person = androidx.core.app.Person.Builder().setName(c.peerName).setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(face)).setImportant(true).build()
