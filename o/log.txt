@@ -1,0 +1,40 @@
+[0;93m2026-12-31 01:11:50.701975742 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+(self, model: 'str' = 'supertonic-3', model_dir: 'Optional[Union[Path, str]]' = None, auto_download: 'bool' = True, intra_op_num_threads: 'Optional[int]' = None, inter_op_num_threads: 'Optional[int]' = None)
+(self, text: 'str', voice_style: 'Style', total_steps: 'int' = 8, speed: 'float' = 1.05, max_chunk_length: 'Optional[int]' = None, silence_duration: 'float' = 0.3, lang: 'Optional[str]' = None, verbose: 'bool' = False) -> 'tuple[np.ndarray, np.ndarray]'
+Fetching 26 files:   0%|          | 0/26 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 26 files:  23%|██▎       | 6/26 [00:00<00:00, 38.27it/s]Fetching 26 files:  38%|███▊      | 10/26 [00:00<00:01, 11.06it/s]Fetching 26 files:  62%|██████▏   | 16/26 [00:00<00:00, 18.05it/s]Fetching 26 files:  92%|█████████▏| 24/26 [00:01<00:00, 26.47it/s]Fetching 26 files: 100%|██████████| 26/26 [00:03<00:00,  7.55it/s]
+files [('vector_estimator.onnx', 256534), ('vocoder.onnx', 101424), ('text_encoder.onnx', 36416), ('e57440f690e58c67fa4bf310949ca602b5fb03c8b2ea9f272f4e67e0.body', 27780), ('026e757d319a127ddc980c0e914f5e47b6e2d9b9f24b3dc1364ce239.body', 16397), ('703a1018635bb98dd0a6a4b6dd431b2a774acc651eb1215f5149a8b7.body', 4416), ('duration_predictor.onnx', 3700), ('Supertonic3_HeroImage.png', 1499), ('6ce567ea38012dc9ea352ede83d85c5d694e5a29baa685d311769a1e.body', 1315), ('7894ed27f2f269bbca2c49dacf27c64337fc742d2d2832d5265c2053.body', 880), ('cc133da5701a066bc3777b2575e0daa601596f19871db4608ca98b97.body', 499), ('ccb8b331f6dd19ccddf0b90175e279f9615123c039dcf0832c4d934a.body', 360), ('1693297fb9daf7bfe370bf51d371acfeb8ff40759bf8650dfd404ba4.body', 330), ('F1.json', 292), ('F2.json', 292), ('M2.json', 292), ('F5.json', 291), ('M5.json', 291), ('M1.json', 291), ('M4.json', 291)]
+F1 hi sec 5.64 took 3.15 pitch 190
+F1 film sec 6.9 took 3.52 pitch 187
+F1 hn sec 4.25 took 2.18 pitch 198
+F1 pick sec 4.74 took 2.52 pitch 179
+F2 hi sec 5.29 took 2.58 pitch 206
+F2 film sec 6.48 took 3.08 pitch 176
+F2 hn sec 3.97 took 2.21 pitch 240
+F2 pick sec 4.46 took 2.16 pitch 194
+F3 hi sec 5.78 took 3.05 pitch 200
+F3 film sec 7.11 took 3.41 pitch 160
+F3 hn sec 4.39 took 2.19 pitch 186
+F3 pick sec 4.88 took 2.59 pitch 174
+F4 hi sec 4.81 took 2.57 pitch 223
+F4 film sec 5.92 took 3.02 pitch 195
+F4 hn sec 3.62 took 2.15 pitch 240
+F4 pick sec 4.11 took 2.29 pitch 192
+F5 hi sec 5.43 took 2.71 pitch 183
+F5 film sec 6.69 took 3.11 pitch 161
+F5 hn sec 4.11 took 2.25 pitch 156
+F5 pick sec 4.6 took 2.67 pitch 162
+M1 hi sec 5.64 took 3.22 pitch 172
+M1 film sec 6.9 took 3.33 pitch 127
+M1 hn sec 4.25 took 2.18 pitch 162
+M1 pick sec 4.74 took 2.52 pitch 133
+M2 hi sec 5.5 took 2.63 pitch 115
+M2 hn sec 4.18 took 2.2 pitch 115
+M3 hi sec 4.67 took 2.65 pitch 96
+M3 film sec 5.71 took 3.1 pitch 96
+M3 hn sec 3.48 took 2.24 pitch 113
+M3 pick sec 3.97 took 2.33 pitch 97
+M4 hi sec 5.22 took 2.69 pitch 122
+M4 hn sec 3.97 took 2.31 pitch 116
+M5 hi sec 5.64 took 3.17 pitch 96
+M5 hn sec 4.25 took 2.32 pitch 90
