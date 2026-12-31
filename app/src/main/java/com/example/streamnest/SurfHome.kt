@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.draw.drawBehind
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -227,7 +228,13 @@ private fun fanAt(i: Int) = when (i) { 0 -> FanFront; 1 -> FanRight; -1 -> FanLe
 @Composable
 private fun SurfCard(vm: AppViewModel, item: DeckItem, inList: Boolean, front: Boolean, depth: () -> Float, px: () -> Float, onOpen: (Meta) -> Unit) {
     val m = item.meta
-    Box(Modifier.fillMaxSize().then(if (front) Modifier.surfEdge(34.dp, 30.dp).surfTap(m) { onOpen(m) } else Modifier).clip(RoundedCornerShape(34.dp)).background(SurfNight)) {
+    // 0.9.84 (B2): a dark edge around Home's cards, the same as in Xpress (Settings › Layout › Look, on by default).
+    val edge = vm.texts.collectAsStateWithLifecycle().value["cardEdge"] != "off"
+    Box(Modifier.fillMaxSize().then(if (edge) Modifier.drawBehind {
+            val r = 34.dp.toPx(); val e = 5.dp.toPx()
+            drawRoundRect(Color(0xFF0A080B), androidx.compose.ui.geometry.Offset(-e, -e), androidx.compose.ui.geometry.Size(size.width + 2 * e, size.height + 2 * e), androidx.compose.ui.geometry.CornerRadius(r + e))
+            drawRoundRect(Color(0x1CFFFFFF), androidx.compose.ui.geometry.Offset(-e - 0.5.dp.toPx(), -e - 0.5.dp.toPx()), androidx.compose.ui.geometry.Size(size.width + 2 * e + 1.dp.toPx(), size.height + 2 * e + 1.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(r + e + 0.5.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        } else Modifier).then(if (front) Modifier.surfEdge(34.dp, 30.dp).surfTap(m) { onOpen(m) } else Modifier).clip(RoundedCornerShape(34.dp)).background(SurfNight)) {
         SurfArt(m, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.08f; scaleY = 1.08f; translationX = -px() * 0.08f })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.42f to Color.Transparent, 1f to Color(0xEB000000))).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(34.dp)))
         val why = when { item.catalog == AIDEN_PICK -> "Picked for you"; m.releaseInfo?.take(4) == java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString() -> "New this year"; item.catalog.isNotBlank() -> Brand.clean(rowName(item.catalog) ?: item.catalog); else -> "For you" }

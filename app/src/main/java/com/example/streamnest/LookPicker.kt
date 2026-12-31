@@ -264,6 +264,18 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
                 Box(Modifier.padding(8.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(look.accent))
             }
         }
+        // 0.9.84 (B2): Surf UI's Home cards with or without their dark edge.
+        if (Surf.on(texts)) {
+            RowDivider(20.dp)
+            val on = texts["cardEdge"] != "off"
+            Row(Modifier.fillMaxWidth().clickable { vm.setText("cardEdge", if (on) "off" else "on") }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Dark edge on Home cards", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text("The same edge as in Xpress", fontSize = 13.sp, color = Muted)
+                }
+                androidx.compose.material3.Switch(on, { vm.setText("cardEdge", if (it) "on" else "off") })
+            }
+        }
     }
     Text("QUICK LOOKS", Modifier.padding(start = 24.dp, top = 18.dp, bottom = 8.dp), fontSize = 13.sp, color = Muted, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
