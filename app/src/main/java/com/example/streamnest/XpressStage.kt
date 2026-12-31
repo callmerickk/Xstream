@@ -357,6 +357,8 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             }
             p.loading && !shown -> XpWait(if (st.full) 54.dp else 44.dp, Modifier.align(Alignment.Center))
         }
+        // 0.9.81: on weak internet it says so while it waits.
+        if (err == null) WeakLine(p.weakLine, Modifier.align(Alignment.Center).padding(top = if (st.full) 120.dp else 96.dp))
         NextCard(st, err == null)
         AnimatedVisibility(shown && err == null && st.nextUp == null, Modifier.fillMaxSize(), enter = fadeIn(xpSpring(0.3f, 1f)), exit = fadeOut(xpSpring(0.3f, 1f))) {
             if (st.locked) Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) { GlassIcon(Icons.Default.Lock, "Unlock", Modifier.align(Alignment.CenterStart).padding(start = 26.dp), 48.dp) { st.locked = false; touch++ } }
@@ -763,5 +765,14 @@ private fun Opt(name: String, note: String, on: Boolean, center: Boolean = false
     Row(Modifier.fillMaxWidth().height(if (center) 38.dp else 44.dp).press(0.97f, onClick).clip(RoundedCornerShape(14.dp)).background(if (on) Color(0x3DFFFFFF) else Color.Transparent).padding(horizontal = 13.dp), if (center) Arrangement.Center else Arrangement.Start, Alignment.CenterVertically) {
         Text(name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (note.isNotEmpty()) { Spacer(Modifier.weight(1f)); Text(note, fontSize = 12.sp, color = Color(0xB8FFFFFF), maxLines = 1) }
+    }
+}
+
+/** "Weak internet, still trying", under the turning circle; it fades in and out. */
+@Composable
+internal fun WeakLine(line: String?, modifier: Modifier = Modifier) {
+    var last by remember { mutableStateOf(line) }; if (line != null) last = line
+    AnimatedVisibility(line != null, modifier, enter = fadeIn(xpSpring(0.3f, 1f)), exit = fadeOut(xpSpring(0.3f, 1f))) {
+        Text(last.orEmpty(), Modifier.xpGlass(CircleShape).padding(horizontal = 14.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

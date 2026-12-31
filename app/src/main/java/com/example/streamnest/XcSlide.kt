@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -186,7 +185,7 @@ internal fun XcSheet(open: Boolean, onClose: () -> Unit, onGone: () -> Unit = {}
     }
     val still = remember { MutableInteractionSource() }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - y.value).coerceIn(0f, 1f) }.background(Color(0x8C000000)).then(if (open) Modifier.clickable(still, null) { close() } else Modifier))
-    Box(Modifier.fillMaxSize().then(if (XcSurf.look) Modifier.imePadding() else Modifier), Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().then(if (XcSurf.look) Modifier.keyboardPad() else Modifier), Alignment.BottomCenter) {
         Column(
             Modifier.fillMaxWidth().onSizeChanged { h = it.height.toFloat().coerceAtLeast(1f) }.graphicsLayer { translationY = y.value * size.height }
                 .heightIn(max = 560.dp).drawBehind { if (y.value < 0f) drawRect(XcColors.Card, Offset(0f, size.height), size.copy(height = 40.dp.toPx())) }   // the small bounce at the top shows no gap below

@@ -176,7 +176,7 @@ internal fun XcNamePage(title: String, line: String, start: String, button: Stri
     }
     val green = Color(0xFF35C97A); val red = Color(0xFFFF4B58)
     Box(Modifier.fillMaxSize().background(XcColors.Bg).background(Brush.verticalGradient(0f to Color(0xFF4B101C), 0.45f to Color.Transparent)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 24.dp, vertical = 20.dp)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().keyboardPad().padding(horizontal = 24.dp, vertical = 20.dp)) {
             if (onBack != null) RoundIcon(Icons.Filled.Close, "Close", onBack)
             Text(title, Modifier.padding(top = 34.dp), fontSize = 29.sp, fontWeight = FontWeight.Black, color = Color.White, letterSpacing = (-0.5).sp, lineHeight = 34.sp)
             Text(line, Modifier.padding(top = 6.dp, bottom = 22.dp), fontSize = 16.sp, color = XcColors.Sub)

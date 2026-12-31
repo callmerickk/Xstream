@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -411,17 +412,22 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
             }
             // The tabs are in the Surf bar (Xstream's own, or the same one in the Xpress app); it steps aside for the video page, sign-in and the small window.
             SurfPublish("xpress", st.tab, hidden = st.big || st.full || st.pip || signIn || st.hold.open, pick = pick)
+            val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             if (!st.full && !st.pip) {
                 val covered by remember { derivedStateOf { st.page.value > 0.995f } }
                 // Nothing under a fully open video page is drawn.
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (covered && stage) 0f else 1f }) {
-                    when (val p = st.pages.lastOrNull()) {
-                        null -> when (st.tab) {
+                    // 0.9.81: tabs and pages keep their place while another page is open; Back finds them as they were.
+                    val p = st.pages.lastOrNull()
+                    val n = st.pages.size
+                    key(if (p == null) "tab${st.tab}" else "$n:$p") { if (p == null) places.SaveableStateProvider("tab${st.tab}") {
+                        when (st.tab) {
                             0 -> HomeTab(st)
                             1 -> ShortsTab(st, active = !st.big, surface = surface)
                             2 -> SubsTab(st)
                             else -> YouTab(st, profileName, vm, onSwitch?.let { sw -> { st.play.close(); sw() } })
                         }
+                    } else PageKeep(places, "$n:$p", { st.pages.size >= n && st.pages[n - 1] == p }) { when (p) {
                         is XpRoute.Search -> SearchPage(st, p.q)
                         is XpRoute.Channel -> ChannelPage(st, p)
                         is XpRoute.Playlist -> PlaylistPage(st, p)
@@ -429,7 +435,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
                         XpRoute.Going -> GoingPage(st)
                         is XpRoute.Shorts -> key(p.from.id) { ShortsTab(st, active = !st.big, from = p.from, surface = surface) }
                         XpRoute.SignIn -> SignInPage(st, profileId)
-                    }
+                    } } }
                 }
                 if (stage) {
                     WatchPage(st, v!!, geo)
@@ -474,6 +480,7 @@ private fun TopBar(st: XpState, title: String? = null) {
                 pushStyle(androidx.compose.ui.text.SpanStyle(color = XpRed)); append("X"); pop(); append("press")
             }, Modifier.weight(1f), fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 25.sp, letterSpacing = (-1.1).sp)
         }
+        FriendHere("xpress")   // 0.9.81: their small face, as in Music and Xconnect
         GlassIcon(Icons.Default.Search, "Search") { st.go(XpRoute.Find) }
     }
 }
@@ -1203,11 +1210,14 @@ private fun Talk(st: XpState, v: XpItem, token: String) {
 private fun About(st: XpState, v: XpItem, info: XpInfo?) {
     val ctx = LocalContext.current
     var more by remember(v.id) { mutableStateOf(false) }
+    var link by remember { mutableStateOf<String?>(null) }
+    link?.let { u -> XpLinkSheet(u) { link = null } }
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         Column(Modifier.fillMaxWidth().animateContentSize(xpSpring(0.36f, 0.9f)).clickable { more = !more }.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(info?.title?.ifEmpty { null } ?: v.title, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = if (more) 6 else 2, overflow = TextOverflow.Ellipsis)
             Text((info?.let { listOf(it.views, it.date, if (it.likes.isEmpty()) "" else "${it.likes} likes").filter { s -> s.isNotEmpty() }.joinToString(" · ") } ?: v.meta) + if (more) "" else "  …more", Modifier.padding(top = 5.dp), fontSize = 13.sp, color = XpSub)
-            if (more && !info?.about.isNullOrBlank()) Text(info!!.about, Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = Color(0xFFE6DCDD))
+            // 0.9.81: links, hashtags and times in the description work.
+            if (more && !info?.about.isNullOrBlank()) XpAboutText(info!!.about, onLink = { link = it }, onTag = { st.go(XpRoute.Search(it)) }, onTime = { st.play.seekTo(it) })
         }
         val name = info?.channel?.ifEmpty { null } ?: v.channel
         val id = info?.channelId?.ifEmpty { null } ?: v.channelId
@@ -1223,6 +1233,14 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
                 runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${v.id}"), "Share")) }
             }
         }
+        // 0.9.81: ask Aiden (or June) what this video is about.
+        if (FriendCall.host && !BuildConfig.IS_TV && XcSurf.look) {
+            val title = info?.title?.ifEmpty { null } ?: v.title
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).press(0.97f) { VoiceAskBus.pending.value = "What is this video about: $title" }.clip(CircleShape).background(Color(0x1CFFFFFF)).border(1.dp, Color(0x21FFFFFF), CircleShape).padding(start = 7.dp, end = 18.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                FriendFace(32.dp)
+                Text("Ask ${if (Friend.june()) "June" else "Aiden"}", Modifier.padding(start = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
         // Chapters: tap one to go there.
         val ch = info?.chapters.orEmpty()
         if (ch.isNotEmpty()) LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1232,6 +1250,60 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
                     Text(xpClock(c.at), fontSize = 12.sp, color = Color(0xCCFFFFFF)); Text(c.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+    }
+}
+
+/** YouTube wraps the links of a description ("youtube.com/redirect?q=…"): this is where they really lead. */
+internal fun xpRealLink(u: String): String {
+    val full = if (u.startsWith("http", true)) u else "https://$u"
+    return runCatching {
+        val p = android.net.Uri.parse(full)
+        if (p.host.orEmpty().endsWith("youtube.com") && p.path == "/redirect") p.getQueryParameter("q")?.takeIf { it.startsWith("http") } ?: full else full
+    }.getOrDefault(full)
+}
+
+private val XpLinkRe = Regex("""(?i)\b((?:https?://|www\.)[^\s<>()"]+[^\s<>()".,;:!?'])""")
+private val XpTagRe = Regex("""(?<![\w&])#([\p{L}\p{N}_]{2,60})""")
+private val XpTimeRe = Regex("""(?<![\d:])((?:\d{1,2}:)?[0-5]?\d:[0-5]\d)(?![\d:])""")
+
+/** The description, with its links, hashtags and times in the accent colour; a tap does what each one says. */
+@Composable
+internal fun XpAboutText(text: String, onLink: (String) -> Unit, onTag: (String) -> Unit, onTime: (Long) -> Unit) {
+    val look = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = Color(0xFF7FB2FF), fontWeight = FontWeight.SemiBold))
+    val shown = remember(text) {
+        data class Hit(val r: IntRange, val go: () -> Unit)
+        val hits = (XpLinkRe.findAll(text).map { m -> Hit(m.range) { onLink(xpRealLink(m.value)) } } +
+            XpTagRe.findAll(text).map { m -> Hit(m.range) { onTag("#" + m.groupValues[1]) } } +
+            XpTimeRe.findAll(text).map { m -> val ms = m.value.split(':').fold(0L) { a, x -> a * 60 + (x.toLongOrNull() ?: 0L) } * 1000; Hit(m.range) { onTime(ms) } })
+            .sortedBy { it.r.first }.fold(mutableListOf<Hit>()) { l, h -> if (l.isEmpty() || h.r.first > l.last().r.last) l += h; l }
+        androidx.compose.ui.text.buildAnnotatedString {
+            var at = 0
+            hits.forEach { h ->
+                append(text.substring(at, h.r.first))
+                withLink(androidx.compose.ui.text.LinkAnnotation.Clickable("x", look) { h.go() }) { append(text.substring(h.r.first, h.r.last + 1)) }
+                at = h.r.last + 1
+            }
+            append(text.substring(at))
+        }
+    }
+    Text(shown, Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = Color(0xFFE6DCDD))
+}
+
+/** A link was tapped: the real address, then which app or browser opens it. */
+@Composable
+internal fun XpLinkSheet(url: String, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    SurfAsk("Open this link?", url, onClose) {
+        SurfAskRow(Icons.Default.OpenInNew, "Choose an app or browser") {
+            onClose()
+            runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE), "Open with")) }
+                .onFailure { Snack.show("No app here can open this link") }
+        }
+        SurfAskRow(Icons.Default.ContentCopy, "Copy the address") {
+            onClose()
+            (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
+            Snack.show("Address copied")
         }
     }
 }

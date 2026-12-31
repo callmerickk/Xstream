@@ -47,6 +47,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -175,7 +176,9 @@ internal fun SurfMelt(url: String?, modifier: Modifier = Modifier, dim: Float = 
     }
     val inf = rememberInfiniteTransition(label = "melt")
     val turn by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(38_000, easing = LinearEasing)), label = "turn")
-    Canvas(modifier.fillMaxSize().background(Color(0xFF0C0B0E))) {
+    // 0.9.81: the cover is drawn 1.55x the size and turned, so without a clip it spilled past the page as a wedge
+    // (seen after closing the player, and below the tops of Music's pages and the profile).
+    Canvas(modifier.fillMaxSize().clipToBounds().background(Color(0xFF0C0B0E))) {
         val a = turn * 2 * PI.toFloat()
         val big = maxOf(size.width, size.height) * 1.55f
         val dst = IntSize(big.toInt(), big.toInt())
