@@ -146,3 +146,13 @@ internal fun XcPanel(onEmoji: (String) -> Unit, onPic: (XcPic) -> Unit, onGif: (
 private fun SearchPill(text: String, onClick: () -> Unit) {
     Text(text, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).fillMaxWidth().clip(CircleShape).background(if (XcSurf.look) Color(0x17FFFFFF) else Color(0xFF1A1E28)).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp), fontSize = 15.sp, color = XcColors.Sub)
 }
+
+/** 0.9.82 (C9): the pinned message of each chat, kept on this phone. */
+internal object XcPins {
+    val changed = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private fun prefs(ctx: android.content.Context) = ctx.getSharedPreferences("xc-pins", android.content.Context.MODE_PRIVATE)
+    fun of(ctx: android.content.Context, chatId: String): String? = prefs(ctx).getString(chatId, null)
+    fun toggle(ctx: android.content.Context, chatId: String, messageId: String) {
+        val p = prefs(ctx); if (p.getString(chatId, null) == messageId) p.edit().remove(chatId).apply() else p.edit().putString(chatId, messageId).apply(); changed.value++
+    }
+}

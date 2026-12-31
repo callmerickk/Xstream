@@ -934,6 +934,8 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                 act(Icons.Outlined.Delete, "Delete") { askDelete = listOf(m) }
                 act(Icons.Outlined.Info, "Info") { infoOf = m }
                 act(Icons.Filled.Add, "Select") { picked = listOf(m.id) }
+                // 0.9.82 (C9): pin a message; it waits under More with the others that have no room.
+                act(Icons.Outlined.PushPin, if (XcPins.of(ctx, chatId) == m.id) "Unpin" else "Pin") { XcPins.toggle(ctx, chatId, m.id); XcToast.show(if (XcPins.of(ctx, chatId) == m.id) "Pinned" else "Unpinned") }
             } }.orEmpty().let { a -> remember(held) { a } }.let { a -> xcLast(a.ifEmpty { null }).orEmpty() }, onPick = { e -> held?.let { store.react(chatId, it.id, e) }; held = null }, onMore = { reactTo = held?.id; held = null }) { held = null }
             XcSheet(pickSong, { pickSong = false }) { SurfSongPick { id, t, by -> pickSong = false; val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.song(id, t, by), r) } } }
             XcSheet(pickFilm, { pickFilm = false }) { SurfFilmPick { series, id, t -> pickFilm = false; val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.film(if (series) "series" else "movie", id, t), r) } } }

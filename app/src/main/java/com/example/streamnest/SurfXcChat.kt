@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -373,8 +374,19 @@ internal fun BoxScope.SurfHold(target: XcMessage?, v: Animatable<Float, Animatio
                 }
                 Box(Modifier.padding(start = 3.dp).size(40.dp).xcPress(onMore).clip(CircleShape).background(Color(0x24FFFFFF)), Alignment.Center) { Icon(Icons.Filled.Add, "Any emoji", Modifier.size(22.dp), tint = Color.White) }
             }
-            Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 10.dp, vertical = 5.dp).graphicsLayer { translationY = (v.value - 1f) * 130.dp.toPx() }.fillMaxWidth().height(64.dp).xcGlass(RoundedCornerShape(32.dp), Color(0xF7241B21)).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                acts.forEach { (i, n, go) -> Column(Modifier.widthIn(min = 57.dp).xcPress(go).padding(horizontal = 5.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(i, null, Modifier.size(22.dp), tint = Color.White); Text(n, Modifier.padding(top = 3.dp), fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1) } }
+            // 0.9.82: everything fits on the bar (it was cut at the right edge); what has no room goes under More.
+            val room = with(den) { ((W.toDp() - 36.dp) / 62.dp).toInt() }.coerceAtLeast(3)
+            val front = if (acts.size <= room) acts else acts.take(room - 1); val rest = if (acts.size <= room) emptyList() else acts.drop(room - 1)
+            var more by remember(m.key) { mutableStateOf(false) }
+            Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 10.dp, vertical = 5.dp).graphicsLayer { translationY = (v.value - 1f) * 130.dp.toPx() }.fillMaxWidth().height(64.dp).xcGlass(RoundedCornerShape(32.dp), Color(0xF7241B21)).padding(horizontal = 8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+                @Composable fun one(i: ImageVector, n: String, go: () -> Unit) = Column(Modifier.width(58.dp).xcPress(go).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(i, null, Modifier.size(22.dp), tint = Color.White); Text(n, Modifier.padding(top = 3.dp), fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                front.forEach { (i, n, go) -> one(i, n, go) }
+                if (rest.isNotEmpty()) one(Icons.Filled.MoreHoriz, "More") { more = !more }
+            }
+            androidx.compose.animation.AnimatedVisibility(more && rest.isNotEmpty(), Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 74.dp, end = 12.dp), enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(surfSpring(0.34f, 0.8f), 0.85f, TransformOrigin(1f, 0f)), exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(surfSpring(0.3f), 0.9f, TransformOrigin(1f, 0f))) {
+                Column(Modifier.width(210.dp).xcGlass(RoundedCornerShape(24.dp), Color(0xF7241B21)).padding(vertical = 6.dp)) {
+                    rest.forEach { (i, n, go) -> Row(Modifier.fillMaxWidth().height(48.dp).xcPress { more = false; go() }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { Icon(i, null, Modifier.size(21.dp), tint = Color.White); Text(n, Modifier.padding(start = 14.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1) } }
+                }
             }
         }
         // A few of them fly up from the message.
