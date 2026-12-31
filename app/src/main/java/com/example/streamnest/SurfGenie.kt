@@ -211,11 +211,21 @@ private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
     // ---------- his picture, the tail of light, the sparks
     var box by remember { mutableStateOf(IntSize.Zero) }
     val clock = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) { val t0 = android.os.SystemClock.uptimeMillis(); var n = 0; while (true) withFrameNanos { n++; if (!(small && n % 2 == 1)) clock.floatValue = (android.os.SystemClock.uptimeMillis() - t0) / 1000f } }
+    // 0.9.82 review: the ring's angle is added up every frame, so it never jumps when its speed changes.
+    val ringSpeed by androidx.compose.animation.core.animateFloatAsState(if (ringFast) 7.5f else if (step == Step.Result) 0.12f else 0.22f, androidx.compose.animation.core.tween(500), label = "ringSpeed")
+    val speedNow by androidx.compose.runtime.rememberUpdatedState(ringSpeed)
+    val ringA = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) { val t0 = android.os.SystemClock.uptimeMillis(); var n = 0; var last = t0
+        while (true) withFrameNanos { n++; val now = android.os.SystemClock.uptimeMillis(); ringA.floatValue += (now - last) / 1000f * speedNow; last = now
+            if (!(small && n % 2 == 1)) clock.floatValue = (now - t0) / 1000f } }
+    // Once he is out and talking, his light calms down: about a quarter, and it stops above his words.
+    val calm by androidx.compose.animation.core.animateFloatAsState(if (showOptions || said.isNotEmpty()) 1f else 0f, androidx.compose.animation.core.tween(600), label = "calm")   // calm before his words and buttons are there
     val bust = remember { android.graphics.Bitmap.createBitmap(320, 384, android.graphics.Bitmap.Config.ARGB_8888) }
     val bustImg = remember { bust.asImageBitmap() }
     val drawn = remember { arrayOf("-") }
     val fade = remember { android.graphics.Paint().apply { shader = android.graphics.LinearGradient(0f, 280f, 0f, 384f, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP); xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) } }
+    // 0.9.82 review: the shoulders' cut sides fade away too (a soft oval around his head and chest).
+    val sides = remember { android.graphics.Paint().apply { shader = android.graphics.RadialGradient(160f, 150f, 250f, intArrayOf(android.graphics.Color.BLACK, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 0.68f, 1f), android.graphics.Shader.TileMode.CLAMP); xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) } }
     val pic = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
     val sparks = remember { ArrayList<FloatArray>() }
     val blinkAt = remember { floatArrayOf(2f) }
@@ -225,49 +235,60 @@ private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
             if (!c.pressed && c.previousPressed && c.position.y - y0 > 90.dp.toPx() && !c.isConsumed) leave() } } }
         .semantics { contentDescription = "${if (june) "June" else "Aiden"} helps you choose" }) {
         val W = box.width.toFloat(); val H = box.height.toFloat()
-        Canvas(Modifier.fillMaxSize()) {
+        // 0.9.82 review: drawn in two layers, so the back half of the posters' ring goes behind him and the front half before him.
+        val scene: androidx.compose.ui.graphics.drawscope.DrawScope.(Int) -> Unit = scene@{ part ->
             val t = clock.floatValue; val gv = g.value; val dp1 = density
             // Dark glowing ground (no blur: cheap on weak phones).
-            drawRect(Color(0xE40A0716), alpha = ez(gv * 1.6f))
+            if (part == 0) drawRect(Color(0xFF0A0716), alpha = ez(gv * 1.6f))   // 0.9.82 review: Home doesn't show through his words
             val glow = ez(gv * 1.4f)
-            if (glow > 0.01f) {
+            if (part == 0 && glow > 0.01f) {
                 val ax = W * (0.5f + 0.07f * sin(t * 0.55f)); val ay = H * (0.38f + 0.03f * cos(t * 0.4f))
                 drawCircle(Brush.radialGradient(listOf(Color(0xA67B5CFF), Color.Transparent), Offset(ax, ay), W * 0.62f), W * 0.62f, Offset(ax, ay), alpha = glow)
                 drawCircle(Brush.radialGradient(listOf(Color(0x5CFF9A6A), Color.Transparent), Offset(W * 0.76f, H * 0.74f), W * 0.5f), W * 0.5f, Offset(W * 0.76f, H * 0.74f), alpha = glow)
                 val bx = W * (0.26f + 0.05f * sin(t * 0.33f))
                 drawCircle(Brush.radialGradient(listOf(Color(0x662FC5D8), Color.Transparent), Offset(bx, H * 0.62f), W * 0.45f), W * 0.45f, Offset(bx, H * 0.62f), alpha = glow)
             }
-            val a = art ?: return@Canvas
+            val a = art ?: return@scene
             // The window: from where it really is, it slides down to the middle while he is out.
             val spot = FriendSpot.at ?: Offset(W - 60f * dp1, H - 170f * dp1)
             val m = ez(gv * 1.4f - 0.35f); val sx = spot.x + (W / 2 - spot.x) * m; val sy = spot.y + (H * 0.93f - spot.y) * m
             val wr = 40f * dp1 * (1f - 0.34f * m); val wa = ez(gv * 3f)
-            drawCircle(Brush.linearGradient(if (june) listOf(Color(0xFFB03A86), Color(0xFF5A2A62), Color(0xFF1F8A9A)) else listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)), Offset(sx - wr, sy - wr), Offset(sx + wr, sy + wr)), wr, Offset(sx, sy), alpha = wa)
-            drawCircle(Color(0xD0A58BFF), wr + 7f * dp1 * glow, Offset(sx, sy), alpha = 0.35f * glow, style = Stroke(10f * dp1 * glow + 0.1f))
-            drawCircle(Color.White, wr, Offset(sx, sy), alpha = wa, style = Stroke(3f * dp1))
+            if (part == 0) drawCircle(Brush.linearGradient(if (june) listOf(Color(0xFFB03A86), Color(0xFF5A2A62), Color(0xFF1F8A9A)) else listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)), Offset(sx - wr, sy - wr), Offset(sx + wr, sy + wr)), wr, Offset(sx, sy), alpha = wa)
+            if (part == 0) { drawCircle(Color(0xD0A58BFF), wr + 7f * dp1 * glow, Offset(sx, sy), alpha = 0.35f * glow, style = Stroke(10f * dp1 * glow + 0.1f))
+                drawCircle(Color.White, wr, Offset(sx, sy), alpha = wa, style = Stroke(3f * dp1)) }
             // His face: talking while the words come, blinking now and then.
             val talk = android.os.SystemClock.uptimeMillis() < sayAt + said.length * 52L
             if (!talk && t > blinkAt[0] + 0.13f) blinkAt[0] = t + 2f + (t * 7.3f % 3f)
             val face = if (talk) listOf("ah", "mbp", "eh", "oh", "fv", "eh")[((t * 1000f / 95f).toInt()) % 6] else if (t > blinkAt[0]) "blink" else if (step == Step.Result) "grin" else ""
-            if (face != drawn[0]) { drawn[0] = face; bust.eraseColor(0); android.graphics.Canvas(bust).apply {
+            if (part == 1 && face != drawn[0]) { drawn[0] = face; bust.eraseColor(0); android.graphics.Canvas(bust).apply {
                 drawBitmap(a.body.asAndroidBitmap(), null, android.graphics.Rect(0, 0, 320, 384), pic)
                 a.parts[face]?.let { drawBitmap(it.asAndroidBitmap(), null, android.graphics.Rect(64, 54, 256, 269), pic) }
-                drawRect(0f, 0f, 320f, 384f, fade) }; bustImg.prepareToDraw() }
+                drawRect(0f, 0f, 320f, 384f, fade); drawRect(0f, 0f, 320f, 384f, sides) }; bustImg.prepareToDraw() }
             val bw = W * 0.72f; val bh = bw * 1.2f; val cx = W / 2 + sin(t * 0.9f) * 3.5f * dp1; val cy = H * 0.29f + sin(t * 1.5f) * 3f * dp1
             val bot = cy + bh * 0.36f; val tail = ez(gv * 1.15f)
             // The tail: strands of light from his window to him.
-            if (tail > 0.01f) for (k in 0 until (if (small) 4 else 7)) {
+            if (part == 0 && tail > 0.01f) for (k in 0 until (if (small) 4 else 7)) {
                 val n = 22; val left = ArrayList<Offset>(); val right = ArrayList<Offset>()
                 for (i in 0..n) { val u = i.toFloat() / n * min(1f, tail * 1.05f); val e = ez(u)
                     val px = sx + (cx - sx) * (1f - (1f - u).pow(1.7f)) + sin(u * 7f - t * 2.6f + k * 0.8f) * (13f * dp1 * sin(u * 3.14f)) + sin(u * 3f + t + k) * 4f * dp1 * u
                     val py = sy + (bot - sy) * e + cos(u * 5f + k * 2f + t) * 3f * dp1 * u
                     val w = (1.5f * dp1 + bw * 0.27f * u.pow(1.6f)) * (1f - k * 0.1f); left += Offset(px - w, py); right.add(0, Offset(px + w, py)) }
-                val p = Path().apply { (left + right).forEachIndexed { i, o -> if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }; close() }
-                val c = if (june) listOf(Color(1f, 0.67f, 0.59f, 0.2f * tail), Color(0.67f, 0.43f, 1f, 0.17f * tail), Color(0.86f, 0.31f, 0.47f, 0.16f * tail))
-                    else listOf(Color(1f, 0.75f, 0.55f, 0.2f * tail), Color(0.59f, 0.47f, 1f, 0.17f * tail), Color(0.47f, 0.78f, 0.67f, 0.16f * tail))
-                drawPath(p, Brush.linearGradient(c, Offset(sx, sy), Offset(cx, bot)), blendMode = BlendMode.Plus)
+                val lv = tail * (1f - 0.75f * calm)
+                val c = if (june) listOf(Color(1f, 0.67f, 0.59f, 0.2f * lv), Color(0.67f, 0.43f, 1f, 0.17f * lv), Color(0.86f, 0.31f, 0.47f, 0.16f * lv))
+                    else listOf(Color(1f, 0.75f, 0.55f, 0.2f * lv), Color(0.59f, 0.47f, 1f, 0.17f * lv), Color(0.47f, 0.78f, 0.67f, 0.16f * lv))
+                // Above the words only: the part from his window up to them goes clear (0.9.82 review).
+                val wordsTop = H * 0.49f; val cut = if (sy - bot > 1f) ((sy - wordsTop) / (sy - bot)).coerceIn(0f, 0.85f) * calm else 0f
+                val brush = Brush.linearGradient(0f to Color.Transparent, cut to Color.Transparent, (cut + 0.08f) to c[0], maxOf(cut + 0.09f, (cut + 1f) / 2f).coerceAtMost(0.98f) to c[1], 1f to c[2], start = Offset(sx, sy), end = Offset(cx, bot))
+                // Soft edges: the same strand three times, narrower each time, so it is brightest in its middle.
+                for (layer in 0..2) {
+                    val f = 1f - layer * 0.33f
+                    val p = Path().apply { left.indices.forEach { i -> val l = left[i]; val r = right[left.size - 1 - i]; val mx = (l.x + r.x) / 2f; val o = Offset(mx + (l.x - mx) * f, l.y); if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y) }
+                        for (i in left.indices.reversed()) { val l = left[i]; val r = right[left.size - 1 - i]; val mx = (l.x + r.x) / 2f; lineTo(mx + (r.x - mx) * f, r.y) }; close() }
+                    drawPath(p, brush, alpha = 0.45f, blendMode = BlendMode.Plus)
+                }
             }
             // Him: every line of the picture leaves the window on its own, the top first.
+            if (part == 0) return@scene
             if (gv > 0.985f) drawImage(bustImg, IntOffset.Zero, IntSize(320, 384), IntOffset((cx - bw / 2).toInt(), (cy - bh / 2).toInt()), IntSize(bw.toInt(), bh.toInt()), filterQuality = FilterQuality.Medium)
             else { val nSl = if (small) 48 else 96; val sh = 384 / nSl
                 fun at(i: Int): FloatArray { val v = i.toFloat() / nSl; val u = ez(gv * 1.55f - v * 0.55f); val fy = cy - bh / 2 + v * bh; val k = 1f - (1f - u) * (1f - u)
@@ -284,23 +305,26 @@ private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
                     val r = p[5] * 2f * dp1; drawCircle(Brush.radialGradient(listOf(Color(1f, 0.88f, 0.75f, p[2] * tail), Color(0.63f, 0.51f, 1f, 0f)), Offset(p[0], p[1]), r), r, Offset(p[0], p[1]), blendMode = BlendMode.Plus) }
             }
         }
-        // ---------- posters flying around him
+        // ---------- posters flying around him: the back half behind him, the front half before him
         val ring = when (step) { Step.Result -> picks.drop(1).take(5); Step.Duel -> duel.drop(2); else -> films.take(12) }
         val rad by androidx.compose.animation.core.animateFloatAsState(if (showOptions && !going) 1f else 0f, surfSpring(0.6f), label = "ring")
-        ring.forEachIndexed { i, f ->
-            val sp = if (ringFast) 7.5f else if (step == Step.Result) 0.12f else 0.22f
+        @Composable fun posters(front: Boolean) = ring.forEachIndexed { i, f ->
             AsyncImage(hiResArt(f.meta.poster ?: hdPoster(f.meta)), null, Modifier.size(92.dp, 132.dp).graphicsLayer {
-                val an = clock.floatValue * sp + i / maxOf(3f, ring.size.toFloat()) * 2f * PI.toFloat(); val z = sin(an); val r = W * 0.47f * rad
+                val an = ringA.floatValue + i / maxOf(3f, ring.size.toFloat()) * 2f * PI.toFloat(); val z = sin(an); val r = W * 0.47f * rad
                 translationX = W / 2 + cos(an) * r - 46.dp.toPx(); translationY = H * 0.385f + z * 22.dp.toPx() * rad - 66.dp.toPx()
                 val s = (0.44f + 0.24f * (z + 1f) / 2f) * (0.3f + 0.7f * rad); scaleX = s; scaleY = s; rotationZ = cos(an) * 7f
-                alpha = if (rad < 0.05f) 0f else 0.42f + 0.5f * (z + 1f) / 2f
+                alpha = if (rad < 0.05f || (z >= 0f) != front) 0f else 0.42f + 0.5f * (z + 1f) / 2f
             }.clip(RoundedCornerShape(18.dp)).background(Color(0x33FFFFFF)), contentScale = ContentScale.Crop)
         }
+        Canvas(Modifier.fillMaxSize()) { scene(0) }
+        posters(false)
+        Canvas(Modifier.fillMaxSize()) { scene(1) }
+        posters(true)
         // ---------- what he says, and the answers
         Column(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = with(dens) { (H * 0.505f).toDp() }).padding(horizontal = 22.dp).graphicsLayer { alpha = if (going) 0f else 1f }, horizontalAlignment = Alignment.CenterHorizontally) {
             GenieWords(said, sayAt)
             Spacer(Modifier.height(18.dp))
-            if (showOptions) androidx.compose.animation.AnimatedContent(step, transitionSpec = { (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) + androidx.compose.animation.slideInVertically(surfSpring(0.45f)) { it / 6 }) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) }, label = "genie") { s ->
+            if (showOptions) androidx.compose.animation.AnimatedContent(step, transitionSpec = { (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) + androidx.compose.animation.slideInVertically(surfSpring(0.45f)) { it / 6 }) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) using androidx.compose.animation.SizeTransform(clip = false) }, label = "genie") { s ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     when (s) {
                         Step.Hello -> if (films.isNotEmpty()) {
@@ -374,6 +398,8 @@ private fun GenieOrbs(l: List<Pair<String, String>>, onPick: (String) -> Unit) {
 @Composable
 private fun GeniePoster(f: GenieFilm, wide: Dp, onClick: (() -> Unit)?) {
     Box(Modifier.width(wide).aspectRatio(146f / 200f).clip(RoundedCornerShape(24.dp)).background(Color(0x33FFFFFF)).then(if (onClick != null) Modifier.press(0.95f, onClick) else Modifier)) {
+        // The poster Home already showed comes at once (it is in memory); the sharper one goes over it when it is there.
+        f.meta.poster?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         AsyncImage(hiResArt(f.meta.poster ?: hdPoster(f.meta)), f.meta.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (onClick != null) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color(0xCC000000))))
