@@ -151,7 +151,7 @@ internal fun SurfBubble(m: XcMessage, group: Boolean, first: Boolean, light: Col
                     val pop = remember(m.key) { Animatable(0f) }
                     LaunchedEffect(label) { pop.snapTo(0.3f); pop.animateTo(1f, surfSpring(0.36f, 0.45f)) }
                     Text(label, Modifier.layout { p0, c -> val p = p0.measure(c); val up = 7.dp.roundToPx(); layout(p.width, p.height - up) { p.place(0, -up) } }.padding(horizontal = 12.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value; alpha = if (held()) 0f else 1f }
-                        .clip(CircleShape).background(XcSurf.Night).padding(2.dp).clip(CircleShape).background(Color(0xFF33292F)).clickable { reacts.entries.firstOrNull { XcStore.ME in it.value }?.let { onReaction(it.key) } ?: onLong() }.padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.5.sp, color = Color.White)
+                        .clip(CircleShape).background(XcSurf.Night).padding(2.dp).clip(CircleShape).background(Color(0xFF33292F)).clickable { reacts.entries.filter { XcStore.ME in it.value }.singleOrNull()?.let { onReaction(it.key) } ?: onLong() }.padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.5.sp, color = Color.White)
                 }
             }
         }

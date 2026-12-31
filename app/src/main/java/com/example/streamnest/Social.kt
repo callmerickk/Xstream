@@ -513,6 +513,8 @@ object Social {
     /** 0.9.83 (C9): pins a message on top of the chat for everyone in it (only the time; the words stay sealed). */
     suspend fun pinLine(c: ChatInfo, id: String, on: Boolean): Boolean =
         if (on) send("PATCH", "msgs/${c.id}/$id", buildJsonObject { put("pin", System.currentTimeMillis()) }, quiet = true) != null else send("DELETE", "msgs/${c.id}/$id/pin", quiet = true) != null
+    /** 0.9.83 (C8): the kinds one person left, each once (older apps wrote one emoji, newer ones "❤️ 👍"). */
+    fun kinds(v: String): List<String> = v.split(' ').filter { it.isNotBlank() }.distinct()
     /** 0.9.54: a reaction, sealed like the messages ("" = taken back). */
     suspend fun react(c: ChatInfo, id: String, emoji: String): Boolean {
         val p = "msgs/${c.id}/$id/r/$me"

@@ -306,7 +306,8 @@ object SocialXcStore : XcStore {
             reply = XcQuote("", first.removePrefix("↪ ").substringBefore(": "), first.substringAfter(": ", ""))
             body = body.substringAfter('\n', "")
         }
-        val reacts = l.reacts.entries.groupBy({ it.value }, { if (it.key == Social.me) XcStore.ME else it.key })
+        // 0.9.83 (C8): one person can leave several kinds (kept as "❤️ 👍" under their uid), each kind once.
+        val reacts = l.reacts.entries.flatMap { (u, v) -> Social.kinds(v).map { it to u } }.groupBy({ it.first }, { if (it.second == Social.me) XcStore.ME else it.second })
         val others = c.members.keys.filter { it != Social.me }
         val rc = synchronized(receipts) { receipts[c.id] }.orEmpty()
         val got = others.map { rc[it]?.first ?: 0L }
@@ -486,12 +487,14 @@ object SocialXcStore : XcStore {
 
     override fun react(chatId: String, messageId: String, emoji: String) {
         val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == messageId } ?: return
-        val had = l.reacts[Social.me] == emoji
-        val next = if (had) l.reacts - Social.me else l.reacts + (Social.me to emoji)
+        // 0.9.83 (C8): a tap adds this kind next to the others, or takes just this one back.
+        val mine = Social.kinds(l.reacts[Social.me].orEmpty())
+        val now = (if (emoji in mine) mine - emoji else mine + emoji).joinToString(" ")
+        val next = if (now.isEmpty()) l.reacts - Social.me else l.reacts + (Social.me to now)
         synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) it.copy(reacts = next) else it } }
         rebuild()
         io.launch {
-            info(chatId)?.let { c -> if (!Social.react(c, messageId, if (had) "" else emoji)) toast("The reaction wasn't sent") }
+            info(chatId)?.let { c -> if (!Social.react(c, messageId, now)) toast("The reaction wasn't sent") }
         }
     }
 
