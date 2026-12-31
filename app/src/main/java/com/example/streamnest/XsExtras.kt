@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +74,7 @@ internal fun homeFilms(vm: AppViewModel, n: Int): List<Meta> {
 @Composable
 internal fun SurpriseShake(vm: AppViewModel, active: Boolean, onPlay: (Meta) -> Unit) {
     val ctx = LocalContext.current
-    val xt by Extras.changed.collectAsStateWithLifecycleSafe()
+    val xt by Extras.changed.collectAsState()
     val on = active && remember(xt) { Extras.on(ctx, "surprise") }
     val play by rememberUpdatedState(onPlay)
     if (!on) return
@@ -100,15 +101,13 @@ internal fun SurpriseShake(vm: AppViewModel, active: Boolean, onPlay: (Meta) -> 
     }
 }
 
-@Composable
-private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateWithLifecycleSafe() = androidx.lifecycle.compose.collectAsStateWithLifecycle(this)
 
 /** Pick together on one phone: each of you swipes the same films (passing the phone), the film you both like wins. */
 object PickTogether { val open = MutableStateFlow(false) }
 
 @Composable
 internal fun PickTogetherLayer(vm: AppViewModel, onPlay: (Meta) -> Unit) {
-    val open by PickTogether.open.collectAsStateWithLifecycleSafe()
+    val open by PickTogether.open.collectAsState()
     if (!open) return
     var round by remember { mutableIntStateOf(0) }
     var films by remember(round) { mutableStateOf(homeFilms(vm, 8)) }
