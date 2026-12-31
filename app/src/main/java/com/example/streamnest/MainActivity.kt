@@ -81,6 +81,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         if (intent.getBooleanExtra("openMusic", false)) MusicPlayer.openNow.value = true
         if (intent.getBooleanExtra("musicHome", false)) MusicPlayer.splash.value = true
         SocialIntent.take(intent)
+        if (savedInstanceState == null) IconFan.take(intent)   // 0.9.84 (B7): started from the icon
         if (BuildConfig.IS_TV) enableEdgeToEdge() else enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))   // the app is always dark: light clock and battery, also on a phone in light mode
         // 0.9.5 (bigScreen): big screens (tablet landscape, PC emulator, wide window, keys/mouse without touch) get the
         // TV interface; worked out before the first frame, so nothing flashes. Device tier logged in the background.
@@ -99,6 +100,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
                     // 0.9.5: the phone app in big-screen mode uses the TV interface too (BigScreen.tvUi = IS_TV when off).
                     if (BigScreen.tvUi) TvApp() else App()
                     UpdatePrompt()
+                    if (!BuildConfig.IS_TV) IconFanLayer()
                     ProfileLockDialog()
                     // 10 Dec 2026 (owner rule): after an update, an animated "New feature" showcase, once per version.
                     if (!BuildConfig.IS_TV && !Surf.EVERYONE) {

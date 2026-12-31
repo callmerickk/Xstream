@@ -275,6 +275,16 @@ internal fun LookSection(vm: AppViewModel, onEditTheme: (CustomTheme?) -> Unit) 
                 }
                 androidx.compose.material3.Switch(on, { vm.setText("cardEdge", if (it) "on" else "off") })
             }
+            // 0.9.84 (B7): Xstream, Music, Xpress and Xconnect come out of the icon. Off by default: it costs one more tap.
+            RowDivider(20.dp)
+            val fan = texts["iconFan"] == "on"
+            Row(Modifier.fillMaxWidth().clickable { vm.setText("iconFan", if (fan) "off" else "on") }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Apps come out of the icon", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text("Tap the ${Brand.NAME} icon, then pick ${Brand.NAME}, Music, Xpress or Xconnect", fontSize = 13.sp, color = Muted)
+                }
+                androidx.compose.material3.Switch(fan, { vm.setText("iconFan", if (it) "on" else "off") })
+            }
         }
     }
     Text("QUICK LOOKS", Modifier.padding(start = 24.dp, top = 18.dp, bottom = 8.dp), fontSize = 13.sp, color = Muted, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
