@@ -344,7 +344,15 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
         val W = maxWidth; val H = maxHeight
         // While it rings (or your friend has no picture and the call isn't connected yet) your own camera fills the screen.
         val selfFull = self != null && remote == null && !linked
-        if (remote == null && self == null || remote == null && !selfFull || tiny && remote == null) Box(Modifier.fillMaxSize(), Alignment.Center) {
+        // 0.9.83 (C12), as in the preview: in Surf UI their picture fills the screen and drifts slowly, darker at the top and bottom.
+        val face = remember(c.peer) { if (XcSurf.look) XcFaces.of(ctx, c.peer) else null }
+        val bleed = face != null && !tiny && remote == null && !selfFull
+        if (bleed) Box(Modifier.fillMaxSize()) {
+            val drift = rememberInfiniteTransition(label = "drift").animateFloat(0f, 1f, infiniteRepeatable(tween(12_000, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "d")
+            coil.compose.AsyncImage(face, null, Modifier.fillMaxSize().graphicsLayer { val z = 1.02f + 0.12f * drift.value; scaleX = z; scaleY = z; translationX = -8.dp.toPx() * drift.value; translationY = -8.dp.toPx() * drift.value }, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x99000000), 0.26f to Color.Transparent, 0.48f to Color.Transparent, 1f to Color(0xCC000000))))
+        }
+        if (!bleed && (remote == null && self == null || remote == null && !selfFull || tiny && remote == null)) Box(Modifier.fillMaxSize(), Alignment.Center) {
             val ringing = c.phase == XcCallPhase.Ringing || c.phase == XcCallPhase.Calling
             val look = XcSurf.look; val ringColour = if (look) androidx.compose.ui.graphics.lerp(XcLights.of(c.peer, connectColor(c.peer)), Color.White, 0.3f) else Color(0xFFFF6F79)
             val size = if (tiny) 64.dp else if (look) 172.dp else 128.dp
@@ -389,8 +397,17 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
                     val k = moved.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                     scaleX = 1.22f - 0.22f * k; scaleY = scaleX; translationY = 46.dp.toPx() * (1f - k)
                 }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(c.peerName, fontSize = if (XcSurf.look) 28.sp else 24.sp, letterSpacing = if (XcSurf.look) (-0.7).sp else 0.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    Text(statusLine(c, nowMs), fontSize = 15.sp, color = if (c.phase.over) XcColors.Seen else Color(0xE0FFFFFF), textAlign = TextAlign.Center)
+                    Text(c.peerName, fontSize = if (XcSurf.look) 42.sp else 24.sp, lineHeight = if (XcSurf.look) 46.sp else 30.sp, letterSpacing = if (XcSurf.look) (-2).sp else 0.sp, fontWeight = if (XcSurf.look) FontWeight.ExtraBold else FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(statusLine(c, nowMs), fontSize = if (XcSurf.look) 16.sp else 15.sp, fontWeight = if (XcSurf.look) FontWeight.SemiBold else FontWeight.Normal, color = if (c.phase.over) XcColors.Seen else Color(0xE0FFFFFF), textAlign = TextAlign.Center)
+                    // 0.9.83 (C12): where the sound goes, as a pill under the time; it springs when it changes.
+                    if (XcSurf.look && linked) {
+                        val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+                        LaunchedEffect(route) { pop.snapTo(0.85f); pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f)) }
+                        Row(Modifier.padding(top = 12.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.xcGlass(CircleShape, Color(0xB817121A)).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(routeIcon(route), null, Modifier.size(19.dp), tint = Color.White)
+                            Text(when (route) { XcAudio.Route.Bluetooth, XcAudio.Route.Headset -> "Your earbuds"; XcAudio.Route.Speaker -> "Speaker"; else -> "Phone" }, Modifier.padding(start = 8.dp), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        }
+                    }
                     Row(Modifier.padding(top = 6.dp).clip(CircleShape).background(Color(0x55000000)).padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         val weak = linked && (quality[c.peer] == 1 || c.phase == XcCallPhase.Reconnecting && nowMs - c.phaseAt > 6_000)
                         Icon(Icons.Filled.Lock, null, Modifier.size(11.dp), tint = XcColors.Seen)
@@ -462,16 +479,22 @@ private fun CallBody(c: XcCallInfo, camNote: String?, tiny: Boolean, withCam: Bo
             }
             when {
                 c.phase == XcCallPhase.Ringing -> {
-                    if (c.video) Text(if (withCam) "Turn off my video" else "Answering without video", Modifier.padding(bottom = 26.dp).xcPress { onWithCam(!withCam) }.clip(CircleShape)
-                        .background(if (withCam) Color(0x24FFFFFF) else Color.White).padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (withCam) Color.White else Color(0xFF14060A))
-                    SwipeAnswer(video = c.video && withCam, onAccept = onAccept, onDecline = { XcCalls.decline() }, onMessage = { texting = true })
+                    if (c.video) Text(if (XcSurf.look) "Answer without video" else if (withCam) "Turn off my video" else "Answering without video", Modifier.padding(bottom = 26.dp).xcPress { onWithCam(!withCam) }.clip(CircleShape)
+                        .background(if (withCam) (if (XcSurf.look) Color(0x73000000) else Color(0x24FFFFFF)) else Color.White).padding(horizontal = 20.dp, vertical = 12.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (withCam) Color.White else Color(0xFF14060A))
+                    // 0.9.83 (C12): Surf UI answers as in the preview: Decline, Message, Answer.
+                    if (XcSurf.look) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.SpaceAround) {
+                        RingButton(Icons.Filled.CallEnd, "Decline", XcColors.Red) { XcCalls.decline() }
+                        RingButton(Icons.Filled.Message, "Message", Color(0x38FFFFFF)) { texting = true }
+                        RingButton(if (c.video && withCam) Icons.Filled.Videocam else Icons.Filled.Call, "Answer", Color(0xFF22A861)) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onAccept() }
+                    } else SwipeAnswer(video = c.video && withCam, onAccept = onAccept, onDecline = { XcCalls.decline() }, onMessage = { texting = true })
                 }
                 c.phase.over -> {}
                 else -> Row(Modifier.graphicsLayer { translationY = (1f - moved.value) * 180.dp.toPx(); alpha = moved.value.coerceIn(0f, 1f) }.fillMaxWidth().then(if (XcSurf.look) Modifier.xcGlass(RoundedCornerShape(38.dp), Color(0xD91D161B)) else Modifier.clip(RoundedCornerShape(34.dp)).background(Color(0xE614161F))).padding(horizontal = if (XcSurf.look) 6.dp else 10.dp, vertical = if (XcSurf.look) 11.dp else 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     val mineOn = cam && !sharing
+                    if (XcSurf.look) SmallButton(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Muted", !mic) { Call.setMic(!mic) }   // 0.9.83 (C12): the preview's order
                     SmallButton(if (mineOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (mineOn) "Stop video" else "Video", mineOn) { onCam(!mineOn) }
                     SmallButton(routeIcon(route), route.label, route != XcAudio.Route.Earpiece) { XcAudio.next(ctx) }
-                    SmallButton(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Muted", !mic) { Call.setMic(!mic) }
+                    if (!XcSurf.look) SmallButton(if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Muted", !mic) { Call.setMic(!mic) }
                     SmallButton(if (sharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare, if (sharing) "Stop sharing your screen" else "Share your screen", sharing) { if (linked) shareScreen() else XcToast.show("Share your screen when the call is connected") }
                     SmallButton(Icons.Filled.EmojiEmotions, "React", pickReact) { if (linked) pickReact = !pickReact }
                     SmallButton(Icons.Filled.CallEnd, "End", false, XcColors.Red) { XcCalls.hangup() }
@@ -517,11 +540,20 @@ private fun statusLine(c: XcCallInfo, now: Long): String = when {
     }
 }
 
+/** 0.9.83 (C12): a ringing call's big round button with its word under it, as in the preview. */
+@Composable
+private fun RingButton(icon: ImageVector, label: String, colour: Color, onClick: () -> Unit) {
+    Column(Modifier.width(86.dp).xcPress(onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(70.dp).clip(CircleShape).background(colour), Alignment.Center) { Icon(icon, null, Modifier.size(30.dp), tint = Color.White) }
+        Text(label, Modifier.padding(top = 8.dp), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+    }
+}
+
 /** 0.9.43 (the owner's choice): an icon alone; [label] is what TalkBack reads. */
 @Composable
 private fun SmallButton(icon: ImageVector, label: String, on: Boolean, colour: Color? = null, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(colour ?: if (on) Color.White else Color(0x2EFFFFFF), tween(200), label = "callBtn")
-    Box(Modifier.size(if (XcSurf.look) 52.dp else 48.dp).xcPress(onClick).clip(CircleShape).background(bg), Alignment.Center) {
+    Box(Modifier.size(if (XcSurf.look) 54.dp else 48.dp).xcPress(onClick).clip(CircleShape).background(bg), Alignment.Center) {
         Icon(icon, label, Modifier.size(24.dp), tint = if (on && colour == null) Color(0xFF14060A) else Color.White)
     }
 }
