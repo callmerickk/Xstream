@@ -202,7 +202,7 @@ fun TvHomeScreen(
     val recsFirst = isOn(t("recsAfterCw"))
     val continueTitle = t("continueWatching").let { if (it == "Continue Watching for {name}") "Pick up where you left off" else it }.replace("{name}", profile?.name ?: "").trim()
     val recTitle = t("recommendedFor").replace("{ai}", aiName()).replace("{name}", profile?.name ?: "you")
-    val newOn = t("newOn").replace("{app}", t("appName"))
+    val newOn = Brand.clean(t("newOn").replace("{app}", t("appName")))
     val recsOut = remember(recs, cinemaHidden) { recs.filter { it.id.substringBefore(":") !in cinemaHidden } }
     val sections = remember(progress, collections, shelves, recsOut, cwShow, showRecs, recsFirst, recTitle, newOn) {
         val recs = recsOut
@@ -211,7 +211,7 @@ fun TvHomeScreen(
             // collections → the rest.
             if (cwShow && progress.isNotEmpty()) add(TvHomeSec.Cw(progress))
             fun shelf(i: Int, s: Shelf) {
-                val title = rowName(s.title) ?: if (s.title.startsWith("New")) "$newOn · ${s.title.removePrefix("New ").trim()}" else s.title
+                val title = Brand.row(s.title, newOn)
                 add(TvHomeSec.Metas("shelf:$i:${s.title}", title, s.items, numbered = i < 2))
             }
             shelves.take(2).forEachIndexed { i, s -> shelf(i, s) }

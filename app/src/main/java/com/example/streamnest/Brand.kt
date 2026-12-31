@@ -40,4 +40,15 @@ object Brand {
 
     /** 0.9.78: [m] without a saved "appName" that is the other app's name, so this app's own name (Brand.NAME) shows. */
     fun dropOtherName(m: Map<String, String>): Map<String, String> = if (isOtherAppName(m["appName"])) m - "appName" else m
+
+    /**
+     * 0.9.82: the one place where words people see lose the other app's name ("Trending Movies On StreamX" in Xstream,
+     * "New on Xstream" in StreamX, the old "StreamNest"): a saved text, a row's name or a shelf title from the cloud.
+     * Only what is shown changes; the saved titles stay as they are (hidden rows and renamed rows still find them).
+     */
+    fun clean(s: String): String = if (OTHER.containsMatchIn(s)) OTHER.replace(s) { if (it.value.equals(NAME, ignoreCase = true)) it.value else NAME } else s
+    private val OTHER = Regex("\\b(StreamX|Xstream|StreamNest)\\b", RegexOption.IGNORE_CASE)
+
+    /** A Home row's name as people see it: the developer's new name, "New on …", never the other app's name. */
+    fun row(title: String, newOn: String): String = clean(rowName(title) ?: if (title.startsWith("New")) "$newOn · ${title.removePrefix("New ").trim()}" else title)
 }

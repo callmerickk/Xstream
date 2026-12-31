@@ -237,7 +237,7 @@ fun HomeScreen(
     // 0.8: StreamX's order — Pick up where you left off → Trending → AIDEN picked for you → the rest.
     val recsFirst = false
     // Old default names (kept by phones that saved them) give way to the new ones.
-    val recTitle = t("recommendedFor").let { if (it == "Recommended for {name}") "{ai} picked for {name}" else it }
+    val recTitle = Brand.clean(t("recommendedFor")).let { if (it == "Recommended for {name}") "{ai} picked for {name}" else it }
         .replace("{ai}", aiName().lowercase().replaceFirstChar { it.uppercase() }).replace("{name}", profile?.name?.takeIf { it.isNotBlank() && it != "Me" } ?: "you")
     var filter by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -315,7 +315,7 @@ fun HomeScreen(
     val cardTrailers = !TrailersPaused.on && isOn(t("cardTrailers"))
     val cwShow = isOn(t("cwShow"))
     val continueTitle = t("continueWatching").let { if (it == "Continue Watching for {name}") "Pick up where you left off" else it }.replace("{name}", profile?.name ?: "")
-    val newOn = t("newOn").replace("{app}", appName)
+    val newOn = Brand.clean(t("newOn").replace("{app}", appName))
     val pillLeft = t("pillLeft"); val pillRight = t("pillRight"); val pillSports = t("pillSports"); val pillLive = t("pillLive")
     // Remembered so FloatingFilters gets the same list instance and can skip recomposition.
     val pillLabels = remember(pillLeft, pillRight, pillSports, pillLive, hasSports) {
@@ -380,11 +380,11 @@ fun HomeScreen(
             val year = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
             fun style(sh: Shelf, i: Int) = RowStyles.of(sh.title, i).let { s -> if (s != "auto" && s != "portrait") s else if (s == "auto" && sh.items.any { it.posterShape.equals("landscape", true) || it.posterShape.equals("square", true) }) "addon" else "portrait" }
             val surfRows = remember(shelves, recs, tasteExtras, filter, showRecs, rowsOrder) {
-                val own = shelves.mapIndexed { i, sh -> SurfShelf("shelf:$i:${sh.title}", rowName(sh.title) ?: if (sh.title.startsWith("New")) "$newOn · ${sh.title.removePrefix("New ").trim()}" else sh.title, null, style(sh, i),
+                val own = shelves.mapIndexed { i, sh -> SurfShelf("shelf:$i:${sh.title}", Brand.row(sh.title, newOn), null, style(sh, i),
                     if (style(sh, i) == "numbered") sh.copy(items = sh.items.shuffled(java.util.Random(HomeShuffle.seed xor sh.title.hashCode().toLong()))) else sh) }
                 if (filter != null) own else own.take(2) +
                     (if (recs.isNotEmpty() && showRecs) listOf(SurfShelf("recs", recTitle, "From what you watch", "portrait", Shelf(recTitle, recs))) else emptyList()) +
-                    (if (Feature.tasteRows) tasteExtras.mapIndexed { i, sh -> SurfShelf("taste:$i:${sh.title}", sh.title, "Because you like it", "portrait", sh) } else emptyList()) + own.drop(2)
+                    (if (Feature.tasteRows) tasteExtras.mapIndexed { i, sh -> SurfShelf("taste:$i:${sh.title}", Brand.clean(sh.title), "Because you like it", "portrait", sh) } else emptyList()) + own.drop(2)
             }
             // 0.9.82: Home's scrolling (the list and its rows) tells Aiden you can't choose (SurfGenie.kt).
             Box(Modifier.fillMaxSize().nestedScroll(Genie.watch)) {
@@ -519,7 +519,7 @@ fun HomeScreen(
             }
             // Order: Pick up where you left off → the two Trending rows (numbers) → Aiden's picks → collections → the rest.
             @Composable fun shelfItem(i: Int, shelf: Shelf) {
-                SectionTitle(rowName(shelf.title) ?: if (shelf.title.startsWith("New")) "$newOn · ${shelf.title.removePrefix("New ").trim()}" else shelf.title)
+                SectionTitle(Brand.row(shelf.title, newOn))
                 // The first two rows: tall rounded posters with big 1, 2, 3 numbers (Home Layout can change any row's style).
                 when (RowStyles.of(shelf.title, i)) {
                     // Trending rows come in a new order every time the app opens.
