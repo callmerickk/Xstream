@@ -79,13 +79,17 @@ fun TitleLiftMenu(vm: AppViewModel, m: Meta, from: Rect, onDetails: () -> Unit, 
         kotlinx.coroutines.delay(110)
         menuA.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
     }
+    // 0.9.82 (A2, the likely cause): the close used to wait for its animation; when anything stopped it half way
+    // (Back, the page leaving, a turn) onClose never came and the lifted Play stayed open over the poster. Now it always comes.
+    var closing by remember { mutableStateOf(false) }
     fun close(then: () -> Unit = {}) {
+        if (closing) return; closing = true
         scope.launch {
-            launch { menuA.animateTo(0f, tween(150)) }
-            lift.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
-            onClose(); then()
+            try { launch { menuA.animateTo(0f, tween(150)) }; lift.animateTo(0f, tween(260, easing = FastOutSlowInEasing)) }
+            finally { onClose(); then() }
         }
     }
+    androidx.activity.compose.BackHandler { close() }
     // The trailer (direct video) and a little more about the title.
     var src by remember { mutableStateOf<YtDirect.Src?>(null) }
     var videoOn by remember { mutableStateOf(false) }

@@ -195,6 +195,10 @@ fun DetailScreen(
         )
     }
     var actions by remember { mutableStateOf(false) }
+    // 0.9.82 (A2): when the page goes away (a player, another app, the screen turning) the lifted Play closes with it,
+    // so it can't be left standing on the poster when you come back.
+    val lifeA = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifeA) { val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) actions = false }; lifeA.lifecycle.addObserver(o); onDispose { lifeA.lifecycle.removeObserver(o); actions = false } }
     var showVideos by remember { mutableStateOf(false) }
     var shareFriends by remember { mutableStateOf(false) }
     var planWatch by remember { mutableStateOf(false) }
@@ -289,6 +293,7 @@ fun DetailScreen(
 
     /** Play button / episode tap: Quick Start or auto modes go straight to the player, manual opens the sources page. */
     fun start(t: SourceTarget, forceSources: Boolean = false, fromStart: Boolean = false, cinemaOk: Boolean = false) {
+        actions = false   // 0.9.82 (A2): the lifted Play never stays open over the poster while a video starts
         // Not out online yet (only in cinemas, or not released): no searching for links that would be the wrong film.
         // 0.9.70 (from Xstream): a clean copy (web / Blu-ray) already found on this page just plays; only without one comes
         // "In cinemas only", with Remind me · Play cinema copy · Close.
