@@ -699,6 +699,9 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
         }
     }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? -> if (uri != null) offer(uri) }
+    // 0.9.83 (C2): any file, 24 hours, locked on this phone before it leaves.
+    val filesOut by XcFiles.out.collectAsState()
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? -> if (u != null) XcFiles.send(ctx, chatId, u) { t -> store.sendText(chatId, t, null) } }
 
     fun quoteOf(m: XcMessage) = XcQuote(m.id, if (m.mine) "You" else m.fromName, m.summary())
     fun send() {
@@ -751,7 +754,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             Composer(
                 text = text, onText = { text = it.take(4000); if (editing == null) store.typing(chatId, it.isNotBlank()) }, reply = editing?.let { XcQuote("", "Editing your message", it.text) } ?: reply, onCancelReply = { if (editing != null) { editing = null; text = "" } else reply = null },
                 onSend = ::send,
-                onAttach = { if (panels != null) panels.show("xcClip", 438.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }, onRecent = { u -> if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else offer(u) }) } else attach = true }, light = bub, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
+                onAttach = { if (panels != null) panels.show("xcClip", 438.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }, onRecent = { u -> if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else offer(u) }, onFile = if (cloud) ({ runCatching { pickFile.launch(arrayOf("*/*")) } }) else null) } else attach = true }, light = bub, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
                 onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
                 voice = store.voiceNotes, editing = editing != null,
             ) { barPad ->
@@ -764,6 +767,8 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                         TypingBubble(if (chat.group) chat.typing else null)
                     }
                 }
+                // 0.9.83 (C2): files on their way out, newest at the bottom.
+                if (look) items(filesOut.filter { it.chat == chatId }.reversed(), key = { "out:${it.key}" }) { SurfFileOut(it, bub) }
                 items(rows.size, key = { i -> rows[i].let { r -> if (r is String) "$r#${rows.size - i}" else if (r is com.example.streamnest.xconnect.XcCallRecord) "call:${r.id}" else ((r as Pair<*, *>).first as XcMessage).key } }) { i ->
                     when (val r = rows[i]) {
                         "e2e" -> if (cloud) XcE2eNotice(chat) { if (XcE2e.on(chatId)) safety = true else chatInfo = true } else EncryptionNotice(chat, store.encrypted) { if (store.encrypted) safety = true else chatInfo = true }

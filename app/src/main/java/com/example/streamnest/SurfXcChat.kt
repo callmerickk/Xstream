@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
@@ -168,6 +169,8 @@ private fun SurfBody(m: XcMessage, group: Boolean, first: Boolean, light: Color,
     val song = remember(m.text) { XcRich.songOf(m.text) }
     val film = remember(m.text) { XcRich.filmOf(m.text) }
     val poll = remember(m.text) { XcRich.pollOf(m.text) }
+    val file = remember(m.text) { XcRich.fileOf(m.text) }
+    val ctxF = LocalContext.current
     val big = remember(m.text) { if (m.reply == null && m.photo == null && m.voice == null) XcRich.bigEmojis(m.text) else 0 }
     val src = remember { MutableInteractionSource() }
     val down by src.collectIsPressedAsState()
@@ -188,6 +191,7 @@ private fun SurfBody(m: XcMessage, group: Boolean, first: Boolean, light: Color,
             }
             song != null -> Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) { name(); SongCard(song, m, Modifier.touch()) }
             film != null -> Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) { name(); FilmCard(film, m, live, Modifier.touch()) { onFilm(film) } }
+            file != null -> Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) { name(); FileCard(file, m, light, Modifier.clip(shape).touch { XcFiles.open(ctxF, file, m.at) }) }
             else -> Column(Modifier.widthIn(max = 300.dp).clip(shape).then(if (mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).touch { if (m.photo != null) onPhoto() }.then(if (m.photo != null && !m.viewOnce && m.reply == null) Modifier.padding(start = 5.dp, end = 5.dp, top = 3.dp, bottom = 5.dp) else Modifier.padding(start = 11.dp, end = 9.dp, top = 6.dp, bottom = 5.dp))) {
                 name()
                 if (m.forwarded) Row(Modifier.padding(bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Filled.Forward, null, Modifier.size(13.dp), tint = Soft); Text(" Forwarded", fontSize = 12.sp, color = Soft) }
@@ -273,6 +277,54 @@ private fun SurfVoice(id: String, v: XcVoice) {
         }
         if (on) Text(when (XcVoicePlayer.speed) { 1.5f -> "1.5x"; 2f -> "2x"; else -> "1x" }, Modifier.xcPress { XcVoicePlayer.nextSpeed() }.clip(CircleShape).background(Color(0x33FFFFFF)).padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
         else Text(durationLabel(v.durationMs), fontSize = 12.sp, color = Color(0xCCFFFFFF))
+    }
+}
+
+/** 0.9.83 (C2), as in the preview: a file's name and size, how long it still stays (a ring that empties), "Expired" after. */
+@Composable
+private fun FileCard(f: XcRich.FileRef, m: XcMessage, light: Color, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val getting by XcFiles.getting.collectAsState()
+    val p = getting[f.id]
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(m.at) { while (true) { now = System.currentTimeMillis(); delay(60_000) } }
+    val leftMs = XcFiles.KEEP_MS - (now - m.at); val gone = leftMs <= 0 && XcFiles.here(ctx, f) == null
+    Column(modifier.width(252.dp).then(if (m.mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).padding(start = 11.dp, end = 11.dp, top = 10.dp, bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp, 54.dp).clip(RoundedCornerShape(13.dp)).background(Color(if (m.mine) 0x2BFFFFFF else 0x1FFFFFFF)), Alignment.Center) { Icon(Icons.Outlined.Description, null, Modifier.size(24.dp), tint = Color.White.copy(alpha = if (gone) 0.5f else 1f)) }
+            Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                Text(f.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = if (gone) 0.6f else 1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(XcRich.sizeLabel(f.size), fontSize = 13.sp, color = Color(0xB8FFFFFF))
+                Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (gone) Text("Expired", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xA0FFFFFF))
+                    else {
+                        val h = (leftMs / 3_600_000L).coerceAtLeast(0); val part = (leftMs.toFloat() / XcFiles.KEEP_MS).coerceIn(0f, 1f)
+                        Canvas(Modifier.size(14.dp)) { val w = 2.4.dp.toPx(); drawCircle(Color(0x40FFFFFF), style = androidx.compose.ui.graphics.drawscope.Stroke(w)); drawArc(Color.White, -90f, 360f * part, false, style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round)) }
+                        Text(if (h >= 1) "  $h h left" else "  ${(leftMs / 60_000L).coerceAtLeast(1)} min left", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                }
+            }
+        }
+        if (p != null) Box(Modifier.padding(top = 9.dp).fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0x33FFFFFF))) { Box(Modifier.fillMaxWidth(p.coerceIn(0.02f, 1f)).fillMaxHeight().clip(CircleShape).background(Color.White)) }
+        Box(Modifier.align(Alignment.End).padding(top = 3.dp)) { XcMeta(m) }
+    }
+}
+
+/** 0.9.83 (C2): a file on its way out, at the end of the chat, with how far it got. */
+@Composable
+internal fun SurfFileOut(o: XcFiles.Out, light: Color) {
+    Box(Modifier.fillMaxWidth().padding(top = 4.dp), Alignment.CenterEnd) {
+        Column(Modifier.width(252.dp).clip(shapeOf(true, true)).ink(light).padding(horizontal = 11.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(46.dp, 54.dp).clip(RoundedCornerShape(13.dp)).background(Color(0x2BFFFFFF)), Alignment.Center) { Icon(Icons.Outlined.Description, null, Modifier.size(24.dp), tint = Color.White) }
+                Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                    Text(o.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(o.why ?: "Sending, ${XcRich.sizeLabel(o.size)}", fontSize = 13.sp, color = if (o.why != null) Color(0xFFFFB3AE) else Color(0xB8FFFFFF), maxLines = 2)
+                }
+            }
+            val d by animateFloatAsState(o.done, surfSpring(0.5f), label = "out")
+            if (o.why == null) Box(Modifier.padding(top = 9.dp).fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0x33FFFFFF))) { Box(Modifier.fillMaxWidth(d.coerceIn(0.02f, 1f)).fillMaxHeight().clip(CircleShape).background(Color.White)) }
+        }
     }
 }
 
@@ -430,11 +482,12 @@ internal fun SurfName(chat: XcChat, status: String, playing: Boolean, light: Col
 // ───────────── what the paperclip opens ─────────────
 
 @Composable
-internal fun SurfAttach(panels: SurfPanels, onPhoto: () -> Unit, onCamera: () -> Unit, onSong: () -> Unit, onFilm: () -> Unit, onPoll: () -> Unit, onRecent: ((android.net.Uri) -> Unit)? = null) {
+internal fun SurfAttach(panels: SurfPanels, onPhoto: () -> Unit, onCamera: () -> Unit, onSong: () -> Unit, onFilm: () -> Unit, onPoll: () -> Unit, onRecent: ((android.net.Uri) -> Unit)? = null, onFile: (() -> Unit)? = null) {
     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 22.dp, bottom = 20.dp)) {
         if (onRecent != null) XcRecentStrip(onCamera = { panels.close(); onCamera() }) { u -> panels.close(); onRecent(u) }
         val l = listOf(Triple(Icons.Outlined.Image, "Photo", Color(0xFFB8435F)) to onPhoto, Triple(Icons.Outlined.PhotoCamera, "Camera", Color(0xFF6A5E70)) to onCamera, Triple(Icons.Outlined.MusicNote, "Song", Color(0xFF2F9F98)) to onSong,
-            Triple(Icons.Outlined.Movie, "Film", Color(0xFFC4283A)) to onFilm, Triple(Icons.Outlined.BarChart, "Poll", Color(0xFFC98A1E)) to onPoll)
+            Triple(Icons.Outlined.Movie, "Film", Color(0xFFC4283A)) to onFilm, Triple(Icons.Outlined.BarChart, "Poll", Color(0xFFC98A1E)) to onPoll) +
+            listOfNotNull(onFile?.let { Triple(Icons.Outlined.Description, "Any file", Color(0xFF3D6FB0)) to it })   // 0.9.83 (C2)
         l.chunked(3).forEachIndexed { r, row -> Row(Modifier.fillMaxWidth().padding(top = if (r > 0) 18.dp else 0.dp)) {
             row.forEachIndexed { c, (t, go) ->
                 val pop = remember { Animatable(0f) }; LaunchedEffect(Unit) { delay(60L + (r * 3 + c) * 32L); pop.animateTo(1f, surfSpring(0.42f, 0.6f)) }
