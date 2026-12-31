@@ -91,10 +91,10 @@ private fun loadWin(ctx: android.content.Context, june: Boolean): WinArt? = runC
         (if (june) listOf(R.drawable.fw_j_arm0, R.drawable.fw_j_arm1, R.drawable.fw_j_arm2) else listOf(R.drawable.fw_a_arm0, R.drawable.fw_a_arm1, R.drawable.fw_a_arm2)).map { pic(it) })
 }.getOrNull()
 
-private class WinBit(val kind: Int, val x: Float, val y: Float, val a: Float, val size: Float, val wait: Float, val life: Float) { var t = 0f }
+internal class WinBit(val kind: Int, val x: Float, val y: Float, val a: Float, val size: Float, val wait: Float, val life: Float) { var t = 0f }
 
 /** Everything that moves. Plain springs and hard stops, six small steps for each picture. */
-private class WinBody(val buzz: (Int) -> Unit) {
+internal class WinBody(val buzz: (Int) -> Unit) {
     var x = 0f; var y = 3f; var z = -1.5f; var a = 0f
     private var vx = 0f; private var vy = 0f; private var vz = 0f; private var va = 0f
     private var tx = 0f; private var ty = 3f; private var tz = -1f; private var ta = 0f; private var k = 90f; private var kz = 60f
@@ -225,7 +225,7 @@ internal fun FriendWindow(modifier: Modifier = Modifier, hide: androidx.compose.
     val vib = remember { runCatching { ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator }.getOrNull() }
     val touched = remember { mutableStateOf(false) }
     // It only buzzes when your own finger pushes the head against the edge.
-    val body = remember(june) { WinBody { ms -> if (touched.value) runCatching { if (android.os.Build.VERSION.SDK_INT >= 26) vib?.vibrate(android.os.VibrationEffect.createOneShot(ms.toLong(), 90)) } } }
+    val body = remember(june) { WinBody { ms -> if (touched.value) runCatching { if (android.os.Build.VERSION.SDK_INT >= 26) vib?.vibrate(android.os.VibrationEffect.createOneShot(ms.toLong(), 90)) } } }; SurfTest.win = body
     val tick = remember { mutableIntStateOf(0) }
     val go by rememberUpdatedState(onClick)
     val life = LocalLifecycleOwner.current

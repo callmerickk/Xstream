@@ -115,6 +115,7 @@ val MySpaceTour = listOf(
 /** The tour overlay for one screen (draws nothing once that screen's tour is done). */
 @Composable
 fun TourOverlay(screen: String, allSteps: List<TourStep>) {
+    if (BuildConfig.SMOKE) return
     val ep = Tour.epoch
     val steps = remember(ep) { Tour.pending(screen, allSteps) }
     if (steps.isEmpty()) return

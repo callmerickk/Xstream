@@ -131,6 +131,24 @@ fun App(vm: AppViewModel = viewModel()) {
     val pop = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex); Unit }
     val profile by vm.current.collectAsStateWithLifecycle()
     val texts by vm.texts.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        vm.setText("streamMode", "regular"); vm.setText("splash", "no")
+        val p = vm.profiles.value.firstOrNull() ?: Profile(id = "p1", name = "Test")
+        vm.selectProfile(p); val liquidWas = vm.texts.value["liquid"]; val s77Was = vm.texts.value["surf0977"]; delay(300)
+        vm.setText("allLive0975", "1"); vm.setText("liquid", SurfTest.theme); vm.setText("guideDone", "1"); vm.setText("tasteDone", "1")
+        android.util.Log.i("SURFT", "after select liquid=$liquidWas s77=$s77Was"); val scope0 = kotlinx.coroutines.MainScope(); SurfTest.app = { c -> when { c == "gkey" -> { vm.setText("aiKey_groq", "test"); vm.setText("aiOn", "yes"); vm.setText("geminiLive", "yes") }
+             c.startsWith("win") -> SurfTest.win?.play(c.drop(3).toInt())
+             c == "pals" -> Social.friends.value = listOf(Person("u1", "Meera"), Person("u2", "Sam"))
+             c == "song" -> { SurfTune.set(vm.appContext, true); val l = (1..5).map { LiveServer.Track(id = "t$it", title = "Tone $it", artist = "Test", artworkURL = "https://picsum.photos/seed/xs$it/600") }; l.forEach { MusicPlayer.resolved[it.id] = "http://10.0.2.2:8077/${it.id}.wav" }; MusicPlayer.play(vm.appContext, l, 0) }
+             c == "nx" -> MusicPlayer.next()
+             c == "vin" -> SurfTest.voiceIn = !SurfTest.voiceIn
+             c.startsWith("ask") -> VoiceAskBus.pending.value = if (c == "ask") "Is this film calm?" else "Tell me a fun fact number ${c.drop(3)}"
+             c == "guide" -> GuideFilms.again(); c == "splash" -> SurfTest.splash?.invoke(); c == "who" -> vm.leaveProfile(); c == "me1" -> vm.selectProfile(vm.profiles.value.first()); c == "two" -> { vm.addProfile("Meera", false); vm.addProfile("Kids", true) }; c == "ai" -> voiceOpen = !voiceOpen; c == "june" -> vm.setText("friend", "june"); c == "aiden" -> vm.setText("friend", "aiden"); c == "stack" -> vm.setText("surfCards", "stack"); c == "fan" -> vm.setText("surfCards", "fan"); c == "cal" -> stack.add(Screen.Watchlist(true)); c == "list" -> stack.add(Screen.Watchlist()); c == "down" -> stack.add(Screen.Downloads); c == "wt" -> stack.add(Screen.Together()); c == "got" -> stack.add(Screen.Detail(Meta(id = "tt0944947", type = "series", name = "Game of Thrones", poster = "https://images.metahub.space/poster/medium/tt0944947/img"))); c == "inter" -> stack.add(Screen.Detail(Meta(id = "tt0816692", type = "movie", name = "Interstellar", poster = "https://images.metahub.space/poster/medium/tt0816692/img"))); c.startsWith("set-") -> stack.add(Screen.Settings(c.drop(4))); c == "pop" -> if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex);
+             c == "hist" -> { val now = System.currentTimeMillis(); listOf(Triple("tt0944947:1:2", "Game of Thrones  S1E2", 0.4), Triple("tt0903747:2:3", "Breaking Bad  S2E3", 0.7), Triple("tt1375666", "Inception", 0.3)).forEachIndexed { i, (k, n, f) -> vm.saveProgress(Progress(k, n, "https://images.metahub.space/background/medium/${k.substringBefore(":")}/img", "http://x/y.mp4", emptyList(), (f * 3_000_000).toLong(), 3_000_000, now - i * 60_000)) }; listOf("tt0816692" to "Interstellar", "tt0468569" to "The Dark Knight", "tt6751668" to "Parasite").forEach { (k, n) -> vm.vote(Meta(id = k, name = n, poster = hdPoster(Meta(id = k))), 1); vm.toggleList(Meta(id = k, name = n, poster = hdPoster(Meta(id = k)), genres = listOf("Drama"))) } }
+            c == "reset" -> { FamApp.entries.forEach { if (it != FamApp.MAIN && FamilyIcons.chosen(vm.appContext, it) != it.own) FamilyIcons.set(vm.appContext, it, it.own) }; AppIcons.setPending(vm.appContext, null); SurfTest.act?.let { AppIcons.applyAndRestart(it, FamApp.MAIN.own) } }
+            c.startsWith("pick") -> FamilyIcons.set(vm.appContext, FamApp.valueOf(c.split("-")[1]), c.split("-")[2])
+             c == "name" -> { vm.setText("appName", "StreamX"); android.util.Log.i("SURFT", "appName saved=${vm.texts.value["appName"]} shown=${vm.texts.value["appName"] ?: Brand.NAME}") }; c == "layout" -> stack.add(Screen.Settings("homeLayout")); c == "hide" -> { val s = vm.shelves.value.first(); vm.setText("rowsHidden", HomeHide.toggled(s, HomeHide.set(vm.texts.value["rowsHidden"]), false)); vm.setText("showRecs", "no"); vm.setText("svcRows", "off"); vm.refresh() }; c == "say" -> android.util.Log.i("SURFT", "hidden=${vm.texts.value["rowsHidden"]} recs=${vm.texts.value["showRecs"]} svc=${vm.texts.value["svcRows"]} first=${vm.shelves.value.firstOrNull()?.title}"); c == "merge" -> android.util.Log.i("SURFT", "merge " + listOf(HomeHide.merged("cwShow", "no", "yes", "no"), HomeHide.merged("cwShow", "no", "yes", null), HomeHide.merged("rowsHidden", "A|B", "C", "B"), DevDefaults.privateLink("https://v3-cinemeta.strem.io/catalog/movie/top.json"), DevDefaults.privateLink("https://x.y/eyJrIjoi/catalog/movie/a.json")).joinToString(" / ")); c == "film" -> stack.add(Screen.Player("Big Buck Bunny", "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4", emptyList(), key = "tt0944947:1:2", type = "series")); c.startsWith("tab") -> { stack.clear(); tab = c.drop(3).toInt() }; c == "together" -> { WtSplit.set(true); Together.code.value = "XK42" }; c.startsWith("theme") -> vm.setText("liquid", c.drop(5)) } }
+    }
     // Music (Live server): its pages open from the Home chip, the mini bar and the notification.
     // Account-level terms must be accepted before the rest of the app can be used.
     LegalNoticeGate(vm)
@@ -244,7 +262,8 @@ fun App(vm: AppViewModel = viewModel()) {
 
     // Startup animation: once per app start (Help & Settings > Advanced > Startup animation).
     var voteFor by remember { mutableStateOf<Meta?>(null) }
-    var showSplash by remember { mutableStateOf(!StartupState.splashShown && isOn(texts["splash"] ?: "yes")) }
+    LaunchedEffect(Unit) { SurfTest.splash = { StartupTest.n.intValue++ } }
+    var showSplash by remember(StartupTest.n.intValue) { mutableStateOf(StartupTest.n.intValue > 0 || !StartupState.splashShown && isOn(texts["splash"] ?: "yes")) }
     // First start: "Sign in to StreamX" (or Skip) before "Who's watching?".
     var gateOpen by rememberSaveable { mutableStateOf(!Cloud.decided.value) }
     // Right after signing in, wait for the account (profiles, pictures, addons) before "Who's watching?".
@@ -607,12 +626,12 @@ fun App(vm: AppViewModel = viewModel()) {
         // 0.9.9 (addonFirst): no Turbo / Classic question — one merged pipeline.
         if (!BuildConfig.IS_TV && !Feature.addonFirst && profile != null && texts["srcMode"].isNullOrEmpty()) FirstWatchChooser(vm)
         // 0.9.1 (tasteRows): then once — what do you like to watch, and in which languages (Home is personalised from it).
-        else if (Feature.tasteRows && !BuildConfig.IS_TV && profile != null && !texts["guideDone"].isNullOrEmpty() && texts["tasteDone"].isNullOrEmpty() && !showSplash) TasteOnboarding(vm) {}
+        else if (!BuildConfig.SMOKE && Feature.tasteRows && !BuildConfig.IS_TV && profile != null && !texts["guideDone"].isNullOrEmpty() && texts["tasteDone"].isNullOrEmpty() && !showSplash) TasteOnboarding(vm) {}
         // 0.9.1 (tastePick): then once — titles you love (tap posters or search any title).
-        else if (profile != null && !texts["guideDone"].isNullOrEmpty() && tasteTitlesDue(texts, profile) && !showSplash && stack.lastOrNull() !is Screen.Player)
+        else if (!BuildConfig.SMOKE && profile != null && !texts["guideDone"].isNullOrEmpty() && tasteTitlesDue(texts, profile) && !showSplash && stack.lastOrNull() !is Screen.Player)
             androidx.compose.ui.window.Dialog({}, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) { TasteTitlesScreen(vm) {} }
         // 0.9.76: "Choose your look" once per profile (new and existing): Home style + theme (Glass first, NEW). Skip = All Live.
-        else if (profile != null && !texts["guideDone"].isNullOrEmpty() && lookDue(texts, profile) && !showSplash && stack.lastOrNull() !is Screen.Player)
+        else if (!BuildConfig.SMOKE && profile != null && !texts["guideDone"].isNullOrEmpty() && lookDue(texts, profile) && !showSplash && stack.lastOrNull() !is Screen.Player)
             androidx.compose.ui.window.Dialog({}, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
                 FirstLookScreen(vm) {}
             }

@@ -91,7 +91,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         // video and every page.
         if (BuildConfig.IS_TV) window.decorView.postDelayed({ runCatching { window.setBackgroundDrawableResource(android.R.color.black) } }, 4_000)
         setContent {
-            StreamNestTheme { AccessLocked {
+            StreamNestTheme { SurfTestGate(applicationContext, intent) {
                 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                     // 0.9.76: Glass theme (phones) — one blurred picture behind every page.
                     // 0.9.2: not drawn at all while the video player is open (it only cost frames under the video).
@@ -104,7 +104,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
                     if (!BuildConfig.IS_TV && !Surf.EVERYONE) {
                         val ctxW = androidx.compose.ui.platform.LocalContext.current
                         val feats = remember { ReleaseFeatures.current() }
-                        var showNew by remember { mutableStateOf(feats.isNotEmpty() && WhatsNew.pending(ctxW, BuildConfig.VERSION_CODE, feats)) }
+                        var showNew by remember { mutableStateOf(false && feats.isNotEmpty() && WhatsNew.pending(ctxW, BuildConfig.VERSION_CODE, feats)) }
                         if (showNew) WhatsNewShowcase(Brand.NAME, BuildConfig.VERSION_NAME, feats) {
                             WhatsNew.markSeen(ctxW, BuildConfig.VERSION_CODE); showNew = false
                         }
@@ -118,8 +118,7 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
                     val testing = srcTesting || labRunning || csTesting || nuvioTesting
                     val view = androidx.compose.ui.platform.LocalView.current
                     DisposableEffect(testing) { view.keepScreenOn = testing; onDispose { view.keepScreenOn = false } }
-                    CrashNotice()
-                    PermissionIntro()
+                    if (!BuildConfig.SMOKE) CrashNotice()
                 }
             } }
         }

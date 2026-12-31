@@ -56,7 +56,7 @@ class MusicFade(private val ctx: Context, private val main: ExoPlayer, private v
     }
 
     private val BLEND = 2_400L
-    fun start() { SurfTune.load(ctx); sec.value = prefs(ctx).getInt("fadeSec", 5); lag = prefs(ctx).getLong("fadeLag", 650L).coerceIn(0L, 1_300L); live = this; main.addListener(this) }
+    fun start() { SurfTune.load(ctx); sec.value = prefs(ctx).getInt("fadeSec", 5); lag = prefs(ctx).getLong("fadeLag", 650L).coerceIn(0L, 1_300L); live = this; main.addListener(this); h.post(object : Runnable { override fun run() { if (main.playWhenReady) android.util.Log.i("SURFT", "VOL ${main.currentMediaItem?.mediaId} v=${"%.2f".format(main.volume)} p=${main.currentPosition} ${main.isPlaying} | tail ${tail?.let { "v=${"%.2f".format(it.volume)} p=${it.currentPosition} ${it.isPlaying}" }}"); h.postDelayed(this, 100) } }) }
     fun stop() { if (live === this) live = null; main.removeListener(this); h.removeCallbacksAndMessages(null); dropTail() }
 
     private fun room() = Feature.listenTogether && ListenRoom.isMusicRoom.value

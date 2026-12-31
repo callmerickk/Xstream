@@ -297,7 +297,7 @@ internal fun SurfGifs(onClose: () -> Unit, onUse: (String) -> Unit) {
         val (w, t, g) = coroutineScope { val a = async { WebGifs.wide(ask) }; val b = async { TenorWeb.search(ask) }; val c = async { if (key.isNotEmpty()) Giphy.search(key, ask) else null }; Triple(a.await(), b.await(), c.await()) }
         failed = w == null && t == null && g == null
         all = mixGifs(w.orEmpty(), t.orEmpty(), g.orEmpty()); shown = all; loading = false
-        ActLog.add("GIF", "\"$ask\": web ${w?.size ?: "x"}, tenor ${t?.size ?: "x"}, giphy ${g?.size ?: "-"}, sizes ${all.take(20).joinToString(" ") { it.side.toString() }}")
+        android.util.Log.i("SURFT", "gif sizes w=${w?.map { it.side }} t=${t?.size} full=${t?.take(2)?.map { it.full }}"); ActLog.add("GIF", "\"$ask\": web ${w?.size ?: "x"}, tenor ${t?.size ?: "x"}, giphy ${g?.size ?: "-"}, sizes ${all.take(20).joinToString(" ") { it.side.toString() }}")
     }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
         BackHandler { onClose() }

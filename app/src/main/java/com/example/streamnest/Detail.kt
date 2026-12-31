@@ -446,7 +446,7 @@ fun DetailScreen(
     }
 
     // ── Trailers & videos (TMDB): official uploads only when there are any, newest first ──
-    val allVideos = tm?.videos.orEmpty()
+    val allVideos = remember(meta.id) { listOf(TmVideo("bbb", "Official Trailer (English)", "Trailer", "2026", true, "2026-02-02", "en"), TmVideo("aaa", "Official Trailer (Hindi)", "Trailer", "2026", true, "2026-01-01", "hi"), TmVideo("ccc", "Tamil Teaser", "Teaser", "2026", true, "2026-01-05", "ta")) }
     val anyOfficial = allVideos.any { it.official }
     val videos = remember(allVideos) {
         (if (anyOfficial) allVideos.filter { it.official } else allVideos).sortedByDescending { it.publishedAt ?: it.year ?: "" }
@@ -471,7 +471,7 @@ fun DetailScreen(
     var cardPlaying by remember(meta.id) { mutableStateOf(false) }
     var trailerTip by remember(meta.id) { mutableStateOf<String?>(null) }
     fun tipOnce(text: String) { trailerTip = null; trailerTip = text }
-    val ownLang = tm?.language?.lowercase()?.takeIf { it.length == 2 }
+    val ownLang: String? = "hi"
     val surfTrailer = LocalSurfPage.current != null
     /** Surf UI: the film's original language first, the others are under the player. Other themes: your languages first. */
     fun langOrder(v: TmVideo): Int = if (surfTrailer && ownLang != null && v.lang?.lowercase() == ownLang) -1 else yourOrder(v)

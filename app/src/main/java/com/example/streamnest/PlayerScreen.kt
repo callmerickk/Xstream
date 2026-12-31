@@ -748,7 +748,7 @@ fun PlayerScreen(
     val btnCenters = remember { mutableStateMapOf<String, Offset>() }
     // Surf UI: the whole button, not only its middle: panels grow out of it and fold back into it.
     val btnRects = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
-    fun at(k: String): Modifier = Modifier.onGloballyPositioned { c -> btnCenters[k] = c.boundsInRoot().center; btnRects[k] = c.boundsInRoot() }
+    fun at(k: String): Modifier = Modifier.onGloballyPositioned { c -> btnCenters[k] = c.boundsInRoot().center; btnRects[k] = c.boundsInRoot(); android.util.Log.i("SURFBTN", "$k ${c.boundsInRoot().center.x.toInt()} ${c.boundsInRoot().center.y.toInt()}") }
     var lastPanel by remember { mutableStateOf("sources") }
     var showEpisodes by remember { mutableStateOf(false) }
     // Remembered per profile: aspect ratio, audio language, subtitle language (Help: auto-applied next time).

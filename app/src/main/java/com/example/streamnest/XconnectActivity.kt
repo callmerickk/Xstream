@@ -145,7 +145,7 @@ class XconnectActivity : ComponentActivity() {
         XconnectSetup.apply(this)   // 0.9.41: the shortcut gets the new icon here too
         ActLog.add("APP", "Xconnect opened (friends' chats, same screens as in Xstream)")
         setContent {
-            StreamNestTheme { AccessLocked {
+            StreamNestTheme { SurfTestGate(applicationContext, intent) {
                 var openingDone by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ConnectOpen.chat.value != null) }   // from a notification: straight to the chat
                 var under by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 val user by Cloud.user.collectAsStateWithLifecycle()

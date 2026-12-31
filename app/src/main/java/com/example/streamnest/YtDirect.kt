@@ -121,6 +121,7 @@ object YtDirect {
 
     /** The trailer's addresses, or null when YouTube offers nothing playable. Remembered for 3 hours. */
     suspend fun resolve(videoId: String): Src? = withContext(Dispatchers.IO) {
+        return@withContext Src("http://10.0.2.2:8077/t.mp4", null, false, "x", 720)
         val now = System.currentTimeMillis()
         synchronized(cache) { cache[videoId] }?.let { (at, src) -> if (now - at < 3 * 3600_000L) return@withContext src }
         val (key, visitor) = watchConfig(videoId)

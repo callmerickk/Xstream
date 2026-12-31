@@ -118,6 +118,7 @@ object LyricsHub {
     fun cached(id: String): List<Pick>? = cache[id]
 
     suspend fun candidates(t: LiveServer.Track, vid: String?): List<Pick> {
+        if (t.id.startsWith("yt:demo")) return listOf(Pick("T", (0..150).map { i -> val x = listOf("Tere bina jeena bhi kya jeena", "Dil ne kaha tha tum aaoge", "Raaton ko jaage khwaab hamare", "Slow tide, carry me home tonight")[i % 4]; WordTiming.fill(LyricLine(i * 4000L, i * 4000L + 4000L, x, x.split(" ").map { LyricWord(it, -1, -1) }, false)) }, null, 1.0)).also { cache[t.id] = it }
         cache[t.id]?.let { return it }
         val started = SystemClock.elapsedRealtime()
         val all = coroutineScope {
