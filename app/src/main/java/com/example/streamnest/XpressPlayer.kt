@@ -127,6 +127,9 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     /** Biggest size worth starting with on this screen: 1080 on a normal phone, 1440 when its short side has that many dots. */
     private val screenMax: Int = ctx.resources.displayMetrics.let { max(1080, label(min(it.widthPixels, it.heightPixels), 0)) }
 
+    /** Errors of a slow connection (not of the source). */
+    private val netCodes = setOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, PlaybackException.ERROR_CODE_IO_UNSPECIFIED, PlaybackException.ERROR_CODE_TIMEOUT)
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) { if (web == null) { playing = isPlaying; if (isPlaying) onPlaying() } }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -146,7 +149,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         }
         override fun onRenderedFirstFrame() {
             if (!firstFrame) ActLog.add("XPRESS", "${item?.id} · first picture after ${System.currentTimeMillis() - openedAt} ms · ${size}p · $from $how")
-            firstFrame = true; error = null
+            firstFrame = true; error = null; weakLine = null; weakTries = 0
         }
         override fun onVideoSizeChanged(v: VideoSize) {
             if (v.width <= 0 || v.height <= 0) return
@@ -163,10 +166,32 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             if (code == 401 || code == 403) XpressSource.refused(from)
             // No internet: the same source is kept and "Try again" continues from here.
             val offline = code == null && (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
-            if (offline) { loading = false; error = "No internet connection."; return }
+            if (offline && waitForWeak(v, player.currentPosition, e.errorCodeName)) return
+            if (offline) { loading = false; weakLine = null; error = if (online()) "The internet is too slow for this video right now." else "No internet connection."; return }
             failed += if (code != 401 && code != 403 && how == "file") "$from $how" else from
-            if (tries++ < 4) load(v, player.currentPosition, keepPicture = true) else startWeb(v, player.currentPosition)
+            if (tries++ < 4) load(v, player.currentPosition, keepPicture = true) else if (code == null && e.errorCode in netCodes && waitForWeak(v, player.currentPosition, e.errorCodeName)) Unit else startWeb(v, player.currentPosition)
         }
+    }
+
+    // ── weak internet (0.9.81) ──
+    // A slow connection made the direct source time out, and YouTube's own player then opened and showed nothing.
+    // Now the picture gets smaller and the same source is tried again, with a line that says so; the web player only
+    // comes when the internet is gone for good or the source itself is refused.
+    /** "Weak internet, still trying" while it waits, else null. */
+    var weakLine by mutableStateOf<String?>(null); private set
+    private var weakTries = 0
+    /** Biggest picture while the internet is weak (0 = no limit). */
+    private var cap = 0
+    private fun kbps(): Long = runCatching { androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.getSingletonInstance(ctx).bitrateEstimate / 1000 }.getOrDefault(0L)
+    /** The internet is there but too slow: wait for it with a smaller picture, before any other player. */
+    private fun waitForWeak(v: XpItem, at: Long, why: String): Boolean {
+        if (!online() || weakTries >= 3 || XpressSource.gone(v.id) || XpressSource.limited(v.id)) return false
+        weakTries++; cap = if (weakTries == 1) 480 else 360
+        weakLine = "Weak internet, still trying"
+        ActLog.add("XPRESS", "${v.id} · weak internet ($why · about ${kbps()} kbit/s) · picture up to ${cap}p · try $weakTries of 3 before YouTube's player")
+        job?.cancel()
+        job = scope.launch { loading = true; error = null; delay(2_500L * weakTries); if (item?.id == v.id) load(v, at, keepPicture = true) }
+        return true
     }
 
     // ── the backup: YouTube's own player ──
@@ -188,16 +213,17 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
             override fun playing() {
                 if (web !== w) return
                 if (!firstFrame) ActLog.add("XPRESS", "${v.id} · YouTube's own player · playing after ${System.currentTimeMillis() - openedAt} ms")
-                webJob?.cancel(); firstFrame = true; playing = true; loading = false; ended = false; error = null
+                webJob?.cancel(); firstFrame = true; playing = true; loading = false; ended = false; error = null; weakLine = null
                 if (speed != 1f) w.speed(speed)
             }
             override fun paused() { if (web === w) { playing = false; loading = false } }
-            override fun buffering() { if (web === w) { loading = true; firstFrame = true } }
+            // 0.9.81: buffering is not a picture yet (on weak internet the page then showed black): the poster stays.
+            override fun buffering() { if (web === w) loading = true }
             override fun ended() { if (web !== w) return; if (loop || repeat) { w.seekTo(0); w.play() } else { playing = false; this@XpressPlayer.ended = true; savePlace(); onEnd() } }
             override fun failed(code: Int) {
                 if (web !== w) return
                 ActLog.add("XPRESS", "${v.id} · YouTube's own player · error $code")
-                dropWeb(); playing = false; loading = false
+                dropWeb(); playing = false; loading = false; weakLine = null
                 // 150 also means "sign in to confirm you're not a bot" on a limited connection.
                 val limited = XpressSource.limited(v.id)
                 needsSignIn = limited && !w.signedIn
@@ -206,7 +232,13 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         })
         web = w
         // It stays if it shows something (an advert, a question); only a page that never came is given up.
-        webJob = scope.launch { delay(20_000); if (web === w && w.durMs <= 0) { ActLog.add("XPRESS", "${v.id} · YouTube's own player didn't answer"); dropWeb(); loading = false; error = XpressSource.why(v.id) } else if (web === w) { firstFrame = true; loading = false } }
+        webJob = scope.launch {
+            delay(20_000)
+            if (web === w && w.durMs <= 0) { ActLog.add("XPRESS", "${v.id} · YouTube's own player didn't answer"); dropWeb(); loading = false; error = XpressSource.why(v.id); return@launch }
+            // The page came but no picture yet: the poster and the line stay, up to 25 s more.
+            if (web === w && !firstFrame) { if (online()) weakLine = "Weak internet, still trying"; delay(25_000) }
+            if (web === w && !firstFrame) { ActLog.add("XPRESS", "${v.id} · YouTube's own player · no picture after 45 s"); dropWeb(); loading = false; weakLine = null; error = if (online()) "The internet is too slow for this video right now." else "No internet connection." }
+        }
     }
 
     init {
@@ -295,14 +327,14 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     fun open(v: XpItem, repeat: Boolean = false) {
         if (item?.id == v.id && error == null) { loop = repeat; player.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (ended) seekTo(0); go(); return }
         savePlace()
-        item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; rescues = 0; waitFrom = 0L; quality = store.quality; speed = 1f; lang = ""; held = null
+        item = v; loop = repeat; this.repeat = false; failed.clear(); tries = 0; rescues = 0; waitFrom = 0L; weakTries = 0; cap = 0; weakLine = null; quality = store.quality; speed = 1f; lang = ""; held = null
         skipJob?.cancel(); skips = emptyList(); skipped = null; kept.clear()
         subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f; bars.reset(); looked = 0; reshape()
         MusicPlayer.pauseForVideo(); onOpen(v)
         load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
     }
 
-    fun again() { val v = item ?: return; failed.clear(); tries = 0; rescues = 0; load(v, posMs, keepPicture = false) }
+    fun again() { val v = item ?: return; failed.clear(); tries = 0; rescues = 0; weakTries = 0; weakLine = null; load(v, posMs, keepPicture = false) }
 
     private fun load(v: XpItem, at: Long, keepPicture: Boolean) {
         job?.cancel(); dropWeb()
@@ -310,9 +342,13 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         if (!keepPicture) { if (back) player.pause() else { player.stop(); player.clearMediaItems() }; firstFrame = false; sizes = emptyList(); size = 0; langs = emptyList(); posMs = at; durMs = 0; bufMs = 0; openedAt = System.currentTimeMillis() }
         loading = true; error = null; ended = false; needsSignIn = false
         job = scope.launch {
+            val t0 = System.currentTimeMillis()
             val f = XpressSource.find(v.id, failed.toSet())
             if (item?.id != v.id) return@launch
-            if (f == null) { if (XpressSource.gone(v.id)) { loading = false; error = XpressSource.why(v.id) } else startWeb(v, at); return@launch }
+            // Nothing came back in the whole lookup time and nothing says why: the internet is slow, not the video.
+            val slow = YtDirect.playReason[v.id].isNullOrEmpty() && (System.currentTimeMillis() - t0 >= YtDirect.LOOKUP_MS - 1_000 || kbps() in 1..700)
+            if (f == null && slow && waitForWeak(v, at, "no answer in ${(System.currentTimeMillis() - t0) / 1000} s")) return@launch
+            if (f == null) { if (XpressSource.gone(v.id)) { loading = false; weakLine = null; error = XpressSource.why(v.id) } else startWeb(v, at); return@launch }
             from = f.from; how = f.how; autoWorks = f.adaptive; langs = f.langs.map { (l, n) -> norm(l) to n }
             YtDirect.extrasOf[v.id]?.let { x -> captions = x.captions; if (board == null) board = XpressBoard.of(x.storyboard) }
             // The language stays what it was: the chosen one, else the video's original (never a dub picked by itself).
@@ -357,9 +393,11 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         val o = if (quality == AUTO) {
             // One kind of picture only (switching between kinds can stutter): the one with the most sizes.
             val g = pics.groupBy { it.group to it.kind }.entries.sortedBy { it.key.second }.maxByOrNull { e -> e.value.map { it.size }.distinct().size }!!
-            TrackSelectionOverride(g.key.first.mediaTrackGroup, g.value.map { it.i })
+            val ok = g.value.filter { cap == 0 || it.size <= cap }.ifEmpty { listOf(g.value.minBy { it.size }) }
+            TrackSelectionOverride(g.key.first.mediaTrackGroup, ok.map { it.i })
         } else {
-            val want = if (quality == MAX) (sizes.firstOrNull { it <= screenMax } ?: sizes.last()) else (sizes.firstOrNull { it <= quality } ?: sizes.last())
+            val top = if (quality == MAX) screenMax else quality
+            val want = sizes.firstOrNull { it <= (if (cap > 0) min(cap, top) else top) } ?: sizes.last()
             val p = pics.filter { it.size == want }.sortedWith(compareBy<Pic> { it.kind }.thenByDescending { it.fps }.thenByDescending { it.rate }).first()
             TrackSelectionOverride(p.group.mediaTrackGroup, listOf(p.i))
         }
@@ -434,7 +472,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     fun pause() { savePlace(); web?.pause(); player.pause() }
     fun attach(v: TextureView) { view = v; player.setVideoTextureView(v) }
     fun detach(v: TextureView) { if (view === v) view = null; player.clearVideoTextureView(v) }
-    fun close() { onClose(); savePlace(); job?.cancel(); dropWeb(); playing = false; item = null; held = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false }
+    fun close() { onClose(); savePlace(); job?.cancel(); dropWeb(); playing = false; item = null; held = null; player.stop(); player.clearMediaItems(); firstFrame = false; error = null; loading = false; weakLine = null }
     fun release() { savePlace(); dropWeb(); job?.cancel(); sleepJob?.cancel(); subJob?.cancel(); if (fxOn) SoundFx.release(); player.removeListener(listener); player.release() }
 
     private fun savePlace() {
