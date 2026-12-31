@@ -37,12 +37,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 
-private suspend fun picture(ctx: Context, url: String?, px: Int): Bitmap? = try {
+internal suspend fun picture(ctx: Context, url: String?, px: Int): Bitmap? = try {
     if (url.isNullOrBlank()) null
     else (coil.Coil.imageLoader(ctx).execute(coil.request.ImageRequest.Builder(ctx).data(url).size(px).allowHardware(false).build()).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
 
-private fun rounded(src: Bitmap, side: Int, r: Float): Bitmap {
+internal fun rounded(src: Bitmap, side: Int, r: Float): Bitmap {
     val bars = src.width > src.height * 1.2f && src.width < src.height * 1.4f   // a 4:3 video frame has black bars
     val n = (minOf(src.width, src.height) * if (bars) 0.74f else 1f).toInt().coerceAtLeast(1)
     val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
@@ -53,12 +53,15 @@ private fun rounded(src: Bitmap, side: Int, r: Float): Bitmap {
     return out
 }
 
-/** The player widget. The first drawing sets everything; after that only what changed is sent, so the springs run once. */
+/** The player widget. The first drawing sets everything; after that only what changed is sent. 0.9.81: plain views only, on or
+ *  off is a view that is there or not: some home screens (realme) build the widget again for every small change, and then a
+ *  ViewFlipper plays all its animations again. */
 object SurfWidget {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var side = 0
-    private var lineSide = 0
+    private var drawn = false
+    private var sentAt = -1L
+    private var sentPlay: Boolean? = null
     private var shownId: String? = null
     private var shownOn: Boolean? = null
     private var art: Bitmap? = null
@@ -71,7 +74,11 @@ object SurfWidget {
     private fun ids(ctx: Context) = runCatching { AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, MusicWidget::class.java)) }.getOrNull() ?: IntArray(0)
     private fun running() = MusicService.live?.let { it.mediaItemCount > 0 } == true
     private fun press(ctx: Context, action: String, code: Int) = PendingIntent.getBroadcast(ctx, code, Intent(ctx, MusicWidgetControl::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    private fun send(ctx: Context, what: RemoteViews.() -> Unit) { val i = ids(ctx); if (i.isNotEmpty()) runCatching { AppWidgetManager.getInstance(ctx).partiallyUpdateAppWidget(i, RemoteViews(ctx.packageName, R.layout.widget_surf_music).apply(what)) } }
+    private fun RemoteViews.stand(on: Boolean) { setViewVisibility(R.id.ws_off, if (on) View.GONE else View.VISIBLE); setViewVisibility(R.id.ws_live, if (on) View.VISIBLE else View.GONE) }
+    private fun send(ctx: Context, what: RemoteViews.() -> Unit) { val i = ids(ctx); if (i.isEmpty()) return
+        // The first time after the app started everything is sent once: what the home screen kept may be from an older version.
+        if (!drawn) { drawn = true; runCatching { AppWidgetManager.getInstance(ctx).updateAppWidget(i, whole(ctx).apply(what)) }; return }
+        runCatching { AppWidgetManager.getInstance(ctx).partiallyUpdateAppWidget(i, RemoteViews(ctx.packageName, R.layout.widget_surf_music).apply(what)) } }
 
     /** Everything, for a widget that was just placed or after a restart of the phone. */
     fun whole(ctx: Context): RemoteViews = RemoteViews(ctx.packageName, R.layout.widget_surf_music).apply {
@@ -82,9 +89,9 @@ object SurfWidget {
         val open = MusicOpen.player(ctx)
         for (v in intArrayOf(R.id.ws_art, R.id.ws_title, R.id.ws_artist, R.id.ws_line)) setOnClickPendingIntent(v, open)
         song(this); state(this)
-        art?.let { setImageViewBitmap(if (side == 0) R.id.ws_art0 else R.id.ws_art1, it) }; back?.let { setImageViewBitmap(if (side == 0) R.id.ws_bg0 else R.id.ws_bg1, it) }
-        setDisplayedChild(R.id.ws_art, side); setDisplayedChild(R.id.ws_bg, side)
-        setDisplayedChild(R.id.ws_root, if (on) 1 else 0)
+        art?.let { setImageViewBitmap(R.id.ws_art0, it) }; back?.let { setImageViewBitmap(R.id.ws_bg0, it) }
+        setTextViewText(R.id.ws_line0, said)
+        stand(on)
         shownOn = on
         if (on && art == null) { shownId = null; main.post { changed(ctx) } }   // placed while music plays: its pictures come next
     }
@@ -98,9 +105,10 @@ object SurfWidget {
 
     /** Something changed in the player (main thread): the song, play or pause, on or off. */
     fun changed(ctx: Context) {
-        if (ids(ctx).isEmpty()) return
+        SurfClear.changed(ctx)
+        if (ids(ctx).isEmpty() && SurfClear.ids(ctx).isEmpty()) return
         val on = running()
-        if (on != shownOn) { shownOn = on; send(ctx) { if (on) { song(this); state(this) }; setDisplayedChild(R.id.ws_root, if (on) 1 else 0) } }
+        if (on != shownOn) { shownOn = on; send(ctx) { if (on) { song(this); state(this) }; stand(on) } }
         if (!on) { shownId = null; lines = emptyList(); linesFor = null; main.removeCallbacks(sing); return }
         val p = MusicService.live ?: return
         val id = p.currentMediaItem?.mediaId
@@ -113,14 +121,17 @@ object SurfWidget {
             job = scope.launch {
                 val made = withContext(Dispatchers.IO) { fan(ctx, urls) to wash(ctx, urls[0]) }
                 if (shownId != id) return@launch
-                art = made.first ?: art; back = made.second ?: back; side = 1 - side
+                art = made.first ?: art; back = made.second ?: back
                 send(ctx) {
-                    art?.let { setImageViewBitmap(if (side == 0) R.id.ws_art0 else R.id.ws_art1, it) }; back?.let { setImageViewBitmap(if (side == 0) R.id.ws_bg0 else R.id.ws_bg1, it) }
-                    setDisplayedChild(R.id.ws_art, side); setDisplayedChild(R.id.ws_bg, side)
+                    art?.let { setImageViewBitmap(R.id.ws_art0, it) }; back?.let { setImageViewBitmap(R.id.ws_bg0, it) }
                 }
             }
             words(ctx, id, p)
-        } else send(ctx) { state(this) }
+        } else {
+            // Only when there is something to see: play or pause, or the line moved by half a percent.
+            val at = if (p.duration > 0) p.currentPosition * 200 / p.duration else 0L; val going = p.playWhenReady && p.playbackState != androidx.media3.common.Player.STATE_ENDED
+            if (at != sentAt || going != sentPlay) { sentAt = at; sentPlay = going; send(ctx) { state(this) } }
+        }
         if (p.isPlaying) { main.removeCallbacks(sing); sing.ctx = ctx.applicationContext; main.post(sing) }
     }
 
@@ -147,7 +158,7 @@ object SurfWidget {
 
     private fun words(ctx: Context, id: String?, p: androidx.media3.exoplayer.ExoPlayer) {
         lines = emptyList(); linesFor = id; said = ""
-        send(ctx) { setTextViewText(R.id.ws_line0, ""); setTextViewText(R.id.ws_line1, "") }
+        send(ctx) { setTextViewText(R.id.ws_line0, "") }; SurfClear.line(ctx, "")
         if (id == null) return
         val m = p.currentMediaItem?.mediaMetadata
         val t = LiveServer.Track(id = id, title = m?.title?.toString().orEmpty(), artist = m?.artist?.toString().orEmpty(), durationMs = p.duration.coerceAtLeast(0L))
@@ -166,7 +177,7 @@ object SurfWidget {
             val at = p.currentPosition + 120L
             val i = lines.indexOfLast { it.startMs <= at }
             val text = lines.getOrNull(i)?.text?.trim().orEmpty()
-            if (text != said) { said = text; lineSide = 1 - lineSide; send(ctx) { setTextViewText(if (lineSide == 0) R.id.ws_line0 else R.id.ws_line1, text); setDisplayedChild(R.id.ws_line, lineSide) } }
+            if (text != said) { said = text; send(ctx) { setTextViewText(R.id.ws_line0, text) }; SurfClear.line(ctx, text) }
             lines.getOrNull(i + 1)?.let { main.postDelayed(this, (it.startMs - at).coerceIn(120L, 30_000L)) }
         }
     }
@@ -189,7 +200,7 @@ object SurfRecs {
     /** Music went on or off. Songs are only looked up while it is on. */
     fun shown(ctx: Context, on: Boolean) {
         val i = ids(ctx); if (i.isEmpty()) return
-        runCatching { AppWidgetManager.getInstance(ctx).partiallyUpdateAppWidget(i, RemoteViews(ctx.packageName, R.layout.widget_surf_rec).apply { setDisplayedChild(R.id.wr_root, if (on) 1 else 0) }) }
+        runCatching { AppWidgetManager.getInstance(ctx).partiallyUpdateAppWidget(i, RemoteViews(ctx.packageName, R.layout.widget_surf_rec).apply { setViewVisibility(R.id.wr_off, if (on) View.GONE else View.VISIBLE); setViewVisibility(R.id.wr_live, if (on) View.VISIBLE else View.GONE) }) }
         if (on) load(ctx, i)
     }
     fun load(ctx: Context, i: IntArray = ids(ctx)) {
@@ -198,7 +209,7 @@ object SurfRecs {
             val l = runCatching { YtMusic.home().shelves.flatMap { it.items }.filter { it.kind == YtmKind.SONG }.distinctBy { it.id }.take(20) }.getOrDefault(emptyList())
                 .ifEmpty { MusicLibraryStore.active().history.map { it.item }.filter { it.kind == YtmKind.SONG }.take(20) }
             if (l.isNotEmpty()) { list = l; prefs(ctx).edit().putString("surfRecs", Api.json.encodeToString(ListSerializer(YtmItem.serializer()), l)).apply() }
-            runCatching { AppWidgetManager.getInstance(ctx).notifyAppWidgetViewDataChanged(i, R.id.wr_grid) }
+            runCatching { AppWidgetManager.getInstance(ctx).notifyAppWidgetViewDataChanged(i, R.id.wr_grid); SurfClear.ids(ctx).let { c -> if (c.isNotEmpty()) AppWidgetManager.getInstance(ctx).notifyAppWidgetViewDataChanged(c, R.id.wc_stack) } }
         }
     }
     fun views(ctx: Context, id: Int): RemoteViews = RemoteViews(ctx.packageName, R.layout.widget_surf_rec).apply {
@@ -208,14 +219,14 @@ object SurfRecs {
         setOnClickPendingIntent(R.id.wr_expand, PendingIntent.getActivity(ctx, 92, Intent(ctx, SurfExpandActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         setRemoteAdapter(R.id.wr_grid, Intent(ctx, SurfRecService::class.java).setData(Uri.parse("surfrec://$id"))); setEmptyView(R.id.wr_grid, R.id.wr_empty)
         setPendingIntentTemplate(R.id.wr_grid, PendingIntent.getBroadcast(ctx, 93, Intent(ctx, MusicWidgetControl::class.java).setAction("song"), (if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0) or PendingIntent.FLAG_UPDATE_CURRENT))
-        setDisplayedChild(R.id.wr_root, if (on) 1 else 0)
+        setViewVisibility(R.id.wr_off, if (on) View.GONE else View.VISIBLE); setViewVisibility(R.id.wr_live, if (on) View.VISIBLE else View.GONE)
     }
     fun play(ctx: Context, id: String) { saved(ctx).firstOrNull { it.id == id }?.let { MusicPlayer.init(ctx); MusicPlayer.startRadio(ctx, it) } }
 
     /** Surf UI was used: the second widget can be picked from the phone's widget list from now on. */
     fun offer(ctx: Context) = runCatching {
-        val c = ComponentName(ctx, SurfRecWidget::class.java); val pm = ctx.packageManager
-        if (pm.getComponentEnabledSetting(c) != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED) pm.setComponentEnabledSetting(c, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+        val pm = ctx.packageManager
+        for (c in listOf(ComponentName(ctx, SurfRecWidget::class.java), ComponentName(ctx, SurfClearWidget::class.java))) if (pm.getComponentEnabledSetting(c) != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED) pm.setComponentEnabledSetting(c, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
     }
     fun pin(ctx: Context) {
         offer(ctx); val m = AppWidgetManager.getInstance(ctx)

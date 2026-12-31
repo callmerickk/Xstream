@@ -94,7 +94,11 @@ private fun SurfLane(state: LazyListState = rememberLazyListState(), gap: Dp = 1
     LazyRow(state = state, contentPadding = PaddingValues(start = start, end = 18.dp), horizontalArrangement = Arrangement.spacedBy(gap)) { content(lean) }
 }
 
-private fun Modifier.leans(lean: State<Float>): Modifier = graphicsLayer { val v = lean.value; rotationZ = v * 1.6f; val s = 1f - abs(v) * 0.035f; scaleX = s; scaleY = s }
+/** 0.9.81: like Music: a card rises into its place when it first shows, one after another, and turns a little while the row runs. */
+private fun Modifier.leans(lean: State<Float>, state: LazyListState, index: Int): Modifier = composed { arrives(rememberArrive(state, index), lean) }
+/** A title or a whole row on its way in while the page runs down. */
+private fun Modifier.rises(late: Int = 0): Modifier = composed { arrives(rememberArrive(null, 0, late), rise = 22.dp) }
+private object HomeSeen { var on = false }
 
 @Composable
 internal fun SurfPoster(m: Meta, modifier: Modifier, words: Boolean = true, onOpen: (Meta) -> Unit) {
@@ -111,8 +115,8 @@ internal fun SurfPoster(m: Meta, modifier: Modifier, words: Boolean = true, onOp
 }
 
 @Composable
-internal fun SurfRow(list: List<Meta>, onOpen: (Meta) -> Unit, wide: Dp = 132.dp) = SurfLane { lean ->
-    itemsIndexed(list, key = { i, m -> "$i${m.type}${m.id}" }, contentType = { _, _ -> "p" }) { _, m -> SurfPoster(m, Modifier.width(wide).leans(lean), onOpen = onOpen) }
+internal fun SurfRow(list: List<Meta>, onOpen: (Meta) -> Unit, wide: Dp = 132.dp, state: LazyListState = rememberLazyListState()) = SurfLane(state) { lean ->
+    itemsIndexed(list, key = { i, m -> "$i${m.type}${m.id}" }, contentType = { _, _ -> "p" }) { i, m -> SurfPoster(m, Modifier.width(wide).leans(lean, state, i), onOpen = onOpen) }
 }
 
 /** The ten of today: a big outlined number that the picture stands in front of. */
@@ -120,7 +124,7 @@ internal fun SurfRow(list: List<Meta>, onOpen: (Meta) -> Unit, wide: Dp = 132.dp
 internal fun SurfTen(list: List<Meta>, state: LazyListState, onOpen: (Meta) -> Unit) = SurfLane(state, gap = 4.dp, start = 10.dp) { lean ->
     itemsIndexed(list, key = { _, m -> "n" + m.type + m.id }, contentType = { _, _ -> "n" }) { i, m ->
         val two = i >= 9
-        Box(Modifier.width(if (two) 216.dp else 178.dp).height(194.dp).leans(lean)) {
+        Box(Modifier.width(if (two) 216.dp else 178.dp).height(194.dp).leans(lean, state, i)) {
             val st = TextStyle(fontSize = 124.sp, lineHeight = 124.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-10).sp)
             Box(Modifier.align(Alignment.BottomStart).offset(x = 2.dp, y = 18.dp)) {
                 Text("${i + 1}", style = st.copy(color = Color(0xE6FFFFFF), drawStyle = Stroke(5f, join = StrokeJoin.Round)), softWrap = false)
@@ -285,7 +289,10 @@ internal fun SurfHome(
     LaunchedEffect(deck) { OpenPics.save(picsCtx, FamApp.MAIN.key, deck.mapNotNull { TmdbPosters.fallback(it.meta) ?: it.meta.poster }.distinct()) }
     val den = LocalDensity.current.density
     val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Box(Modifier.fillMaxSize()) {
+    // Coming back from a film: everything simply stands there, nothing arrives again.
+    val still = remember { Still(HomeSeen.on) }
+    LaunchedEffect(Unit) { HomeSeen.on = true; delay(1_200); still.on = false }
+    CompositionLocalProvider(LocalStill provides still) { Box(Modifier.fillMaxSize()) {
         SurfRoom(light, up = { (if (list.firstVisibleItemIndex > 1) 700f * den else list.firstVisibleItemScrollOffset.toFloat()).coerceAtMost(700f * den) * 0.35f })
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = bar + 62.dp, bottom = 180.dp)) {
             item(key = "chips") {
@@ -302,7 +309,7 @@ internal fun SurfHome(
             }
             if (filter == "list") {
                 if (myList.isEmpty()) item(key = "none") { Text("Nothing here yet. Tap + on a film to keep it.", Modifier.padding(horizontal = 18.dp, vertical = 40.dp), fontSize = 15.sp, color = SurfSoft) }
-                else { item(key = "lt") { SurfHead("My list", "${myList.size} titles") }; surfGrid(myList, "l", onOpen) }
+                else { item(key = "lt") { Box(Modifier.rises()) { SurfHead("My list", "${myList.size} titles") } }; surfGrid(myList, "l", onOpen) }
                 return@LazyColumn
             }
             if (rows.isEmpty() && deck.isEmpty()) item(key = "empty") {
@@ -310,18 +317,18 @@ internal fun SurfHome(
             }
             if (deck.isNotEmpty()) item(key = "deck") { key(filter, fan) { SurfDeck(vm, deck, fan, onScreen, onOpen) { frontMeta = it } } }
             if (progress.isNotEmpty() && filter == null) {
-                item(key = "cwT") { SurfHead(cwTitle, action = "See all", onAction = onAll) }
-                item(key = "cwR") { SurfLane { lean -> items(progress.take(30), key = { it.key }) { p -> Box(Modifier.animateItem().leans(lean)) { cw(p) } } } }
+                item(key = "cwT") { Box(Modifier.rises()) { SurfHead(cwTitle, action = "See all", onAction = onAll) } }
+                item(key = "cwR") { val run = rememberLazyListState(); SurfLane(run) { lean -> itemsIndexed(progress.take(30), key = { _, it -> it.key }) { n, p -> Box(Modifier.animateItem().leans(lean, run, n)) { cw(p) } } } }
             }
             rows.forEachIndexed { i, r ->
                 if (i == 2 && filter == null && collections != null) item(key = "cols") { collections() }
                 item(key = r.key, contentType = "row") {
                     Column {
-                        SurfHead(r.title, r.why)
+                        Box(Modifier.rises()) { SurfHead(r.title, r.why) }
                         when (r.style) {
                             "numbered" -> NumberedRow(r.shelf.items, onOpen, rowKey = r.shelf.title, surf = true)
-                            "landscape" -> LandscapeRow(r.shelf.items, onOpen)
-                            "addon" -> ShelfRow(r.shelf.items, onOpen)
+                            "landscape" -> Box(Modifier.rises(60)) { LandscapeRow(r.shelf.items, onOpen) }
+                            "addon" -> Box(Modifier.rises(60)) { ShelfRow(r.shelf.items, onOpen) }
                             else -> SurfRow(r.shelf.items, onOpen)
                         }
                     }
@@ -339,7 +346,7 @@ internal fun SurfHome(
                 }
             }
         }) { downloads(); Spacer(Modifier.width(10.dp)); bell() }
-    }
+    } }
 }
 
 /** A light runs over the name now and then. */
@@ -355,7 +362,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.surfGrid(list: List<
     val lines = list.distinctBy { it.type + it.id }.chunked(3)
     itemsIndexed(lines, key = { i, l -> "$k$i${l.first().id}" }, contentType = { _, _ -> "g" }) { _, l ->
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            l.forEach { m -> SurfPoster(m, Modifier.weight(1f), onOpen = onOpen) }
+            l.forEachIndexed { k, m -> SurfPoster(m, Modifier.weight(1f).rises(k * 60), onOpen = onOpen) }
             repeat(3 - l.size) { Spacer(Modifier.weight(1f)) }
         }
     }

@@ -59,7 +59,7 @@ internal class SurfFilmData(
     val onBack: () -> Unit, val onPlay: () -> Unit, val onHoldPlay: () -> Unit, val onList: () -> Unit, val onTogether: (() -> Unit)?, val onTrailer: () -> Unit, val onTrailers: () -> Unit,
     val onDownload: () -> Unit, val onShare: () -> Unit, val onSeason: (Int) -> Unit, val onPerson: (TmCast) -> Unit, val onMore: (Meta) -> Unit,
     val playAt: (Rect) -> Unit, val light: @Composable () -> Unit, val note: String?, val ratings: @Composable () -> Unit,
-    val episode: @Composable (Video) -> Unit, val clip: (@Composable () -> Unit)?,
+    val episode: @Composable (Video) -> Unit, val clip: SurfClip?,
     /** 0.9.78 */
     val card: @Composable (Video) -> Unit, val scores: List<Rating>, val clips: List<TmVideo>, val onClip: (TmVideo) -> Unit, val loved: Boolean, val onLove: () -> Unit, val nextId: String?,
 )
@@ -78,6 +78,15 @@ internal fun SurfFilmPage(d: SurfFilmData) {
     var lines by rememberSaveable { mutableStateOf(false) }   // episodes as a list with their stories
     val hero = with(den) { surfHero(page.high, density).toDp() }
     val why = rememberSurfWhy(d.meta)
+    val trailer = d.clip?.let { rememberSurfTrailer(it) }
+    val surface = trailer?.let { rememberTrailerSurface(it) }
+    // Full screen turns the phone and moves the page: afterwards it stands where it was.
+    val stood = remember { intArrayOf(0, 0, 0) }; val wide = trailer?.st?.full == true
+    if (wide && stood[2] == 0) { stood[0] = page.list.firstVisibleItemIndex; stood[1] = page.list.firstVisibleItemScrollOffset; stood[2] = 1 }   // before the phone turns
+    val conf = androidx.compose.ui.platform.LocalConfiguration.current
+    LaunchedEffect(wide, conf.orientation) {
+        if (!wide && stood[2] == 1 && conf.screenHeightDp > conf.screenWidthDp) { kotlinx.coroutines.delay(90); page.list.scrollToItem(stood[0], stood[1]); stood[2] = 0 }
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = page.list, contentPadding = PaddingValues(bottom = 60.dp)) {
             // ── on the picture ──
@@ -115,10 +124,9 @@ internal fun SurfFilmPage(d: SurfFilmData) {
                 }
             }
             item(key = "clip") {
-                var last by remember { mutableStateOf(d.clip) }
-                if (d.clip != null) last = d.clip
                 AnimatedVisibility(d.clip != null, enter = expandVertically(surfSpring(0.46f, 0.78f)) + fadeIn(), exit = shrinkVertically(surfSpring(0.36f)) + fadeOut()) {
-                    Box(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(28.dp)).background(Color.Black)) { last?.invoke() }
+                    if (trailer != null && surface != null) SurfTrailerCard(trailer, surface)
+                    else Box(Modifier.padding(start = 14.dp, end = 14.dp, top = 18.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(26.dp)).background(Color.Black))
                 }
             }
             // ── the second part ──
@@ -201,6 +209,7 @@ internal fun SurfFilmPage(d: SurfFilmData) {
             Icon(Icons.Default.Close, "Close", Modifier.size(22.dp), tint = Color.White)
         }
         SurfPanelHost(panels)
+        if (trailer != null && surface != null) SurfTrailerOver(trailer, surface)
     }
 }
 
@@ -326,16 +335,6 @@ internal fun SurfEpisode(ep: Video, watched: Boolean, frac: Float, isNext: Boole
             val line = airs ?: if (isNext) (if (frac > 0f) "Go on here" else "Up next") else tag?.lowercase()?.replaceFirstChar { it.uppercase() }
             if (line != null) Text(line, Modifier.padding(top = 2.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFFF7A82))
             (ep.overview ?: ep.description)?.takeIf { it.isNotBlank() && airs == null }?.let { Text(it, Modifier.padding(top = 2.dp), fontSize = 13.sp, lineHeight = 17.sp, color = SurfSoft, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        }
-    }
-}
-
-/** The trailer inside the film's page: sound, full screen, stop. */
-@Composable
-internal fun BoxScope.SurfClipButtons(muted: Boolean, onMute: () -> Unit, onFull: () -> Unit, onStop: () -> Unit) {
-    Row(Modifier.align(Alignment.TopEnd).padding(12.dp), Arrangement.spacedBy(8.dp)) {
-        listOf(Triple(if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (muted) "Sound on" else "Sound off", onMute), Triple(Icons.Default.Fullscreen, "Full screen", onFull), Triple(Icons.Default.Close, "Stop the trailer", onStop)).forEach { (i, n, go) ->
-            Box(Modifier.size(38.dp).press(0.86f, go).clip(CircleShape).background(Color(0x99000000)), Alignment.Center) { Icon(i, n, Modifier.size(20.dp), tint = Color.White) }
         }
     }
 }

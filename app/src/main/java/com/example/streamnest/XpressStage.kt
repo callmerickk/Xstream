@@ -147,6 +147,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
     var tapJob by remember { mutableStateOf<Job?>(null) }
     val panel = st.panel
     LaunchedEffect(shown, touch, p.playing, drag != null, panel.key) { if (shown && p.playing && drag == null && panel.key == null) { delay(3_000); shown = false } }
+    SideEffect { st.controls = shown }
     LaunchedEffect(jumpAt) { if (jumpSum != 0) { delay(700); jumpSum = 0 } }
     LaunchedEffect(center) { if (center != 0) { delay(450); center = 0 } }
     LaunchedEffect(zoom.label) { if (zoom.label != null) { delay(1_400); zoom.label = null } }
@@ -260,6 +261,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
                         val vertical = abs(d.y) > slop && abs(d.y) > abs(d.x)
                         when {
                             wide && zoom.free && zoom.scale.value > 1.01f && d.getDistance() > slop -> mode = 6
+                            !wide && vertical && st.shut != null -> mode = 4   // in a film's page the finger scrolls the page
                             !wide && vertical && (small || d.y > 0) -> { mode = 7; shown = false; panel.close() }
                             !wide && vertical -> mode = 8
                             wide && vertical && edge -> mode = 4
@@ -351,7 +353,7 @@ internal fun Stage(st: XpState, v: XpItem, g: StageGeo, texts: Map<String, Strin
             err != null -> Column(Modifier.fillMaxSize().background(Color(0xD90B0809)).padding(20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Text(err, fontSize = 14.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (p.needsSignIn) XpPill("Sign in", true) { st.go(XpRoute.SignIn) }; XpPill("Try again", !p.needsSignIn) { p.again() }; if (!st.full) XpPill("Open YouTube", false) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/${v.id}"))) } }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (p.needsSignIn && st.shut == null) XpPill("Sign in", true) { st.go(XpRoute.SignIn) }; XpPill("Try again", !p.needsSignIn || st.shut != null) { p.again() }; if (!st.full) XpPill("Open YouTube", false) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/${v.id}"))) } }; if (st.full) XpPill("Leave full screen", false) { st.full = false } }
             }
             p.loading && !shown -> XpWait(if (st.full) 54.dp else 44.dp, Modifier.align(Alignment.Center))
         }
@@ -459,7 +461,12 @@ private fun qualityName(p: XpressPlayer) = when { p.web != null -> "YouTube"; p.
 private fun PageControls(st: XpState, v: XpItem, drag: Float?, onDrag: (Float?) -> Unit, onTouch: () -> Unit) {
     val p = st.play
     Box(Modifier.fillMaxSize().background(XpShade)) {
-        GlassIcon(Icons.Default.KeyboardArrowDown, "Make small", Modifier.align(Alignment.TopStart).padding(10.dp), 40.dp) { st.show(false) }
+        val shut = st.shut
+        if (shut == null) GlassIcon(Icons.Default.KeyboardArrowDown, "Make small", Modifier.align(Alignment.TopStart).padding(10.dp), 40.dp) { st.show(false) }
+        else Row(Modifier.align(Alignment.TopStart).padding(10.dp), Arrangement.spacedBy(8.dp)) {
+            GlassIcon(Icons.Default.Close, "Stop the trailer", size = 40.dp) { shut() }
+            GlassIcon(if (p.muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, if (p.muted) "Sound on" else "Sound off", size = 40.dp) { p.mute(!p.muted); onTouch() }
+        }
         val ctx = LocalContext.current
         Row(Modifier.align(Alignment.TopEnd).padding(10.dp), Arrangement.spacedBy(8.dp)) {
             GlassIcon(Icons.Default.Share, "Share this video", size = 40.dp) { shareVideo(ctx, v); onTouch() }

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Surf UI. The see-through player: no card, only posters to slide, the song and its buttons on the wallpaper. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:orientation="horizontal" android:padding="4dp">
+ <FrameLayout android:layout_width="142dp" android:layout_height="match_parent">
+  <StackView android:id="@+id/wc_stack" android:layout_width="match_parent" android:layout_height="match_parent" android:loopViews="true" />
+  <ImageView android:id="@+id/wc_empty" android:layout_width="72dp" android:layout_height="72dp" android:layout_gravity="center" android:importantForAccessibility="no" android:src="@drawable/ic_shortcut_music" />
+ </FrameLayout>
+ <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:layout_weight="1" android:orientation="vertical">
+  <TextView android:id="@+id/wc_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="Xstream Music" android:textColor="#FFFFFFFF" android:textSize="16.5sp" android:textStyle="bold" android:shadowColor="#CC000000" android:shadowDx="0" android:shadowDy="1.5" android:shadowRadius="7" />
+  <TextView android:id="@+id/wc_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="Off. Tap a poster to play" android:textColor="#F2FFFFFF" android:textSize="13sp"  android:shadowColor="#CC000000" android:shadowDx="0" android:shadowDy="1.5" android:shadowRadius="7" />
+  <TextView android:id="@+id/wc_line" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1" android:text="" android:textColor="#FFFFE3DF" android:textSize="13.5sp" android:textStyle="bold" android:layout_marginTop="4dp" android:visibility="gone" android:shadowColor="#CC000000" android:shadowDx="0" android:shadowDy="1.5" android:shadowRadius="7" />
+  <ProgressBar android:id="@+id/wc_progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="3dp" android:layout_marginTop="6dp" android:layout_marginEnd="9dp" android:max="1000" android:progressDrawable="@drawable/widget_spatial_progress" android:progressTint="#FFFFFFFF" android:progressBackgroundTint="#66FFFFFF" android:visibility="gone" />
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="9dp" android:gravity="center_vertical" android:orientation="horizontal">
+   <LinearLayout android:id="@+id/wc_keys" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+    <ImageView android:id="@+id/wc_prev" android:layout_width="36dp" android:layout_height="36dp" android:layout_marginEnd="9dp" android:background="@drawable/ws_round_dark" android:padding="8dp" android:contentDescription="Previous" android:src="@drawable/ic_w_prev" />
+    <ImageView android:id="@+id/wc_play" android:layout_width="44dp" android:layout_height="44dp" android:layout_marginEnd="9dp" android:background="@drawable/ws_round_white" android:padding="10dp" android:contentDescription="Play or pause" android:src="@drawable/ic_ws_play" />
+    <ImageView android:id="@+id/wc_next" android:layout_width="36dp" android:layout_height="36dp" android:layout_marginEnd="9dp" android:background="@drawable/ws_round_dark" android:padding="8dp" android:contentDescription="Next" android:src="@drawable/ic_w_next" />
+   </LinearLayout>
+   <ImageView android:id="@+id/wc_power" android:layout_width="36dp" android:layout_height="36dp" android:background="@drawable/ws_round_red" android:padding="9dp" android:contentDescription="Turn music on or off" android:src="@drawable/ic_w_power" />
+  </LinearLayout>
+ </LinearLayout>
+</LinearLayout>

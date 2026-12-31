@@ -106,7 +106,7 @@ internal val LocalStill = staticCompositionLocalOf<Still?> { null }
 
 /** 0 → 1 once item [index] of [state] really shows. Cards that are there together arrive one after another. */
 @Composable
-private fun rememberArrive(state: LazyListState?, index: Int, late: Int = 0): State<Float> {
+internal fun rememberArrive(state: LazyListState?, index: Int, late: Int = 0): State<Float> {
     val still = LocalStill.current
     val a = remember { Animatable(if (still?.on == true) 1f else 0f) }
     LaunchedEffect(Unit) {
@@ -122,7 +122,7 @@ private fun rememberArrive(state: LazyListState?, index: Int, late: Int = 0): St
 }
 
 /** A card's way in: fades, rises 26 dp and gets sharp. */
-private fun Modifier.arrives(a: State<Float>, lean: State<Float>? = null, blur: Boolean = false, rise: Dp = 26.dp): Modifier = graphicsLayer {
+internal fun Modifier.arrives(a: State<Float>, lean: State<Float>? = null, blur: Boolean = false, rise: Dp = 26.dp): Modifier = graphicsLayer {
     val v = a.value; val l = lean?.value ?: 0f
     alpha = v.coerceIn(0f, 1f); translationY = (1f - v) * rise.toPx()
     val s = 0.94f + 0.06f * v

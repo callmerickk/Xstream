@@ -1,3 +1,18 @@
+Xstream 0.9.81
+
+• Trailers play in the Xpress player, right on the film's page: full screen, quality, speed, subtitles, zoom and all its gestures.
+• The trailer starts in the film's original language. If there are others, they stand below the player while it is open.
+• Xconnect: chat bubbles are small and fit their words, with the time at the end of the line.
+• Xconnect: your calls stand in the chat where they happened, with their length. Tap a missed one to call back.
+• Xconnect: right after a screenshot or photo, the open chat asks “Send photo?”. Nothing is sent until you choose. A round button brings you back to the newest message.
+• New Music widget, “Clear player”: no background, slide the posters up or down, tap one to play it. It has the power button too.
+• Home moves like Music: posters rise into their place one after another as you scroll, and turn a little while a row slides.
+• Take control in a call: the other person is asked every single time, and nothing happens before they allow it. Touch and scroll answer much faster.
+• Message notifications in Xconnect show the words again, also when the app was asleep or the connection is weak.
+• The Music widget stands still now: it no longer blinks, shrinks or loses its corners while a song plays.
+
+---
+
 Xstream 0.9.80
 
 • Aiden and June live in a round window on Home. The frame is hard: they bump into it and only come out where they fit.

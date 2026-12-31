@@ -76,6 +76,12 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         }
     }
 
+    /** 0.9.81: a trailer on a film's page: it always starts at the beginning and is not written into Xpress' own list. */
+    var quiet = false
+    var muted by mutableStateOf(false); private set
+    private var loud = 1f
+    fun mute(on: Boolean) { muted = on; vol(loud) }
+
     // ── for the page around it: these work with the screen off too ──
     var onOpen: (XpItem) -> Unit = {}
     var onEnd: () -> Unit = {}
@@ -190,6 +196,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
                 if (!firstFrame) ActLog.add("XPRESS", "${v.id} · YouTube's own player · playing after ${System.currentTimeMillis() - openedAt} ms")
                 webJob?.cancel(); firstFrame = true; playing = true; loading = false; ended = false; error = null
                 if (speed != 1f) w.speed(speed)
+                if (muted) w.volume(0f)
             }
             override fun paused() { if (web === w) { playing = false; loading = false } }
             override fun buffering() { if (web === w) { loading = true; firstFrame = true } }
@@ -299,7 +306,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         skipJob?.cancel(); skips = emptyList(); skipped = null; kept.clear()
         subJob?.cancel(); captions = emptyList(); caption = null; cues = emptyList(); board = null; ratio = if (v.kind == XpKind.SHORT) 9f / 16f else 16f / 9f; bars.reset(); looked = 0; reshape()
         MusicPlayer.pauseForVideo(); onOpen(v)
-        load(v, if (repeat) 0L else store.place(v.id), keepPicture = false)
+        load(v, if (repeat || quiet) 0L else store.place(v.id), keepPicture = false)
     }
 
     fun again() { val v = item ?: return; failed.clear(); tries = 0; rescues = 0; load(v, posMs, keepPicture = false) }
@@ -391,7 +398,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
     private fun sound() { if (boost || night || fxOn) { fxOn = boost || night; SoundFx.apply(player.audioSessionId, boost, night) } }
     private var fxOn = false
     fun chooseRepeat(on: Boolean) { repeat = on; player.repeatMode = if (on || loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF }
-    private fun vol(v: Float) { player.volume = v; web?.volume(v) }
+    private fun vol(v: Float) { loud = v; val x = if (muted) 0f else v; player.volume = x; web?.volume(x) }
     fun chooseSleep(min: Int) {
         sleep = min; sleepJob?.cancel(); vol(1f)
         if (min == 0) return
@@ -439,7 +446,7 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
 
     private fun savePlace() {
         val v = item ?: return
-        if (!firstFrame && !back) return
+        if (quiet || !firstFrame && !back) return
         store.seen(v, if (v.kind == XpKind.SHORT) 0 else nowMs(), longMs())
     }
 }

@@ -113,7 +113,7 @@ private fun Modifier.ink(light: Color): Modifier = composed {
     onGloballyPositioned { y.floatValue = it.positionInRoot().y }.drawBehind { drawRect(Brush.verticalGradient(listOf(a, b), startY = -y.floatValue, endY = h - y.floatValue)) }
 }
 
-private fun shapeOf(mine: Boolean, first: Boolean): Shape = if (mine) RoundedCornerShape(22.dp, if (first) 22.dp else 8.dp, 8.dp, 22.dp) else RoundedCornerShape(if (first) 22.dp else 8.dp, 22.dp, 22.dp, 8.dp)
+private fun shapeOf(mine: Boolean, first: Boolean): Shape = if (mine) RoundedCornerShape(18.dp, if (first) 18.dp else 7.dp, 7.dp, 18.dp) else RoundedCornerShape(if (first) 18.dp else 7.dp, 18.dp, 18.dp, 7.dp)
 
 /** Where every bubble is now, for the one that is held. */
 internal object XcSpots { val at = HashMap<String, LayoutCoordinates>()
@@ -133,7 +133,7 @@ internal fun SurfBubble(m: XcMessage, group: Boolean, first: Boolean, light: Col
     Box(Modifier.fillMaxWidth().graphicsLayer {
         val v = born.value
         if (v != 1f) { transformOrigin = TransformOrigin(if (mine) 1f else 0f, 1f); val z = if (mine) 0.9f + 0.1f * v else 0.45f + 0.55f * v; scaleX = z; scaleY = z; alpha = (v * 3f).coerceIn(0f, 1f); translationY = (1f - v) * (if (mine) 74 else 26).dp.toPx(); translationX = if (mine) (v - 1f) * 70.dp.toPx() else 0f }
-    }.padding(top = if (first) 9.dp else 2.5.dp, bottom = if (reacts.isNotEmpty()) 5.dp else 0.dp).pointerInput(m.id) {
+    }.padding(top = if (first) 7.dp else 2.dp, bottom = if (reacts.isNotEmpty()) 5.dp else 0.dp).pointerInput(m.id) {
         var buzzed = false; val hot = 58.dp.toPx(); var raw = 0f
         detectHorizontalDragGestures(onDragStart = { buzzed = false; raw = 0f },
             onDragEnd = { if (raw > hot) onReply(); scope.launch { pull.animateTo(0f, surfSpring(0.40f, 0.6f)) } }, onDragCancel = { scope.launch { pull.animateTo(0f, surfSpring(0.40f, 0.6f)) } }) { ch, dx ->
@@ -186,7 +186,7 @@ private fun SurfBody(m: XcMessage, group: Boolean, first: Boolean, light: Color,
             }
             song != null -> Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) { name(); SongCard(song, m, Modifier.touch()) }
             film != null -> Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) { name(); FilmCard(film, m, live, Modifier.touch()) { onFilm(film) } }
-            else -> Column(Modifier.widthIn(min = 78.dp, max = 296.dp).clip(shape).then(if (mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).touch { if (m.photo != null) onPhoto() }.then(if (m.photo != null && !m.viewOnce && m.reply == null) Modifier.padding(start = 5.dp, end = 5.dp, top = 3.dp, bottom = 5.dp) else Modifier.padding(start = 14.dp, end = 13.dp, top = 9.dp, bottom = 8.dp))) {
+            else -> Column(Modifier.widthIn(max = 300.dp).clip(shape).then(if (mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).touch { if (m.photo != null) onPhoto() }.then(if (m.photo != null && !m.viewOnce && m.reply == null) Modifier.padding(start = 5.dp, end = 5.dp, top = 3.dp, bottom = 5.dp) else Modifier.padding(start = 11.dp, end = 9.dp, top = 6.dp, bottom = 5.dp))) {
                 name()
                 if (m.forwarded) Row(Modifier.padding(bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Filled.Forward, null, Modifier.size(13.dp), tint = Soft); Text(" Forwarded", fontSize = 12.sp, color = Soft) }
                 m.reply?.let { q -> Column(Modifier.padding(top = 1.dp, bottom = 7.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x33000000)).padding(horizontal = 11.dp, vertical = 6.dp)) {
@@ -206,8 +206,51 @@ private fun SurfBody(m: XcMessage, group: Boolean, first: Boolean, light: Color,
                 }
                 m.voice?.let { v -> SurfVoice(m.id, v) }
                 if (poll != null) PollCard(poll, m, light, live, onReaction)
-                else if (m.text.isNotBlank()) Row(verticalAlignment = Alignment.Bottom) { Text(XcRich.plain(m.text), Modifier.weight(1f, fill = false), fontSize = 15.5.sp, color = Color.White, lineHeight = 21.sp); Spacer(Modifier.width(9.dp)); XcMeta(m) }
+                else if (m.text.isNotBlank()) SurfWords(XcRich.plain(m.text), m)
                 if (m.text.isBlank() || poll != null) Box(Modifier.align(Alignment.End).padding(top = 3.dp, end = if (m.photo != null && !m.viewOnce) 8.dp else 0.dp)) { XcMeta(m) }
+            }
+        }
+    }
+}
+
+/** 0.9.81: the words and their time. The bubble is only as wide as its longest line, and the time stands at the end of the last
+ *  line when there is room, so a short message is a small bubble. */
+@Composable
+private fun SurfWords(words: String, m: XcMessage) {
+    val seen = remember { arrayOfNulls<androidx.compose.ui.text.TextLayoutResult>(1) }
+    androidx.compose.ui.layout.Layout({
+        Text(words, fontSize = 15.5.sp, color = Color.White, lineHeight = 20.sp, onTextLayout = { seen[0] = it })
+        XcMeta(m)
+    }) { l, c ->
+        val free = c.copy(minWidth = 0, minHeight = 0)
+        val time = l[1].measure(free); val text = l[0].measure(free); val t = seen[0]; val gap = 9.dp.roundToPx()
+        val rtl = t != null && t.lineCount > 0 && (0 until t.lineCount).any { t.getParagraphDirection(t.getLineStart(it)) == androidx.compose.ui.text.style.ResolvedTextDirection.Rtl }
+        fun line(i: Int) = if (t == null || rtl) text.width else kotlin.math.ceil(t.getLineRight(i)).toInt()
+        val n = t?.lineCount ?: 1
+        val wide = (0 until n).maxOf { line(it) }.coerceAtMost(text.width); val last = line(n - 1)
+        val beside = last + gap + time.width <= c.maxWidth
+        val w = maxOf(if (beside) maxOf(wide, last + gap + time.width) else maxOf(wide, time.width), c.minWidth); val h = if (beside) maxOf(text.height, time.height) else text.height + time.height
+        layout(w, h) { text.place(0, 0); time.place(w - time.width, h - time.height) }
+    }
+}
+
+/** 0.9.81: a call in the chat, where it happened: which kind, how long, and a tap to call back when nobody answered. */
+@Composable
+internal fun SurfCallLine(r: com.example.streamnest.xconnect.XcCallRecord, light: Color, onCall: () -> Unit) {
+    val mine = !r.incoming; val done = r.outcome == com.example.streamnest.xconnect.XcCallOutcome.Answered
+    val missed = r.incoming && !done
+    val long = (r.durationMs / 1000).let { s -> when { s < 60 -> if (s == 1L) "1 sec" else "$s secs"; s < 3600 -> (s / 60).let { if (it == 1L) "1 min" else "$it mins" }; else -> "${s / 3600} h ${s / 60 % 60} min" } }
+    val note = when { done -> long; r.outcome == com.example.streamnest.xconnect.XcCallOutcome.Declined && r.incoming -> "Declined"; missed -> "Tap to call back"; r.outcome == com.example.streamnest.xconnect.XcCallOutcome.Busy -> "Busy"; r.outcome == com.example.streamnest.xconnect.XcCallOutcome.Cancelled -> "Cancelled"; else -> "No answer" }
+    val kind = if (r.video) "video call" else "voice call"
+    Box(Modifier.fillMaxWidth().padding(top = 7.dp), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+        Row(Modifier.then(if (done) Modifier else Modifier.press(0.97f, onCall)).clip(shapeOf(mine, true)).then(if (mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).padding(start = 7.dp, end = 9.dp, top = 7.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0x2EFFFFFF)), Alignment.Center) { Icon(if (r.video) Icons.Outlined.Videocam else Icons.Outlined.Call, null, Modifier.size(22.dp), tint = if (missed) Color(0xFFFF6B74) else Color.White) }
+            Column(Modifier.padding(start = 10.dp)) {
+                Text(if (missed && r.outcome == com.example.streamnest.xconnect.XcCallOutcome.Missed) "Missed $kind" else kind.replaceFirstChar { it.uppercase() }, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(note, fontSize = 13.sp, color = Color(0xC7FFFFFF), maxLines = 1); Spacer(Modifier.width(22.dp))
+                    Text(xcClock(r.at), fontSize = 11.sp, color = Soft, maxLines = 1)
+                }
             }
         }
     }

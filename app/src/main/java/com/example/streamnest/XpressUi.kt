@@ -147,6 +147,10 @@ internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, 
     /** The video page is open (false + a video = small player). Setting it springs the picture there. */
     var big: Boolean get() = bigNow; set(v) { if (v != bigNow || page.targetValue != (if (v) 1f else 0f)) show(v) }
     var full by mutableStateOf(false)
+    /** 0.9.81: the picture stands in a film's page (a trailer), not on Xpress' own video page: [shut] puts it away. */
+    var shut: (() -> Unit)? = null
+    /** The controls are on the picture now. */
+    var controls by mutableStateOf(false)
     var locked by mutableStateOf(false)
     /** The system's small window (picture in picture) is showing the video. */
     var pip by mutableStateOf(false)
@@ -448,7 +452,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
 }
 
 @Composable
-private fun XpSurface(play: XpressPlayer) {
+internal fun XpSurface(play: XpressPlayer) {
     // The backup player (YouTube's own) takes the same place.
     play.web?.let { w -> key(w) { AndroidView(factory = { w.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize()) }; return }
     AndroidView(

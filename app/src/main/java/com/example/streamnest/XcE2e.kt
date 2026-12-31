@@ -222,6 +222,8 @@ object XcE2e {
     private const val NOKEY = "🔒 This phone doesn't have the key for this message"
     /** Its key may still come: worth looking again. */
     fun waits(t: String) = t == NOKEY
+    /** Ask the cloud again now, not only after the usual pause. */
+    fun again(chat: String) { missed.keys.filter { it.startsWith("$chat|") }.forEach { missed.remove(it) } }
     fun sealed(t: String) = t.startsWith(MARK)
     fun note(id: String, raw: String) { if (raw.startsWith("$MARK#")) refs[id] = raw.removePrefix("$MARK#").filter { it.isLetterOrDigit() }.take(16) }
     fun refOf(id: String): String? = refs[id]

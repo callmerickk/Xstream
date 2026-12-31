@@ -513,7 +513,11 @@ object Social {
     /** What a notification says for a sealed message: read and opened on this phone. */
     internal suspend fun preview(chat: String, from: String): String {
         val c = chat(chat) ?: return ""
-        val l = read(c, get("msgs/$chat", quiet = true, q = "&orderBy=%22%24key%22&limitToLast=3")).lastOrNull { it.from == from && !it.system } ?: return ""
+        suspend fun last() = read(c, get("msgs/$chat", quiet = true, q = "&orderBy=%22%24key%22&limitToLast=3")).lastOrNull { it.from == from && !it.system }
+        var l = last() ?: return ""
+        // Its key can be a moment behind (a weak connection, a phone that just woke): twice more, then without the words.
+        for (ms in longArrayOf(1_000L, 2_500L)) { if (!XcE2e.waits(l.text)) break; kotlinx.coroutines.delay(ms); XcE2e.again(chat); l = last() ?: l }
+        if (XcE2e.waits(l.text)) { ActLog.add("XC", "notification: no key yet${if (XcE2e.news(chat).isNotEmpty()) " (a new phone waits to be allowed)" else ""}"); return if (XcE2e.news(chat).isNotEmpty()) "New message. Open the chat to allow a new phone" else "New message" }
         return if (l.img) "Photo" else com.example.streamnest.xconnect.XcRich.short(l.text).take(120)
     }
     /** 0.9.49: takes your own message back for everyone, with its photo or voice. */

@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 0.9.81 Xconnect: "Send photo?" right after a screenshot, asked for only then. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="com.example.xstream.control.LINK" />
     <!-- 0.9.6: lets the app see whether the VLC app is installed (the slim build's last-resort hand-off, VlcApp.kt). -->
@@ -82,6 +85,14 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_surf_rec_info" />
         </receiver>
+        <!-- 0.9.81: the player without a background, posters to slide (SurfClearWidget.kt). -->
+        <receiver android:name="com.example.streamnest.SurfClearWidget" android:enabled="false" android:exported="false" android:label="${brandName} · Clear player">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_surf_clear_info" />
+        </receiver>
+        <service android:name="com.example.streamnest.SurfClearService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
         <service android:name="com.example.streamnest.SurfRecService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
         <activity android:name="com.example.streamnest.SurfExpandActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleInstance"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode" android:theme="@style/Theme.StreamX.OverHome" />

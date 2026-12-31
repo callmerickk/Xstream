@@ -231,6 +231,7 @@ object Call {
         var again = false               // 0.9.41: a change waits for the last offer to finish
         var snd: DataChannel? = null    // 0.9.65: the sound of a shared screen
         var ctl: DataChannel? = null    // 0.9.58: phone control, straight between the two phones
+        var mov: DataChannel? = null    // 0.9.81: a moving finger; a lost place is not sent again, the next one is already newer
         val pendingIce = mutableListOf<IceCandidate>()
         val made = System.currentTimeMillis()
         var rated = false
@@ -266,6 +267,9 @@ object Call {
             ?: run { status.value = "Couldn't get Watch together ready — check your internet and try again"; return null }) else null
         return runCatching {
             val init = PeerConnectionFactory.InitializationOptions.builder(ctx)
+                // 0.9.81: a picture is shown as soon as it is here. WebRTC keeps some back to even out the line, and on a
+                // shared screen that is the delay between a finger and what it does.
+                .setFieldTrials("WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:200/WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:200/")
             // 0.9.6: load OUR checked file instead of System.loadLibrary("jingle_peerconnection_so").
             if (lib != null) init.setNativeLibraryLoader { _ -> System.load(lib.path); true }
             if (!initialized) { PeerConnectionFactory.initialize(init.createInitializationOptions()); initialized = true }
@@ -469,7 +473,7 @@ object Call {
         }) ?: return null
         peer = Peer(uid, pc, offerer)
         peers[uid] = peer
-        if (Together.callMode) { peer?.ctl = controlLine(uid, pc); peer?.snd = soundLine(uid, pc) }
+        if (Together.callMode) { peer?.ctl = controlLine(uid, pc); peer?.mov = moveLine(uid, pc); peer?.snd = soundLine(uid, pc) }
         return peer
     }
 
@@ -485,6 +489,19 @@ object Call {
         ch
     }.getOrNull()
     fun control(uid: String, m: String) { scope.launch { peers[uid]?.ctl?.let { c -> runCatching { if (c.state() == DataChannel.State.OPEN) c.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(m.toByteArray(Charsets.UTF_8)), false)) } } } }
+    private fun moveLine(uid: String, pc: PeerConnection): DataChannel? = runCatching {
+        val ch = pc.createDataChannel("xmov", DataChannel.Init().apply { negotiated = true; id = 11; ordered = false; maxRetransmits = 0 }) ?: return null
+        ch.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(n: Long) {}
+            override fun onStateChange() {}
+            override fun onMessage(b: DataChannel.Buffer) { if (b.binary || b.data.remaining() > 200) return; val a = ByteArray(b.data.remaining()); b.data.get(a); val m = String(a, Charsets.UTF_8); if (m.startsWith("m ")) XcControl.heard(uid, m) }
+        })
+        ch
+    }.getOrNull()
+    fun move(uid: String, m: String) { scope.launch { peers[uid]?.mov?.let { c -> runCatching { if (c.state() == DataChannel.State.OPEN && c.bufferedAmount() < 2_000) c.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(m.toByteArray(Charsets.UTF_8)), false)) } } } }
+    /** 0.9.81: a friend's finger is on this screen: more pictures a second and a little less size, so it answers at once. */
+    @Volatile private var hands = false
+    fun handsOn(on: Boolean) { if (hands == on) return; hands = on; scope.launch { peers.values.forEach { applySend(it); runCatching { it.pc.setBitrate(30_000, null, if (on) 6_000_000 else 3_000_000) } } } }
     /** 0.9.65: a shared screen's media sound. A late piece is dropped, never waited for. */
     private fun soundLine(uid: String, pc: PeerConnection): DataChannel? = runCatching {
         val ch = pc.createDataChannel("xsnd", DataChannel.Init().apply { negotiated = true; id = 9; ordered = true; maxRetransmitTimeMs = 300 }) ?: return null
@@ -543,7 +560,10 @@ object Call {
                 val st = CallSteps.of(p.step)
                 p.audioT?.sender?.let { a -> val ap = a.parameters; ap.encodings.forEach { it.bitratePriority = 4.0; it.networkPriority = org.webrtc.Priority.HIGH }; a.parameters = ap }
                 prm.degradationPreference = RtpParameters.DegradationPreference.BALANCED
-                if (screenOn.value) {
+                if (screenOn.value && hands) {
+                    prm.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+                    prm.encodings.forEach { it.maxBitrateBps = (st.max * 2).coerceAtMost(5_000_000); it.minBitrateBps = 30_000; it.maxFramerate = if (p.step >= 3) 24 else 60; it.scaleResolutionDownBy = if (p.step == 0) 1.25 else 1.6 }
+                } else if (screenOn.value) {
                     // A screen has to stay readable: fewer pictures a second before a smaller one.
                     prm.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
                     prm.encodings.forEach { it.maxBitrateBps = st.max; it.minBitrateBps = 30_000; it.maxFramerate = minOf(st.fps, if (p.step >= 3) 6 else 20); it.scaleResolutionDownBy = minOf(st.scale, 1.5) }
@@ -736,6 +756,7 @@ object Call {
         val p = peers.remove(uid) ?: return
         linked.value = linked.value - uid
         runCatching { p.ctl?.unregisterObserver(); p.ctl?.dispose() }; p.ctl = null
+        runCatching { p.mov?.unregisterObserver(); p.mov?.dispose() }; p.mov = null
         runCatching { p.snd?.unregisterObserver(); p.snd?.dispose() }; p.snd = null
         runCatching { p.pc.dispose() }
         if (Feature.wt2) quality.value = quality.value - uid

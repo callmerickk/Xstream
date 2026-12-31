@@ -65,7 +65,7 @@ class GuideScene(val title: String, val words: String, val secs: Float, val draw
 class GuideFilm(val version: Int, val scenes: List<GuideScene>)
 
 object GuideFilms {
-    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141), GuideFilm(142, film142))
+    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141), GuideFilm(142, film142), GuideFilm(143, film143))
     var show by mutableStateOf(false); private set
     private fun sp(ctx: Context) = ctx.getSharedPreferences("guideFilm", Context.MODE_PRIVATE)
     fun due(ctx: Context) = all.maxOf { it.version }.let { it <= BuildConfig.VERSION_CODE && sp(ctx).getInt("seen", 0) < it }

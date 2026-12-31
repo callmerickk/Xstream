@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
  *
  * Its rules (the owner's, 28 Dec 2026):
  *  - Only in a call that is end-to-end encrypted, only while this phone shares its screen, only the friend in that call.
- *  - The phone's owner allows a friend once (kept here, taken back in the chat's info). Nothing in the app can switch it on
- *    from the other side, and Android itself asks for the "Xconnect phone control" switch and for every screen share.
+ *  - The phone's owner is asked every single time (since 0.9.81, the owner's wish; before, a yes was kept). Nothing in the app
+ *    can switch it on from the other side, and Android itself asks for the "Xconnect phone control" switch and for every screen share.
  *  - A red sign with Stop is on the owner's screen the whole time. Stop, ending the share or the call ends it at once.
  *  - Bank and payment apps, password fields and the lock screen are covered: no touches go in and no picture goes out.
  *  - The owner's own finger always wins.
@@ -70,12 +70,15 @@ object XcControl {
     fun take(uid: String, name: String) {
         if (helper.value != Helper.Off) return
         if (!Call.endToEnd.value) { XcToast.show("This works only in an encrypted call. Both of you need the newest Xstream"); return }
-        friend = uid; friendName = name; heard = false; inside.value = false; keys.value = false; helper.value = Helper.Asking; cover.value = ""
+        friend = uid; friendName = name; heard = false; quick = false; inside.value = false; keys.value = false; helper.value = Helper.Asking; cover.value = ""
         Call.control(uid, "ask")
         waiting?.cancel(); waiting = scope.launch { delay(5_000); if (helper.value == Helper.Asking && friend == uid && !heard) { leave(false); XcToast.show("$name needs the newest Xstream for this") } }
     }
     @Volatile private var heard = false
     fun send(m: String) { if (helper.value == Helper.On) friend?.let { Call.control(it, m) } }
+    /** Their app knows the quick line for a moving finger. */
+    @Volatile private var quick = false
+    fun move(m: String) { if (helper.value == Helper.On) friend?.let { if (quick) Call.move(it, m) else Call.control(it, m) } }
     fun leave(tell: Boolean = true) { val f = friend; friend = null; helper.value = Helper.Off; cover.value = ""; keys.value = false; if (tell && f != null) Call.control(f, "end") }
 
     // ───────── the owner's side: being controlled ─────────
@@ -89,9 +92,7 @@ object XcControl {
     val by = MutableStateFlow<String?>(null)
     private var byName = ""
 
-    fun allowed(uid: String) = sp()?.let { it.getBoolean("ok_$uid", false) || !whole() && it.getBoolean("in_$uid", false) } == true
-    fun takeBack(uid: String) { sp()?.edit()?.remove("ok_$uid")?.remove("in_$uid")?.apply(); changed.value++; if (by.value == uid) stop("taken back") }
-    fun yes() { val (u, n) = asked.value ?: return; sp()?.edit()?.putBoolean(if (whole()) "ok_$u" else "in_$u", true)?.apply(); changed.value++; ActLog.add("XCALL", "phone control: a friend was allowed"); begin(u, n) }
+    fun yes() { val (u, n) = asked.value ?: return; ActLog.add("XCALL", "phone control: allowed this time"); begin(u, n) }
     fun no() { val (u, _) = asked.value ?: return; trying?.cancel(); tryFor = null; asked.value = null; setup.value = 0; Call.control(u, "no"); bell(null) }
 
     /** Something came through the call's own channel from [uid]. */
@@ -101,6 +102,7 @@ object XcControl {
         if (uid == friend) when {
             m == "on" || m == "on in" -> { heard = true; inside.value = m == "on in"; keys.value = false; cover.value = ""; helper.value = Helper.On; return }
             m == "wait" -> { heard = true; return }
+            m == "quick" -> { quick = true; return }
             m == "setup" -> { heard = true; helper.value = Helper.Setup; return }
             m == "no" -> { leave(false); XcToast.show("Not allowed this time"); return }
             m == "off" -> { if (helper.value == Helper.On) XcToast.show("The control ended"); leave(false); return }
@@ -114,14 +116,19 @@ object XcControl {
         if (m == "ask") {
             if (!can || !Call.screenOn.value || !Call.endToEnd.value || by.value != null && by.value != uid) { Call.control(uid, "no"); return }
             val name = XcCalls.state.value?.takeIf { it.peer == uid }?.peerName ?: return
-            if (allowed(uid)) begin(uid, name) else { asked.value = uid to name; setup.value = 0; Call.control(uid, "wait"); show(name) }
+            // Asked again and again: a yes counts for this one time only.
+            asked.value = uid to name; setup.value = 0; Call.control(uid, "wait"); show(name)
             return
         }
         if (m == "end" && (by.value == uid || asked.value?.first == uid || tryFor == uid)) { stop("your friend ended it", tell = false); return }
         if (by.value != uid) return
         val p = m.split(' ')
         when (p[0]) {
-            "d", "m", "u" -> { val x = p.getOrNull(1)?.toFloatOrNull() ?: return; val y = p.getOrNull(2)?.toFloatOrNull() ?: return; val at = p.getOrNull(3)?.toLongOrNull() ?: return
+            "d", "m", "u" -> {
+                // The places of a moving finger can overtake each other: one from an earlier touch, or an older one, is left out.
+                val g = p.getOrNull(4)?.toIntOrNull(); val t = p.getOrNull(3)?.toLongOrNull() ?: return
+                if (g != null) { if (p[0] == "d") { touchNo = g; touchAt = 0 } else if (g != touchNo || p[0] == "m" && t <= touchAt) return else touchAt = t }
+                val x = p.getOrNull(1)?.toFloatOrNull() ?: return; val y = p.getOrNull(2)?.toFloatOrNull() ?: return; val at = p.getOrNull(3)?.toLongOrNull() ?: return
                 if (insideNow) XcInside.touch(p[0], x, y, at) else XcHand.touch(p[0], x, y, at) }
             "x" -> if (insideNow) XcInside.touch("x", 0f, 0f, 0) else XcHand.touch("x", 0f, 0f, 0)
             "back", "home", "recent" -> if (insideNow) XcInside.nav(p[0]) else XcHand.nav(p[0])
@@ -130,6 +137,7 @@ object XcControl {
         }
     }
 
+    private var touchNo = -1; private var touchAt = 0L
     private var trying: Job? = null; private var tryFor: String? = null
     /** What is covered on this phone now ("" = nothing). */
     val covers = MutableStateFlow("")
@@ -139,7 +147,7 @@ object XcControl {
         if (!whole()) {
             if (!Call.screenOn.value) return
             asked.value = null; setup.value = 0; tryFor = null; covers.value = ""; insideNow = true; by.value = uid; byName = name
-            Call.control(uid, "on in"); bell(null); XcInside.start(c, name); ActLog.add("XCALL", "control inside Xstream: started")
+            Call.control(uid, "on in"); Call.control(uid, "quick"); Call.handsOn(true); bell(null); XcInside.start(c, name); ActLog.add("XCALL", "control inside Xstream: started")
             return
         }
         trying = scope.launch {
@@ -155,7 +163,7 @@ object XcControl {
                 delay(700)
             }
             asked.value = null; setup.value = 0; tryFor = null; covers.value = ""; insideNow = false; by.value = uid; byName = name
-            Call.control(uid, "on"); XcHand.start(name); bell(null)
+            Call.control(uid, "on"); Call.control(uid, "quick"); Call.handsOn(true); XcHand.start(name); bell(null)
             ActLog.add("XCALL", "phone control: started")
         }
     }
@@ -196,7 +204,7 @@ object XcControl {
         val u = by.value ?: asked.value?.first ?: tryFor; val was = by.value != null; val inIt = insideNow
         trying?.cancel(); tryFor = null; covers.value = ""; by.value = null; asked.value = null; setup.value = 0; bell(null)
         if (insideNow) { insideNow = false; XcInside.end() } else XcHand.end()
-        Call.hideScreen(false)
+        Call.hideScreen(false); Call.handsOn(false)
         if (tell && u != null) Call.control(u, "off")
         if (was) { ActLog.add("XCALL", "phone control: ended ($why)"); if (say) XcToast.show("$byName " + if (inIt) "no longer uses your Xstream" else "no longer controls this phone") }
     }

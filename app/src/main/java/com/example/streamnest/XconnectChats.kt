@@ -224,6 +224,7 @@ private fun dayLabel(t: Long): String {
         else -> SimpleDateFormat("d MMMM yyyy", Locale.getDefault()).format(Date(t))
     }
 }
+internal fun xcClock(t: Long) = clock(t)
 private fun clock(t: Long) = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(t))
 internal fun xcListTime(t: Long): String = listTime(t)
 private fun listTime(t: Long): String = when (dayLabel(t)) {
@@ -649,16 +650,23 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
 
     // Oldest first: the notice, then each day's chip and its messages; the list is drawn bottom-up (reverseLayout),
     // so it stays on the newest message when the keyboard opens.
-    val rows: List<Any> = remember(messages) {
+    // 0.9.81 Surf UI: calls with this friend stand between the messages, where they happened.
+    val allCalls by XcCalls.history.collectAsState()
+    val calls = remember(allCalls, chat.peer, look) { if (!look || chat.group || chat.peer.isBlank() || !Feature.xcCalls) emptyList() else allCalls.filter { it.peer == chat.peer }.sortedBy { it.at } }
+    val rows: List<Any> = remember(messages, calls) {
         val out = ArrayList<Any>()
         out += "e2e"
         var prevDay = -1; var prevFrom = ""
+        var c = 0
+        fun callsUntil(t: Long) { while (c < calls.size && calls[c].at < t) { val r = calls[c++]; val d = dayKey(r.at); if (d != prevDay) { out += "day:${dayLabel(r.at)}"; prevDay = d }; out += r; prevFrom = "" } }
         messages.forEach { m ->
+            callsUntil(m.at)
             val d = dayKey(m.at)
             if (d != prevDay) { out += "day:${dayLabel(m.at)}"; prevDay = d; prevFrom = "" }
             out += m to (m.from != prevFrom)
             prevFrom = m.from
         }
+        callsUntil(Long.MAX_VALUE)
         out.asReversed().toList()
     }
     val hits: List<Int> = remember(rows, searchQ) {
@@ -667,13 +675,12 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     }
     // rows are newest first: the first hit is the newest match; +1 for the typing row at the top of the list
     LaunchedEffect(hits, searchAt) { hits.getOrNull(searchAt)?.let { list.animateScrollToItem(it + 1) } }
-    LaunchedEffect(messages.size) { if (messages.isNotEmpty() && !searching) list.animateScrollToItem(0) }
+    LaunchedEffect(messages.size, calls.size) { if (messages.isNotEmpty() && !searching) list.animateScrollToItem(0) }
     LaunchedEffect(chat.typing.isNotEmpty()) { if (chat.typing.isNotEmpty() && list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0) }
 
     /** A photo that is about to be sent: it asks how. */
     var askPhoto by rememberSaveable { mutableStateOf<String?>(null) }
-    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        uri ?: return@rememberLauncherForActivityResult
+    fun offer(uri: Uri) {
         val r = reply; reply = null
         scope.launch {
             val f = withContext(Dispatchers.IO) {
@@ -686,6 +693,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             if (f == null) XcToast.show("Couldn't open that photo") else if (store.keepsPhotos) { reply = r; askPhoto = f.path } else store.sendPhoto(chatId, f, "", r)
         }
     }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? -> if (uri != null) offer(uri) }
 
     fun quoteOf(m: XcMessage) = XcQuote(m.id, if (m.mine) "You" else m.fromName, m.summary())
     fun send() {
@@ -751,12 +759,13 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                         TypingBubble(if (chat.group) chat.typing else null)
                     }
                 }
-                items(rows.size, key = { i -> rows[i].let { r -> if (r is String) "$r#${rows.size - i}" else ((r as Pair<*, *>).first as XcMessage).key } }) { i ->
+                items(rows.size, key = { i -> rows[i].let { r -> if (r is String) "$r#${rows.size - i}" else if (r is com.example.streamnest.xconnect.XcCallRecord) "call:${r.id}" else ((r as Pair<*, *>).first as XcMessage).key } }) { i ->
                     when (val r = rows[i]) {
                         "e2e" -> if (cloud) XcE2eNotice(chat) { if (XcE2e.on(chatId)) safety = true else chatInfo = true } else EncryptionNotice(chat, store.encrypted) { if (store.encrypted) safety = true else chatInfo = true }
                         is String -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
-                            Text(r.removePrefix("day:"), Modifier.clip(RoundedCornerShape(9.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 4.dp), fontSize = 12.sp, color = XcColors.Sub)
+                            Text(r.removePrefix("day:"), Modifier.clip(RoundedCornerShape(if (look) 14.dp else 9.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 4.dp), fontSize = 12.sp, color = XcColors.Sub)
                         }
+                        is com.example.streamnest.xconnect.XcCallRecord -> SurfCallLine(r, light) { startCall(r.video) }
                         else -> {
                             val pr = r as Pair<*, *>; val m = pr.first as XcMessage; val first = pr.second as Boolean
                             if (m.from == XcStore.SYSTEM) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
@@ -782,6 +791,13 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                         }
                     }
                 }
+            }
+            if (look) {
+                val far by remember { derivedStateOf { list.firstVisibleItemIndex > 3 } }
+                AnimatedVisibility(far, Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = barPad + 8.dp), enter = fadeIn() + scaleIn(initialScale = 0.6f), exit = fadeOut() + scaleOut(targetScale = 0.6f)) {
+                    Box(Modifier.size(42.dp).xcPress { scope.launch { if (list.firstVisibleItemIndex > 30) list.scrollToItem(12); list.animateScrollToItem(0) } }.xcGlass(CircleShape), Alignment.Center) { Icon(Icons.Filled.KeyboardArrowDown, "To the newest message", Modifier.size(25.dp), tint = Color.White) }
+                }
+                if (!chat.group || store.keepsPhotos) XcShotOffer(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = barPad + 4.dp), ::offer)
             }
             }
             // Someone's keys changed: said once, until you've looked.
@@ -1571,8 +1587,8 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                         if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${xcKeepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true
                     }
                     InfoRow(Icons.Outlined.StarOutline, "Starred messages", "${starred.size}") { tab = 3 }
-                    if (!chat.group && !store.encrypted && XcControl.can) { val cc by XcControl.changed.collectAsState(); val ok = remember(cc) { XcControl.allowed(chat.peer) }
-                        InfoRow(Icons.Outlined.PhoneAndroid, "Take control", if (!ok) "Off" else if (XcControl.whole()) "Whole phone" else "Xstream only") { pickCtl = true } }
+                    if (!chat.group && !store.encrypted && XcControl.can) { val cc by XcControl.changed.collectAsState(); val whole = remember(cc) { XcControl.whole() }
+                        InfoRow(Icons.Outlined.PhoneAndroid, "Take control", if (whole) "Whole phone" else "Xstream only") { pickCtl = true } }
                     if (store.encrypted) InfoRow(Icons.Outlined.Lock, "Encryption", "Safety number", onClick = onSafety)
                     else if (store.editable) { val kc by XcE2e.changed.collectAsState()
                         InfoRow(Icons.Outlined.Lock, "Encryption", remember(kc) { if (XcE2e.on(chat.id)) (if (XcE2e.checked(chat.id)) "End-to-end, checked" else "End-to-end") else XcE2e.waiting(chat.id).let { if (it.isEmpty()) "Getting ready" else "Waiting for $it to update" } }) { if (XcE2e.on(chat.id)) onSafety() else XcToast.show("It turns on by itself when everyone here has the new Xstream") } }
@@ -1620,14 +1636,13 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
             }
         }
         XcSheet(pickCtl, { pickCtl = false }) {
-            val cc by XcControl.changed.collectAsState(); val ok = remember(cc) { XcControl.allowed(chat.peer) }; val whole = remember(cc) { XcControl.whole() }
+            val cc by XcControl.changed.collectAsState(); val whole = remember(cc) { XcControl.whole() }
             Text("Take control", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text(if (ok) "${chat.name} may use ${if (whole) "this phone" else "your Xstream"} while you share your screen in a call." else "${chat.name} can ask for it when you share your screen in a call.", Modifier.padding(top = 6.dp, bottom = 10.dp), fontSize = 14.sp, color = XcColors.Sub)
+            Text("While you share your screen in a call, ${chat.name} can ask to use ${if (whole) "this phone" else "your Xstream"}. You are asked every time.", Modifier.padding(top = 6.dp, bottom = 10.dp), fontSize = 14.sp, color = XcColors.Sub)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text("The whole phone", fontSize = 16.sp, color = Color.White); Text("For your own phones or family. Needs a small add-on and a switch in Android. Off: only Xstream.", fontSize = 13.sp, color = XcColors.Sub) }
                 androidx.compose.material3.Switch(whole, { XcControl.setWhole(it) }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
             }
-            if (ok) Text("Take back what ${chat.name} may do", Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x1FFFFFFF)).clickable { XcControl.takeBack(chat.peer); pickCtl = false; XcToast.show("Taken back. ${chat.name} has to ask again") }.padding(14.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = XcColors.Accent)
         }
         XcSheet(pickWall, { pickWall = false }) {
             Text("Chat background", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)

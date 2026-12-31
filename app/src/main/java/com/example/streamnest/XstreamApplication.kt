@@ -14,7 +14,12 @@ import com.lagradost.cloudstream3.CommonActivity
 class XstreamApplication : Application() {
     private val wrapped = java.util.concurrent.ConcurrentHashMap<ActivityLifecycleCallbacks, ActivityLifecycleCallbacks>()
 
-    override fun onCreate() { super.onCreate(); if (!BuildConfig.IS_TV) runCatching { XcSurf.init(this) } }
+    override fun onCreate() { super.onCreate(); if (!BuildConfig.IS_TV) {
+        runCatching { XcSurf.init(this) }
+        // 0.9.81: also when the app was only woken for a message. Without this the notification couldn't open an encrypted
+        // message, and an answer from the notification didn't know that its chat is encrypted.
+        runCatching { XcE2e.init(this) }
+    } }
 
     override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
         val loader = callback.javaClass.classLoader

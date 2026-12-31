@@ -73,6 +73,8 @@ internal fun XcDrive(track: VideoTrack?, name: String) {
     val mic by Call.micOn.collectAsState()
     var shape by remember { mutableFloatStateOf(0f) }
     var touched by remember { mutableIntStateOf(0) }
+    // Your own finger, seen at once: the picture needs a moment to come back from their phone.
+    val spot = remember { mutableStateOf<Offset?>(null) }; val n = remember { intArrayOf(0) }
     // Your own bars go away, and your back gesture goes back on their phone.
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -87,19 +89,21 @@ internal fun XcDrive(track: VideoTrack?, name: String) {
         Box((if (shape > 0f) Modifier.aspectRatio(shape) else Modifier.fillMaxSize()).pointerInput(Unit) {
             fun at(o: Offset) = String.format(Locale.US, "%.4f %.4f", (o.x / size.width).coerceIn(0f, 1f), (o.y / size.height).coerceIn(0f, 1f))
             awaitEachGesture {
-                val d = awaitFirstDown(requireUnconsumed = false); d.consume(); val t0 = d.uptimeMillis; var sent = t0; var pos = d.position
-                XcControl.send("d ${at(pos)} 0")
+                val d = awaitFirstDown(requireUnconsumed = false); d.consume(); val t0 = d.uptimeMillis; var sent = t0; var pos = d.position; val g = ++n[0]; spot.value = pos
+                XcControl.send("d ${at(pos)} 0 $g")
                 var ended = false
                 try {
                     while (true) {
                         val c = awaitPointerEvent().changes.firstOrNull { it.id == d.id } ?: break
                         c.consume()
-                        if (!c.pressed) { XcControl.send("u ${at(c.position)} ${c.uptimeMillis - t0}"); ended = true; break }
-                        if (c.position != pos && c.uptimeMillis - sent >= 14) { pos = c.position; sent = c.uptimeMillis; XcControl.send("m ${at(pos)} ${sent - t0}") }
+                        if (!c.pressed) { XcControl.send("u ${at(c.position)} ${c.uptimeMillis - t0} $g"); ended = true; break }
+                        if (c.position != pos && c.uptimeMillis - sent >= 6) { pos = c.position; spot.value = pos; sent = c.uptimeMillis; XcControl.move("m ${at(pos)} ${sent - t0} $g") }
                     }
-                } finally { if (!ended) XcControl.send("x") }
+                } finally { spot.value = null; if (!ended) XcControl.send("x") }
             }
-        }) { if (track != null) CallVideo(track, mirror = false, whole = true, onShape = { shape = it }) }
+        }) { if (track != null) CallVideo(track, mirror = false, whole = true, onShape = { shape = it })
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) { spot.value?.let { drawCircle(Color(0x33FFFFFF), 24.dp.toPx(), it); drawCircle(Color(0xB3FFFFFF), 24.dp.toPx(), it, style = Stroke(1.5.dp.toPx())) } }
+        }
         if (cover == "out") Text("Only Xstream can be used from here", Modifier.align(Alignment.TopCenter).padding(top = 54.dp).clip(CircleShape).background(Color(0xE6141018)).padding(horizontal = 16.dp, vertical = 9.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         else if (cover.isNotEmpty()) Column(Modifier.fillMaxSize().background(Color(0xFF0B070A)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.padding(40.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Icon(Icons.Filled.Lock, null, Modifier.size(40.dp), tint = Color.White)
@@ -171,7 +175,7 @@ private fun NavShape(k: Int) = androidx.compose.foundation.Canvas(Modifier.size(
     }
 }
 
-/** On the phone that is to be controlled: the question (once per friend), then Android's own switch (once per phone). */
+/** On the phone that is to be controlled: the question (every time), then Android's own switch (once per phone). */
 @Composable
 internal fun XcControlAsk() {
     val ctx = LocalContext.current
@@ -182,9 +186,9 @@ internal fun XcControlAsk() {
             0 -> {
                 val whole = remember(asked) { XcControl.whole() }
                 Text(if (whole) "Let $who control this phone?" else "Let $who use your Xstream?", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text(if (whole) "$who can tap, scroll and type while you share your screen, and you see all of it. Bank and payment apps and passwords stay covered. You're asked only this once, and can take it back in the chat's info."
+                Text(if (whole) "$who can tap, scroll and type while you share your screen, and you see all of it. Bank and payment apps and passwords stay covered. You're asked every time, and can stop it any time."
                     else "$who can tap, scroll and type in Xstream on this phone while you share your screen, chats too. You see all of it, and can stop it any time. Your other apps, the private space and passwords stay out of reach.", Modifier.padding(top = 8.dp, bottom = 18.dp), fontSize = 15.sp, color = XcColors.Sub, lineHeight = 21.sp)
-                Wide("Allow $who", XcColors.Accent) { XcControl.yes() }
+                Wide("Allow this time", XcColors.Accent) { XcControl.yes() }
                 Wide("Not now", Color.Transparent) { XcControl.no() }
             }
             1 -> {

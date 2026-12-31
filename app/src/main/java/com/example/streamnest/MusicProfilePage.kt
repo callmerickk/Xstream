@@ -536,10 +536,10 @@ internal fun SurfYouTab(vm: AppViewModel, profileName: String) {
             }
             Text("On your home screen", Modifier.padding(top = 24.dp, bottom = 12.dp), fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = (-0.4).sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(Triple("Player", "Posters, lyrics, power button") { MusicWidget.pin(ctx) }, Triple("Recommended", "Songs for you, opens wide") { SurfRecs.pin(ctx) }).forEach { (n, u, go) ->
+                listOf(Triple("Player", "Posters, lyrics, power button") { MusicWidget.pin(ctx) }, Triple("Clear player", "No background, slide the posters") { SurfClear.pin(ctx) }, Triple("Recommended", "Songs for you, opens wide") { SurfRecs.pin(ctx) }).forEach { (n, u, go) ->
                     Column(Modifier.weight(1f).press(0.95f, go).clip(RoundedCornerShape(22.dp)).background(Color(0x17FFFFFF)).border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(22.dp)).padding(15.dp)) {
                         Text(n, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color.White); Text(u, Modifier.padding(top = 2.dp), fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xB3FFFFFF))
-                        Text("Add widget", Modifier.padding(top = 10.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
+                        Text("Add widget", Modifier.padding(top = 10.dp), maxLines = 1, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
                     }
                 }
             }

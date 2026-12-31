@@ -454,7 +454,7 @@ fun DetailScreen(
     // video counts too (YtDirect picks it).
     val tLangs = remember { vm.userLangs().mapNotNull { YtDirect.langCode(it) } }
     LaunchedEffect(tLangs) { YtDirect.prefLangs = tLangs }
-    fun langOrder(v: TmVideo) = v.lang?.let { tLangs.indexOf(it) }?.takeIf { it >= 0 } ?: tLangs.size
+    fun yourOrder(v: TmVideo) = v.lang?.let { tLangs.indexOf(it) }?.takeIf { it >= 0 } ?: tLangs.size
     fun openTrailers(list: List<TmVideo>, start: Int) {
         showVideos = false
         TrailerActivity.nextLangs = list.map { it.lang.orEmpty() }
@@ -466,6 +466,10 @@ fun DetailScreen(
     var cardPlaying by remember(meta.id) { mutableStateOf(false) }
     var trailerTip by remember(meta.id) { mutableStateOf<String?>(null) }
     fun tipOnce(text: String) { trailerTip = null; trailerTip = text }
+    val ownLang = tm?.language?.lowercase()?.takeIf { it.length == 2 }
+    val surfTrailer = LocalSurfPage.current != null
+    /** Surf UI: the film's original language first, the others are under the player. Other themes: your languages first. */
+    fun langOrder(v: TmVideo): Int = if (surfTrailer && ownLang != null && v.lang?.lowercase() == ownLang) -1 else yourOrder(v)
     fun trailerChain(): List<TmVideo> = (videos.filter { it.type == "Trailer" }.sortedBy { langOrder(it) } + videos.filter { it.type == "Teaser" }.sortedBy { langOrder(it) }).ifEmpty { videos }
     fun playInCard(v: TmVideo) {
         showVideos = false
@@ -528,9 +532,6 @@ fun DetailScreen(
             val myVotes by vm.votes.collectAsStateWithLifecycle()
             // Chosen on Watch together: its room opens at once.
             LaunchedEffect(meta.id, episodes.size) { if (SurfRoomFor.id.value == meta.id && startWt != null && (meta.type != "series" || episodes.isNotEmpty())) { SurfRoomFor.id.value = null; startWt() } }
-            // The trailer's sound follows the phone's own ring / silent switch, also while it plays.
-            val rings = rememberPhoneRings()
-            LaunchedEffect(ct?.key, rings) { cardMuted = !rings }
             SurfFilmPage(SurfFilmData(
                 meta = meta, words = tm?.overview ?: meta.description,
                 facts = listOfNotNull((tm?.release ?: meta.releaseInfo)?.take(4), meta.genres?.firstOrNull(), if (seasons.isNotEmpty()) seasons.count { it > 0 }.let { if (it == 1) "1 season" else "$it seasons" } else (tm?.runtime ?: meta.runtime)).joinToString(" · "),
@@ -571,12 +572,8 @@ fun DetailScreen(
                 },
                 scores = if (isOn(texts["detailRatings"] ?: "yes")) ratings else emptyList(), clips = videos, onClip = { v -> if (TrailerInCard) playInCard(v) else openTrailers(videos, videos.indexOf(v).coerceAtLeast(0)) },
                 loved = myVotes[meta.id.substringBefore(":")]?.v == 1, onLove = { val m0 = meta.copy(id = meta.id.substringBefore(":")); vm.vote(m0, if (myVotes[m0.id]?.v == 1) 0 else 1) }, nextId = playTarget.target.videoId,
-                clip = if (!TrailerInCard || ct == null) null else ({
-                    Box(Modifier.fillMaxSize()) {
-                        key(ct.key) { TrailerVideo(ct.key, cardMuted, Modifier.fillMaxSize(), fitWhole = false, backdrop = backdrop, noBars = true, onPlaying = { cardPlaying = true }, onEnded = { cardTrailer = null; cardPlaying = false }, onError = { cardTrailer = null; cardPlaying = false; Snack.show("This trailer couldn't play") }) }
-                        SurfClipButtons(cardMuted, { cardMuted = !cardMuted }, { val chain = trailerChain(); val i = chain.indexOfFirst { it.key == ct.key }; cardTrailer = null; cardPlaying = false; if (i >= 0) openTrailers(chain, i) else launchTrailer(listOf(ct.key), listOf(ct.name), 0, meta.name) }, { cardTrailer = null; cardPlaying = false })
-                    }
-                }),
+                // 0.9.81: Xpress' own player (SurfTrailer.kt), the film's own language first.
+                clip = ct?.let { now -> SurfClip(now, videos, meta.name, ownLang, { v -> cardTrailer = v }) { cardTrailer = null; cardPlaying = false } },
             ))
         } else Column(Modifier.fillMaxSize()) {
             // ── Top bar (stays put while the page scrolls) ──

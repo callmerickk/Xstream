@@ -163,6 +163,7 @@ class MusicWidgetControl : android.content.BroadcastReceiver() {
         SurfTune.load(ctx)
         when (intent.action) {
             "power" -> { android.os.Handler(android.os.Looper.getMainLooper()).post { SurfWidget.power(ctx.applicationContext) { done.finish() } }; return }
+            "poster" -> { android.os.Handler(android.os.Looper.getMainLooper()).post { intent.getStringExtra("song")?.let { SurfClear.tap(ctx.applicationContext, it, intent.getIntExtra("at", 0)) } }; android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ done.finish() }, 2_500); return }
             "song" -> { intent.getStringExtra("song")?.let { SurfRecs.play(ctx.applicationContext, it) }; android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ done.finish() }, 2_500); return }
         }
         MusicPlayer.control(ctx.applicationContext, intent.action.orEmpty()) { done.finish() }
