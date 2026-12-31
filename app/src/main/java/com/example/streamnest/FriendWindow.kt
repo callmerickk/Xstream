@@ -33,9 +33,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.contentDescription
@@ -110,7 +110,7 @@ private class WinBody(val buzz: (Int) -> Unit) {
     val out get() = z > 0f
     fun size() = if (z <= 0f) 0.98f + 0.12f * z else 0.98f + 0.24f * z
     /** Nothing moves: the clock may rest. */
-    val calm get() = held == null && queue.isEmpty() && bits.isEmpty() && !out && abs(vx) + abs(vy) < 1f && abs(vz) < 0.02f && abs(tx - x) + abs(ty - y) < 0.4f && arm < 0.01f && grip < 0.01f && abs(squash) < 0.02f
+    val calm get() = !knock && held == null && queue.isEmpty() && bits.isEmpty() && !out && abs(vx) + abs(vy) < 1f && abs(vz) < 0.02f && abs(tx - x) + abs(ty - y) < 0.4f && arm < 0.01f && grip < 0.01f && abs(squash) < 0.02f
     fun tillNext() = min(wait, blinkAt - time)
 
     private fun to(x: Float, y: Float, z: Float, a: Float = 0f, k: Float = 90f, kz: Float = 60f) { tx = x; ty = y; tz = z; ta = a; this.k = k; this.kz = kz }
@@ -164,6 +164,25 @@ private class WinBody(val buzz: (Int) -> Unit) {
         through + listOf<Pair<Float, () -> Unit>>(0.3f to { face = "lkl"; to(-34f, -26f, 0.9f, -20f) }, 1f to { face = "lkr"; to(34f, -26f, 0.9f, 20f) }, 1f to { face = "grin"; to(0f, -34f, 0.9f) }) + home,
         listOf(0f to { face = "blink"; to(9f, 14f, -1.1f, 17f, 30f); zz() }, 1.5f to { to(16f, 18f, -1.1f, 26f, 24f) }, 1.1f to { to(60f, 8f, -0.8f, 20f, 300f) }, 0.22f to { face = "ouch"; to(0f, 3f, -1f) }, 0.8f to { face = "wow" }, 0.7f to { face = "grin" }, 0.6f to {}))
 
+    // Without the bar he is small and quiet: only his face moves, inside the window.
+    private val small: List<List<Pair<Float, () -> Unit>>> = listOf(
+        listOf(0f to { face = "lkl"; to(-5f, 3f, -1f, -4f) }, 1.4f to { face = "lkr"; to(5f, 3f, -1f, 4f) }, 1.3f to { face = "grin"; to(0f, 3f, -1f) }, 0.5f to {}),
+        listOf(0f to { face = "kiss"; to(0f, 4f, -0.7f, 3f) }, 0.9f to { face = "grin"; to(0f, 3f, -1f) }, 0.5f to {}),
+        listOf(0f to { face = "lkr"; to(4f, 2f, -0.8f, 6f) }, 1.1f to { face = "wow"; to(0f, 1f, -0.5f) }, 0.9f to { face = "grin"; to(0f, 3f, -1f) }, 0.5f to {}),
+        listOf(0f to { face = "tired"; to(5f, 9f, -1f, 9f, 30f) }, 1.2f to { face = "blink"; to(8f, 12f, -1.1f, 15f, 24f) }, 2.2f to { face = "wow"; to(0f, 3f, -1f) }, 0.6f to { face = "grin" }, 0.5f to {}))
+    /** You can't choose: he knocks on the glass from inside. */
+    private val knocks: List<Pair<Float, () -> Unit>> = listOf(0f to { face = "push"; to(13f, -7f, -0.6f, 6f) }, 0.3f to { to(14f, -8f, 1f, 6f, 120f, 130f); hit = { hit = null; to(8f, -3f, -0.7f, 3f) } }, 0.42f to { to(14f, -8f, 1f, 6f, 120f, 130f); hit = { hit = null; face = "wow"; to(0f, 2f, -0.8f) } }, 0.7f to { face = "grin" }, 0.6f to {})
+    var knock = false
+        set(v) { if (field == v) return; field = v; if (v && !out) { queue = ArrayDeque(knocks); wait = 0f } }
+    /** The bar went away (true) or came back (false: he wants out at once). */
+    var quiet = false; private set
+    private var eager = 0
+    fun hush(on: Boolean) {
+        if (quiet == on) return; quiet = on; hit = null; armTo = 0f; kissing = false; gripTo = 0f
+        if (on) { queue = if (out) ArrayDeque(home) else ArrayDeque(); if (!out) { face = "grin"; to(0f, 3f, -1f) }; wait = if (out) 0f else 2f }
+        else { queue = ArrayDeque(acts[listOf(0, 2, 1)[eager++ % 3]]); wait = 0.5f }
+    }
+
     /** Time that passed without drawing. */
     fun rest(d: Float) { time += d; wait -= d }
     fun play(i: Int) { queue = ArrayDeque(acts[i]); wait = 0f; hit = null; armTo = 0f; kissing = false }
@@ -175,8 +194,8 @@ private class WinBody(val buzz: (Int) -> Unit) {
         if (held == null) {
             wait -= d
             if (wait <= 0f) {
-                if (queue.isEmpty()) { queue = ArrayDeque(acts[turn++ % acts.size]) }
-                queue.removeFirst().second(); wait = if (queue.isEmpty()) { face = "grin"; gripTo = 0f; armTo = 0f; 14f } else queue.first().first
+                if (queue.isEmpty()) { queue = ArrayDeque(if (knock) knocks else if (quiet) small[turn++ % small.size] else acts[turn++ % acts.size]) }
+                queue.removeFirst().second(); wait = if (queue.isEmpty()) { face = "grin"; gripTo = 0f; armTo = 0f; if (knock) 1.1f else if (quiet) 3.6f else 9f } else queue.first().first
             }
         }
         repeat(6) { step(d / 6f) }
@@ -198,7 +217,7 @@ private fun DrawScope.heart(c: Offset, r: Float, alpha: Float) {
 
 /** The round window on Home. A tap opens their page; a finger can push the head around. */
 @Composable
-internal fun FriendWindow(modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun FriendWindow(modifier: Modifier = Modifier, hide: androidx.compose.runtime.State<Float>? = null, onClick: () -> Unit) {
     val ctx = LocalContext.current; val texts = Public.vm?.texts?.collectAsStateWithLifecycle()?.value; val june = Friend.june(texts)
     val art by produceState<WinArt?>(null, june) { value = null; value = withContext(Dispatchers.Default) { loadWin(ctx, june) } }
     val still = remember { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
@@ -210,6 +229,9 @@ internal fun FriendWindow(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tick = remember { mutableIntStateOf(0) }
     val go by rememberUpdatedState(onClick)
     val life = LocalLifecycleOwner.current
+    val knock by Genie.knock.collectAsStateWithLifecycle(); val gone by Genie.open.collectAsStateWithLifecycle()
+    LaunchedEffect(body, knock) { body.knock = knock }
+    LaunchedEffect(body, hide) { if (hide != null) androidx.compose.runtime.snapshotFlow { hide.value > 0.5f }.collect { body.hush(it) } }
     LaunchedEffect(body, art != null) {
         if (art == null || still) return@LaunchedEffect
         life.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -217,14 +239,17 @@ internal fun FriendWindow(modifier: Modifier = Modifier, onClick: () -> Unit) {
             while (true) {
                 if (FriendRest.on.value) { FriendRest.on.first { !it }; last = 0L }
                 // Nothing moves: no drawing until the next blink.
-                if (body.calm && body.show != "blink") { val ms = (body.tillNext() * 1000).toLong().coerceIn(0L, 400L); if (ms > 40) { kotlinx.coroutines.withTimeoutOrNull(ms) { androidx.compose.runtime.snapshotFlow { touched.value }.first { it } }; body.rest(ms / 1000f); last = 0L } }
+                if (body.calm && body.show != "blink") { val ms = (body.tillNext() * 1000).toLong().coerceIn(0L, 400L); if (ms > 40) { kotlinx.coroutines.withTimeoutOrNull(ms) { androidx.compose.runtime.snapshotFlow { touched.value || (hide != null && (hide.value > 0.5f) != body.quiet) || body.knock }.first { it } }; body.rest(ms / 1000f); last = 0L } }
                 withFrameNanos { t -> n++; if (small && n % 2 == 1) return@withFrameNanos; val d = if (last == 0L) 0.016f else ((t - last) / 1e9f).coerceIn(0f, 0.034f); last = t; body.frame(d); tick.intValue++ }
             }
         }
     }
-    Box(modifier.size(118.dp).onGloballyPositioned { val p = it.positionInRoot(); FriendSpot.at = Offset(p.x + it.size.width / 2f, p.y + it.size.height / 2f) }
-        .semantics { contentDescription = "Talk to ${if (june) "June" else "Aiden"}"; onClick { go(); true } }
-        .pointerInput(Unit) { detectTapGestures { go() } }
+    val mine = remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null, androidx.compose.runtime.neverEqualPolicy()) }
+    // Asked when it is needed: the window moves and shrinks with the bar.
+    androidx.compose.runtime.DisposableEffect(Unit) { val f: () -> Unit = { mine.value?.takeIf { it.isAttached }?.let { FriendSpot.at = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)) } }; FriendSpot.look = f; onDispose { if (FriendSpot.look === f) FriendSpot.look = {} } }
+    Box(modifier.size(118.dp).graphicsLayer { alpha = if (gone) 0f else 1f }.onGloballyPositioned { mine.value = it }
+        .semantics { contentDescription = "Talk to ${if (june) "June" else "Aiden"}"; onClick { FriendSpot.look(); go(); true } }
+        .pointerInput(Unit) { detectTapGestures { FriendSpot.look(); go() } }
         .pointerInput(body) {
             val u = size.width / 138f; var v = Offset.Zero; var at = Offset.Zero; var from = Offset.Zero; var when0 = 0L
             fun end() { body.drop(v * 0.6f); touched.value = false }
@@ -239,11 +264,13 @@ internal fun FriendWindow(modifier: Modifier = Modifier, onClick: () -> Unit) {
             val u = size.width / 138f; val pic = art
             withTransform({ translate(size.width / 2, size.height / 2); scale(u, u, Offset.Zero) }) {
                 drawCircle(Brush.radialGradient(0.80f to Color(0x8A000000), 1f to Color.Transparent, center = Offset(0f, 8f), radius = 72f), 72f, Offset(0f, 8f))
+                if (body.knock) { val p = 0.5f + 0.5f * sin(body.time * 5.5f); drawCircle(Brush.radialGradient(0.62f to Color(0xFFA58BFF).copy(alpha = 0.55f + 0.35f * p), 1f to Color.Transparent, center = Offset.Zero, radius = 92f), 92f, Offset.Zero) }
                 hole.rewind(); hole.addOval(Rect(Offset.Zero, HOLE + 1f))
                 val s = body.size(); val br = sin(body.time * 2f) * 0.8f; val out = body.out; val r = body.a * 0.01745f
                 val nx = body.x - sin(r) * NL * s; val ny = body.y + br + cos(r) * NL * s
                 val q1 = (1f + body.squash * 0.045f).coerceIn(0.72f, 1.2f); val q2 = 1f + (1f - q1) * 0.5f; val turn = body.side * 57.3f
-                fun head(p: WinArt) = withTransform({ translate(body.x, body.y + br); rotate(turn, Offset.Zero); scale(q1, q2, Offset.Zero); rotate(-turn, Offset.Zero); rotate(body.a, Offset.Zero); scale(s, s, Offset.Zero) }) { picture(p.faces.getValue(body.show), 400f * PX, 0.5f, 58f / 210.5f) }
+                // [cut]: only down to the chin. June's long hair stays in the hole, it never hangs over the wall.
+                fun head(p: WinArt, cut: Boolean = false) = withTransform({ translate(body.x, body.y + br); rotate(turn, Offset.Zero); scale(q1, q2, Offset.Zero); rotate(-turn, Offset.Zero); rotate(body.a, Offset.Zero); scale(s, s, Offset.Zero); if (cut) clipRect(-200f, -200f, 200f, 34.6f) }) { picture(p.faces.getValue(body.show), 400f * PX, 0.5f, 58f / 210.5f) }
                 clipPath(hole) {
                     drawRect(if (june) Brush.linearGradient(listOf(Color(0xFFB03A86), Color(0xFF5C2A66), Color(0xFF1F8294)), Offset(-40f, -50f), Offset(40f, 50f)) else Brush.linearGradient(listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)), Offset(-40f, -50f), Offset(40f, 50f)), Offset(-60f, -60f), androidx.compose.ui.geometry.Size(120f, 120f))
                     if (pic != null) {
@@ -255,14 +282,15 @@ internal fun FriendWindow(modifier: Modifier = Modifier, onClick: () -> Unit) {
                 }
                 drawCircle(Color.White, HOLE + 1f, Offset.Zero, 0.86f, Stroke(2.4f))
                 if (pic != null) {
+                    // The arm comes from inside the window, in front of him: the elbow stays behind the lower edge, the hand reaches over it.
                     fun arm(p: WinArt) { if (body.arm < 0.02f) return
-                        val k = body.arm; val an = if (body.kissing) 9f else -33f + body.wave * 15f
-                        // It slides out of the hole along its own length: what is still behind the wall isn't seen.
-                        withTransform({ translate(-20f, 34f); rotate(an, Offset.Zero); clipRect(-90f, -220f, 90f, 1f) }) { translate(0f, 95f * (1f - k)) { picture(p.arm[if (body.bend < -0.4f) 0 else if (body.bend > 0.4f) 2 else 1], ARM_W, 0.5f, 1f) } }
+                        val i = p.arm[if (body.bend < -0.4f) 0 else if (body.bend > 0.4f) 2 else 1]; val long = ARM_W * i.height / i.width
+                        val k = if (body.kissing) body.arm * 0.6f else body.arm; val an = if (body.kissing) 9f else -42f + body.wave * 13f
+                        fun one(over: Boolean) = withTransform({ translate(if (body.kissing) 0f else -2f, if (body.kissing) 62f else 64f); rotate(an, Offset.Zero); if (over) clipRect(-90f, -300f, 90f, -62f) }) { translate(0f, long * (1f - k)) { picture(i, ARM_W, 0.5f, 1f) } }
+                        clipPath(hole) { one(false) }; one(true)
                     }
-                    if (!body.kissing) arm(pic)
-                    if (out) head(pic)
-                    if (body.kissing) arm(pic)
+                    if (out) { if (june) { clipPath(hole) { head(pic) }; head(pic, cut = true) } else head(pic) }
+                    arm(pic)
                     val g = body.grip.coerceIn(0f, 1.15f)
                     // The hands come from inside, over the edge: wrists in the hole, fingers on the wall.
                     if (g > 0.01f) for (left in listOf(true, false)) { val f = if (left) g * (1f - body.arm).coerceIn(0f, 1f) else g; if (f < 0.02f) continue; val e = if (left) -1f else 1f
@@ -280,4 +308,4 @@ internal fun FriendWindow(modifier: Modifier = Modifier, onClick: () -> Unit) {
         }
     }
 }
-private const val ARM_W = 42f
+private const val ARM_W = 48f

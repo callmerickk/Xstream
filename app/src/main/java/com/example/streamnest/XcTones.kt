@@ -218,7 +218,7 @@ private fun Over(onGone: () -> Unit, content: @Composable ColumnScope.(close: ()
     fun close() { open = false }
     Dialog({ close() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         LaunchedEffect(Unit) { open = true }
-        Box(Modifier.fillMaxSize().imePadding()) { XcSheet(open, { close() }, onGone) { content { close() } } }
+        Box(Modifier.fillMaxSize().keyboardPad()) { XcSheet(open, { close() }, onGone) { content { close() } } }
     }
 }
 

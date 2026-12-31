@@ -968,7 +968,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             SheetRow("Delete only for me", Color.White) { l.forEach { store.deleteForMe(chatId, it.id) }; askDelete = emptyList(); XcToast.show("Deleted for you") }
             SheetRow("Cancel", XcColors.Sub) { askDelete = emptyList() }
         }
-        AnimatedVisibility(going.isNotEmpty(), Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 84.dp), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
+        AnimatedVisibility(going.isNotEmpty(), Modifier.align(Alignment.BottomCenter).navigationBarsPadding().keyboardPad().padding(bottom = 84.dp), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
             Row(Modifier.clip(CircleShape).background(Color(0xFFF6F3F4)).clickable { going = emptyList() }.padding(horizontal = 18.dp, vertical = 11.dp)) {
                 Text("Deleted   ", fontSize = 15.sp, color = Color(0xFF14060A)); Text("Undo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB01526))
             }
@@ -1254,12 +1254,16 @@ private fun Composer(
     var recording by remember { mutableStateOf(false) }
     var slide by remember { mutableFloatStateOf(0f) }
     var recMs by remember { mutableLongStateOf(0L) }
+    // 0.9.81: a finished recording waits here (play, delete, send) instead of going out when the finger lifts.
+    var heard by remember { mutableStateOf<Triple<File, Long, List<Float>>?>(null) }
+    fun dropHeard() { if (XcVoicePlayer.playing == "xc-heard") XcVoicePlayer.stop(); heard?.first?.delete(); heard = null }
+    fun sendHeard() { val h = heard ?: return; if (XcVoicePlayer.playing == "xc-heard") XcVoicePlayer.stop(); heard = null; onVoice(h.first, h.second, h.third) }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         XcToast.show(if (ok) "Now hold the mic to record" else "Voice notes need the microphone")
     }
     LaunchedEffect(recording) { while (recording) { recMs = recorder.elapsed; delay(100) } }
-    DisposableEffect(Unit) { onDispose { recorder.cancel() } }
-    val canSend = text.isNotBlank()
+    DisposableEffect(Unit) { onDispose { recorder.cancel(); if (XcVoicePlayer.playing == "xc-heard") XcVoicePlayer.stop(); heard?.first?.delete() } }
+    val canSend = text.isNotBlank() || heard != null
     val sendButton = canSend || !voice
     // The panel sits where the keyboard sits: opening one while the other closes never moves the messages twice.
     var panel by rememberSaveable { mutableStateOf(false) }
@@ -1282,6 +1286,8 @@ private fun Composer(
     KeepKeyboardFit()
     val ime = WindowInsets.ime
     val nav = WindowInsets.navigationBars
+    // 0.9.81: on some phones Android also makes the window shorter for the keyboard; that part is not added again.
+    val shrink = rememberWindowShrink()
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -1312,6 +1318,12 @@ private fun Composer(
                                 fontSize = 14.sp, color = XcColors.Sub)
                         }
                     }
+                } else if (heard != null) heard?.let { h ->
+                    // The recording, before it goes: listen, delete or send.
+                    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 5.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(42.dp).xcPress { dropHeard(); XcToast.show("Voice note deleted") }, Alignment.Center) { Icon(Icons.Outlined.Delete, "Delete the voice note", Modifier.size(24.dp), tint = Color(0xFFAEB5C2)) }
+                        Box(Modifier.weight(1f)) { VoiceRow("xc-heard", XcVoice(h.second, h.third, h.first.absolutePath), true) }
+                    }
                 } else Row(verticalAlignment = Alignment.Bottom) {
                     Box(Modifier.padding(start = 5.dp, bottom = 4.dp).size(42.dp).xcPress {
                         clipPanels?.close(); if (panel) { panel = false; runCatching { focus.requestFocus() }; keyboard?.show() } else { focusMan.clearFocus(); keyboard?.hide(); panel = true }
@@ -1341,8 +1353,8 @@ private fun Composer(
                 Modifier.padding(start = if (look) 8.dp else 6.dp).size(if (look) 54.dp else 50.dp)
                     .graphicsLayer { scaleX = grow; scaleY = grow; translationX = if (recording) slide.coerceAtMost(0f) * (if (look) 0.8f else 0.35f) else 0f }
                     .clip(CircleShape).then(if (look && !recording && ink != null) Modifier.background(ink) else Modifier.background(if (recording) XcColors.Red else XcColors.Accent))
-                    .pointerInput(canSend, voice) {
-                        if (sendButton) detectTapGestures(onTap = { if (canSend) onSend() })
+                    .pointerInput(canSend, voice, heard != null) {
+                        if (sendButton) detectTapGestures(onTap = { if (heard != null) sendHeard() else if (canSend) onSend() })
                         else awaitEachGesture {
                             val down = awaitFirstDown()
                             val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -1372,7 +1384,7 @@ private fun Composer(
                                 recording = false; slide = 0f
                                 val note = recorder.stop()
                                 if (note == null) XcToast.show("Hold to record a voice note")
-                                else onVoice(note.first, note.second, note.third)
+                                else heard = note   // shown with play, delete and send; nothing is sent yet
                             }
                         }
                     },
@@ -1388,9 +1400,10 @@ private fun Composer(
         }
         // The keyboard, the panel or the navigation bar: whichever is tallest right now.
         Box(Modifier.fillMaxWidth().clipToBounds().layout { m, c ->
-            val n = nav.getBottom(this)
+            val gone = shrink.intValue
+            val n = if (gone > 0) 0 else nav.getBottom(this)   // a shorter window ends at the keyboard, above the bar
             val full = XC_PANEL.roundToPx() + n
-            val h = maxOf(ime.getBottom(this), n, (full * open.value.coerceAtLeast(0f)).roundToInt())
+            val h = maxOf((ime.getBottom(this) - gone).coerceAtLeast(0), n, (full * open.value.coerceAtLeast(0f)).roundToInt())
             val pl = m.measure(Constraints.fixed(c.maxWidth, full))
             layout(c.maxWidth, h) { pl.place(0, 0) }
         }) {

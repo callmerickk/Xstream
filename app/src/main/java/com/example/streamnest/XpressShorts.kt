@@ -67,6 +67,7 @@ internal fun ShortsTab(st: XpState, active: Boolean, from: XpItem? = null, surfa
                 if (now) {
                     Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (st.play.firstFrame) 1f else 0f }.background(if (st.play.ratio > 0.8f) Color(0x99000000) else Color.Black), Alignment.Center) { FillVideo(st.play.ratio, st.play.ratio <= 0.8f) { surface() } }
                     if (st.play.loading && st.play.error == null) XpWait()
+                    if (st.play.error == null) WeakLine(st.play.weakLine, Modifier.padding(top = 110.dp))
                     if (!st.play.playing && !st.play.loading && st.play.firstFrame) Icon(Icons.Default.PlayArrow, "Play", Modifier.size(72.dp), tint = Color(0xCCFFFFFF))
                     st.play.error?.let { e -> Box(Modifier.background(Color(0xB3000000))) { if (st.play.needsSignIn) Message(e, "Sign in") { st.go(XpRoute.SignIn) } else Message(e, "Try again") { st.play.again() } } }
                 }

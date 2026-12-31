@@ -727,7 +727,10 @@ object MusicPlayer {
         videoMode.value = false
         radioLabel.value = label
         MusicLog.add("play list \"$label\" · song ${at + 1} of ${songs.size}")
-        play(ctx, songs.map { ytTrack(it, label) }, at)
+        val tracks = songs.map { ytTrack(it, label) }
+        // 0.9.82 review: the small covers of the 6 songs on each side are asked for now, the same way the player's fan asks.
+        runCatching { val l = coil.Coil.imageLoader(ctx); (-6..6).map { ((at + it) % tracks.size + tracks.size) % tracks.size }.distinct().forEach { i -> tracks[i].artworkURL?.takeIf { it.isNotBlank() }?.let { u -> l.enqueue(coil.request.ImageRequest.Builder(ctx).data(u).size(96).build()) } } }
+        play(ctx, tracks, at)
     }
 
     /** Adds the radio's next songs when the queue is about to end. */

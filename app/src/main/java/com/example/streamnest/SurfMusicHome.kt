@@ -203,15 +203,22 @@ private fun Card(item: YtmItem, w: Dp, h: Dp, a: State<Float>, words: State<Floa
     }
 }
 
+/** 0.9.81: Home's sections in the owner's order are big posters scrolling to the right, whatever their kind: this size. */
+internal class Poster(val w: Dp, val h: Dp = w, val numbers: Boolean = false)
+private val Square = Poster(156.dp)
+private val Wide = Poster(252.dp, 158.dp)
+private val Mid = Poster(204.dp)
+private val Numbered = Poster(156.dp, numbers = true)
+
 /** A shelf of Home, Explore, an artist or Related, in Surf UI's look. */
 @Composable
-internal fun SurfShelf(shelf: YtmShelf, nav: MusicNav, currentId: String?, open: ((YtmItem) -> Unit)? = null) {
+internal fun SurfShelf(shelf: YtmShelf, nav: MusicNav, currentId: String?, open: ((YtmItem) -> Unit)? = null, poster: Poster? = null) {
     if (shelf.items.isEmpty()) return
     val ctx = LocalContext.current
     val blur = remember { android.os.Build.VERSION.SDK_INT >= 31 && !MusicPerf.lightGlass(ctx) }
     val songs = remember(shelf) { shelf.items.count { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO } }
-    val ranked = shelf.style == YtmStyle.RANKED
-    val listLike = shelf.style == YtmStyle.QUICK_PICKS || (ranked && songs == shelf.items.size && songs > 10) || (shelf.style == YtmStyle.LIST && songs >= 4)
+    val ranked = if (poster != null) poster.numbers else shelf.style == YtmStyle.RANKED
+    val listLike = poster == null && (shelf.style == YtmStyle.QUICK_PICKS || (ranked && songs == shelf.items.size && songs > 10) || (shelf.style == YtmStyle.LIST && songs >= 4))
     val here = rememberArrive(null, 0)
     Column {
         Box(Modifier.arrives(here, rise = 18.dp)) { Title(shelf.title, shelf.strapline, shelf.items, listLike) }
@@ -225,8 +232,8 @@ internal fun SurfShelf(shelf: YtmShelf, nav: MusicNav, currentId: String?, open:
         } else CardRow(shelf.items, { i, it -> "$i${it.id}" }) { i, it, a, words, lean ->
             val wide = it.kind == YtmKind.VIDEO || shelf.style == YtmStyle.WIDE_VIDEO_CAROUSEL
             val big = shelf.style == YtmStyle.BIG_DISCOVER || shelf.style == YtmStyle.COMMUNITY_PLAYLIST
-            val w = when { big -> 236.dp; wide -> 252.dp; it.kind == YtmKind.ARTIST -> 124.dp; else -> 154.dp }
-            val h = when { big -> 236.dp; wide -> 142.dp; it.kind == YtmKind.ARTIST -> 124.dp; else -> 154.dp }
+            val w = when { poster != null -> poster.w; big -> 236.dp; wide -> 252.dp; it.kind == YtmKind.ARTIST -> 124.dp; else -> 154.dp }
+            val h = when { poster != null -> poster.h; big -> 236.dp; wide -> 142.dp; it.kind == YtmKind.ARTIST -> 124.dp; else -> 154.dp }
             Card(it, w, h, a, words, lean, blur, if (ranked) i + 1 else null, { nav.menu(it) }) { open?.invoke(it) ?: nav.open(it, shelf.items, null) }
         }
     }
@@ -342,6 +349,9 @@ private suspend fun lookUp(m: Mine) {
     }
 }
 
+/** 0.9.81: "Your quick ones" are dealt again each time Music is opened (not while it stays open). */
+private object SurfQuick { var seed = System.nanoTime() }
+
 /** 0.9.78: Music's Home as it was last shown, so coming back to the tab finds it whole and at the same place. */
 private object SurfHomeKeep { var who = ""; var at = 0L; var shelves: List<YtmShelf>? = null; var chips: List<Pair<String, String>> = emptyList(); var whole = false }
 
@@ -379,7 +389,13 @@ internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, sp
         show(all, true)
     }
     LaunchedEffect(mine, libVersion) { if (!mine.done && MusicLibraryStore.active().history.isNotEmpty()) { delay(900); lookUp(mine) } }
-    val own = remember(libVersion, acct) { ownRows(acct) }
+    var seed by remember { mutableLongStateOf(SurfQuick.seed) }
+    val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(life) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> when (e) { androidx.lifecycle.Lifecycle.Event.ON_STOP -> SurfQuick.seed = System.nanoTime(); androidx.lifecycle.Lifecycle.Event.ON_START -> seed = SurfQuick.seed; else -> Unit } }
+        life.lifecycle.addObserver(o); onDispose { life.lifecycle.removeObserver(o) }
+    }
+    val own = remember(libVersion, acct, seed) { ownRows(acct, seed) }
     val list = rememberLazyListState()
     val cur = now.track?.id?.removePrefix("yt:")
     val slot by rememberHeroSlot()
@@ -410,16 +426,37 @@ internal fun SurfHomeTab(profileName: String, nav: MusicNav, libVersion: Int, sp
             val go: ((YtmItem) -> Unit)? = if (k == "mixes") { m -> nav.open(m.copy(title = m.title.removeSuffix(" mix"), subtitle = m.subtitle.removePrefix("Mix · ")), emptyList(), null) } else null
             item(key = "o$k") { SurfShelf(s, nav, cur, go) }
         }
-        // Yours and YouTube Music's take turns.
+        // 0.9.81, the owner's order (the look stays as it was): Night mix and chips, Your quick ones, Song mixes, Covers and
+        // remixes, History, Trending songs for you, Recommended for you, Listen together, Forgotten favourites, Recently
+        // played: all big posters scrolling to the right. Then the other sections as before, and last the column lists
+        // (Liked songs, More songs). Guests get the same: these come from what was played on this phone and from YouTube
+        // Music's own Home, which needs no account.
         val rest = ArrayDeque(yt.orEmpty())
         fun theirs(n: Int = 1) = repeat(n) { rest.removeFirstOrNull()?.let { s -> item(key = "y${s.title}${s.items.firstOrNull()?.id}") { SurfShelf(s, nav, cur) } } }
-        mine("recent"); theirs()
-        mine("most"); item(key = "speed") { speed() }
-        mine("more"); theirs(); mine("artists"); mine("because"); theirs()
-        mine("mixes"); mine("new"); theirs(); mine("lists"); mine("forgot"); theirs()
-        mine("clips"); mine("live"); mine("try"); mine("liked"); mine("history")
+        /** YouTube Music's own section with one of these words in its name, as posters. */
+        fun named(p: Poster, vararg words: String): Boolean {
+            val s = rest.firstOrNull { sh -> words.any { sh.title.contains(it, true) } } ?: return false
+            rest.remove(s); item(key = "y${s.title}${s.items.firstOrNull()?.id}") { SurfShelf(s, nav, cur, poster = p) }; return true
+        }
+        fun poster(k: String, p: Poster): Boolean {
+            val s = own[k] ?: mine.rows[k] ?: return false
+            val go: ((YtmItem) -> Unit)? = if (k == "mixes") { m -> nav.open(m.copy(title = m.title.removeSuffix(" mix"), subtitle = m.subtitle.removePrefix("Mix · ")), emptyList(), null) } else null
+            item(key = "o$k") { SurfShelf(s, nav, cur, go, poster = p) }; return true
+        }
+        poster("quick", Wide); poster("mixes", Square)
+        named(Mid, "cover", "remix")
+        poster("history", Square)
+        named(Numbered, "trending")
+        val ownRec = !named(Wide, "recommended") && poster("because", Wide)
         if (Feature.listenTogether) item(key = "room") { room() }
+        poster("forgot", Square); poster("recent", Square)
+        mine("most"); item(key = "speed") { speed() }
+        theirs(); mine("artists"); if (!ownRec) mine("because"); theirs()
+        mine("new"); theirs(); mine("lists"); theirs()
+        mine("clips"); mine("live"); mine("try")
         theirs(rest.size)
+        // The column lists come last.
+        mine("liked"); (own["more"] ?: mine.rows["more"])?.let { s -> item(key = "omore") { SurfShelf(s.copy(style = YtmStyle.QUICK_PICKS), nav, cur) } }
         if (yt == null) item { MusicBits.Wait() }
         else if (yt.isEmpty() && own.isEmpty()) item { Text("Music couldn't load. Check your connection and open Home again.", Modifier.padding(20.dp), color = Soft) }
         item(key = "tiles") { Tiles3(nav) }
@@ -451,7 +488,7 @@ internal fun SurfForYou(first: List<YtmItem>, onClose: () -> Unit, play: (YtmIte
 internal object SurfWant { @Volatile var item: YtmItem? = null }
 
 /** Rows that need no internet: they are there at once. */
-private fun ownRows(acct: MusicAccountLibrary.Data): Map<String, YtmShelf> {
+private fun ownRows(acct: MusicAccountLibrary.Data, seed: Long = 0L): Map<String, YtmShelf> {
     val lib = MusicLibraryStore.active()
     val songs = lib.history.filter { it.item.kind == YtmKind.SONG || it.item.kind == YtmKind.VIDEO }
     val byId = songs.associateBy { it.item.id }
@@ -467,6 +504,8 @@ private fun ownRows(acct: MusicAccountLibrary.Data): Map<String, YtmShelf> {
     put("liked", "Liked songs", null, YtmStyle.QUICK_PICKS, (lib.liked.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO } + acct.liked).distinctBy { it.id.removePrefix("yt:") }.take(40))
     put("lists", "Your playlists", null, YtmStyle.SQUARE_CAROUSEL, acct.playlists.take(30), 1)
     put("history", "History", "Earlier", YtmStyle.QUICK_PICKS, songs.map { it.item }.drop(30).take(60), 4)
+    // 0.9.81: songs this profile knows (played or liked), mixed anew each time Music is opened.
+    put("quick", "Your quick ones", "Shuffled for you", YtmStyle.SQUARE_CAROUSEL, (songs.map { it.item } + lib.liked.filter { it.kind == YtmKind.SONG || it.kind == YtmKind.VIDEO }).distinctBy { it.id.removePrefix("yt:") }.shuffled(kotlin.random.Random(seed)).take(24))
     return out
 }
 
@@ -476,13 +515,16 @@ private fun SurfHero(slot: HeroSlot, songs: List<YtmItem>, onPlay: () -> Unit) {
     val a = rememberArrive(null, 0)
     val inf = rememberInfiniteTransition(label = "crate")
     val sway by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(9_000, easing = LinearEasing), RepeatMode.Restart), label = "sway")
-    Box(Modifier.padding(horizontal = 16.dp).padding(top = 6.dp).fillMaxWidth().height(214.dp).arrives(a).press(0.975f, onPlay).clip(RoundedCornerShape(30.dp))) {
+    BoxWithConstraints(Modifier.padding(horizontal = 16.dp).padding(top = 6.dp).fillMaxWidth().height(214.dp).arrives(a).press(0.975f, onPlay).clip(RoundedCornerShape(30.dp))) {
+        // 0.9.82: the words keep their own space on the left (they ran into the posters): the fan opens less far, the
+        // words stop where the last poster begins, the name takes two lines at most.
+        val words = (maxWidth - 214.dp).coerceAtLeast(128.dp)
         SurfMelt(songs.first().coverUrl(), dim = 0.55f)
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 26.dp).size(150.dp), Alignment.Center) {
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).size(150.dp), Alignment.Center) {
             songs.take(5).forEachIndexed { i, s ->
                 Box(Modifier.zIndex(5f - i).graphicsLayer {
                     val v = a.value; val w = sin(sway * 6.2832f + i * 0.7f)
-                    translationX = -i * 24.dp.toPx() * v; rotationZ = (-7f * i + w * 1.6f) * v; translationY = (i * 5f + w * 3f).dp.toPx()
+                    translationX = -i * 15.dp.toPx() * v; rotationZ = (-7f * i + w * 1.6f) * v; translationY = (i * 5f + w * 3f).dp.toPx()
                     val k = 1f - 0.09f * i; scaleX = k; scaleY = k; alpha = 1f - 0.16f * i
                 }.size(132.dp)) {
                     SurfCover(s.coverUrl(), s.title, artistOf(s), Tint, Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)), px = 544)
@@ -491,9 +533,9 @@ private fun SurfHero(slot: HeroSlot, songs: List<YtmItem>, onPlay: () -> Unit) {
             }
         }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xA6000000), 0.62f to Color.Transparent)))
-        Column(Modifier.align(Alignment.BottomStart).padding(18.dp).fillMaxWidth(0.62f)) {
-            Text(slot.reason, fontSize = 13.sp, color = Color(0xD9FFFFFF), fontWeight = FontWeight.Medium)
-            Text(slot.title, fontSize = 27.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, color = Color.White)
+        Column(Modifier.align(Alignment.BottomStart).padding(18.dp).width(words)) {
+            Text(slot.reason, fontSize = 13.sp, color = Color(0xD9FFFFFF), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(slot.title, fontSize = 25.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(heroArtistLine(songs.map(::artistOf), 3), Modifier.padding(top = 3.dp), fontSize = 12.5.sp, lineHeight = 16.sp, color = Color(0xCCFFFFFF), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 12.dp).height(42.dp).clip(CircleShape).background(Color.White).padding(start = 13.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.PlayArrow, null, Modifier.size(24.dp), tint = Color.Black); Text("Play", Modifier.padding(start = 5.dp), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color.Black)

@@ -320,7 +320,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
             Text("Names in this chat", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text("Each chat can have different ones.", fontSize = 14.sp, color = XcColors.Sub)
             Field("${c.guest} sees you as", me) { me = it }; Field("You see them as", her) { her = it }
-            Spacer(Modifier.height(16.dp).imePadding())
+            Spacer(Modifier.height(16.dp).keyboardPad())
             Pill(if (busy) "One moment…" else "Accept chat", true, Modifier.fillMaxWidth(), !busy && me.isNotBlank()) { busy = true; scope.launch { val ok = XcPriv.act(applicationContext, c.id, "accept", me.trim(), her.trim()); busy = false; if (ok) { done(); chat = c.id } else XcToast.show("No internet. Try again") } }
         }
     }
@@ -336,7 +336,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         var own by remember { mutableStateOf<Bitmap?>(null) }
         var sure by remember { mutableStateOf(false) }
         val pic = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u -> files = null; if (u != null) scope.launch { own = withContext(Dispatchers.IO) { runCatching { contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }) } }.getOrNull() }; if (own != null) icon = -1 } }
-        Column(Modifier.verticalScroll(rememberScrollState()).imePadding()) {
+        Column(Modifier.verticalScroll(rememberScrollState()).keyboardPad()) {
             Text("Private settings", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text("Only visible in here.", fontSize = 14.sp, color = XcColors.Sub)
             Field("Private username", name) { name = XcNames.clean(it); note = "" }
@@ -477,7 +477,7 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         val name = remember { XcPriv.chats.value.firstOrNull { it.id == id }?.peer.orEmpty() }
         var slow by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { delay(6_000); slow = true }   // never keeps an older page covered
-        Box(Modifier.fillMaxSize().background(Color(0xFF07090D)).then(if (whole) Modifier.imePadding() else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF07090D)).then(if (whole) Modifier.keyboardPad() else Modifier.statusBarsPadding().navigationBarsPadding().keyboardPad())) {
             if (key != null) AndroidView(factory = { warm(); android.widget.FrameLayout(it).apply { web?.let { w -> (w.parent as? android.view.ViewGroup)?.removeView(w); addView(w, android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT) } } },
                 modifier = Modifier.fillMaxSize(), onRelease = { it.removeAllViews() })
             // Until the page has drawn: the same bars with the name, never a blank screen.

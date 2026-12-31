@@ -80,17 +80,17 @@ private val FriendParts = listOf("blink", "mbp", "fv", "ah", "eh", "oh", "grin",
 private fun partsOf(june: Boolean) = if (june) listOf(R.drawable.friend_j_blink, R.drawable.friend_j_mbp, R.drawable.friend_j_fv, R.drawable.friend_j_ah, R.drawable.friend_j_eh, R.drawable.friend_j_oh, R.drawable.friend_j_grin, R.drawable.friend_j_listen, R.drawable.friend_j_think)
     else listOf(R.drawable.friend_a_blink, R.drawable.friend_a_mbp, R.drawable.friend_a_fv, R.drawable.friend_a_ah, R.drawable.friend_a_eh, R.drawable.friend_a_oh, R.drawable.friend_a_grin, R.drawable.friend_a_listen, R.drawable.friend_a_think)
 
-private class FriendArt(val body: ImageBitmap, val parts: Map<String, ImageBitmap>)
+internal class FriendArt(val body: ImageBitmap, val parts: Map<String, ImageBitmap>)
 
 internal fun phoneIsSmall(ctx: android.content.Context): Boolean = (ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).let { it.isLowRamDevice || it.memoryClass <= 192 }
 
-private fun loadFriend(ctx: android.content.Context, june: Boolean): FriendArt? = runCatching {
+internal fun loadFriend(ctx: android.content.Context, june: Boolean): FriendArt? = runCatching {
     val o = android.graphics.BitmapFactory.Options().apply { inScaled = false; inSampleSize = if (phoneIsSmall(ctx)) 2 else 1 }
     fun pic(id: Int) = android.graphics.BitmapFactory.decodeResource(ctx.resources, id, o).apply { prepareToDraw() }.asImageBitmap()
     FriendArt(pic(if (june) R.drawable.friend_j_smile else R.drawable.friend_a_smile), partsOf(june).mapIndexed { i, r -> FriendParts[i] to pic(r) }.toMap())
 }.getOrNull()
 
-private fun friendGround(june: Boolean): Brush = if (june) Brush.linearGradient(listOf(Color(0xFFB03A86), Color(0xFF5A2A62), Color(0xFF1F8A9A))) else Brush.linearGradient(listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)))
+internal fun friendGround(june: Boolean): Brush = if (june) Brush.linearGradient(listOf(Color(0xFFB03A86), Color(0xFF5A2A62), Color(0xFF1F8A9A))) else Brush.linearGradient(listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)))
 
 /** The small round face, wherever they speak up. */
 @Composable
@@ -176,7 +176,7 @@ private class FriendDoor(val at: Offset, val k: Float) : Shape {
 }
 
 /** Where the round button stands (their page grows out of it). */
-internal object FriendSpot { var at: Offset? = null }
+internal object FriendSpot { var at: Offset? = null; var look: () -> Unit = {} }
 
 /** 0.9.80: they are doing something when you open them (typing, reading, on a call), then look up at you. The hello waits for it. */
 internal object FriendBusy {
@@ -273,13 +273,17 @@ private fun Mic(s: XSession) {
 private fun FriendIdeas(vm: AppViewModel, s: XSession, friends: List<Person>, progress: List<Progress>) {
     val last = progress.firstOrNull(); val name = last?.title?.substringBefore("  S")?.trim().orEmpty(); val pal = friends.firstOrNull()?.name?.substringBefore(" ")
     val place = FriendCall.place; val song = MusicPlayer.now.value.track?.title
+    // 0.9.82: each app has its own ideas: Music only songs, Xconnect only friends and messages, Xpress only videos, Home films and series.
     val all = buildList<Triple<ImageVector, String, () -> Unit>> {
-        if (place == "music") { if (song != null) add(Triple(Icons.Default.MusicNote, "More like this") { s.handleUser("Play songs like $song", voice = false) }); add(Triple(Icons.Default.Favorite, "Something calm") { s.handleUser("Play something calm", voice = false) }) }
-        if (friends.isNotEmpty() && place != "music") { add(Triple(Icons.Default.ChatBubble, "Message $pal") { s.handleUser("Write a message to ${friends.first().name}", voice = false) }); if (place == "chat") add(Triple(Icons.Default.Schedule, "Send later") { s.handleUser("I want to send a message later", voice = false) }) }
+        if (place == "music") { if (song != null) add(Triple(Icons.Default.MusicNote, "More like this") { s.handleUser("Play songs like $song", voice = false) }); add(Triple(Icons.Default.Favorite, "Something calm") { s.handleUser("Play something calm", voice = false) })
+            add(Triple(Icons.Default.Bolt, "Party songs") { s.handleUser("Play party songs", voice = false) }); add(Triple(Icons.Default.Nightlight, "To fall asleep") { s.handleUser("Play songs to fall asleep", voice = false) }); return@buildList }
+        if (place == "chat") { if (friends.isNotEmpty()) add(Triple(Icons.Default.ChatBubble, "Message $pal") { s.handleUser("Write a message to ${friends.first().name}", voice = false) }); add(Triple(Icons.Default.Schedule, "Send later") { s.handleUser("I want to send a message later", voice = false) })
+            friends.getOrNull(1)?.let { f -> add(Triple(Icons.Default.Cake, "Wish ${f.name.substringBefore(" ")}") { s.handleUser("Write a kind message to ${f.name}", voice = false) }) }; return@buildList }
+        if (place == "xpress") { add(Triple(Icons.Default.School, "Learn something") { s.handleUser("Find a short video that teaches something", voice = false) }); add(Triple(Icons.Default.SentimentVerySatisfied, "Something funny") { s.handleUser("Find funny videos", voice = false) })
+            add(Triple(Icons.Default.Restaurant, "A recipe") { s.handleUser("Find an easy recipe video", voice = false) }); return@buildList }
         add(Triple(Icons.Default.Movie, "Pick for tonight") { s.handleUser("Pick something for me tonight", voice = false) })
         add(Triple(Icons.Default.Groups, "Film with ${pal ?: "a friend"}") { s.handleUser("Plan a film tonight with ${pal ?: "a friend"}", voice = false) })
         add(Triple(Icons.Default.Download, "Next episodes") { val on = vm.texts.value["friendNext"] != "yes"; vm.setText("friendNext", if (on) "yes" else "no"); s.local("Get my next episodes ready", if (on) "Done. When you open the app on Wi-Fi, I\u2019ll have the next episode ready." else "Okay, I won\u2019t download by myself any more.", "auto") })
-        if (name.isNotEmpty()) add(Triple(Icons.Default.MusicNote, "Songs of $name") { s.handleUser("Play the songs of $name", voice = false) })
         if (last != null && last.key.contains(":")) add(Triple(Icons.Default.History, "What did I miss?") { val e = Regex("S(\\d+)E(\\d+)").find(last.title); s.handleUser("Remind me what happened so far in $name" + (e?.let { ", I am at season ${it.groupValues[1]} episode ${it.groupValues[2]}" } ?: ""), voice = false) })
         add(Triple(Icons.Default.Favorite, "What you know about me") { s.local("What do you know about me?", "This is what I noticed. Tap one and I forget it.", "know") })
     }
@@ -317,6 +321,34 @@ private fun FriendDid(vm: AppViewModel, l: ChatLine, texts: Map<String, String>,
         l.card == "music" -> { val now by MusicPlayer.now.collectAsStateWithLifecycle(); val song = l.songs.first()
             FriendCard(now.track?.takeIf { t -> l.songs.any { it.id == t.id } }?.let { t -> l.songs.first { it.id == t.id }.thumb } ?: song.thumb, Icons.Default.MusicNote, now.track?.title ?: song.title, "${l.songs.size} songs, playing in ${Brand.NAME} Music") { SurfRound(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", wide = 48.dp) { MusicPlayer.toggle() } } }
         l.card == "plan" -> { val m = l.items.firstOrNull(); if (m == null) FriendIdeasNone() else FriendCard(m.poster, Icons.Default.Groups, m.name, "Pick the time and who comes") { Box(Modifier.height(44.dp).press(0.94f) { onPlan(m) }.clip(CircleShape).background(Color.White).padding(horizontal = 18.dp), Alignment.Center) { Text("Plan it", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SurfInk) } } }
+        // 0.9.82: films and the songs that fit them (asked for both).
+        // 0.9.82 review: one row the height of a poster: the songs first (a card that plays them), then the films.
+        l.card == "fit" -> LazyRow(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            l.songs.firstOrNull()?.let { song -> item("songs") {
+                Box(Modifier.width(146.dp).height(146.dp).press(0.96f) { MusicPlayer.playList(ctx, l.songs, 0, "From ${if (Friend.june()) "June" else "Aiden"}") }.clip(RoundedCornerShape(24.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))) {
+                    AsyncImage(song.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xE6000000))))
+                    Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(38.dp).clip(CircleShape).background(Color.White), Alignment.Center) { Icon(Icons.Default.PlayArrow, "Play the songs", Modifier.size(22.dp), tint = SurfInk) }
+                    Column(Modifier.align(Alignment.BottomStart).padding(11.dp)) {
+                        Text("${l.songs.size} songs that fit", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text("In ${Brand.NAME} Music", fontSize = 12.sp, color = Color(0xB8FFFFFF), maxLines = 1)
+                    }
+                }
+            } }
+            itemsIndexed(l.items, key = { _, m -> m.type + m.id }) { _, m ->
+                Box(Modifier.width(100.dp).height(146.dp).surfTap(m) { onOpen(m) }.clip(RoundedCornerShape(24.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))) { SurfArt(m, Modifier.fillMaxSize()) }
+            }
+        }
+        // 0.9.82: videos he found: a tap opens one in Xpress.
+        l.card == "video" -> LazyRow(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(l.videos, key = { _, v -> v.id }) { _, v ->
+                Column(Modifier.width(210.dp).press(0.96f) { XpressGo.video.value = v }) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp)).background(Color(0x24FFFFFF)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))) { AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    Text(v.title, Modifier.padding(top = 7.dp, start = 2.dp), fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(v.channel, Modifier.padding(start = 2.dp), fontSize = 12.sp, color = Color(0xB8FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
         l.post != null -> FriendPostCard(l.post)
         l.items.isNotEmpty() -> { val row = androidx.compose.foundation.lazy.rememberLazyListState()
         // The one they are talking about comes to the front.

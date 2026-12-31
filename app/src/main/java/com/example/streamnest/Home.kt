@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -236,7 +237,7 @@ fun HomeScreen(
     // 0.8: StreamX's order — Pick up where you left off → Trending → AIDEN picked for you → the rest.
     val recsFirst = false
     // Old default names (kept by phones that saved them) give way to the new ones.
-    val recTitle = t("recommendedFor").let { if (it == "Recommended for {name}") "{ai} picked for {name}" else it }
+    val recTitle = Brand.clean(t("recommendedFor")).let { if (it == "Recommended for {name}") "{ai} picked for {name}" else it }
         .replace("{ai}", aiName().lowercase().replaceFirstChar { it.uppercase() }).replace("{name}", profile?.name?.takeIf { it.isNotBlank() && it != "Me" } ?: "you")
     var filter by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -314,7 +315,7 @@ fun HomeScreen(
     val cardTrailers = !TrailersPaused.on && isOn(t("cardTrailers"))
     val cwShow = isOn(t("cwShow"))
     val continueTitle = t("continueWatching").let { if (it == "Continue Watching for {name}") "Pick up where you left off" else it }.replace("{name}", profile?.name ?: "")
-    val newOn = t("newOn").replace("{app}", appName)
+    val newOn = Brand.clean(t("newOn").replace("{app}", appName))
     val pillLeft = t("pillLeft"); val pillRight = t("pillRight"); val pillSports = t("pillSports"); val pillLive = t("pillLive")
     // Remembered so FloatingFilters gets the same list instance and can skip recomposition.
     val pillLabels = remember(pillLeft, pillRight, pillSports, pillLive, hasSports) {
@@ -379,12 +380,14 @@ fun HomeScreen(
             val year = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
             fun style(sh: Shelf, i: Int) = RowStyles.of(sh.title, i).let { s -> if (s != "auto" && s != "portrait") s else if (s == "auto" && sh.items.any { it.posterShape.equals("landscape", true) || it.posterShape.equals("square", true) }) "addon" else "portrait" }
             val surfRows = remember(shelves, recs, tasteExtras, filter, showRecs, rowsOrder) {
-                val own = shelves.mapIndexed { i, sh -> SurfShelf("shelf:$i:${sh.title}", rowName(sh.title) ?: if (sh.title.startsWith("New")) "$newOn · ${sh.title.removePrefix("New ").trim()}" else sh.title, null, style(sh, i),
+                val own = shelves.mapIndexed { i, sh -> SurfShelf("shelf:$i:${sh.title}", Brand.row(sh.title, newOn), null, style(sh, i),
                     if (style(sh, i) == "numbered") sh.copy(items = sh.items.shuffled(java.util.Random(HomeShuffle.seed xor sh.title.hashCode().toLong()))) else sh) }
                 if (filter != null) own else own.take(2) +
                     (if (recs.isNotEmpty() && showRecs) listOf(SurfShelf("recs", recTitle, "From what you watch", "portrait", Shelf(recTitle, recs))) else emptyList()) +
-                    (if (Feature.tasteRows) tasteExtras.mapIndexed { i, sh -> SurfShelf("taste:$i:${sh.title}", sh.title, "Because you like it", "portrait", sh) } else emptyList()) + own.drop(2)
+                    (if (Feature.tasteRows) tasteExtras.mapIndexed { i, sh -> SurfShelf("taste:$i:${sh.title}", Brand.clean(sh.title), "Because you like it", "portrait", sh) } else emptyList()) + own.drop(2)
             }
+            // 0.9.82: Home's scrolling (the list and its rows) tells Aiden you can't choose (SurfGenie.kt).
+            Box(Modifier.fillMaxSize().nestedScroll(Genie.watch)) {
             SurfHome(vm, listState, if (showHero) deck else emptyList(), surfRows, loading, if (cwShow) progress else emptyList(), continueTitle, filter, { filter = it }, onOpen, { cwAll = true },
                 cw = { p ->
                     Box(Modifier.onGloballyPositioned { cwRects[p.key] = it.boundsInRoot() }.graphicsLayer { alpha = if (lifted == p.key) 0f else 1f }) {
@@ -401,6 +404,7 @@ fun HomeScreen(
                 },
                 downloads = { DownloadsButton(onPlay) },
                 collections = { CollectionsRows(vm) { c, f -> onOpenCollection(c, f) } })
+            }
         } else {
         // 0.9.75: Glass theme (phones): the top card's picture, small and blurred, behind the whole page (like the TV).
         val liquidOn = Liquid.on(Public.vm?.texts?.value)
@@ -515,7 +519,7 @@ fun HomeScreen(
             }
             // Order: Pick up where you left off → the two Trending rows (numbers) → Aiden's picks → collections → the rest.
             @Composable fun shelfItem(i: Int, shelf: Shelf) {
-                SectionTitle(rowName(shelf.title) ?: if (shelf.title.startsWith("New")) "$newOn · ${shelf.title.removePrefix("New ").trim()}" else shelf.title)
+                SectionTitle(Brand.row(shelf.title, newOn))
                 // The first two rows: tall rounded posters with big 1, 2, 3 numbers (Home Layout can change any row's style).
                 when (RowStyles.of(shelf.title, i)) {
                     // Trending rows come in a new order every time the app opens.
@@ -1431,7 +1435,9 @@ private fun FloatingFilters(
             }
             Icon(Icons.Default.KeyboardArrowUp, "Back to top", Modifier.clip(CircleShape).clickable(onClick = onTop).padding(horizontal = 8.dp, vertical = 10.dp).size(24.dp))
         }
-        Box(Modifier.align(Alignment.CenterEnd).tourTarget("ai")) { if (Surf.on(vm.texts.collectAsStateWithLifecycle().value)) Box(Modifier.size(62.dp).wrapContentSize(Alignment.BottomEnd, unbounded = true)) { FriendWindow(Modifier.graphicsLayer { val v = hide.value; translationY = v * 210.dp.toPx(); alpha = if (v >= 0.999f) 0f else 1f - v; compositingStrategy = CompositingStrategy.ModulateAlpha }, onAi) } else AiOrbButton(vm, 52.dp, hide, onAi) }
+        Box(Modifier.align(Alignment.CenterEnd).tourTarget("ai")) { if (Surf.on(vm.texts.collectAsStateWithLifecycle().value)) Box(Modifier.size(62.dp).wrapContentSize(Alignment.BottomEnd, unbounded = true)) { FriendWindow(Modifier.graphicsLayer {
+            // 0.9.82: always there. Without the bar the window sits small in the corner; with the bar it is big and he wants out.
+            val v = hide.value; val z = 1f - 0.44f * v; scaleX = z; scaleY = z; translationY = v * 80.dp.toPx(); translationX = v * 4.dp.toPx(); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }, hide) { if (Genie.knock.value) Genie.come() else onAi() } } else AiOrbButton(vm, 52.dp, hide, onAi) }
         // AIDEN wakes up when the app opens: slides out of the button, says hello, and goes back to sleep.
         Box(Modifier.align(Alignment.CenterEnd).padding(end = 56.dp).offset(y = (-58).dp)) { AidenWake(vm, onAi) }
     }

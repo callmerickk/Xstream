@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -92,6 +95,8 @@ internal class Feed(private val scope: CoroutineScope, private val first: suspen
     var loading by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     var loaded by mutableStateOf(false); private set
+    /** 0.9.82: the last saved page is showing until the new one comes. */
+    private var seeded = false
     private var next: String? = null
     private var emptyPages = 0
     private var job: kotlinx.coroutines.Job? = null
@@ -104,7 +109,9 @@ internal class Feed(private val scope: CoroutineScope, private val first: suspen
             val p = first()
             loading = false
             if (p == null) { failed = true; return@launch }
-            items = p.items; next = p.next; title = p.title; avatar = p.avatar; sorts = p.sorts; loaded = true; emptyPages = 0
+            // The saved page stays when you already scroll in it; otherwise the new one takes its place.
+            if (!seeded || list.firstVisibleItemIndex <= 1) items = p.items
+            seeded = false; next = p.next; title = p.title; avatar = p.avatar; sorts = p.sorts; loaded = true; emptyPages = 0
         }
     }
     fun more() {
@@ -127,6 +134,10 @@ internal class Feed(private val scope: CoroutineScope, private val first: suspen
     suspend fun refresh() { job?.cancel(); loading = false; reload(); job?.join(); if (failed && items.isNotEmpty()) { failed = false; Snack.show("Couldn't load. Check your internet.") } else list.scrollToItem(0) }
     fun insertAfter(id: String?, v: XpItem) { val l = items.filter { it.id != v.id }; val i = l.indexOfFirst { it.id == id }; items = l.take(i + 1) + v + l.drop(i + 1) }
     fun fill(list: List<XpItem>, name: String) { items = list; title = name; loaded = true }
+    /** 0.9.82: the last saved page, shown at once; the new one is still asked for. */
+    fun seed(list: List<XpItem>) { if (items.isEmpty() && list.isNotEmpty()) { items = list; seeded = true } }
+    /** "Try again" while it still loads: asks once more from the start. */
+    fun again() { job?.cancel(); loading = false; reload() }
 }
 
 internal sealed interface XpRoute {
@@ -297,10 +308,11 @@ internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, 
     fun go(p: XpRoute) { if (pages.lastOrNull() != p) pages.add(p); big = false; full = false }
     fun watchedChannels(): List<String> = store.seen.value.map { it.item.channel }.filter { it.isNotBlank() }.distinct()
 
-    fun home(topic: String): Feed = if (topic == "All") feed("home", moreOf = { t -> if (t.startsWith("mix|")) XpressApi.mix(t.substringAfter('|').toInt(), watchedChannels(), turn) else XpressApi.more(t) }) {
+    fun home(topic: String): Feed = if (topic == "All") feeds["home"] ?: feed("home", moreOf = { t -> if (t.startsWith("mix|")) XpressApi.mix(t.substringAfter('|').toInt(), watchedChannels(), turn) else XpressApi.more(t) }) {
         // Signed in: the account's own Home. If YouTube sends nothing, the mix.
-        (if (MusicAccount.activeCookie() != null) XpressApi.browse("FEwhat_to_watch")?.takeIf { it.items.isNotEmpty() } else null) ?: XpressApi.mix(0, watchedChannels(), turn)
-    } else feed("topic:$topic") { if (topic == "Live") XpressApi.search("live now", XpressApi.LIVE) else XpressApi.weekTop(topic.lowercase()) }
+        ((if (MusicAccount.activeCookie() != null) XpressApi.browse("FEwhat_to_watch")?.takeIf { it.items.isNotEmpty() } else null) ?: XpressApi.mix(0, watchedChannels(), turn))
+            ?.also { p -> if (p.items.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.saveHome(p.items) } }
+    }.also { f -> feedScope.launch { val l = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.savedHome() }; f.seed(l) } } else feed("topic:$topic") { if (topic == "Live") XpressApi.search("live now", XpressApi.LIVE) else XpressApi.weekTop(topic.lowercase()) }
 }
 
 // ───────────── the app ─────────────
@@ -411,17 +423,22 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
             }
             // The tabs are in the Surf bar (Xstream's own, or the same one in the Xpress app); it steps aside for the video page, sign-in and the small window.
             SurfPublish("xpress", st.tab, hidden = st.big || st.full || st.pip || signIn || st.hold.open, pick = pick)
+            val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             if (!st.full && !st.pip) {
                 val covered by remember { derivedStateOf { st.page.value > 0.995f } }
                 // Nothing under a fully open video page is drawn.
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (covered && stage) 0f else 1f }) {
-                    when (val p = st.pages.lastOrNull()) {
-                        null -> when (st.tab) {
+                    // 0.9.81: tabs and pages keep their place while another page is open; Back finds them as they were.
+                    val p = st.pages.lastOrNull()
+                    val n = st.pages.size
+                    key(if (p == null) "tab${st.tab}" else "$n:$p") { if (p == null) places.SaveableStateProvider("tab${st.tab}") {
+                        when (st.tab) {
                             0 -> HomeTab(st)
                             1 -> ShortsTab(st, active = !st.big, surface = surface)
                             2 -> SubsTab(st)
                             else -> YouTab(st, profileName, vm, onSwitch?.let { sw -> { st.play.close(); sw() } })
                         }
+                    } else PageKeep(places, "$n:$p", { st.pages.size >= n && st.pages[n - 1] == p }) { when (p) {
                         is XpRoute.Search -> SearchPage(st, p.q)
                         is XpRoute.Channel -> ChannelPage(st, p)
                         is XpRoute.Playlist -> PlaylistPage(st, p)
@@ -429,7 +446,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
                         XpRoute.Going -> GoingPage(st)
                         is XpRoute.Shorts -> key(p.from.id) { ShortsTab(st, active = !st.big, from = p.from, surface = surface) }
                         XpRoute.SignIn -> SignInPage(st, profileId)
-                    }
+                    } } }
                 }
                 if (stage) {
                     WatchPage(st, v!!, geo)
@@ -474,6 +491,7 @@ private fun TopBar(st: XpState, title: String? = null) {
                 pushStyle(androidx.compose.ui.text.SpanStyle(color = XpRed)); append("X"); pop(); append("press")
             }, Modifier.weight(1f), fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 25.sp, letterSpacing = (-1.1).sp)
         }
+        FriendHere("xpress")   // 0.9.81: their small face, as in Music and Xconnect
         GlassIcon(Icons.Default.Search, "Search") { st.go(XpRoute.Find) }
     }
 }
@@ -523,7 +541,13 @@ private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: Str
         }
         when {
             f.failed && rows.isEmpty() -> item { Message("Couldn't load this page.", "Try again") { f.reload() } }
-            f.loading && rows.isEmpty() -> items(4) { Skeleton() }
+            f.loading && rows.isEmpty() -> {
+                // 0.9.82: a soft light moves over the empty boxes; after 6 s one line with Try again.
+                item(key = "slow") { var late by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { delay(6_000); late = true }
+                    androidx.compose.animation.AnimatedVisibility(late) { Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Slow internet, still trying.", Modifier.weight(1f), fontSize = 14.sp, color = XpSub); XpPill("Try again", false) { f.again() } } } }
+                items(4) { Skeleton() }
+            }
             f.loading || (f.hasMore && rows.isNotEmpty()) -> item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { XpWait(28.dp) } }
             f.loaded && rows.isEmpty() && f.items.isEmpty() && empty.isNotEmpty() -> item { Message(empty) }
         }
@@ -547,17 +571,26 @@ internal fun XpPill(text: String, strong: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun Skeleton() {
+    val light = xpLight()
     Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole))
+        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole).xpShine(light))
         Row(Modifier.padding(12.dp)) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(XpHole))
+            Box(Modifier.size(38.dp).clip(CircleShape).background(XpHole).xpShine(light))
             Column(Modifier.padding(start = 12.dp)) {
-                Box(Modifier.fillMaxWidth(0.9f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(XpHole))
-                Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.55f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(XpHole))
+                Box(Modifier.fillMaxWidth(0.9f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(XpHole).xpShine(light))
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.55f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(XpHole).xpShine(light))
             }
         }
     }
 }
+
+/** 0.9.82: a soft light that moves over a box while it loads (no blur, one value for the whole screen). */
+@Composable
+internal fun xpLight(): androidx.compose.runtime.State<Float> = androidx.compose.animation.core.rememberInfiniteTransition(label = "xpLight").animateFloat(-0.4f, 1.4f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1_400, easing = androidx.compose.animation.core.LinearEasing)), label = "xpLight")
+internal fun Modifier.xpShine(at: androidx.compose.runtime.State<Float>): Modifier = this.then(Modifier.drawWithContent {
+    drawContent(); val x = at.value * size.width; val w = size.width * 0.45f
+    drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, Color(0x16FFFFFF), Color.Transparent), startX = x - w, endX = x + w))
+})
 
 @Composable
 internal fun Thumb(st: XpState?, v: XpItem, modifier: Modifier) {
@@ -669,7 +702,7 @@ private fun HomeTab(st: XpState) {
                 FeedList(st, f, hide = hide) {
                     Column {
                         Spacer(Modifier.height(6.dp))   // never empty: the list must start at the deck, also when it arrives later
-                        if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 66.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole))
+                        if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 66.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole).xpShine(xpLight()))
                         val near by remember(f) { derivedStateOf { f.list.firstVisibleItemIndex == 0 && f.list.firstVisibleItemScrollOffset < 380 } }
                         if (front.isNotEmpty()) XpDeck(front, st.deckAt, { st.deckAt = it }, active = near && !st.big && !st.pip && st.hold.item == null && st.panel.key == null, onOpen = { st.open(it) },
                             onHold = { v, s -> st.hold.show(v, s, 24.dp) }, hold = st.hold, poster = { Thumb(st, it, Modifier.fillMaxSize()) }) { FrontWords(st, it, going) }
@@ -1203,11 +1236,14 @@ private fun Talk(st: XpState, v: XpItem, token: String) {
 private fun About(st: XpState, v: XpItem, info: XpInfo?) {
     val ctx = LocalContext.current
     var more by remember(v.id) { mutableStateOf(false) }
+    var link by remember { mutableStateOf<String?>(null) }
+    link?.let { u -> XpLinkSheet(u) { link = null } }
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         Column(Modifier.fillMaxWidth().animateContentSize(xpSpring(0.36f, 0.9f)).clickable { more = !more }.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(info?.title?.ifEmpty { null } ?: v.title, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = if (more) 6 else 2, overflow = TextOverflow.Ellipsis)
             Text((info?.let { listOf(it.views, it.date, if (it.likes.isEmpty()) "" else "${it.likes} likes").filter { s -> s.isNotEmpty() }.joinToString(" · ") } ?: v.meta) + if (more) "" else "  …more", Modifier.padding(top = 5.dp), fontSize = 13.sp, color = XpSub)
-            if (more && !info?.about.isNullOrBlank()) Text(info!!.about, Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = Color(0xFFE6DCDD))
+            // 0.9.81: links, hashtags and times in the description work.
+            if (more && !info?.about.isNullOrBlank()) XpAboutText(info!!.about, onLink = { link = it }, onTag = { st.go(XpRoute.Search(it)) }, onTime = { st.play.seekTo(it) })
         }
         val name = info?.channel?.ifEmpty { null } ?: v.channel
         val id = info?.channelId?.ifEmpty { null } ?: v.channelId
@@ -1223,6 +1259,16 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
                 runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${v.id}"), "Share")) }
             }
         }
+        // 0.9.81: ask Aiden (or June) what this video is about.
+        if (FriendCall.host && !BuildConfig.IS_TV && XcSurf.look) {
+            val title = info?.title?.ifEmpty { null } ?: v.title
+            // 0.9.82: with the channel and the description, so he can really answer; he knows he is in Xpress.
+            val ask = buildString { append("What is this video about: $title"); (info?.channel?.ifEmpty { null } ?: v.channel).takeIf { it.isNotBlank() }?.let { append("\nChannel: $it") }; info?.about?.takeIf { it.isNotBlank() }?.let { append("\nDescription: ${it.take(900)}") } }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).press(0.97f) { FriendCall.place = "xpress"; VoiceAskBus.pending.value = ask }.clip(CircleShape).background(Color(0x1CFFFFFF)).border(1.dp, Color(0x21FFFFFF), CircleShape).padding(start = 7.dp, end = 18.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                FriendFace(32.dp)
+                Text("Ask ${if (Friend.june()) "June" else "Aiden"}", Modifier.padding(start = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
         // Chapters: tap one to go there.
         val ch = info?.chapters.orEmpty()
         if (ch.isNotEmpty()) LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1232,6 +1278,60 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
                     Text(xpClock(c.at), fontSize = 12.sp, color = Color(0xCCFFFFFF)); Text(c.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+    }
+}
+
+/** YouTube wraps the links of a description ("youtube.com/redirect?q=…"): this is where they really lead. */
+internal fun xpRealLink(u: String): String {
+    val full = if (u.startsWith("http", true)) u else "https://$u"
+    return runCatching {
+        val p = android.net.Uri.parse(full)
+        if (p.host.orEmpty().endsWith("youtube.com") && p.path == "/redirect") p.getQueryParameter("q")?.takeIf { it.startsWith("http") } ?: full else full
+    }.getOrDefault(full)
+}
+
+private val XpLinkRe = Regex("""(?i)\b((?:https?://|www\.)[^\s<>()"]+[^\s<>()".,;:!?'])""")
+private val XpTagRe = Regex("""(?<![\w&])#([\p{L}\p{N}_]{2,60})""")
+private val XpTimeRe = Regex("""(?<![\d:])((?:\d{1,2}:)?[0-5]?\d:[0-5]\d)(?![\d:])""")
+
+/** The description, with its links, hashtags and times in the accent colour; a tap does what each one says. */
+@Composable
+internal fun XpAboutText(text: String, onLink: (String) -> Unit, onTag: (String) -> Unit, onTime: (Long) -> Unit) {
+    val look = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = Color(0xFF7FB2FF), fontWeight = FontWeight.SemiBold))
+    val shown = remember(text) {
+        data class Hit(val r: IntRange, val go: () -> Unit)
+        val hits = (XpLinkRe.findAll(text).map { m -> Hit(m.range) { onLink(xpRealLink(m.value)) } } +
+            XpTagRe.findAll(text).map { m -> Hit(m.range) { onTag("#" + m.groupValues[1]) } } +
+            XpTimeRe.findAll(text).map { m -> val ms = m.value.split(':').fold(0L) { a, x -> a * 60 + (x.toLongOrNull() ?: 0L) } * 1000; Hit(m.range) { onTime(ms) } })
+            .sortedBy { it.r.first }.fold(mutableListOf<Hit>()) { l, h -> if (l.isEmpty() || h.r.first > l.last().r.last) l += h; l }
+        androidx.compose.ui.text.buildAnnotatedString {
+            var at = 0
+            hits.forEach { h ->
+                append(text.substring(at, h.r.first))
+                withLink(androidx.compose.ui.text.LinkAnnotation.Clickable("x", look) { h.go() }) { append(text.substring(h.r.first, h.r.last + 1)) }
+                at = h.r.last + 1
+            }
+            append(text.substring(at))
+        }
+    }
+    Text(shown, Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp, color = Color(0xFFE6DCDD))
+}
+
+/** A link was tapped: the real address, then which app or browser opens it. */
+@Composable
+internal fun XpLinkSheet(url: String, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    SurfAsk("Open this link?", url, onClose) {
+        SurfAskRow(Icons.Default.OpenInNew, "Choose an app or browser") {
+            onClose()
+            runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE), "Open with")) }
+                .onFailure { Snack.show("No app here can open this link") }
+        }
+        SurfAskRow(Icons.Default.ContentCopy, "Copy the address") {
+            onClose()
+            (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
+            Snack.show("Address copied")
         }
     }
 }

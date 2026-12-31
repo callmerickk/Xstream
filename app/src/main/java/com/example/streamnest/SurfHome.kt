@@ -230,7 +230,7 @@ private fun SurfCard(vm: AppViewModel, item: DeckItem, inList: Boolean, front: B
     Box(Modifier.fillMaxSize().then(if (front) Modifier.surfEdge(34.dp, 30.dp).surfTap(m) { onOpen(m) } else Modifier).clip(RoundedCornerShape(34.dp)).background(SurfNight)) {
         SurfArt(m, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.08f; scaleY = 1.08f; translationX = -px() * 0.08f })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.42f to Color.Transparent, 1f to Color(0xEB000000))).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(34.dp)))
-        val why = when { item.catalog == AIDEN_PICK -> "Picked for you"; m.releaseInfo?.take(4) == java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString() -> "New this year"; item.catalog.isNotBlank() -> rowName(item.catalog) ?: item.catalog; else -> "For you" }
+        val why = when { item.catalog == AIDEN_PICK -> "Picked for you"; m.releaseInfo?.take(4) == java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString() -> "New this year"; item.catalog.isNotBlank() -> Brand.clean(rowName(item.catalog) ?: item.catalog); else -> "For you" }
         if (front) Box(Modifier.padding(16.dp).height(32.dp).clip(CircleShape).background(Color(0x8C0A080B)).padding(horizontal = 13.dp), Alignment.Center) { Text(why, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1) }
         Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
             val big = if (m.name.length > 26) 25.sp else if (m.name.length > 16) 29.sp else 33.sp

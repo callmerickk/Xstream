@@ -36,8 +36,8 @@ android {
         minSdk = 24
         targetSdk = 34
         // 0.9.6: one code for both phone APKs (arm64 and arm32): a phone only ever installs the one for its own ABI.
-        versionCode = 143
-        versionName = "0.9.81"
+        versionCode = 144
+        versionName = "0.9.82"
         brand.forEach { (k, v) -> buildConfigField("String", k, "\"$v\"") }
         buildConfigField("boolean", "IS_BETA", brandBeta.toString())
         // Only the emulator check (.github/workflows/smoke.yml) sets this; false in every APK people get.

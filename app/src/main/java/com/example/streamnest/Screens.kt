@@ -329,6 +329,10 @@ fun App(vm: AppViewModel = viewModel()) {
             val surfAll = Surf.on(texts)
             val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             val depth = stack.size
+            // 0.9.81 (Surf UI): every page keeps its place while another is open above it, not only a film's page.
+            val keep: @Composable (Screen, @Composable () -> Unit) -> Unit = { s, page ->
+                if (surfAll) PageKeep(places, "page${stack.size}:${s::class.simpleName}:${s.hashCode()}", { stack.any { it === s || it == s } }, page) else page()
+            }
             var lastDepth by remember { mutableIntStateOf(depth) }
             val forward = depth >= lastDepth
             SideEffect { lastDepth = depth }
@@ -378,24 +382,24 @@ fun App(vm: AppViewModel = viewModel()) {
                 if (surfAll) places.SaveableStateProvider(me) { SurfFilmFrame(top.meta, born = forward, gone = { stack.none { it === top || it == top } }, onBack = pop) { film() } }
                 else PosterZoomIn { film() }
             }
-            is Screen.Person -> key(top) { PersonScreen(vm, top, onBack = pop, onOpen = open) }
+            is Screen.Person -> key(top) { keep(top) { PersonScreen(vm, top, onBack = pop, onOpen = open) } }
             is Screen.Trailer -> key(top) {
                 // "Play the movie": back to the title page, which then presses Play by itself.
                 TrailerScreen(top, onBack = pop, onPlayMovie = { pendingDetailPlay.value = top.meta?.id; pop() })
             }
             // 0.9.7 (glassPlus): full pages on the smoky Glass sheet (a plain Box otherwise).
-            is Screen.Settings -> key(top) { GlassSheet { Box(Modifier.fillMaxSize().background(Bg)) { SettingsHost(vm, top.start, onClose = pop) } } }
-            Screen.Live -> Box(Modifier.fillMaxSize().background(Bg)) { LiveTvScreen(vm, onBack = pop) { stack.add(it) } }
+            is Screen.Settings -> key(top) { keep(top) { GlassSheet { Box(Modifier.fillMaxSize().background(Bg)) { SettingsHost(vm, top.start, onClose = pop) } } } }
+            Screen.Live -> key(top) { keep(top) { Box(Modifier.fillMaxSize().background(Bg)) { LiveTvScreen(vm, onBack = pop) { stack.add(it) } } } }
             is Screen.Collection -> key(top) {
-                GlassSheet { Box(Modifier.fillMaxSize().background(Bg)) { CollectionScreen(vm, top.collectionId, top.folderId, onBack = pop, onOpen = open) } }
+                keep(top) { GlassSheet { Box(Modifier.fillMaxSize().background(Bg)) { CollectionScreen(vm, top.collectionId, top.folderId, onBack = pop, onOpen = open) } } }
             }
-            is Screen.Together -> if (surfAll) key(top) { SurfTogether(vm, onBack = pop, onOpen = open, onPlayRoom = playRoom, startItem = top.item) } else key(top) {
+            is Screen.Together -> if (surfAll) key(top) { keep(top) { SurfTogether(vm, onBack = pop, onOpen = open, onPlayRoom = playRoom, startItem = top.item) } } else key(top) {
                 WatchTogetherPage(vm, onBack = pop, onOpen = open, startChat = top.chat, startItem = top.item, onPlayRoom = playRoom)
             }
-            Screen.Library -> GlassSheet { LibraryPage(vm, onBack = pop, onOpen = open, onPlay = { stack.add(it) }) }
-            Screen.Downloads -> SurfDownloads(vm, onBack = pop, onPlay = { stack.add(it) })
-            is Screen.Watchlist -> if (surfAll) key(top) { if (top.calendar) SurfCalendar(vm, pop, open) else SurfMyList(vm, pop, open) } else key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
-            Screen.Notes -> GlassSheet { NotificationsPage(onBack = pop, onTogether = { stack.add(Screen.Together()) }, onOpen = open) }
+            Screen.Library -> key(top) { keep(top) { GlassSheet { LibraryPage(vm, onBack = pop, onOpen = open, onPlay = { stack.add(it) }) } } }
+            Screen.Downloads -> key(top) { keep(top) { SurfDownloads(vm, onBack = pop, onPlay = { stack.add(it) }) } }
+            is Screen.Watchlist -> if (surfAll) key(top) { keep(top) { if (top.calendar) SurfCalendar(vm, pop, open) else SurfMyList(vm, pop, open) } } else key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
+            Screen.Notes -> key(top) { keep(top) { GlassSheet { NotificationsPage(onBack = pop, onTogether = { stack.add(Screen.Together()) }, onOpen = open) } } }
             null -> places.SaveableStateProvider("tabs") {
             // 0.9.25 Liquid glass: the tab pages are recorded once, and the bar and the Island bend them.
             val liquid = Liquid.on(texts)
@@ -481,6 +485,9 @@ fun App(vm: AppViewModel = viewModel()) {
                     else -> BottomNav(tab, vm, compact = barAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                 }
                 if (surf) SurfMeFan(vm)
+                // 0.9.82: Aiden comes out of his window when you can't choose (only Home, nothing open).
+                if (surf && profile != null) { val asking by VoiceAskBus.pending.collectAsState()
+                    GenieHost(vm, free = tab == 0 && stack.isEmpty() && !voiceOpen && asking == null) { m -> pendingDetailPlay.value = m.id; open(m) } }
                 val bellTogether by BellNav.together.collectAsState()
                 LaunchedEffect(bellTogether) { if (bellTogether) { BellNav.together.value = false; stack.add(Screen.Together()) } }
                 surfPanels?.let { SurfPanelHost(it) }
@@ -496,6 +503,9 @@ fun App(vm: AppViewModel = viewModel()) {
         // The AI card: over any screen (the wake word can call it during a movie). Playing a title leaves the player.
         // A question from the search or a film's page. On top of that page too (it used to open behind it).
         val voiceAsk by VoiceAskBus.pending.collectAsState()
+        // 0.9.82: a video Aiden found opens in the Xpress tab.
+        val goVideo by XpressGo.video.collectAsState()
+        LaunchedEffect(goVideo) { if (goVideo != null && Surf.on(texts) && Feature.xpress) { voiceOpen = false; VoiceAskBus.pending.value = null; stack.clear(); tab = Surf.XPRESS } }
         val called by FriendCall.wants.collectAsState()
         LaunchedEffect(called) { if (called) { FriendCall.wants.value = false; voiceOpen = true } }
         DisposableEffect(profile != null) { FriendCall.host = profile != null; onDispose { FriendCall.host = false } }

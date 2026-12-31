@@ -47,6 +47,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -175,7 +176,9 @@ internal fun SurfMelt(url: String?, modifier: Modifier = Modifier, dim: Float = 
     }
     val inf = rememberInfiniteTransition(label = "melt")
     val turn by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(38_000, easing = LinearEasing)), label = "turn")
-    Canvas(modifier.fillMaxSize().background(Color(0xFF0C0B0E))) {
+    // 0.9.81: the cover is drawn 1.55x the size and turned, so without a clip it spilled past the page as a wedge
+    // (seen after closing the player, and below the tops of Music's pages and the profile).
+    Canvas(modifier.fillMaxSize().clipToBounds().background(Color(0xFF0C0B0E))) {
         val a = turn * 2 * PI.toFloat()
         val big = maxOf(size.width, size.height) * 1.55f
         val dst = IntSize(big.toInt(), big.toInt())
@@ -252,64 +255,101 @@ internal fun SurfCover(url: String?, title: String?, artist: String, tint: Color
 internal fun shadeOf(name: String) = Color.hsv((name.hashCode() and 0xffff) % 360f, 0.46f, 0.44f)
 
 /** The posters inside the ring: a fan of the songs before and after. A flick deals several, a tap plays. */
+// 0.9.82 (B3): without an end on both sides, also at the first song (the queue goes round: [pos] is a place on an
+// endless strip, song = place mod the queue's length). The pictures of 6 songs on each side are fetched before they show.
+// Shuffle deals the posters once.
 @Composable
-private fun SurfFan(queue: List<LiveServer.Track>, index: Int, art: String?, tint: Color, pos: Animatable<Float, AnimationVector1D>, onPick: (Int) -> Unit, onPlace: (Rect) -> Unit, modifier: Modifier) {
+private fun SurfFan(queue: List<LiveServer.Track>, index: Int, art: String?, tint: Color, pos: Animatable<Float, AnimationVector1D>, shuffled: Boolean, onPick: (Int) -> Unit, onPlace: (Rect) -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val ctx = LocalContext.current
     var held by remember { mutableStateOf(false) }
-    val last = queue.lastIndex.coerceAtLeast(0)
-    LaunchedEffect(index, last) { if (!held) { if (abs(pos.value - index) > 12f) pos.snapTo(index - 6f * sign(index - pos.value)); pos.animateTo(index.toFloat(), surfSpring(0.60f, 0.80f)) } }
+    val n = queue.size.coerceAtLeast(1); val round = n > 1
+    fun song(k: Int) = ((k % n) + n) % n
+    LaunchedEffect(index, n) { if (!held) { val to = if (round) nearest(pos.value, index, n) else index.toFloat(); if (abs(pos.value - to) > 12f) pos.snapTo(to - 6f * sign(to - pos.value)); pos.animateTo(to, surfSpring(0.60f, 0.80f)) } }
+    // Pictures ahead: the small cover of 6 songs on each side is in the memory before it can be seen.
+    LaunchedEffect(index, queue) {
+        val loader = coil.Coil.imageLoader(ctx)
+        (1..6).flatMap { listOf(index + it, index - it) }.map { if (round) song(it) else it }.filter { it in queue.indices }.distinct().forEach { i ->
+            queue[i].artworkURL?.takeIf { it.isNotBlank() }?.let { u -> loader.enqueue(coil.request.ImageRequest.Builder(ctx).data(u).size(96).build()) }
+        }
+    }
+    val deal = remember { Animatable(1f) }
+    var seenShuffle by remember { mutableStateOf(shuffled) }
+    LaunchedEffect(shuffled) { if (shuffled != seenShuffle) { seenShuffle = shuffled; deal.snapTo(0f); deal.animateTo(1f, tween(760, easing = androidx.compose.animation.core.FastOutSlowInEasing)) } }
     val grab by animateFloatAsState(if (held) 1f else 0f, surfSpring(0.3f, 0.7f), label = "grab")
     val mid by remember { derivedStateOf { pos.value.roundToInt() } }
-    LaunchedEffect(mid) { if (held || pos.isRunning && mid != index) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    LaunchedEffect(mid) { if (held || pos.isRunning && song(mid) != index) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     val pick by rememberUpdatedState(onPick)
-    val lastNow by rememberUpdatedState(last)
+    val lastNow by rememberUpdatedState(n - 1)
+    val roundNow by rememberUpdatedState(round)
     Box(modifier.pointerInput(Unit) {
         val vt = VelocityTracker(); val card = 104.dp.toPx(); var raw = 0f
+        fun keep(v: Float) = if (roundNow) v else v.coerceIn(0f, lastNow.toFloat())
         detectHorizontalDragGestures(
             onDragStart = { held = true; vt.resetTracking(); raw = pos.value; scope.launch { pos.stop() } },
-            onDragCancel = { held = false; scope.launch { pos.animateTo(pos.value.roundToInt().coerceIn(0, lastNow).toFloat(), surfSpring(0.56f, 0.76f)) } },
+            onDragCancel = { held = false; scope.launch { pos.animateTo(keep(pos.value.roundToInt().toFloat()), surfSpring(0.56f, 0.76f)) } },
             onDragEnd = {
                 held = false
                 val v = -vt.calculateVelocity().x / card
-                val to = (pos.value + (v * 0.20f).coerceIn(-6f, 6f)).roundToInt().coerceIn(0, lastNow)
-                scope.launch { pos.animateTo(to.toFloat(), surfSpring(0.58f, 0.76f), v.coerceIn(-24f, 24f)) }
+                val to = keep((pos.value + (v * 0.20f).coerceIn(-6f, 6f)).roundToInt().toFloat())
+                scope.launch { pos.animateTo(to, surfSpring(0.58f, 0.76f), v.coerceIn(-24f, 24f)) }
             }) { c, dx ->
             c.consume(); vt.addPosition(c.uptimeMillis, c.position)
             raw -= dx / card
-            val to = when { raw < 0f -> raw * 0.35f; raw > lastNow -> lastNow + (raw - lastNow) * 0.35f; else -> raw }
+            val to = when { roundNow -> raw; raw < 0f -> raw * 0.35f; raw > lastNow -> lastNow + (raw - lastNow) * 0.35f; else -> raw }
             scope.launch { pos.snapTo(to) }
         }
     }.pointerInput(Unit) {
         detectTapGestures { o ->
-            val m = pos.value.roundToInt().coerceIn(0, lastNow); val half = 103.dp.toPx(); val dx = o.x - size.width / 2f
-            val i = when { dx < -half -> m - 1; dx > half -> m + 1; else -> m }.coerceIn(0, lastNow)
-            scope.launch { pos.animateTo(i.toFloat(), surfSpring(0.56f, 0.8f)) }
-            pick(i)
+            val m = pos.value.roundToInt(); val half = 103.dp.toPx(); val dx = o.x - size.width / 2f
+            val k = when { dx < -half -> m - 1; dx > half -> m + 1; else -> m }.let { if (roundNow) it else it.coerceIn(0, lastNow) }
+            scope.launch { pos.animateTo(k.toFloat(), surfSpring(0.56f, 0.8f)) }
+            pick(((k % (lastNow + 1)) + lastNow + 1) % (lastNow + 1))
         }
     }, Alignment.Center) {
-        val round = RoundedCornerShape(20.dp)
-        for (i in (mid - 6).coerceAtLeast(0)..(mid + 6).coerceAtMost(last)) {
+        val corner = RoundedCornerShape(20.dp)
+        val ks = if (round) (mid - 6)..(mid + 6) else (mid - 6).coerceAtLeast(0)..(mid + 6).coerceAtMost(n - 1)
+        for (k in ks) {
+            val i = if (round) song(k) else k
             val q = queue.getOrNull(i) ?: continue
-            key(i, q.id) {
-                Box(Modifier.zIndex(100f - abs(i - mid) * 10f).size(206.dp).then(if (i == index) Modifier.onGloballyPositioned { onPlace(it.boundsInRoot()) } else Modifier).graphicsLayer {
-                    val d = i - pos.value; val a = abs(d); val g = sign(d)
+            key(k) {
+                Box(Modifier.zIndex(100f - abs(k - mid) * 10f).size(206.dp).then(if (k == mid && i == index) Modifier.onGloballyPositioned { onPlace(it.boundsInRoot()) } else Modifier).graphicsLayer {
+                    val d = k - pos.value; val a = abs(d); val g = sign(d)
                     val out = if (a < 1f) sin(a * PI.toFloat()) else 0f
-                    translationX = g * (27f * a.pow(0.94f) + out * 96f * (1f + 0.12f * grab)).dp.toPx()
+                    // Shuffle: every poster lifts and turns a little, each its own way, and lands again.
+                    val dl = sin(deal.value * PI.toFloat()); val w = ((k * 7919) % 5 - 2).toFloat()
+                    translationX = g * (27f * a.pow(0.94f) + out * 96f * (1f + 0.12f * grab)).dp.toPx() + w * 9f * dl * density
+                    translationY = -dl * (26f + (abs(k * 31) % 3) * 14f) * density
                     val s = (1f - 0.042f * a.coerceAtMost(6f)) * (1f + 0.035f * grab * (1f - a.coerceAtMost(1f)))
                     scaleX = s; scaleY = s
                     rotationY = -g * (out * 26f + a.coerceAtMost(4f) * 3f); cameraDistance = 16f * density
+                    rotationZ = w * 5f * dl
                     alpha = (5.6f - a).coerceIn(0f, 1f)
-                    shape = round; clip = true
+                    shape = corner; clip = true
                     shadowElevation = if (a < 5f) 14.dp.toPx() * (1f - a / 6f) else 0f
                 }) {
                     SurfCover(if (i == index) art ?: q.artworkURL else q.artworkURL, q.title, q.artist, if (i == index) tint else shadeOf(q.title), Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = (abs(i - pos.value) * 0.16f).coerceIn(0f, 0.6f) }.background(Color.Black))
-                    Box(Modifier.fillMaxSize().border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x12FFFFFF))), round))
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = (abs(k - pos.value) * 0.16f).coerceIn(0f, 0.6f) }.background(Color.Black))
+                    Box(Modifier.fillMaxSize().border(1.dp, Brush.verticalGradient(listOf(Color(0x4DFFFFFF), Color(0x12FFFFFF))), corner))
                 }
             }
         }
     }
+}
+
+/** The place on the endless strip, nearest to [from], that shows song [index] of [n]. */
+internal fun nearest(from: Float, index: Int, n: Int): Float {
+    if (n <= 1) return index.toFloat()
+    val base = Math.floorDiv(from.roundToInt(), n) * n
+    return listOf(base - n + index, base + index, base + n + index).minByOrNull { abs(it - from) }!!.toFloat()
+}
+
+/** "Naav (From \"UR Debut\")" → "Naav" and "From \"UR Debut\"". */
+internal fun splitFrom(title: String): Pair<String, String?> {
+    val m = Regex("^(.*?)\\s*[\\(\\[]\\s*((?:From|from)\\b[^\\)\\]]*)[\\)\\]]\\s*(.*)$").find(title) ?: return title to null
+    val name = (m.groupValues[1] + " " + m.groupValues[3]).trim()
+    return if (name.isEmpty()) title to null else name to m.groupValues[2].trim()
 }
 
 // ───────────── small pieces ─────────────
@@ -331,8 +371,8 @@ internal fun SurfPlayMark(playing: Boolean, size: Dp, color: Color) {
 
 @Composable
 private fun SurfChip(icon: ImageVector, label: String?, what: String, onClick: () -> Unit) {
-    Row(Modifier.height(38.dp).press(0.92f, onClick).clip(CircleShape).background(Color(0x24FFFFFF)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, what, Modifier.size(18.dp), tint = Color.White)
+    Row(Modifier.height(if (label == null) 44.dp else 38.dp).then(if (label == null) Modifier.width(44.dp) else Modifier).press(0.92f, onClick).clip(CircleShape).background(Color(0x24FFFFFF)).padding(horizontal = if (label == null) 0.dp else 14.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, what, Modifier.size(if (label == null) 21.dp else 18.dp), tint = Color.White)
         if (label != null) Text(label, Modifier.padding(start = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
     }
 }
@@ -375,14 +415,19 @@ internal fun SurfNowPlaying(nav: MusicNav, onClose: () -> Unit, onArtist: (Strin
     LaunchedEffect(vid, view != SurfTune.SONG) {
         if (view == SurfTune.SONG || isVideo || vid == null) return@LaunchedEffect
         repeat(16) { MusicPlayer.counterparts[vid]?.let { MusicPlayer.swapVersion(ctx, it, asVideo = true); return@LaunchedEffect }; delay(250) }
-        if (view != SurfTune.SONG) { view = SurfTune.SONG; Snack.show("This song has no video") }
+        if (view != SurfTune.SONG) { view = SurfTune.SONG; sheet = 1 }   // no video: the moving lyrics
     }
+    // 0.9.82 (B5): a video for every song: asked for when YouTube Music didn't name one (MusicVideoFind).
+    var looked by remember(vid) { mutableIntStateOf(0) }
+    // The sound first: the video is looked for about 4 s after the song starts.
+    LaunchedEffect(vid) { if (vid != null && !isVideo && MusicPlayer.counterparts[vid] == null && t != null) { delay(4_000); MusicVideoFind.find(vid, t.title, t.artist, now.durMs); looked++ } }
     fun showVideo(how: Int) {
         val other = vid?.let { MusicPlayer.counterparts[it] }
         when {
             isVideo -> view = how
             other != null -> { view = how; MusicPlayer.swapVersion(ctx, other, asVideo = true) }
-            else -> Snack.show("This song has no video")
+            vid != null && !MusicVideoFind.asked(vid) -> { Snack.show("Looking for its video"); scope.launch { MusicVideoFind.find(vid, t?.title.orEmpty(), t?.artist.orEmpty(), now.durMs)?.let { o -> view = how; MusicPlayer.swapVersion(ctx, o, asVideo = true) } ?: run { sheet = 1 } } }
+            else -> sheet = 1   // no video: the moving lyrics
         }
     }
 
@@ -439,16 +484,16 @@ internal fun SurfNowPlaying(nav: MusicNav, onClose: () -> Unit, onArtist: (Strin
                 val seen by animateFloatAsState(if (view == SurfTune.SONG) 1f else 0f, surfSpring(0.4f), label = "seen")
                 Box(Modifier.requiredSize(350.dp).graphicsLayer { scaleX = fit * (0.9f + 0.1f * seen); scaleY = scaleX; alpha = seen }, Alignment.Center) {
                     SurfSticks(now.playing && !now.buffering, glow, { fan.value }, Modifier.fillMaxSize())
-                    if (queue.isNotEmpty()) SurfFan(queue, now.index.coerceIn(0, queue.lastIndex), art, cover.deep, fan, onPick = { i ->
+                    if (queue.isNotEmpty()) SurfFan(queue, now.index.coerceIn(0, queue.lastIndex), art, cover.deep, fan, now.shuffle, onPick = { i ->
                         if (i != now.index) { MusicLog.add("Posters: tapped \"${queue.getOrNull(i)?.title}\""); MusicPlayer.jumpTo(i) }
                     }, onPlace = { poster = it }, Modifier.requiredWidth(room).height(270.dp))
                     else SurfCover(art, t?.title, t?.artist.orEmpty(), cover.deep, Modifier.size(206.dp).clip(RoundedCornerShape(20.dp)))
                 }
                 val playing by rememberUpdatedState(now.index)
                 // Looked through the posters: one tap goes back to the song that plays.
-                val away by remember { derivedStateOf { !fan.isRunning && abs(fan.value - playing) > 0.6f } }
+                val away by remember { derivedStateOf { !fan.isRunning && abs(fan.value - nearest(fan.value, playing, queue.size)) > 0.6f } }
                 androidx.compose.animation.AnimatedVisibility(away && view == SurfTune.SONG && queue.isNotEmpty(), Modifier.align(Alignment.BottomCenter), enter = fadeIn() + scaleIn(surfSpring(0.36f, 0.7f), 0.7f), exit = fadeOut() + scaleOut(surfSpring(0.3f), 0.8f)) {
-                    Row(Modifier.press(0.92f) { scope.launch { fan.animateTo(now.index.toFloat(), surfSpring(0.62f, 0.78f)) } }.xpGlass().padding(horizontal = 15.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.press(0.92f) { scope.launch { fan.animateTo(nearest(fan.value, now.index, queue.size), surfSpring(0.62f, 0.78f)) } }.xpGlass().padding(horizontal = 15.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Album, null, Modifier.size(17.dp)); Text("Now playing", Modifier.padding(start = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -458,10 +503,13 @@ internal fun SurfNowPlaying(nav: MusicNav, onClose: () -> Unit, onArtist: (Strin
             if (Feature.lyrics24 && t != null) MiniLyrics(t, vid, Modifier.padding(top = 10.dp)) { sheet = 1 }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(t?.title ?: "Nothing playing", Modifier.basicMarquee(), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    // 0.9.82: the real name first; "(From …)" small below (the moving text hid the start).
+                    val (name, from) = remember(t?.title) { splitFrom(t?.title ?: "Nothing playing") }
+                    Text(name, Modifier.basicMarquee(initialDelayMillis = 2_500), fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (from != null) Text(from, fontSize = 12.sp, lineHeight = 15.sp, color = Color(0xB3FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(now.error ?: t?.artist.orEmpty(), Modifier.clickable(remember { MutableInteractionSource() }, null) { t?.artist?.let(onArtist) }, fontSize = 15.sp, color = if (now.error != null) Color(0xFFFF8A80) else Color(0xD9FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (vid != null) Box(Modifier.padding(start = 12.dp).size(42.dp).press(0.84f) { showVideo(SurfTune.TALL) }.xpGlass(CircleShape, Color(0x40000000)).graphicsLayer { alpha = if (isVideo || MusicPlayer.counterparts[vid] != null) 1f else 0.4f }, Alignment.Center) {
+                if (vid != null) Box(Modifier.padding(start = 12.dp).size(42.dp).press(0.84f) { showVideo(SurfTune.TALL) }.xpGlass(CircleShape, Color(0x40000000)).graphicsLayer { looked; alpha = 1f }, Alignment.Center) {
                     Icon(Icons.Rounded.Videocam, "Play the video", Modifier.size(22.dp))
                 }
             }
@@ -469,24 +517,25 @@ internal fun SurfNowPlaying(nav: MusicNav, onClose: () -> Unit, onArtist: (Strin
                 Icon(if (wifi) Icons.Default.Wifi else Icons.Default.SignalCellularAlt, null, Modifier.size(12.dp), tint = Color(0xFFEEDDDD))
                 Text(if (wifi || MusicQuality.hi) " 160 kbps" + (if (wifi) " · Wi-Fi" else " · auto") else " 128 kbps · auto", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFEEDDDD))
             }
-            LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { SurfChip(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, if (liked) "Liked" else "Like", "Like") {
+            // 0.9.82 (B3): the options as icons only, all of them on the screen.
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                run { SurfChip(if (liked) Icons.Default.ThumbUp else Icons.Default.ThumbUpOffAlt, null, if (liked) "Liked" else "Like") {
                     item?.let { i -> CoroutineScope(Dispatchers.Main).launch { liked = MusicLibraryStore.toggleLiked(ctx, i); if (Feature.musicOrbit) MusicSync.rate("yt:" + i.id.removePrefix("yt:"), if (liked) 1 else 0) } }
                 } }
-                item { SurfChip(Icons.Default.ThumbDownOffAlt, null, "Dislike") { MusicLog.add("tap: dislike → next song"); MusicPlayer.next(); Snack.show("You won't hear this one again for a while") } }
-                if (Feature.listenTogether) item {
+                run { SurfChip(Icons.Default.ThumbDownOffAlt, null, "Dislike") { MusicLog.add("tap: dislike → next song"); MusicPlayer.next(); Snack.show("You won't hear this one again for a while") } }
+                if (Feature.listenTogether) run {
                     val room by ListenRoom.isMusicRoom.collectAsState()
-                    SurfChip(Icons.Default.Groups, if (room) "Room" else "Listen together", "Listen together") { ListenRoomUi.fromMenu(ctx) }
+                    SurfChip(Icons.Default.Groups, null, if (room) "Room" else "Listen together") { ListenRoomUi.fromMenu(ctx) }
                 }
-                item {
+                run {
                     val dl by MusicDownloads.progress.collectAsState(); val saved by MusicDownloads.items.collectAsState()
                     val p = vid?.let { dl[it] }; val have = vid != null && saved.any { it.id.removePrefix("yt:") == vid }
-                    SurfChip(if (have) Icons.Default.DownloadDone else Icons.Default.Download, when { p != null -> "${(p * 100).toInt()}%"; have -> "Downloaded"; else -> "Download" }, "Download") {
+                    SurfChip(if (have) Icons.Default.DownloadDone else if (p != null) Icons.Default.Downloading else Icons.Default.Download, null, when { p != null -> "${(p * 100).toInt()}%"; have -> "Downloaded"; else -> "Download" }) {
                         item?.let { i -> if (have) Snack.show("Saved on this phone · Downloads") else MusicDownloads.download(ctx, i) }
                     }
                 }
-                item { SurfChip(Icons.Default.Bedtime, "Sleep 30 min", "Sleep timer") { MusicPlayer.sleepIn(30 * 60_000L); Snack.show("Music stops in 30 minutes") } }
-                item { SurfChip(Icons.Default.Person, "Artist", "Artist") { t?.artist?.let(onArtist) } }
+                run { SurfChip(Icons.Default.Bedtime, null, "Sleep timer, 30 minutes") { MusicPlayer.sleepIn(30 * 60_000L); Snack.show("Music stops in 30 minutes") } }
+                run { SurfChip(Icons.Default.Person, null, "Artist") { t?.artist?.let(onArtist) } }
             }
             var drag by remember { mutableStateOf<Float?>(null) }
             val dur = now.durMs.coerceAtLeast(1)
