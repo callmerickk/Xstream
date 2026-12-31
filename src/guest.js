@@ -56,6 +56,8 @@ function open() {
   CREATE TABLE IF NOT EXISTS wraps(chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, kid TEXT NOT NULL, dev TEXT NOT NULL, by TEXT NOT NULL, w TEXT NOT NULL, PRIMARY KEY(chat,kid,dev));`);
   if (!qa('PRAGMA table_info(chats)').some((c) => c.name === 'kid')) d.exec('ALTER TABLE chats ADD COLUMN kid TEXT');
   if (!qa('PRAGMA table_info(chats)').some((c) => c.name === 'wall')) d.exec('ALTER TABLE chats ADD COLUMN wall TEXT');
+  // 0.9.83 (H6, C4): "Show when I'm online" for each side (0 = shown, the old way).
+  if (!qa('PRAGMA table_info(chats)').some((c) => c.name === 'hide_o')) { d.exec('ALTER TABLE chats ADD COLUMN hide_o INTEGER DEFAULT 0'); d.exec('ALTER TABLE chats ADD COLUMN hide_g INTEGER DEFAULT 0'); }
 }
 
 // ── limits (in memory) ──
@@ -130,6 +132,7 @@ function chatOf(req, res, next) {
 }
 const open_ = (req, res, next) => { if (req.c.state !== 'ok') { res.status(403).json({ error: 'not accepted yet' }); return; } next(); };
 
+const FILE_MS = 24 * 3_600_000;
 const SEALED = /^e1\.[\w-]{12}\.[\w-]{38,24000}$/;
 const isSealed = (v, max = 24_000) => typeof v === 'string' && v.length <= max && SEALED.test(v);
 const HIDDEN = '🔒 Message';   // what an older app shows for a locked message
@@ -142,7 +145,8 @@ const keysOut = (c, dev) => ({ kid: c.kid || '', devs: devsOf(c), have: qa('SELE
 const chatOut = (c, r) => ({
   id: c.id, state: c.state, clear: c.clear_h, at: c.at, last: c.last,
   me: r === 'o' ? c.me : c.guest, peer: r === 'o' ? c.her : c.me, guest: r === 'o' ? c.guest : undefined, pin: r === 'g' ? !!c.pin : undefined,
-  wall: c.wall ? JSON.parse(c.wall) : null, read: r === 'o' ? c.read_g : c.read_o, got: r === 'o' ? c.got_g : c.got_o, online: online(r === 'o' ? `g:${c.id}` : `o:${c.owner}`),
+  wall: c.wall ? JSON.parse(c.wall) : null, read: r === 'o' ? c.read_g : c.read_o, got: r === 'o' ? c.got_g : c.got_o, online: !c.hide_o && !c.hide_g && online(r === 'o' ? `g:${c.id}` : `o:${c.owner}`),
+  hide: !!(r === 'o' ? c.hide_o : c.hide_g),
 });
 function addMsg(c, w, kind, text, meta = {}, reply = null, cid = null) {
   const t = now();
@@ -164,6 +168,13 @@ function sweep() {
   for (const c of qa('SELECT id,clear_h FROM chats WHERE clear_h>0')) {
     const old = qa('SELECT id FROM msgs WHERE chat=? AND at<?', c.id, now() - c.clear_h * 3_600_000);
     if (old.length) { dropMsgs(old); const full = q('SELECT * FROM chats WHERE id=?', c.id); both(full, { t: 'cleared', upto: old[old.length - 1].id }); }
+  }
+  // 0.9.83 (H6, C2): any file (not photos, videos or voice) stays 24 hours; its message stays and says Expired.
+  for (const f of qa("SELECT f.id, f.msg, f.chat FROM files f JOIN msgs m ON m.id=f.msg WHERE m.kind='file' AND f.at<?", now() - FILE_MS)) {
+    dropFile(f.id); x('DELETE FROM files WHERE id=?', f.id);
+    const m = q('SELECT * FROM msgs WHERE id=?', f.msg); if (!m) continue;
+    x('UPDATE msgs SET meta=? WHERE id=?', JSON.stringify({ ...JSON.parse(m.meta), gone: 1 }), m.id);
+    const c = q('SELECT * FROM chats WHERE id=?', f.chat); if (c) both(c, { t: 'meta', id: m.id, meta: { ...JSON.parse(m.meta), gone: 1 } });
   }
   // Requests nobody answered for a week, and refused ones after a day.
   for (const c of qa("SELECT * FROM chats WHERE (state='new' AND last<?) OR (state='no' AND last<?)", now() - 7 * 86_400_000, now() - 86_400_000)) dropChat(c);
@@ -393,7 +404,8 @@ export function mountGuest(app) {
     const name = e ? '' : label(req.query.name, 120) || 'file'; const ms = Math.min(Number(req.query.ms) || 0, 3_600_000); const wave = String(req.query.wave || '').replace(/[^a-z]/g, '').slice(0, 48);
     fs.writeFileSync(path.join(FILES, id), req.body, { mode: 0o600 });
     x('INSERT INTO files(id,chat,name,type,size,at) VALUES(?,?,?,?,?,?)', id, req.c.id, name, type, req.body.length, now());
-    const m = addMsg(req.c, req.w.r, kind, e, e ? { f: id, size: req.body.length } : { f: id, name, type, size: req.body.length, ...(ms ? { ms } : {}), ...(wave ? { wave } : {}) }, null, String(req.query.cid || '').slice(0, 40) || null);
+    const until = kind === 'file' ? now() + FILE_MS : 0;   // 0.9.83 (C2): any file for 24 hours
+    const m = addMsg(req.c, req.w.r, kind, e, e ? { f: id, size: req.body.length, ...(until ? { until } : {}) } : { f: id, name, type, size: req.body.length, ...(ms ? { ms } : {}), ...(wave ? { wave } : {}), ...(until ? { until } : {}) }, null, String(req.query.cid || '').slice(0, 40) || null);
     x('UPDATE files SET msg=? WHERE id=?', m.id, id); res.json(m);
   });
   // The chat's background for both. One at a time; the old one is deleted.
@@ -414,7 +426,8 @@ export function mountGuest(app) {
   });
   r.post('/chat/:id/react/:m', need(), chatOf, open_, (req, res) => {
     const m = q('SELECT * FROM msgs WHERE id=? AND chat=?', Number(req.params.m), req.c.id); if (!m) { res.status(404).json({ error: 'gone' }); return; }
-    const re = JSON.parse(m.react); const e = isSealed(req.body?.e, 200) ? req.body.e : String(req.body?.e || '').slice(0, 16); if (e && shut(req, res, isSealed(e))) return; if (!e || re[req.w.r] === e) delete re[req.w.r]; else re[req.w.r] = e;
+    const re = JSON.parse(m.react); const set = !!req.body?.set; const e = isSealed(req.body?.e, set ? 600 : 200) ? req.body.e : String(req.body?.e || '').slice(0, set ? 80 : 16); if (e && shut(req, res, isSealed(e))) return;
+    if (set) { if (!e) delete re[req.w.r]; else re[req.w.r] = e; } else if (!e || re[req.w.r] === e) delete re[req.w.r]; else re[req.w.r] = e;   // 0.9.83 (C8): set = all of one person's kinds
     x('UPDATE msgs SET react=? WHERE id=?', JSON.stringify(re), m.id); both(req.c, { t: 'react', id: m.id, ...split(re) }); res.json({ ok: 1 });
   });
   r.post('/chat/:id/edit/:m', need(), chatOf, open_, (req, res) => {
@@ -422,7 +435,21 @@ export function mountGuest(app) {
     const e = isSealed(req.body?.e) ? req.body.e : null; if (shut(req, res, e)) return;
     const text = e || String(req.body?.text || '').trim().slice(0, 4000); if (!text || (!e && /^e1\./.test(text))) { res.status(400).json({ error: 'nothing to send' }); return; }
     if (limited(`w:${req.w.r}:${req.c.id}`, 40, 30_000)) { res.status(429).json({ error: 'slow down' }); return; }
-    if (text !== m.text) { x('UPDATE msgs SET text=?, meta=? WHERE id=?', text, JSON.stringify({ ...JSON.parse(m.meta), ed: 1 }), m.id); both(req.c, { t: 'edit', id: m.id, ...(e ? { text: HIDDEN, e } : { text }) }); } res.json({ ok: 1 });
+    if (text !== m.text) { const eda = now(); x('UPDATE msgs SET text=?, meta=? WHERE id=?', text, JSON.stringify({ ...JSON.parse(m.meta), ed: 1, eda }), m.id); both(req.c, { t: 'edit', id: m.id, eda, ...(e ? { text: HIDDEN, e } : { text }) }); } res.json({ ok: 1 });   // 0.9.83 (C7): with its time
+  });
+  // 0.9.83 (H6, C9): a message pinned on top of the chat, for both (only the time; the words stay as they are).
+  r.post('/chat/:id/pinmsg/:m', need(), chatOf, open_, (req, res) => {
+    const m = q('SELECT * FROM msgs WHERE id=? AND chat=?', Number(req.params.m), req.c.id); if (!m) { res.status(404).json({ error: 'gone' }); return; }
+    if (limited(`pm:${req.w.r}:${req.c.id}`, 30, 60_000)) { res.status(429).json({ error: 'slow down' }); return; }
+    const meta = JSON.parse(m.meta); if (req.body?.on) meta.pin = now(); else delete meta.pin;
+    x('UPDATE msgs SET meta=? WHERE id=?', JSON.stringify(meta), m.id); both(req.c, { t: 'meta', id: m.id, meta }); res.json({ ok: 1 });
+  });
+  // 0.9.83 (H6, C4): "Show when I'm online". Hidden on either side: neither sees the other's.
+  r.post('/chat/:id/online', need(), chatOf, (req, res) => {
+    const col = req.w.r === 'o' ? 'hide_o' : 'hide_g'; const hide = req.body?.show === false ? 1 : 0;
+    x(`UPDATE chats SET ${col}=? WHERE id=?`, hide, req.c.id); const c = q('SELECT * FROM chats WHERE id=?', req.c.id);
+    for (const r_ of ['o', 'g']) emit(r_ === 'o' ? `o:${c.owner}` : `g:${c.id}`, { chat: c.id, t: 'online', on: !c.hide_o && !c.hide_g && online(r_ === 'o' ? `g:${c.id}` : `o:${c.owner}`) });
+    res.json({ ok: 1 });
   });
   r.delete('/chat/:id/msg/:m', need(), chatOf, (req, res) => {
     const m = q('SELECT * FROM msgs WHERE id=? AND chat=? AND who=?', Number(req.params.m), req.c.id, req.w.r); if (m) { dropMsgs([m]); both(req.c, { t: 'del', id: m.id }); } res.json({ ok: 1 });
@@ -474,7 +501,7 @@ export function mountGuest(app) {
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' }); res.flushHeaders(); res.write(': hello\n\n');
     s.add(res); live.set(key, s);
     const chats = () => (req.w.r === 'g' ? [q('SELECT * FROM chats WHERE id=?', req.w.c.id)] : qa("SELECT * FROM chats WHERE owner=? AND state='ok'", req.w.o.id)).filter(Boolean);
-    const tell = (on) => chats().forEach((c) => emit(other(c, req.w.r), { chat: c.id, t: 'online', on }));
+    const tell = (on) => chats().forEach((c) => { if (!c.hide_o && !c.hide_g) emit(other(c, req.w.r), { chat: c.id, t: 'online', on }); });
     if (s.size === 1) tell(true);
     for (const c of chats()) { const g = rings.get(c.id); if (g && g.by !== req.w.r && now() - g.at < RING_MS) res.write(`data: ${JSON.stringify({ chat: c.id, t: 'call', a: 'ring', d: { video: g.video } })}\n\n`); }
     const beat = setInterval(() => res.write(': \n\n'), 25_000);
