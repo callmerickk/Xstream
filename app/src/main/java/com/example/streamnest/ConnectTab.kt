@@ -15,6 +15,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Gif
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Devices
@@ -195,6 +198,8 @@ private fun ConnectYou() {
     val tones by XcTones.changed.collectAsState()
     var tone by remember { mutableStateOf<String?>(null) }
     tone?.let { XcToneSheet(it, "", null) { tone = null } }
+    var picking by remember { mutableStateOf(false) }
+    if (picking) XcPictureSheet { picking = false }
     var rename by remember { mutableStateOf(false) }
     if (rename) XcFull({ rename = false }) { close -> XcNameGate(change = true) { close() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 130.dp)) {
@@ -235,6 +240,9 @@ private fun ConnectYou() {
         YouRow(Icons.Outlined.AccountCircle, "Profile picture", if (face) "Your friends see your Xstream picture" else "Off: friends see your first letter") {
             Switch(face, { XcFaces.setSharing(ctx, it) }, colors = SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
         }
+        // 0.9.83 (C1): Xconnect's own picture (a GIF, a link or one from the phone); nothing chosen = the Xstream one.
+        val own = remember(faces) { XcFaces.ownKind(ctx) }
+        YouRow(Icons.Outlined.Image, "Your picture", when (own) { "" -> "Your Xstream picture · change"; "gif" -> "Your GIF · change"; "video" -> "Your video · change"; else -> "Your own picture · change" }, { picking = true }) {}
         YouRow(Icons.Outlined.Visibility, "Who can see you", "${seeMe.size} can see what you watch · you see ${iCanSee.size}") {}
         YouRow(Icons.Outlined.Person, "Friends", "${friends.size} friends") {}
         YouRow(Icons.Outlined.Lock, "Encryption", "Chats are end-to-end encrypted when both have the new Xstream. Each chat's info shows it") {}
@@ -324,5 +332,44 @@ private fun NewChatSheet(done: (String?) -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** 0.9.83 (C1): your picture in Xconnect, as in the preview: Xconnect's own (the Xstream one), a GIF, a link or the phone. */
+@Composable
+private fun XcPictureSheet(done: () -> Unit) {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    var out by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }; var note by remember { mutableStateOf<String?>(null) }
+    var link by remember { mutableStateOf<String?>(null) }; var gifs by remember { mutableStateOf(false) }
+    fun go(w: suspend () -> String?) { busy = true; note = null; scope.launch { val why = runCatching { w() }.getOrDefault("Couldn't use that picture"); busy = false; if (why == null) { XcToast.show("Friends see your new picture"); out = true } else note = why } }
+    val phone = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u -> if (u != null) go { XcFaces.ownFromUri(ctx, u) } }
+    if (gifs) XcGifSearch(false, { gifs = false }) { h -> gifs = false; go { XcFaces.ownFromLink(ctx, h.full) } }
+    XcSheet(!out, { out = true }, { done() }) {
+        Text("Your picture", Modifier.padding(start = 18.dp, top = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(note ?: if (busy) "Getting it ready…" else "Friends see it in Xconnect. A GIF or a short video moves.", Modifier.padding(start = 18.dp, end = 18.dp, top = 3.dp, bottom = 14.dp), fontSize = 13.sp, color = if (note != null) Color(0xFFFF9A95) else XcColors.Sub)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), Arrangement.SpaceBetween) {
+            listOf<Triple<ImageVector, String, () -> Unit>>(
+                Triple(Icons.Outlined.AccountCircle, "Xconnect") { go { XcFaces.clearOwn(ctx); null } },
+                Triple(Icons.Outlined.Gif, "GIFs") { gifs = true },
+                Triple(Icons.Outlined.Link, "Link") { link = if (link == null) "" else null },
+                Triple(Icons.Outlined.Image, "Phone") { runCatching { phone.launch(arrayOf("image/*", "video/*")) } },
+            ).forEach { (i, t, act) ->
+                Column(Modifier.width(72.dp).clip(RoundedCornerShape(18.dp)).clickable(enabled = !busy, onClick = act).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(60.dp).clip(CircleShape).background(Color(0x1FFFFFFF)), Alignment.Center) { Icon(i, null, Modifier.size(26.dp), tint = Color.White) }
+                    Text(t, Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+        link?.let { l ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(Color(0x14FFFFFF)).padding(horizontal = 14.dp, vertical = 13.dp)) {
+                    if (l.isEmpty()) Text("https://…", fontSize = 16.sp, color = XcColors.Sub)
+                    androidx.compose.foundation.text.BasicTextField(l, { link = it.take(2000) }, Modifier.fillMaxWidth(), singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = androidx.compose.ui.graphics.SolidColor(XcColors.Accent))
+                }
+                Text("Use", Modifier.padding(start = 8.dp).clip(CircleShape).background(XcColors.Accent).clickable(enabled = !busy && l.isNotBlank()) { go { XcFaces.ownFromLink(ctx, l) } }.padding(horizontal = 18.dp, vertical = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
     }
 }
