@@ -13,6 +13,19 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.82", "1 Jan 2027", "Aiden helps you choose", listOf(
+        "Can't choose? After about 40 seconds of scrolling on Home, Aiden or June comes out of the window and helps: three questions, this or that, or a surprise. Once a day. Settings, AI friend: Comes out, Only knocks or Never.",
+        "The window is always there now: small and quiet while you scroll, big and awake when the bar is back.",
+        "The waving hand comes out of the window, and June's hair stays inside it.",
+        "Every app has its own hello: songs in Music, friends in Xconnect, videos in Xpress. Ask for more and they join them, like songs that fit a film.",
+        "Music's player: posters on both sides without an end, the song's real name first, all options as icons, and a video for every song. If there is none, the moving lyrics come.",
+        "Music's Home in your order, with “Your quick ones”: songs you know, mixed anew every time.",
+        "Song words in Hindi and Punjabi are written better in Roman letters.",
+        "Xpress on weak internet: your last page is there at once, the player waits, and links in a description can be tapped.",
+        "Xconnect: listen to a voice message before you send it, a call shows only once, and earbuds switch during a call.",
+        "Xconnect: hold a message and everything fits on the bar, the rest is under More, also Pin.",
+        "Back brings you to the exact place you came from.",
+    )),
     Release("0.9.81", "31 Dec 2026", "Trailers in the Xpress player", listOf(
         "Trailers play in the Xpress player, right on the film's page: full screen, quality, speed, subtitles, zoom and all its gestures.",
         "The trailer starts in the film's original language. If there are others, they stand below the player while it is open.",
@@ -1059,6 +1072,13 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.82", "1 Jan 2027", "Aiden helps you choose", listOf(
+        "SurfGenie.kt: Genie (26 s knock, 40 s out, once a day), two canvas layers with the poster ring between",
+        "FriendWindow: hush() without the bar, arm clipped by the hole, June's head in two passes",
+        "FriendApps.kt: hello, prompt and quick commands for each app; XpressGo opens a video in Xpress",
+        "SurfFan endless on both sides, MusicVideoFind, splitFrom; SurfMelt clipped",
+        "XpressStore.savedHome; Brand.clean and Brand.row; PageKeep; Duet's batch A (KeyFit, XcCalls, voice notes)",
+    )),
     Release("0.9.81", "31 Dec 2026", "Trailers in the Xpress player", listOf(
         "SurfTrailer.kt: XpState/XpressPlayer(quiet) + Stage in the film page slot, SurfTrailerOver for full screen and panels, one movable surface; original language via TMDB original_language; tongues() = TMDB clip languages + soundtracks",
         "SurfMusicWidget: ViewFlippers replaced by plain views (the service re-sends the merged RemoteViews, so setDisplayedChild replayed every animation); progress sent at 0.5 % steps",
