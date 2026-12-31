@@ -91,7 +91,7 @@ internal fun XcGifSearch(sticker: Boolean, onClose: () -> Unit, onPick: (XcGifs.
     var q by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     XcFull(onClose) { close ->
-        Column(Modifier.fillMaxSize().background(XcColors.Bg).statusBarsPadding().imePadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().background(XcColors.Bg).statusBarsPadding().keyboardPad().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", close)
                 Row(Modifier.weight(1f).padding(start = 8.dp).clip(CircleShape).background(XcColors.Card).padding(horizontal = 15.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

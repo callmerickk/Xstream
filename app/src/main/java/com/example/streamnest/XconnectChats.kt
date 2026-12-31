@@ -952,7 +952,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             SheetRow("Delete only for me", Color.White) { l.forEach { store.deleteForMe(chatId, it.id) }; askDelete = emptyList(); XcToast.show("Deleted for you") }
             SheetRow("Cancel", XcColors.Sub) { askDelete = emptyList() }
         }
-        AnimatedVisibility(going.isNotEmpty(), Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 84.dp), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
+        AnimatedVisibility(going.isNotEmpty(), Modifier.align(Alignment.BottomCenter).navigationBarsPadding().keyboardPad().padding(bottom = 84.dp), enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f)) {
             Row(Modifier.clip(CircleShape).background(Color(0xFFF6F3F4)).clickable { going = emptyList() }.padding(horizontal = 18.dp, vertical = 11.dp)) {
                 Text("Deleted   ", fontSize = 15.sp, color = Color(0xFF14060A)); Text("Undo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB01526))
             }
@@ -1266,6 +1266,8 @@ private fun Composer(
     KeepKeyboardFit()
     val ime = WindowInsets.ime
     val nav = WindowInsets.navigationBars
+    // 0.9.81: on some phones Android also makes the window shorter for the keyboard; that part is not added again.
+    val shrink = rememberWindowShrink()
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -1372,9 +1374,10 @@ private fun Composer(
         }
         // The keyboard, the panel or the navigation bar: whichever is tallest right now.
         Box(Modifier.fillMaxWidth().clipToBounds().layout { m, c ->
-            val n = nav.getBottom(this)
+            val gone = shrink.intValue
+            val n = if (gone > 0) 0 else nav.getBottom(this)   // a shorter window ends at the keyboard, above the bar
             val full = XC_PANEL.roundToPx() + n
-            val h = maxOf(ime.getBottom(this), n, (full * open.value.coerceAtLeast(0f)).roundToInt())
+            val h = maxOf((ime.getBottom(this) - gone).coerceAtLeast(0), n, (full * open.value.coerceAtLeast(0f)).roundToInt())
             val pl = m.measure(Constraints.fixed(c.maxWidth, full))
             layout(c.maxWidth, h) { pl.place(0, 0) }
         }) {
