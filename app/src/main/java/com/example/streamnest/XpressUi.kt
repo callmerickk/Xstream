@@ -884,6 +884,23 @@ private fun YouTab(st: XpState, name: String, vm: AppViewModel?, onSwitch: (() -
             FlipRow(Icons.Default.PlaylistPlay, "Autoplay", st.autoplay) { st.autoplay = !st.autoplay }
             FlipRow(Icons.Default.PictureInPictureAlt, "Small window when you leave", st.smallWindow) { st.smallWindow = !st.smallWindow }
             FlipRow(Icons.Default.Headphones, "Background play", st.background) { st.background = !st.background }
+            // 0.9.85: the extras of Xpress, each off until turned on.
+            XpSectionTitle("Extras", null) {}
+            Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) { ExtrasCard("xpress") }
+            val xt by Extras.changed.collectAsState()
+            if (remember(xt) { Extras.on(ctx, "quiet") }) Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp).fillMaxWidth().height(60.dp).press(0.98f) {
+                val s = XpQuiet.start(ctx); android.app.TimePickerDialog(ctx, { _, h, m -> val e = XpQuiet.end(ctx); android.app.TimePickerDialog(ctx, { _, h2, m2 -> XpQuiet.set(ctx, h * 60 + m, h2 * 60 + m2) }, e / 60, e % 60, false).apply { setTitle("Shorts are back at") }.show() }, s / 60, s % 60, false).apply { setTitle("Shorts stop at") }.show()
+            }.xpGlass(RoundedCornerShape(22.dp), Color(0x801A1214)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Bedtime, null, Modifier.size(24.dp))
+                Text("Quiet hours", Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(remember(xt) { "${XpQuiet.label(XpQuiet.start(ctx))} to ${XpQuiet.label(XpQuiet.end(ctx))}" }, fontSize = 14.sp, color = XpSub)
+            }
+            val saved by XpOffline.tick.collectAsState()
+            val kept = remember(saved, xt) { if (Extras.on(ctx, "offline")) XpOffline.all(ctx) else emptyList() }
+            if (kept.isNotEmpty()) {
+                XpSectionTitle("Saved for offline", null) {}
+                kept.take(40).forEach { k -> val it = XpItem(XpKind.VIDEO, k.id, k.title, k.thumb, k.channel); SmallCard(it, st, XpFrom.SEEN) { st.open(it) } }
+            }
             if (!acct.signedIn) SignInCard(st, "Sign in to bring your Home, subscriptions, playlists, liked videos and history.")
             else {
                 Shelf(st, "History", st.feed("history") { XpressApi.browse("FEhistory") }, "FEhistory")
@@ -1125,6 +1142,7 @@ private fun PlaylistPage(st: XpState, p: XpRoute.Playlist) {
     val f = st.feed("list:${p.id}") { if (p.id.startsWith("FE")) XpressApi.browse(p.id) else XpressApi.playlist(p.id) }
     val videos = f.items.filter { it.kind == XpKind.VIDEO }
     val cover = videos.firstOrNull()?.thumb
+    val pctx = LocalContext.current; val offlineOn = remember(Extras.changed.collectAsState().value) { Extras.on(pctx, "offline") }   // 0.9.85 (Learn offline)
     Box {
         Ambient(cover)
         Column {
@@ -1140,6 +1158,7 @@ private fun PlaylistPage(st: XpState, p: XpRoute.Playlist) {
                         Text(if (p.id.startsWith("RD")) "Mix for you" else if (f.hasMore) "${videos.size}+ videos" else if (videos.size == 1) "1 video" else "${videos.size} videos", Modifier.padding(top = 4.dp, bottom = 14.dp), fontSize = 13.sp, color = XpSub)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.height(46.dp).press(0.95f) { st.openFrom(f, p.name, videos.first()) }.clip(CircleShape).background(XpPlay).padding(start = 16.dp, end = 22.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) { Icon(Icons.Default.PlayArrow, null, Modifier.size(24.dp)); Text("Play", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+                            if (offlineOn) { val busy by XpOffline.busy.collectAsState(); GlassPill(busy ?: "Save for offline", Icons.Default.Download, height = 46.dp) { if (busy == null) st.scope.launch { val n = XpOffline.save(pctx, videos); android.widget.Toast.makeText(pctx, if (n > 0) "$n saved for offline: in You" else "Couldn't save them now", android.widget.Toast.LENGTH_SHORT).show() } } }
                             if (videos.size > 2) GlassPill("Shuffle", Icons.Default.Shuffle, height = 46.dp) {
                                 // A shuffled copy of what is loaded: the page itself keeps its order.
                                 val mixed = videos.shuffled()
@@ -1269,6 +1288,16 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
                 Text("Ask ${if (Friend.june()) "June" else "Aiden"}", Modifier.padding(start = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+        // 0.9.85 (extras): search inside the video and ask it, only when it has captions.
+        val xt by Extras.changed.collectAsState()
+        val vs = remember(xt) { Extras.on(ctx, "vsearch") }; val av = remember(xt) { Extras.on(ctx, "askvid") }
+        var inside by remember(v.id) { mutableStateOf(false) }; var askIt by remember(v.id) { mutableStateOf(false) }
+        if ((vs || av) && st.play.captions.isNotEmpty()) Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (vs) GlassPill("Search inside", Icons.Default.Search, height = 40.dp) { inside = true }
+            if (av) GlassPill("Ask the video", Icons.Default.QuestionAnswer, height = 40.dp) { askIt = true }
+        }
+        if (inside) XpSearchInside(st.play, v.id) { inside = false }
+        if (askIt) XpAskVideo(st.play, v.id, info?.title?.ifEmpty { null } ?: v.title) { askIt = false }
         // Chapters: tap one to go there.
         val ch = info?.chapters.orEmpty()
         if (ch.isNotEmpty()) LazyRow(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

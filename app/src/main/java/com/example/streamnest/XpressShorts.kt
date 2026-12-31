@@ -36,6 +36,9 @@ import coil.compose.AsyncImage
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ShortsTab(st: XpState, active: Boolean, from: XpItem? = null, surface: @Composable () -> Unit) {
+    // 0.9.85 (Quiet hours, an extra): no Shorts between the times set in You.
+    val qctx = androidx.compose.ui.platform.LocalContext.current
+    if (remember { XpQuiet.now(qctx) }) { Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) { Message("Quiet hours. Shorts are back at ${XpQuiet.label(XpQuiet.end(qctx))}.", null) {} }; return }
     val f = st.shorts(from)
     val key = from?.id.orEmpty()
     LaunchedEffect(f) { f.start() }

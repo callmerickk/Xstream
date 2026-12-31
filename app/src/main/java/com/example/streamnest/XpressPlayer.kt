@@ -349,6 +349,12 @@ class XpressPlayer(private val ctx: Context, private val scope: CoroutineScope, 
         if (!keepPicture) { if (back) player.pause() else { player.stop(); player.clearMediaItems() }; firstFrame = false; sizes = emptyList(); size = 0; langs = emptyList(); posMs = at; durMs = 0; bufMs = 0; openedAt = System.currentTimeMillis() }
         loading = true; error = null; ended = false; needsSignIn = false
         job = scope.launch {
+            // 0.9.85 (Learn offline, an extra): a saved video plays from the phone, with or without internet.
+            XpOffline.source(ctx, v.id)?.let { src ->
+                from = "offline"; how = "saved"
+                player.setMediaSource(src, at.coerceAtLeast(0)); player.repeatMode = if (loop || repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                player.setPlaybackSpeed(speed); player.prepare(); go(); ActLog.add("XPRESS", "${v.id} · from the phone (saved for offline)"); return@launch
+            }
             val t0 = System.currentTimeMillis()
             val f = XpressSource.find(v.id, failed.toSet())
             if (item?.id != v.id) return@launch
