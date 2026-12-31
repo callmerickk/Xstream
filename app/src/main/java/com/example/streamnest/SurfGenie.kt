@@ -226,7 +226,7 @@ private fun GenieLayer(vm: AppViewModel, onPlay: (Meta) -> Unit) {
         Canvas(Modifier.fillMaxSize()) {
             val t = clock.floatValue; val gv = g.value; val dp1 = density
             // Dark glowing ground (no blur: cheap on weak phones).
-            drawRect(Color(0xC80A0716), alpha = ez(gv * 1.6f))
+            drawRect(Color(0xE40A0716), alpha = ez(gv * 1.6f))
             val glow = ez(gv * 1.4f)
             if (glow > 0.01f) {
                 val ax = W * (0.5f + 0.07f * sin(t * 0.55f)); val ay = H * (0.38f + 0.03f * cos(t * 0.4f))
@@ -240,7 +240,7 @@ private fun GenieLayer(vm: AppViewModel, onPlay: (Meta) -> Unit) {
             val spot = FriendSpot.at ?: Offset(W - 60f * dp1, H - 170f * dp1)
             val m = ez(gv * 1.4f - 0.35f); val sx = spot.x + (W / 2 - spot.x) * m; val sy = spot.y + (H * 0.93f - spot.y) * m
             val wr = 40f * dp1 * (1f - 0.34f * m); val wa = ez(gv * 3f)
-            drawCircle(friendGround(june), wr, Offset(sx, sy), alpha = wa)
+            drawCircle(Brush.linearGradient(if (june) listOf(Color(0xFFB03A86), Color(0xFF5A2A62), Color(0xFF1F8A9A)) else listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)), Offset(sx - wr, sy - wr), Offset(sx + wr, sy + wr)), wr, Offset(sx, sy), alpha = wa)
             drawCircle(Color(0xD0A58BFF), wr + 7f * dp1 * glow, Offset(sx, sy), alpha = 0.35f * glow, style = Stroke(10f * dp1 * glow + 0.1f))
             drawCircle(Color.White, wr, Offset(sx, sy), alpha = wa, style = Stroke(3f * dp1))
             // His face: talking while the words come, blinking now and then.
