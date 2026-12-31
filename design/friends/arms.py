@@ -90,6 +90,15 @@ def run(g,pose,fr=0.):
     if pose=='wave':
         sd=A_=g['A'].get('sd','R'); k=-1 if sd=='R' else 1; an=.34*math.sin(fr*2*math.pi); dirn=np.array([k*(.16+math.sin(an)*.9),math.cos(an),.12])
         E_=np.array([k*1.62,4.30,1.0]); arm(sd,E_+nz(np.array([k*(.03+math.sin(an)*.55),1,.28]))*2.02,dirn,(k*-.10,-.05,1),(k*.55,-1,.1),[(.05,.05,.05),(-.32,-.18,-.10),(-.36,-.18,-.1),(-.34,-.18,-.1),(-.28,-.18,-.1)],thumb=(0,k*-.35,0),spread=.30)
+    if pose=='hi':      # waves inside the window: the elbow stays in front of the chest
+        an=.42*math.sin(fr*2*math.pi); d=np.array([-.10-math.sin(an)*.9,math.cos(an),.05]); arm('R',np.array([-1.28-math.sin(an)*.42,6.02,1.75]),d,(.10,-.05,1),(-.3,-1,.25),[(.05,.05,.05),(-.32,-.18,-.10),(-.36,-.18,-.1),(-.34,-.18,-.1),(-.28,-.18,-.1)],thumb=(0,.35,0),spread=.30)
+    if pose=='kiss0':
+        arm('R',(-.72,5.72,2.05) if male else (-.66,5.78,1.98),(.60,.80,-.42),(.25,.30,-1),(-1,-.9,.1),[(.1,.1,.1),(-.05,.05,.05),(-.05,.05,.05),(-.03,.05,.05),(0,.08,.05)],spread=.05)
+    if pose=='kiss1':
+        arm('R',(-.95,5.55,3.0),(-.22,.42,.9),(.10,.92,-.35),(-1,-1,.1),[(.1,.1,.1),(-.18,-.08,-.05),(-.2,-.08,-.05),(-.18,-.08,-.05),(-.14,-.08,-.05)],spread=.22)
+    if pose=='sill':    # both hands on the edge; fr = how far the body has pushed itself up
+        y=5.02-1.25*fr
+        for sd,k in(('L',1),('R',-1)): arm(sd,(k*.86,y+.10,1.62),(k*-.06,-.10,1),(0,-1,-.12),(k*1,-.15+.7*fr,-.5),[(.15,.15,.1),(.25,.75,.55),(.25,.78,.55),(.28,.78,.55),(.32,.78,.5)],spread=.10)
     if pose=='phone':
         # held in the right hand, low before the chest; the thumb moves over the glass
         c=np.array([-.40,5.62,2.35]); up=nz([.10,1,.30]); face=nz([.12,.22,-1]); R=phone(c,up,face); rgt=np.cross(up,face)

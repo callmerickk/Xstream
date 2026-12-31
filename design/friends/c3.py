@@ -16,12 +16,15 @@ EX={'neutral':{'mouth-corner-puller':.6},'smile':({'mouth-corner-puller':1.25,'m
  'rest':{'mouth-corner-puller':.7},'grin':{'mouth-corner-puller':1.1,'mouth-parling':1.1,'mouth-open':.05,'eye-left-slit':.25,'eye-right-slit':.25},'ah':{'mouth-corner-puller':.35,'mouth-open':.42},'eh':{'mouth-corner-puller':.6,'mouth-parling':.55,'mouth-open':.12},'oh':{'mouth-open':.28,'mouth-pursing':.45},
  'mbp':{'mouth-corner-puller':.45,'mouth-compression':.55},'fv':{'mouth-corner-puller':.45,'mouth-parling':.45,'mouth-open':.03},'listen':{'mouth-corner-puller':.45,'eyebrows-left-up':.45,'eyebrows-right-up':.45,'eye-left-opened-up':.2,'eye-right-opened-up':.2},'think':{'mouth-corner-puller':.2,'mouth-pursing':.18,'eyebrows-left-up':.5,'eyebrows-right-inner-up':.2}}
 EX['down']={'mouth-corner-puller':.75,'eye-left-closure':(.13 if male else .40),'eye-right-closure':(.13 if male else .40)}
+EX['kiss']={'mouth-pursing':.95,'mouth-open':.04,'eye-left-closure':.95,'eye-right-closure':.95}
+EX['push']={'mouth-parling':.9,'mouth-corner-puller':.55,'mouth-open':.03,'eye-left-closure':.42,'eye-right-closure':.42,'eyebrows-left-down':.6,'eyebrows-right-down':.6}
+EX['wow']={'mouth-open':.34,'mouth-corner-puller':.7,'eyebrows-left-up':.5,'eyebrows-right-up':.5}
 if expr=='down': OP_=0
 EX['blink']={**EX['smile'],'eye-left-closure':1.,'eye-right-closure':1.}
 EX=EX[expr]
 B0=V.copy()
 OP=.85 if male else .22
-if expr not in('blink','down'): EX={**EX,'eye-left-opened-up':EX.get('eye-left-opened-up',0)+OP,'eye-right-opened-up':EX.get('eye-right-opened-up',0)+OP}
+if expr not in('blink','down','kiss','push'): EX={**EX,'eye-left-opened-up':EX.get('eye-left-opened-up',0)+OP,'eye-right-opened-up':EX.get('eye-right-opened-up',0)+OP}
 for k,w in EX.items():
     tg(V,'expression/units/caucasian/'+k,w)
 def ctr(n):

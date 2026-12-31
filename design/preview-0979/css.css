@@ -31,8 +31,10 @@ h2{font-size:21px;font-weight:700;letter-spacing:-.035em}.hd{display:flex;align-
 .sheet{position:absolute;z-index:50;left:10px;right:10px;bottom:10px;border-radius:38px;padding:20px 20px 26px;background:color-mix(in srgb,var(--a) 16%,#1a151a);box-shadow:inset 0 0 0 1px #ffffff29,0 -20px 60px #0009;will-change:transform}
 .veil{position:absolute;inset:0;z-index:49;background:#0009}
 /* the friend in a round window */
-.win{position:relative;width:104px;height:104px;flex:none}.win .bk{position:absolute;inset:0;border-radius:50%;box-shadow:0 10px 26px #0009}.win .in{position:absolute;left:0;right:0;top:-62px;height:166px;clip-path:path("M-60 -10H164V94H100A52 52 0 1 1 4 94H-60Z")}.win .bod{position:absolute;left:50%;bottom:-26px;width:178px;height:214px;margin-left:-89px;transform-origin:50% 100%;will-change:transform}.bod i{position:absolute;inset:0;background-size:100% 100%}.bod .hand{-webkit-mask:linear-gradient(#000 57%,#0000 66%);mask:linear-gradient(#000 57%,#0000 66%)}
-.win .rm{position:absolute;inset:0;border-radius:50%;pointer-events:none}.win .rm::before{content:"";position:absolute;inset:-1px;border-radius:50%;border:4px solid #fff;clip-path:inset(50% -4px -4px -4px)}
+.win{position:relative;width:128px;height:128px;flex:none;display:block}.win .bk{position:absolute;inset:0;border-radius:50%;box-shadow:0 12px 28px #000a,inset 0 8px 20px #0006}.win .in,.win .out{position:absolute;inset:0;pointer-events:none}.win .in{clip-path:path("M5 -150H123V40A64 64 0 1 1 5 40Z")}.win .out{clip-path:path("M24 106H104V121H122V160H6V121H24Z")}
+.bod{position:absolute;left:-23.7px;top:0;width:175.4px;height:210.5px;transform-origin:50% 78%;will-change:transform}.bod i{position:absolute;inset:0;background-size:100% 100%}
+.win .in .bod::after{content:"";position:absolute;left:14%;right:14%;top:86%;height:70px;background:#5b8572;z-index:1}.win.vj .in .bod::after{background:#651b2f}.bod .hd_{z-index:2}
+.win .rm{position:absolute;inset:-1px;border-radius:50%;border:4.5px solid #fff;pointer-events:none;clip-path:inset(56% -4px -4px -4px)}.fly{position:absolute;left:52px;top:44px;pointer-events:none}.fly i{position:absolute;width:30px;height:30px}.fly b{position:absolute;font-size:21px}
 .bga{background:linear-gradient(140deg,#7a67b4,#a5718f 55%,#cf9a72)}.bgj{background:linear-gradient(140deg,#b03a86,#5c2a66 50%,#1f8294)}
 .fr{position:absolute;inset:0}.fr i,.fr u{position:absolute;background-size:100% 100%;display:block}.fr .bs{inset:0}.fr .fx{left:20%;top:14%;width:60%;height:56%}.fr .ov{inset:0;will-change:transform}
 /* bubbles */
