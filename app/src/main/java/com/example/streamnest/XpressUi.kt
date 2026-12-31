@@ -1362,6 +1362,32 @@ internal fun XpLinkSheet(url: String, onClose: () -> Unit) {
             (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
             Snack.show("Address copied")
         }
+        LinkCheckRow(url)
+    }
+}
+
+/** 0.9.85 (H2): only on a tap, the address goes to our server, which says where it really leads and whether it is known as bad. */
+@Composable
+internal fun LinkCheckRow(url: String) {
+    val scope = rememberCoroutineScope()
+    var said by remember(url) { mutableStateOf<String?>(null) }
+    var bad by remember(url) { mutableStateOf(false) }
+    if (said == null) SurfAskRow(Icons.Default.Search, "Check where it leads") { said = "Checking…"; scope.launch { val r = LinkCheck.ask(url); bad = r.second; said = r.first } }
+    else Text(said!!, Modifier.padding(vertical = 10.dp), fontSize = 14.sp, lineHeight = 19.sp, color = if (bad) Color(0xFFFF9A95) else Color(0xCCFFFFFF))
+}
+
+internal object LinkCheck {
+    /** (what to show, known bad). Never says "safe": only "Nothing bad known". */
+    suspend fun ask(url: String): Pair<String, Boolean> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val t = Cloud.token() ?: return@withContext "Sign in to check links." to false
+        val (code, o) = XcHub.ask("POST", "/api/xconnect/friend/link", t, kotlinx.serialization.json.buildJsonObject { put("url", kotlinx.serialization.json.JsonPrimitive(url)) })
+        if (code == 429) return@withContext "Too many checks just now. Try again in a minute." to false
+        if (code != 200 || o == null) return@withContext "Couldn't check it now." to false
+        fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        val host = runCatching { android.net.Uri.parse(s("final")).host }.getOrNull().orEmpty().removePrefix("www.")
+        val known = s("bad") == "true"
+        val stop = when (s("stopped")) { "inside a private network" -> " It points inside a private network, so it wasn't followed."; "no answer" -> " The site didn't answer."; null -> ""; else -> "" }
+        (if (known) "Known as a bad page. Better not to open it." else "Nothing bad known.") + (if (host.isNotEmpty()) " It leads to $host." else "") + stop to known
     }
 }
 
