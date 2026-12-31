@@ -414,6 +414,7 @@ mountXconnect(app);   // Xconnect: Firebase-signed-in phones, not the owner key
 try { const xf = await import('./xfiles.js'); xf.mountXfiles(app); xf.selfTest(); } catch (e) { logEvent('error', `xconnect files are off: ${e.message}`); }
 try { const xl = await import('./later.js'); xl.mountLater(app); } catch (e) { logEvent('error', `xconnect send later is off: ${e.message}`); }
 try { const mt = await import('./taste.js'); mt.mountTaste(app); mt.selfTest(); } catch (e) { logEvent('error', `music taste is off: ${e.message}`); }
+try { const lk = await import('./linkcheck.js'); lk.mountLinkCheck(app); } catch (e) { logEvent('error', `link check is off: ${e.message}`); }
 // Usernames and the private space. A fault in here must never stop the hub from starting.
 try { mountGuest(app); } catch (e) { logEvent('error', `xconnect private space is off: ${e.message}`); }
 
