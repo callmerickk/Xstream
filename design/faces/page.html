@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>New Aiden and June</title>
+<meta name="claude:search" content="Preview of redesigned 3D helper characters Aiden and June for a streaming app: two animated talking portraits with expressions to tap, blinking eyes and moving lips, and a switch to compare them with the cartoon versions used now.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap">
+<style>
+:root{--ink:#fbf6f2;--dim:#d5c6cf}*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#231a33;color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;color-scheme:dark;overflow-x:clip}
+h1,h2{margin:0;line-height:1.06;letter-spacing:-.03em;font-weight:800}p{margin:0}button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}:focus-visible{outline:3px solid #ffb58c;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+.t{padding:30px 20px 18px;max-width:1120px;margin:auto;display:flex;flex-wrap:wrap;gap:16px 40px;align-items:end;justify-content:space-between}h1{font-size:clamp(34px,5vw,50px)}.t p{max-width:36em;color:var(--dim);margin-top:10px}
+.sw{display:flex;background:#ffffff1a;border-radius:26px;padding:4px}.sw button{height:44px;padding:0 20px;border-radius:22px;font-weight:700}.sw .y{background:#fff;color:#231a33}
+.st{display:grid;grid-template-columns:1fr 1fr}.c{position:relative;height:min(72vh,680px);min-height:440px;overflow:hidden;display:grid;place-items:end center;transition:background 1s}.c.a{background:radial-gradient(70% 60% at 50% 40%,#5f7fb0,#1f2f52)}.c.j{background:radial-gradient(70% 60% at 50% 40%,#d98b7a,#5a2a4c)}
+.c canvas{height:100%;max-width:none;filter:drop-shadow(0 20px 40px #0006)}
+.w{position:absolute;left:16px;right:16px;bottom:22px;text-align:center;font-size:clamp(17px,2.4vw,25px);font-weight:700;letter-spacing:-.02em;text-shadow:0 2px 14px #000a;min-height:2.4em;display:grid;place-items:end center}.n{position:absolute;left:22px;top:18px;font-weight:800;font-size:22px}
+.b{padding:20px;display:flex;flex-wrap:wrap;gap:9px;justify-content:center}.b button{min-height:46px;padding:0 19px;border-radius:23px;background:#ffffff1c;font-weight:650}
+.x{background:#f2e6da;color:#2a1f2c;padding:46px 20px 54px;margin-top:20px}.x>div{max-width:1120px;margin:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:30px 44px}.x h2{font-size:25px;margin-bottom:9px}
+@media(max-width:640px){.st{grid-template-columns:1fr}.c{height:430px;min-height:0}}
+</style>
+<div class="t"><div><h1>New Aiden and June</h1><p>Grown up, natural eyes and skin, hair made of single strands. Tap a face to hear out their words, or choose a look below.</p></div><div class="sw" role="group"><button id="o0">Now in the app</button><button id="o1" class="y">New</button></div></div>
+<div class="st"><button class="c a" id="ca" aria-label="Aiden, talk"><span class="n">Aiden</span><canvas width="640" height="768"></canvas><span class="w"></span></button><button class="c j" id="cj" aria-label="June, talk"><span class="n">June</span><canvas width="640" height="768"></canvas><span class="w"></span></button></div>
+<div class="b" id="b"></div>
+<section class="x"><div>
+<div><h2>What I took from the old ones</h2><p>The feeling: his brown swept hair and dark top, her long light-brown hair and warm smile.</p></div>
+<div><h2>What I did not take</h2><p>The faces. The old ones look like real people, and I don't put a real person's face on a character or move it. These two are made from nothing and belong to Xstream.</p></div>
+<div><h2>What comes next if you like them</h2><p>Hands, body, the window on Home, waving and the kiss, all in this look. They stay pictures on the phone, so they run smoothly on every phone.</p></div></div></section>
+<script>
+{
+const I=/*IMG*/{};const im={};for(const k in I){im[k]=new Image();im[k].src=I[k]}
+const $=s=>document.querySelector(s);let set='n';
+const L={a:['Hey. What are we watching tonight?','I found something short and funny.','Give me one word, I do the rest.','Kya scene hai? Film ya gaana?'],j:['Hi! You look like you need a good film.','This one made me cry. In a good way.','Shall I ask Meera to join?','Chalo, kuch accha dekhte hain.']};
+class H{constructor(w){this.w=w;this.r=$('#c'+w);this.x=this.r.querySelector('canvas').getContext('2d');this.t=this.r.querySelector('.w');this.f='smile';this.hold='smile';this.end=0;this.bl=1+Math.random()*2;this.n=0;this.mix=[];this.r.onclick=()=>this.say()}
+say(s){s=s||L[this.w][this.n++%4];this.s=s;this.t0=performance.now();this.end=this.t0+s.length*62;this.t.textContent=''}
+pic(k){const p=im[set+this.w+'_'+k];return p&&p.complete&&p.width?p:im[set+this.w+'_smile']}
+draw(now){const t=now/1000;let k=this.hold;if(now<this.end){const i=Math.floor((now-this.t0)/62),c=(this.s[i]||' ').toLowerCase();this.t.textContent=this.s.slice(0,i+1);k=/[aā]/.test(c)?'ah':/[ei]/.test(c)?'eh':/[ouw]/.test(c)?'oh':/[mbp]/.test(c)?'mbp':/[fv]/.test(c)?'fv':/[ .,!?]/.test(c)?'mbp':this.pk||'eh';this.pk=k}else{if(this.s&&now>this.end+2600){this.s='';this.t.textContent=''}if(t>this.bl){if(k!='blink')k='blink';if(t>this.bl+.13)this.bl=t+2+Math.random()*3.5}}
+if(k!=this.f){this.g=this.f;this.f=k;this.ft=now}const x=this.x;x.clearRect(0,0,640,768);const b=Math.sin(t*1.3+(this.w=='a'?0:2)),tilt=Math.sin(t*.7+(this.w=='a'?0:1))*.018+(now<this.end?Math.sin(t*3.1)*.012:0);x.save();x.translate(320,768);x.rotate(tilt);x.scale(1,1+b*.004);const d=q=>{const p=this.pic(q),h=640*p.height/p.width;x.drawImage(p,-320,-h,640,h)};const a=Math.min(1,(now-(this.ft||0))/70);if(a<1&&this.g)d(this.g);x.globalAlpha=this.g?a:1;d(k);x.globalAlpha=1;x.restore()}}
+const h=[new H('a'),new H('j')];(function f(n){h.forEach(q=>q.draw(n));requestAnimationFrame(f)})(performance.now());
+$('#b').innerHTML=[['smile','Smile'],['grin','Happy'],['listen','Listening'],['think','Thinking']].map(([k,n])=>`<button data-k="${k}">${n}</button>`).join('')+'<button data-t="1">Talk to each other</button>';
+$('#b').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.k)h.forEach(q=>q.hold=b.dataset.k);else{h[0].say('Film or series, June?');setTimeout(()=>h[1].say('Film. And you make the popcorn.'),2300);setTimeout(()=>h[0].say('Again me? Fine.'),5000)}};
+const sw=n=>{set=n?'n':'o';$('#o1').className=n?'y':'';$('#o0').className=n?'':'y'};$('#o1').onclick=()=>sw(1);$('#o0').onclick=()=>sw(0);setTimeout(()=>h[0].say(),900);setTimeout(()=>h[1].say(),3600);
+}
+</script></body></html>
