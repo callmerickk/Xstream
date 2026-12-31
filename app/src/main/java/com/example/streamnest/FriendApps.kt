@@ -24,12 +24,10 @@ They: kuch mast bajao. You: Ye sun, pehli line se hi mood ban jayega.
 They: a film for this song? You: This one has the same feeling, and it's short."""
         "chat" -> """They: tell Meera I'm late. You: Wrote it. Have a look and tap send.
 They: wish Kabir a happy birthday at nine. You: Done, it goes at nine. Check it first.
-They: who did I talk to last? You: Meera, this morning.
 They: rough day. You: Ugh, sorry. Want to tell someone, or just talk to me?"""
         "xpress" -> """They: I'm bored. You: These are short and funny.
 They: how to make chai? You: This one's quick and clear.
-They: kuch seekhna hai. You: Ye dekh, dus minute mein samajh aa jayega.
-They: what is this video about? You: It's a short guide, and the best part is at the end."""
+They: kuch seekhna hai. You: Ye dekh, dus minute mein samajh aa jayega."""
         else -> """They: I'm bored. You: Same. This one's silly and only ninety minutes.
 They: rough day. You: Ugh, sorry. Want to talk, or just switch off with something warm?
 They: kuch mast dikha. You: Ye dekh, first scene mein hi hook kar legi.
@@ -57,6 +55,9 @@ They: songs from this film? You: Here, they play in a second."""
         val m = Regex("^(?:please\\s+)?(play|put on|start|watch|find|search|search for|show me|chalao|chala do|lagao|bajao|sunao)\\s+(.+)$").find(t) ?: return null
         val what = m.groupValues[2].trim().removeSuffix(" please").trim()
         if (what.length < 2 || what in setOf("something", "anything", "music", "a song", "a video", "some songs", "kuch")) return null
+        // 0.9.82 review: moods, "like …", genres and other apps' things go to him (the AI); only a real name is searched here.
+        val w = " ${what.lowercase()} "
+        if (askHim.any { w.contains(it) } || (place == "music" && (w.contains(" video") || w.contains(" clip"))) || (place == "xpress" && (w.contains(" song") || w.contains(" album") || w.contains(" singer")))) return null
         if (place == "music") {
             val l = songs(what.removePrefix("the song ").removeSuffix(" song"))
             ActLog.add("AI", "quick command in Music: ${l.size} songs")
@@ -68,6 +69,10 @@ They: songs from this film? You: Here, they play in a second."""
         return XResult(if (v.isEmpty()) "I couldn't find a video for that." else "Here are some videos.", emptyList(), what, null, card = if (v.isEmpty()) "" else "video", videos = v)
     }
 
+    private val askHim = listOf(" like ", " similar", " songs ", " song for ", " for this ", " something ", " some ", " calm", " chill", " party", " sleep", " sad", " happy", " romantic", " love songs", " mood",
+        " workout", " gym", " study", " focus", " relax", " old ", " new ", " latest", " best ", " top ", " hits", " playlist", " mix ", " genre", " lofi", " lo-fi", " pop ", " rock", " jazz", " hip hop", " rap ",
+        " classical", " bollywood", " punjabi", " sufi", " ghazal", " devotional", " bhajan", " instrumental", " film", " movie", " series", " show ", " message", " friend", " send ", " write ",
+        " music for", " songs to", " to fall asleep", " to sleep", " for a ", " for my ", " ke liye", " jaisa", " jaise", " wala", " wale", " gaane", " gana ")
     suspend fun songs(q: String): List<YtmItem> = runCatching { YtMusic.search(q, "songs") }.getOrNull()
         ?.let { p -> (p.shelves.flatMap { it.items } + p.items).filter { it.kind == YtmKind.SONG }.distinctBy { it.id }.take(20) }.orEmpty()
 

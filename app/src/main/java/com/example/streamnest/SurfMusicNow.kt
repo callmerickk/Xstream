@@ -419,7 +419,8 @@ internal fun SurfNowPlaying(nav: MusicNav, onClose: () -> Unit, onArtist: (Strin
     }
     // 0.9.82 (B5): a video for every song: asked for when YouTube Music didn't name one (MusicVideoFind).
     var looked by remember(vid) { mutableIntStateOf(0) }
-    LaunchedEffect(vid) { if (vid != null && !isVideo && MusicPlayer.counterparts[vid] == null && t != null) { MusicVideoFind.find(vid, t.title, t.artist, now.durMs); looked++ } }
+    // The sound first: the video is looked for about 4 s after the song starts.
+    LaunchedEffect(vid) { if (vid != null && !isVideo && MusicPlayer.counterparts[vid] == null && t != null) { delay(4_000); MusicVideoFind.find(vid, t.title, t.artist, now.durMs); looked++ } }
     fun showVideo(how: Int) {
         val other = vid?.let { MusicPlayer.counterparts[it] }
         when {

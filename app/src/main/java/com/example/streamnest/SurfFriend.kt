@@ -322,8 +322,23 @@ private fun FriendDid(vm: AppViewModel, l: ChatLine, texts: Map<String, String>,
             FriendCard(now.track?.takeIf { t -> l.songs.any { it.id == t.id } }?.let { t -> l.songs.first { it.id == t.id }.thumb } ?: song.thumb, Icons.Default.MusicNote, now.track?.title ?: song.title, "${l.songs.size} songs, playing in ${Brand.NAME} Music") { SurfRound(if (now.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", wide = 48.dp) { MusicPlayer.toggle() } } }
         l.card == "plan" -> { val m = l.items.firstOrNull(); if (m == null) FriendIdeasNone() else FriendCard(m.poster, Icons.Default.Groups, m.name, "Pick the time and who comes") { Box(Modifier.height(44.dp).press(0.94f) { onPlan(m) }.clip(CircleShape).background(Color.White).padding(horizontal = 18.dp), Alignment.Center) { Text("Plan it", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SurfInk) } } }
         // 0.9.82: films and the songs that fit them (asked for both).
-        l.card == "fit" -> Column { FriendDid(vm, ChatLine(l.id, false, l.text, l.items, l.rowTitle), texts, onOpen, onPlan, told)
-            l.songs.firstOrNull()?.let { song -> FriendCard(song.thumb, Icons.Default.MusicNote, "${l.songs.size} songs that fit", "Tap to play them in ${Brand.NAME} Music") { SurfRound(Icons.Default.PlayArrow, "Play the songs", wide = 48.dp) { MusicPlayer.playList(ctx, l.songs, 0, "From ${if (Friend.june()) "June" else "Aiden"}") } } } }
+        // 0.9.82 review: one row the height of a poster: the songs first (a card that plays them), then the films.
+        l.card == "fit" -> LazyRow(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            l.songs.firstOrNull()?.let { song -> item("songs") {
+                Box(Modifier.width(146.dp).height(146.dp).press(0.96f) { MusicPlayer.playList(ctx, l.songs, 0, "From ${if (Friend.june()) "June" else "Aiden"}") }.clip(RoundedCornerShape(24.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))) {
+                    AsyncImage(song.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xE6000000))))
+                    Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(38.dp).clip(CircleShape).background(Color.White), Alignment.Center) { Icon(Icons.Default.PlayArrow, "Play the songs", Modifier.size(22.dp), tint = SurfInk) }
+                    Column(Modifier.align(Alignment.BottomStart).padding(11.dp)) {
+                        Text("${l.songs.size} songs that fit", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text("In ${Brand.NAME} Music", fontSize = 12.sp, color = Color(0xB8FFFFFF), maxLines = 1)
+                    }
+                }
+            } }
+            itemsIndexed(l.items, key = { _, m -> m.type + m.id }) { _, m ->
+                Box(Modifier.width(100.dp).height(146.dp).surfTap(m) { onOpen(m) }.clip(RoundedCornerShape(24.dp)).border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))) { SurfArt(m, Modifier.fillMaxSize()) }
+            }
+        }
         // 0.9.82: videos he found: a tap opens one in Xpress.
         l.card == "video" -> LazyRow(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(l.videos, key = { _, v -> v.id }) { _, v ->
