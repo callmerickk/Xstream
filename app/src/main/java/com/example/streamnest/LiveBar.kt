@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -57,6 +58,7 @@ fun LiveBar(tab: Int, vm: AppViewModel, compact: State<Float>, onTab: (Int) -> U
     val items = listOf(
         Triple(0, Icons.Default.Home, t("navHome")),
         Triple(1, Icons.Default.Search, t("navSearch")),
+        Triple(4, Icons.Default.LiveTv, "Live TV"),
         Triple(3, Icons.Default.VideoLibrary, t("navLibrary")),
         Triple(2, Icons.Default.Person, "Me"),
     )
@@ -97,7 +99,7 @@ private fun RowScope.OrbitItem(selected: Boolean, icon: ImageVector?, label: Str
     iconContent: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val springy = spring<Float>(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)
     val grow by animateFloatAsState(if (selected) 1f else 0f, springy, label = "orbitGrow")
-    val w by animateDpAsState(if (selected) 132.dp else 56.dp, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "orbitW")
+    val w by animateDpAsState(if (selected) 118.dp else 54.dp, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), label = "orbitW")
     val tint by animateColorAsState(if (selected) Color.White else Color(0xFFB4B9CA), label = "orbitTint")
     // Selected tab: clear glass (a soft white fill, a fine light border, a highlight along the top) and a small red
     // glowing line under it — no colour fill.

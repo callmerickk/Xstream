@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.xstreamlive"
         minSdk = 24
         targetSdk = 34
-        versionCode = 22
-        versionName = "1.0.11"
+        versionCode = 23
+        versionName = "1.0.12"
     }
     // Two apps from one project: the phone app and StreamX TV (Fire TV / Android TV).
     // "gradle assembleDebug" builds both APKs.

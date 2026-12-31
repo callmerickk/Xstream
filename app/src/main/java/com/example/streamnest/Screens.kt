@@ -338,6 +338,7 @@ fun App(vm: AppViewModel = viewModel()) {
                         onOpenCollection = { c, f -> stack.add(Screen.Collection(c.id, f.id)) },
                     )
                     1 -> SearchScreen(vm, "", open)
+                    4 -> LiveTvScreen(vm, onBack = { tab = 0 }) { stack.add(it) }
                     3 -> LibraryPage(vm, onBack = null, onOpen = open, onPlay = { stack.add(it) })
                     else -> MySpaceScreen(
                         vm,

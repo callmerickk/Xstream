@@ -1,3 +1,7 @@
+Xstream Live 1.0.12: Live TV has its own button in the bottom bar.
+
+---
+
 Xstream Live 1.0.11 (test): new Live TV section with every CloudStream live source, tried one after another; the Live server is faster again.
 
 ---

@@ -65,9 +65,16 @@ object LiveServer {
     }
     val base: String get() = "http://127.0.0.1:${state.value.port}"
 
+    private val srvRx = Regex("(?i)\\b(warn|error|fail|busy|stall|timeout|timed out|429|503|flood|retry|slow|gave up|refused)")
+    private var srvLines = 0
     private fun note(line: String) {
         val l = (log.value + line.take(400)).takeLast(300)
         log.value = l
+        // 1.0.12: the server's own warnings reach the cloud log, so a slow search shows its reason.
+        if (srvLines < 300 && srvRx.containsMatchIn(line)) {
+            srvLines++
+            ActLog.add("LIVESRV", line.replace(Regex("\\x1B\\[[0-9;]*m"), "").replace(Regex("(?i)telegram ?"), "").trim().take(180))
+        }
     }
 
     /** Starts it (once) after [delayMs]; safe to call often. */
@@ -114,7 +121,7 @@ object LiveServer {
         // A copy already running (from before the app was closed, or this app's own): use it.
         val saved = prefs(ctx).getInt("port", 8088)
         for (p in listOf(saved, 8088).distinct()) version(p)?.let { v ->
-            state.value = State("Ready", true, p, v); note("Using the Live server already running (port $p, $v)"); return
+            state.value = State("Ready", true, p, v); note("Using the Live server already running (port $p, $v)"); ActLog.add("LIVE", "reused the server already running (port $p, $v)"); return
         }
         val port = (listOf(saved) + (8088..8099)).firstOrNull { portFree(it) } ?: run { state.value = State("No free port"); return }
         val root = File(ctx.filesDir, "live").apply { mkdirs() }
@@ -157,7 +164,7 @@ object LiveServer {
         while (System.currentTimeMillis() < until && proc === p) {
             version(port)?.let { v ->
                 state.value = State("Ready", true, port, v); restarts = 0
-                ActLog.add("LIVE", "ready on $port ($v)"); return
+                ActLog.add("LIVE", "ready on $port ($v) after ${20_000 - (until - System.currentTimeMillis())} ms"); return
             }
             delay(200)
         }

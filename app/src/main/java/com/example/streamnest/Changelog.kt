@@ -13,6 +13,9 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("1.0.12", "31 Dec 2026", "Live TV in the bar", listOf(
+        "Live TV has its own button in the bottom bar",
+    )),
     Release("1.0.11", "31 Dec 2026", "Live TV, faster Live server", listOf(
         "New Live TV: channels from many live sources in one list, with groups, search, favourites and recent",
         "Play tries a channel's sources one after another, so a dead one no longer stops the channel",
@@ -538,6 +541,10 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("1.0.12", "31 Dec 2026", "Live TV tab, Live logs", listOf(
+        "Live TV is tab 4 in the Orbit bar (the Home chip was hidden in this layout)",
+        "LIVE, LIVETV and the server's own warnings (LIVESRV, at most 300 a run) now reach the cloud log",
+    )),
     Release("1.0.11", "31 Dec 2026", "Live TV section, Live server speed", listOf(
         "Live TV (test): every CloudStream plugin with tvTypes Live from recloudstream/cs-repos repos-db.json + our repos; main-page rows = channels (12 rows, 400 per plugin, 3 plugins at a time); same-name channels merged; Play tries sources two at a time, best first by past results; all links found go to the player as fallbacks; cached 6 h; LIVETV lines in the log",
         "Surf UI look for Live TV only: glass capsules, round glass buttons, Groups panel from its button, rising rows, channel card with its sources",
