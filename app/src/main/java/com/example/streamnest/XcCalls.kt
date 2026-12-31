@@ -416,6 +416,38 @@ object XcAudio {
     private var focus: AudioFocusRequest? = null
     private var am: AudioManager? = null
     private var sco = false
+    private var video = false
+    private var app: Context? = null
+
+    // 0.9.81: start() read the devices only once, so earbuds put in (or taken out) during a call changed nothing and the
+    // button kept showing the old device. Android now tells us each time a device comes or goes.
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val devices = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = changed(added.map { it.type }, true)
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = changed(removed.map { it.type }, false)
+    }
+    private fun kind(t: Int): Route? = when (t) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> Route.Bluetooth
+        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET -> Route.Headset
+        else -> if (Build.VERSION.SDK_INT >= 31 && t == AudioDeviceInfo.TYPE_BLE_HEADSET) Route.Bluetooth else null
+    }
+    private fun changed(types: List<Int>, came: Boolean) {
+        val a = am ?: return; val c = app ?: return
+        val k = types.mapNotNull { kind(it) }.distinct()
+        if (k.isEmpty() && came) return
+        val have = available(a); routes.value = have
+        val now = route.value
+        val to = when {
+            came && Route.Bluetooth in k && Route.Bluetooth in have -> Route.Bluetooth
+            came && Route.Headset in k && Route.Headset in have -> Route.Headset
+            now !in have -> when { Route.Bluetooth in have -> Route.Bluetooth; Route.Headset in have -> Route.Headset; video -> Route.Speaker; else -> Route.Earpiece }
+            else -> null
+        }
+        ActLog.add("XCALL", "sound devices ${if (came) "added" else "removed"}: ${k.joinToString { it.label }.ifEmpty { "other" }} · now ${(to ?: now).label}")
+        if (to != null && to != now) set(c, to)
+    }
+    /** Android 12+: the device the call really uses, for the button (it can change by itself). */
+    private val used: Any? = if (Build.VERSION.SDK_INT >= 31) AudioManager.OnCommunicationDeviceChangedListener { d -> kind(d?.type ?: -1)?.let { route.value = it } ?: d?.let { if (it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) route.value = Route.Speaker else if (it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) route.value = Route.Earpiece } } else null
 
     private val onFocus = AudioManager.OnAudioFocusChangeListener { f ->
         when (f) {
@@ -433,9 +465,11 @@ object XcAudio {
 
     fun start(ctx: Context, video: Boolean) {
         val a = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am = a
+        am = a; app = ctx.applicationContext; this.video = video
         runCatching { a.mode = AudioManager.MODE_IN_COMMUNICATION }
         watchPhone(a)
+        runCatching { a.unregisterAudioDeviceCallback(devices); a.registerAudioDeviceCallback(devices, main) }
+        if (Build.VERSION.SDK_INT >= 31) runCatching { (used as AudioManager.OnCommunicationDeviceChangedListener).let { l -> a.removeOnCommunicationDeviceChangedListener(l); a.addOnCommunicationDeviceChangedListener(java.util.concurrent.Executor { main.post(it) }, l) } }
         runCatching {
             if (Build.VERSION.SDK_INT >= 26) {
                 val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -498,6 +532,8 @@ object XcAudio {
     fun stop(ctx: Context) {
         phone?.cancel(); phone = null
         val a = am ?: return
+        runCatching { a.unregisterAudioDeviceCallback(devices) }
+        if (Build.VERSION.SDK_INT >= 31) runCatching { a.removeOnCommunicationDeviceChangedListener(used as AudioManager.OnCommunicationDeviceChangedListener) }
         runCatching {
             if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice()
             else { if (sco) { a.isBluetoothScoOn = false; a.stopBluetoothSco(); sco = false }; a.isSpeakerphoneOn = false }
