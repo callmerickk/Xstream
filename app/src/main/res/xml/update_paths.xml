@@ -14,4 +14,6 @@
     <cache-path name="xcphotos" path="xc-photos/" />
     <!-- 0.9.83 (C2): Xconnect, a file someone sent (opened once it is here and unlocked) -->
     <cache-path name="xcfiles" path="xc-files/" />
+    <!-- 0.9.85 (Scene clips, an extra): the 15 seconds made into a short video, handed to the share sheet -->
+    <cache-path name="clips" path="clips/" />
 </paths>

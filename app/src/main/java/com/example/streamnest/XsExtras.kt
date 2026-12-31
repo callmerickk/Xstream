@@ -178,3 +178,66 @@ internal fun PickTogetherLayer(vm: AppViewModel, onPlay: (Meta) -> Unit) {
         }
     }
 }
+
+/**
+ * Scene clips: the last 15 seconds again, made into a short video file (the picture only: the sound of a stream can't be
+ * taken from the player) that the phone's share sheet sends anywhere. The picture is copied from the screen 8 times a
+ * second while it plays and put straight into the phone's own video encoder, so nothing piles up in memory.
+ */
+internal object XsClip {
+    val left = MutableStateFlow(0)   // seconds still to go while one is being made
+    private suspend fun frame(root: android.view.View): android.graphics.Bitmap? = kotlinx.coroutines.suspendCancellableCoroutine { c ->
+        root.post { captureFrame(root) { b -> if (c.isActive) c.resumeWith(Result.success(b)) } }
+    }
+    suspend fun record(ctx: Context, root: android.view.View, seconds: Int = 15): java.io.File? {
+        val first = frame(root) ?: return null
+        val scale = minOf(1f, 640f / first.width)
+        val w = ((first.width * scale).toInt() / 16 * 16).coerceAtLeast(160); val h = ((first.height * scale).toInt() / 16 * 16).coerceAtLeast(96)
+        val out = java.io.File(java.io.File(ctx.cacheDir, "clips").apply { mkdirs(); listFiles()?.forEach { it.delete() } }, "clip-${System.currentTimeMillis()}.mp4")
+        val fmt = android.media.MediaFormat.createVideoFormat("video/avc", w, h).apply {
+            setInteger(android.media.MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(android.media.MediaFormat.KEY_BIT_RATE, 1_800_000); setInteger(android.media.MediaFormat.KEY_FRAME_RATE, 8); setInteger(android.media.MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        val codec = runCatching { android.media.MediaCodec.createEncoderByType("video/avc").apply { configure(fmt, null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE) } }.getOrNull() ?: return null
+        val surface = codec.createInputSurface(); codec.start()
+        val mux = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var track = -1; var started = false; val info = android.media.MediaCodec.BufferInfo()
+        fun drain(end: Boolean) {
+            while (true) {
+                val i = codec.dequeueOutputBuffer(info, if (end) 10_000 else 0)
+                if (i == android.media.MediaCodec.INFO_TRY_AGAIN_LATER) { if (!end) return else continue }
+                if (i == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { track = mux.addTrack(codec.outputFormat); mux.start(); started = true; continue }
+                if (i < 0) continue
+                val b = codec.getOutputBuffer(i)!!
+                if (info.flags and android.media.MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
+                if (info.size > 0 && started) { b.position(info.offset); b.limit(info.offset + info.size); mux.writeSampleData(track, b, info) }
+                codec.releaseOutputBuffer(i, false)
+                if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+            }
+        }
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG); val dst = android.graphics.Rect(0, 0, w, h)
+        var ok = false
+        try {
+            val t0 = android.os.SystemClock.elapsedRealtime(); var bmp: android.graphics.Bitmap? = first
+            while (true) {
+                val t = android.os.SystemClock.elapsedRealtime() - t0
+                left.value = ((seconds * 1000L - t) / 1000L).toInt().coerceAtLeast(0) + 1
+                if (t >= seconds * 1000L) break
+                bmp?.let { b -> val c = if (android.os.Build.VERSION.SDK_INT >= 23) surface.lockHardwareCanvas() else surface.lockCanvas(null); c.drawBitmap(b, null, dst, paint); surface.unlockCanvasAndPost(c); b.recycle() }
+                drain(false)
+                kotlinx.coroutines.delay((125L - (android.os.SystemClock.elapsedRealtime() - t0 - t)).coerceAtLeast(10L))
+                bmp = frame(root)
+            }
+            codec.signalEndOfInputStream(); drain(true); ok = started
+        } catch (e: Exception) { ActLog.add("APP", "scene clip: ${e.javaClass.simpleName}") }
+        finally { left.value = 0; runCatching { codec.stop() }; runCatching { codec.release() }; runCatching { surface.release() }; runCatching { if (started) mux.stop() }; runCatching { mux.release() } }
+        return out.takeIf { ok && it.length() > 1000 }
+    }
+    fun share(ctx: Context, f: java.io.File, title: String) {
+        runCatching {
+            val u = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.updates", f)
+            ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("video/mp4").putExtra(android.content.Intent.EXTRA_STREAM, u)
+                .putExtra(android.content.Intent.EXTRA_TEXT, title).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), "Send the clip").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { ActLog.add("APP", "scene clip: share didn't open (${it.message})") }
+    }
+}

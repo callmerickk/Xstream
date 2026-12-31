@@ -974,6 +974,7 @@ fun PlayerScreen(
     var bedtime by remember { mutableStateOf(false) }
     var bedDim by remember { mutableFloatStateOf(0f) }
     var goodNight by remember { mutableStateOf(false) }
+    val clipsOn = remember { Extras.on(ctx, "clips") }; val clipRoot = androidx.compose.ui.platform.LocalView.current; val clipScope = rememberCoroutineScope()
     var inPip by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         PipState.playerOpen = true
@@ -5898,6 +5899,11 @@ fun PlayerScreen(
                                         })
                                         if (PipState.supported(ctx)) add(Triple(Icons.Default.PictureInPictureAlt, if (surf) "Small window" else "Picture in picture") { pick { PipState.enter(ctx as Activity, player.videoSize) } })
                                         add(Triple(Icons.Default.OpenInNew, "Other player") { pick { pauseNow(); now?.let { openExternal(ctx, it.url, p.title) } } })
+                                        // 0.9.85 (Scene clips, an extra): the last 15 seconds again, made into a short video to send.
+                                        if (clipsOn && !usingVlc) add(Triple(Icons.Default.ContentCut, "Clip 15 s") { pick { if (XsClip.left.value == 0) clipScope.launch {
+                                            seekAbs((curPos() - 15_000L).coerceAtLeast(0L)); playNow(); delay(600)
+                                            val f = XsClip.record(ctx, clipRoot); if (f != null) XsClip.share(ctx, f, p.title) else Snack.show("Couldn't make the clip on this phone")
+                                        } } })
                                         add(Triple(Icons.Outlined.Info, "Info") { pick { infoManual = true; showInfo = true; controls = false } })
                                     }
                                     items.chunked(2).forEach { row ->
@@ -6119,6 +6125,9 @@ fun PlayerScreen(
                 LaunchedEffect(poke) { delay(2500); if (locked) controls = false }
             }
 
+            // 0.9.85 (Scene clips): how long the clip still runs.
+            val clipLeft by XsClip.left.collectAsState()
+            if (clipLeft > 0) Text("Making the clip · $clipLeft s", Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 14.dp).clip(RoundedCornerShape(50)).background(Color(0xCC000000)).padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             // 0.9.85 (Bedtime mode): the picture gets darker towards the end; afterwards a quiet good night.
             val dimA by animateFloatAsState(bedDim, tween(5_000), label = "bedDim")
             if (dimA > 0.01f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dimA)))
