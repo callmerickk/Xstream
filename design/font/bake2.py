@@ -50,10 +50,10 @@ def variants(lo,hi,name,key,wl,wh):
             cm=f.getBestCmap()
             for ch in 'ij':
                 n=cm[ord(ch)]; C=sorted(cs(f,n),key=lambda c:box(c)[0][1]); (a,b)=box(C[-1]); r0=max(b-a)/2; cx=(a[0]+b[0])/2; body=C[:-1]; P=np.array([q for c in body for q in pts(c)]); top=P[:,1].max(); T=P[P[:,1]>top-.05*up]; sx=T[:,0].mean()
-                r=max(r0*1.45,.078*up); cy=top+.17*up+r*.6; tp=TTGlyphPen(None)
+                r=max(r0*1.5,.08*up); cy=top+(.055 if w==wl else .05)*up+r; tp=TTGlyphPen(None)
                 for c in body:
                     for o,ar in c: getattr(tp,o)(*ar)
-                if kind=='H': string(tp,sx,top-.03*up,sx+.012*up,cy-r*.8,.0095*up if w==wl else .0125*up); heart(tp,sx+.012*up,cy,r)
+                if kind=='H': heart(tp,sx+.01*up,cy,r)
                 f['glyf'][n]=tp.glyph(); f['glyf'][n].recalcBounds(f['glyf']); f['hmtx'][n]=(f['hmtx'][n][0],f['glyf'][n].xMin)
                 info.setdefault(str(w),{})[ch]=dict(sx=sx/up,top=top/up,cy=cy/up,r=r/up)
             for t in('fpgm','prep','cvt ','gasp','DSIG','GDEF','GPOS','GSUB','STAT','MATH','HVAR','MVAR','avar'): 
@@ -67,6 +67,6 @@ def variants(lo,hi,name,key,wl,wh):
     h=lo['hhea']; info.update(asc=h.ascent/up,desc=h.descent/up,min=wl,max=wh); return info
 if __name__=='__main__':
     M={}
-    a=TTFont('itim/package/files/itim-latin-400-normal.woff2'); a.flavor=None; b=copy.deepcopy(a); u=a['head'].unitsPerEm; a0=copy.deepcopy(a); bolder(a0,.004*u); bolder(b,.024*u); M['brush']=variants(a0,b,'XHub Balloon Brush','brush',400,700)
-    s=glob.glob('v-playpen-sans/package/files/playpen-sans-latin-wght-normal.woff2')[0]; lo,hi=[instancer.instantiateVariableFont(TTFont(s),{'wght':w},overlap=0) for w in(400,800)]; M['pen']=variants(lo,hi,'XHub Balloon Pen','pen',400,700)
+    a=TTFont('itim/package/files/itim-latin-400-normal.woff2'); a.flavor=None; b=copy.deepcopy(a); u=a['head'].unitsPerEm; a0=copy.deepcopy(a); bolder(a0,.004*u); bolder(b,.024*u); M['brush']=variants(a0,b,'XHub Heart Brush','brush',400,700)
+    s=glob.glob('v-playpen-sans/package/files/playpen-sans-latin-wght-normal.woff2')[0]; lo,hi=[instancer.instantiateVariableFont(TTFont(s),{'wght':w},overlap=0) for w in(400,800)]; M['pen']=variants(lo,hi,'XHub Heart Pen','pen',400,700)
     json.dump(M,open('m.json','w')); print(json.dumps(M)[:900])
