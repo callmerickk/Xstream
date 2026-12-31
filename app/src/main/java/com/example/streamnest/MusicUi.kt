@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -387,6 +388,16 @@ private fun MusicSettings(look: MusicLook.Look, useLive: Boolean, onLive: (Boole
                     Text("When YouTube has no audio for a song, play the same song from JioSaavn (only a matching title, artist and length).", fontSize = 12.sp, color = Sub)
                 }
                 androidx.compose.material3.Switch(saavn, { saavn = it; JioSaavn.setEnabled(ctx, it) })
+            }
+            // 0.9.84 (B6): without Google, the taste is kept on the hub so it comes back after a new install on this phone.
+            var taste by remember { mutableStateOf(GuestTaste.on(ctx)) }
+            val tasteScope = rememberCoroutineScope()
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp).clickable { taste = !taste; val v = taste; tasteScope.launch { GuestTaste.set(ctx, v) } }, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Remember my taste on this phone", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Without Google: the songs and artists you play are kept as numbers, with no name, so they come back after a new install. Off deletes them.", fontSize = 12.sp, color = Sub)
+                }
+                androidx.compose.material3.Switch(taste, { taste = it; tasteScope.launch { GuestTaste.set(ctx, it) } })
             }
             Text("PLAYER COLOURS", Modifier.padding(top = 16.dp, bottom = 8.dp), fontSize = 12.sp, color = Sub, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

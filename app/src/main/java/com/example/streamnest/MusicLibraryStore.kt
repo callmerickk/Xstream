@@ -103,6 +103,23 @@ object MusicLibraryStore {
         )
     }
 
+    /** 0.9.84 (B6): a guest's taste back after a new install, only while this profile's Music is still empty. */
+    suspend fun restoreTaste(context: Context, songs: List<Triple<YtmItem, Int, Boolean>>, artists: List<YtmItem>): Boolean {
+        var done = false
+        edit(context) { old ->
+            if (old.history.isNotEmpty() || old.liked.isNotEmpty()) return@edit old
+            done = true
+            val t = System.currentTimeMillis()
+            old.copy(
+                history = songs.mapIndexed { i, (it, _, _) -> MusicHistoryItem(it, t - (i + 1) * 3_600_000L) },
+                playCounts = songs.associate { (it, n, _) -> it.id to n },
+                liked = songs.filter { it.third }.map { it.first },
+                subscriptions = (old.subscriptions + artists).distinctBy { it.id },
+            )
+        }
+        return done
+    }
+
     suspend fun addRecentSearch(context: Context, query: String) = edit(context) { old ->
         MusicLog.add("search: \"${query.trim().take(60)}\"")
         val q = query.trim().take(120)
