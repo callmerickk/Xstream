@@ -250,7 +250,9 @@ fun MusicApp(
                 if (Feature.musicFix1) {
                     // The tab under the pages stays alive (not drawn), and so does every page under the top one:
                     // Back finds Home, a playlist or the search results as they were.
-                    KeptTab(stack.isNotEmpty()) {
+                    // 0.9.81: each tab keeps its place too (Back from Library to Home finds Home where it was).
+                    val tabPlaces = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                    KeptTab(stack.isNotEmpty()) { tabPlaces.SaveableStateProvider("tab:$tab") {
                         when (tab) {
                             "explore" -> if (surf) SurfExploreTab(nav) else ExploreTab(nav)
                             "library" -> if (surf) SurfLibraryTab(nav, libVersion) { libVersion++ } else LibraryTab(nav, libVersion) { libVersion++ }
@@ -258,7 +260,7 @@ fun MusicApp(
                             else -> if (surf) SurfHomeTab(profileName, nav, libVersion, { val sp = remember(libVersion) { MusicLibraryStore.speedDial().let { if (it.size > 9) it.take(it.size / 9 * 9) else it } }; if (sp.isNotEmpty()) Box(Modifier.padding(top = 22.dp)) { SpeedDial(profileName, sp, nav) } }) { ListenTogetherCard() }
                                 else HomeTab(profileName, nav, libVersion)
                         }
-                    }
+                    } }
                     stack.forEachIndexed { i, p ->
                         key(i) {
                             KeptTab(i != stack.lastIndex) {

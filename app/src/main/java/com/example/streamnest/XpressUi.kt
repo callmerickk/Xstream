@@ -408,17 +408,22 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
             }
             // The tabs are in the Surf bar (Xstream's own, or the same one in the Xpress app); it steps aside for the video page, sign-in and the small window.
             SurfPublish("xpress", st.tab, hidden = st.big || st.full || st.pip || signIn || st.hold.open, pick = pick)
+            val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             if (!st.full && !st.pip) {
                 val covered by remember { derivedStateOf { st.page.value > 0.995f } }
                 // Nothing under a fully open video page is drawn.
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (covered && stage) 0f else 1f }) {
-                    when (val p = st.pages.lastOrNull()) {
-                        null -> when (st.tab) {
+                    // 0.9.81: tabs and pages keep their place while another page is open; Back finds them as they were.
+                    val p = st.pages.lastOrNull()
+                    val n = st.pages.size
+                    key(if (p == null) "tab${st.tab}" else "$n:$p") { if (p == null) places.SaveableStateProvider("tab${st.tab}") {
+                        when (st.tab) {
                             0 -> HomeTab(st)
                             1 -> ShortsTab(st, active = !st.big, surface = surface)
                             2 -> SubsTab(st)
                             else -> YouTab(st, profileName, vm, onSwitch?.let { sw -> { st.play.close(); sw() } })
                         }
+                    } else PageKeep(places, "$n:$p", { st.pages.size >= n && st.pages[n - 1] == p }) { when (p) {
                         is XpRoute.Search -> SearchPage(st, p.q)
                         is XpRoute.Channel -> ChannelPage(st, p)
                         is XpRoute.Playlist -> PlaylistPage(st, p)
@@ -426,7 +431,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
                         XpRoute.Going -> GoingPage(st)
                         is XpRoute.Shorts -> key(p.from.id) { ShortsTab(st, active = !st.big, from = p.from, surface = surface) }
                         XpRoute.SignIn -> SignInPage(st, profileId)
-                    }
+                    } } }
                 }
                 if (stage) {
                     WatchPage(st, v!!, geo)

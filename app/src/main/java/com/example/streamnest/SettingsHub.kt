@@ -57,7 +57,14 @@ fun SettingsHost(vm: AppViewModel, start: String = "root", onClose: () -> Unit) 
     }
     val open: (String) -> Unit = { pages.add(it) }
     BackHandler(pages.size > 1) { back() }
+    // 0.9.81: coming back from a page finds Settings scrolled where it was.
+    val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val depth = pages.size; val name = pages.last()
+    key("$depth:$name") { PageKeep(places, "$depth:$name", { pages.size >= depth && pages[depth - 1] == name }) { SettingsPage(vm, pages, devUnlocked, { devUnlocked = it }, query, { query = it }, back, open, onClose) } }
+}
 
+@Composable
+private fun SettingsPage(vm: AppViewModel, pages: List<String>, devUnlocked: Boolean, unlock: (Boolean) -> Unit, query: String, onQuery: (String) -> Unit, back: () -> Unit, open: (String) -> Unit, onClose: () -> Unit) {
     when (pages.last()) {
         "profile" -> ProfileScreen(vm, back)
         // StreamX: tapping your picture in My Space goes straight to editing.
@@ -86,7 +93,7 @@ fun SettingsHost(vm: AppViewModel, start: String = "root", onClose: () -> Unit) 
         "live" -> LiveServerPage(vm, back)
         "health" -> SourceHealthPage(back)
         // 0.9.1 (accessGate): the developer's Access requests page. Prompt 7 (accessDevices): per device, grouped by account.
-        "access" -> if (Feature.accessGate) Page("Access", back) { AccessDevicesAdmin() } else SettingsRootPage(vm, onClose, open, query) { query = it }
+        "access" -> if (Feature.accessGate) Page("Access", back) { AccessDevicesAdmin() } else SettingsRootPage(vm, onClose, open, query, onQuery)
         "notifications" -> NotificationsPage(vm, back)
         "updates" -> UpdateLogPage(vm, back, open)
         "playback" -> PlaybackPage(vm, back)
@@ -94,8 +101,8 @@ fun SettingsHost(vm: AppViewModel, start: String = "root", onClose: () -> Unit) 
         "friend" -> Page(if (Friend.june()) "June" else "Aiden", back) { SurfFriendSettings(vm, open) }
         "network" -> NetworkPage(vm, back)
         "advanced" -> AdvancedPage(vm, back, open)
-        "dev" -> if (devUnlocked) DevCorner(vm, back) else DevGate(vm, onUnlocked = { devUnlocked = true; vm.setText("devEver", "yes") }, onBack = back)
-        else -> SettingsRootPage(vm, onClose, open, query) { query = it }
+        "dev" -> if (devUnlocked) DevCorner(vm, back) else DevGate(vm, onUnlocked = { unlock(true); vm.setText("devEver", "yes") }, onBack = back)
+        else -> SettingsRootPage(vm, onClose, open, query, onQuery)
     }
 }
 
