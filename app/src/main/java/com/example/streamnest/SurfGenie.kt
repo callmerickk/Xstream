@@ -289,7 +289,7 @@ private fun GenieLayer(vm: AppViewModel, onPlay: (Meta) -> Unit) {
             val sp = if (ringFast) 7.5f else if (step == Step.Result) 0.12f else 0.22f
             AsyncImage(hiResArt(f.meta.poster ?: hdPoster(f.meta)), null, Modifier.size(92.dp, 132.dp).graphicsLayer {
                 val an = clock.floatValue * sp + i / maxOf(3f, ring.size.toFloat()) * 2f * PI.toFloat(); val z = sin(an); val r = W * 0.47f * rad
-                translationX = W / 2 + cos(an) * r - 46.dp.toPx(); translationY = H * 0.41f + z * 24.dp.toPx() * rad - 66.dp.toPx()
+                translationX = W / 2 + cos(an) * r - 46.dp.toPx(); translationY = H * 0.385f + z * 22.dp.toPx() * rad - 66.dp.toPx()
                 val s = (0.44f + 0.24f * (z + 1f) / 2f) * (0.3f + 0.7f * rad); scaleX = s; scaleY = s; rotationZ = cos(an) * 7f
                 alpha = if (rad < 0.05f) 0f else 0.42f + 0.5f * (z + 1f) / 2f
             }.clip(RoundedCornerShape(18.dp)).background(Color(0x33FFFFFF)), contentScale = ContentScale.Crop)
