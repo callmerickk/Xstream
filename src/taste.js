@@ -67,7 +67,8 @@ export function mountTaste(app, file) {
   open(file); sweep();
   setInterval(() => { try { sweep(); } catch (e) { logEvent('warn', `music taste sweep: ${e.message}`); } }, 24 * 3_600_000).unref();
 
-  const ipOf = (req) => String(req.ip || '');
+  // Through the Cloudflare door the person's address comes in x-xg-ip (as in guest.js); the door itself gets a wider limit.
+  const ipOf = (req) => String(req.headers['x-xg-ip'] || req.ip || '').slice(0, 60);
   const gate = async (req, res, next) => {
     const id = String(req.params.id || '');
     if (!ID.test(id)) { res.status(404).json({ error: 'gone' }); return; }
@@ -76,7 +77,7 @@ export function mountTaste(app, file) {
       try { uid = await signedIn(req); } catch { res.status(401).json({ error: 'sign in again' }); return; }
     }
     // Signed in: the same limit per account as the other Xconnect doors. A guest: tighter, per address.
-    const busy = uid ? limited(`mt:${uid}`, 60, 60_000) : (limited(`mt:${ipOf(req)}`, 20, 60_000) || limited(`mtd:${ipOf(req)}`, 300, 86_400_000));
+    const busy = uid ? limited(`mt:${uid}`, 60, 60_000) : (limited(`mt:${ipOf(req)}`, 20, 60_000) || limited(`mtd:${ipOf(req)}`, 300, 86_400_000) || limited(`mt!${req.ip}`, 300, 60_000));
     if (busy) { res.status(429).json({ error: 'slow down' }); return; }
     req.k = key(id); res.set('Cache-Control', 'no-store'); next();
   };
