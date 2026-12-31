@@ -1,0 +1,87 @@
+12-31 17:05:14.238   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:14.322   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:14.333   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:14.390   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:14.547   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:14.682   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:15.970  4554  4554 I Choreographer: Skipped 51 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:16.717  4554  4554 I XPRESS  : Account: profile p1 opened (not asked yet)
+12-31 17:05:16.744  4554  4554 I Choreographer: Skipped 46 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:17.680  4554  4554 I Choreographer: Skipped 37 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:18.744  4554  4554 I Choreographer: Skipped 44 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:19.574  4554  4554 I Choreographer: Skipped 48 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:20.204  4554  4554 I Choreographer: Skipped 36 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:21.498  4554  4554 I Choreographer: Skipped 77 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:22.143  4554  4554 I Choreographer: Skipped 38 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:24.736   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:24.771   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:27.849  4554  4554 I Choreographer: Skipped 34 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:37.332   904   904 I Choreographer: Skipped 54 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:38.865   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:39.203   543   561 I Choreographer: Skipped 56 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:40.032  4554  4554 I Choreographer: Skipped 76 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:40.749  4554  4554 I Choreographer: Skipped 42 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:41.530  4554  4554 I Choreographer: Skipped 45 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:42.453  4554  4554 I Choreographer: Skipped 51 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:43.020   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:43.152   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:43.496   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:43.856  4554  4554 I Choreographer: Skipped 50 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:44.790  4554  4554 I Choreographer: Skipped 50 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:46.054  4554  4554 I Choreographer: Skipped 39 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:46.789  4554  4554 I Choreographer: Skipped 32 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:47.529  4554  4554 I Choreographer: Skipped 37 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:48.249  4554  4554 I Choreographer: Skipped 38 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:50.103  4554  4554 I Choreographer: Skipped 51 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:50.776  5336  5336 I Choreographer: Skipped 46 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:51.352  4554  4554 I Choreographer: Skipped 39 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:52.026  1940  1940 I Choreographer: Skipped 51 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:52.352  4554  4554 I Choreographer: Skipped 57 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:56.686   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:56.945  5336  5336 I Choreographer: Skipped 257 frames!  The application may be doing too much work on its main thread.
+12-31 17:05:58.656   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:58.694   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:05:58.706  4554  4554 I Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.
+12-31 17:06:09.289   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:10.494   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:10.557   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:13.184   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:13.265  4554  4554 I Choreographer: Skipped 35 frames!  The application may be doing too much work on its main thread.
+12-31 17:06:15.812   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:22.403  4554  4554 I Choreographer: Skipped 35 frames!  The application may be doing too much work on its main thread.
+12-31 17:06:25.934   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:26.954   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:27.628  4554  4554 I Choreographer: Skipped 30 frames!  The application may be doing too much work on its main thread.
+12-31 17:06:28.627   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:30.110  4554  4554 I Choreographer: Skipped 32 frames!  The application may be doing too much work on its main thread.
+12-31 17:06:30.474   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:34.107   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:44.348   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:06:58.205  6391  6391 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-31 17:06:58.221  6391  6391 I AndroidRuntime: Using default boot image
+12-31 17:06:58.221  6391  6391 I AndroidRuntime: Leaving lock profiling enabled
+12-31 17:06:58.550  6391  6391 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-31 17:07:00.176   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:07:01.090  6391  6391 D AndroidRuntime: Shutting down VM
+12-31 17:07:02.193  6430  6430 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-31 17:07:02.198  6430  6430 I AndroidRuntime: Using default boot image
+12-31 17:07:02.201  6430  6430 I AndroidRuntime: Leaving lock profiling enabled
+12-31 17:07:02.434  6430  6430 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-31 17:07:03.803   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:07:04.546  6430  6430 D AndroidRuntime: Shutting down VM
+12-31 17:07:05.342   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:07:06.543   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:07:09.063   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:07:10.599  6529  6529 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-31 17:07:10.604  6529  6529 I AndroidRuntime: Using default boot image
+12-31 17:07:10.604  6529  6529 I AndroidRuntime: Leaving lock profiling enabled
+12-31 17:07:10.844  6529  6529 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-31 17:07:13.162  6529  6529 D AndroidRuntime: Shutting down VM
+12-31 17:07:15.889   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:07:26.005   543   646 I InputReader: Reconfiguring input devices, changes=KEYBOARD_LAYOUTS
+12-31 17:07:26.519   904   904 I Choreographer: Skipped 30 frames!  The application may be doing too much work on its main thread.
+12-31 17:07:26.521  4554  4554 I Choreographer: Skipped 32 frames!  The application may be doing too much work on its main thread.
+12-31 17:07:26.600   904   969 I Choreographer: Skipped 34 frames!  The application may be doing too much work on its main thread.
+12-31 17:07:27.921  4554  4554 I Choreographer: Skipped 47 frames!  The application may be doing too much work on its main thread.
+12-31 17:07:28.662   904   904 I Choreographer: Skipped 98 frames!  The application may be doing too much work on its main thread.
+12-31 17:07:43.333  4554  4554 I Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.

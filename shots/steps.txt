@@ -1,0 +1,15 @@
+shot c-00-chat
+shot c8-1-held
+shot c8-2-two-kinds
+shot c9-1-more
+shot c9-2-pinned
+shot c6-1-attach
+shot c10-0-info
+shot c10-1-info-b
+Bubble colour at 437 1506
+shot c10-2-sheet
+colour at 113 2050
+shot c10-3-picked
+shot c10-4-chat
+shot c12-1-ringing
+shot c12-2-connected

@@ -1,0 +1,377 @@
+--------- beginning of main
+12-31 17:05:14.865  4554  4554 I SURFT   : LOG APP opened · 0.9.81 · Google sdk_gphone64_x86_64 · Android 14
+12-31 17:05:14.866  4554  4601 I SURFT   : LOG ROOM not in a room
+12-31 17:05:14.866  4554  4601 I SURFT   : LOG VPN off
+12-31 17:05:14.867  4554  4599 I SURFT   : LOG ROOM my mic off
+12-31 17:05:14.869  4554  4626 I SURFT   : LOG ROOM my camera off
+12-31 17:05:14.991  4554  4554 I SURFT   : LOG APP launch · task 8 · root true · flags 0x10000000 · com.example.streamnest.MainActivity
+12-31 17:05:15.020  4554  4554 I SURFT   : LOG APP big screen off (portrait, 411×842 dp)
+12-31 17:05:15.045  4554  4554 I SURFT   : LOG APP in front
+12-31 17:05:15.903  4554  4688 I SURFT   : LOG NET GET v3-cinemeta.strem.io/manifest.json · 200 · 513 ms
+12-31 17:05:15.948  4554  4554 I SURFT   : LOG APP look: Surf UI set (once)
+12-31 17:05:15.961  4554  4554 I SURFT   : LOG SCREEN Who's watching
+12-31 17:05:16.255  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:16.620  4554  4554 I SURFT   : LOG APP look: All Live set (once)
+12-31 17:05:16.620  4554  4554 I SURFT   : LOG SCREEN Home
+12-31 17:05:16.708  4554  4554 I SURFT   : after select liquid=surf s77=1
+12-31 17:05:16.715  4554  4554 I SURFT   : MUS Account: profile p1 opened (not asked yet)
+12-31 17:05:16.717  4554  4554 I SURFT   : LOG MUSIC Account: profile p1 opened (not asked yet)
+12-31 17:05:16.871  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:17.099  4554  4733 I SURFT   : LOG CACHE cache · idle/charging · removed 0 MB · now 0 MB (cap 501 MB)
+12-31 17:05:17.181  4554  4633 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 571 ms
+12-31 17:05:17.850  4554  4633 I SURFT   : LOG NET Home bundle: 4 of 4 catalogs from Cloudflare in 1241 ms
+12-31 17:05:18.237  4554  4650 I SURFT   : LOG APP device tier low · 3.8 GB · app memory 192 MB · 4 cores · x86_64 (PC / emulator) · 4K HEVC decoder yes
+12-31 17:05:18.519  4554  4727 I SURFT   : LOG NET GET github.com/callmerickk/Xstream/releases/latest/download/versions.json · 200 · 845 ms · 0 KB
+12-31 17:05:19.076  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json · 200 · 328 ms
+12-31 17:05:19.076  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json · 200 · 331 ms
+12-31 17:05:19.105  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/plugins.json · 200 · 25 ms
+12-31 17:05:19.114  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/plugins.json · 200 · 34 ms
+12-31 17:05:19.115  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:19.284  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/SaurabhKaperwan/CSX/builds/CS.json · 200 · 102 ms
+12-31 17:05:19.343  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/SaurabhKaperwan/CSX/builds/plugins.json · 200 · 55 ms
+12-31 17:05:19.506  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/SaurabhKaperwan/CSX/builds/CS.json · 200 · 136 ms
+12-31 17:05:19.544  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json · 200 · 128 ms
+12-31 17:05:19.603  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/SaurabhKaperwan/CSX/builds/plugins.json · 200 · 58 ms
+12-31 17:05:19.637  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/plugins.json · 200 · 87 ms
+12-31 17:05:19.727  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json · 200 · 99 ms
+12-31 17:05:19.791  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/repo.json · 200 · 62 ms
+12-31 17:05:19.834  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/plugins.json · 200 · 60 ms
+12-31 17:05:19.934  4554  4760 I SURFT   : LOG NET GET raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/plugins.json · 200 · 77 ms
+12-31 17:05:19.993  4554  4737 I SURFT   : LOG NET GET v3-cinemeta.strem.io/meta/series/tt13918446.json · 200 · 427 ms
+12-31 17:05:20.018  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/repo.json · 200 · 53 ms
+12-31 17:05:20.165  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/plugins.json · 200 · 125 ms
+12-31 17:05:21.190  4554  4554 I SURFT   : LOG PLUGIN plugins changed (VegaMovies from Phisher) · on: VegaMovies · off: VegaMoviesProvider
+12-31 17:05:21.497  4554  4554 I SURFT   : LOG APP glass · start · look=other · backdrop missing · url none · 6052 ms to first backdrop
+12-31 17:05:21.649  4554  4624 I SURFT   : LOG APP memory · Home · app 74 / 192 MB · native 127 MB · players 0 · downloads 0 · searches 0
+12-31 17:05:21.667  4554  4625 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/MovieBoxProvider.cs3 · 200 · 99 ms · 458 KB
+12-31 17:05:22.309  4554  4626 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/FourKHDHub.cs3 · 200 · 67 ms · 297 KB
+12-31 17:05:22.487  4554  4601 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/UHDmoviesProvider.cs3 · 200 · 249 ms · 295 KB
+12-31 17:05:22.500  4554  4869 I SURFT   : LOG NET GET opensubtitles-v3.strem.io/manifest.json · 200 · 357 ms
+12-31 17:05:22.825  4554  4631 I SURFT   : LOG NET GET raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/AllOtt-v12.cs3 · 200 · 610 ms · 111 KB
+12-31 17:05:22.829  4554  4860 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/HDhub4u.cs3 · 200 · 613 ms · 312 KB
+12-31 17:05:22.833  4554  4854 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/MovieBoxProviderIN.cs3 · 200 · 607 ms · 91 KB
+12-31 17:05:22.914  4554  4856 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 122 ms
+12-31 17:05:22.925  4554  4861 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/CNC%20Verse%20Mobile.cs3 · 200 · 708 ms · 99 KB
+12-31 17:05:22.925  4554  4824 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/CNC%20Verse.cs3 · 200 · 698 ms · 94 KB
+12-31 17:05:22.926  4554  4851 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/builds/VegaMovies.cs3 · 200 · 699 ms · 324 KB
+12-31 17:05:22.976  4554  4852 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/MovieBoxProvider.cs3 · 200 · 759 ms · 94 KB
+12-31 17:05:23.155  4554  4628 I SURFT   : LOG NET GET raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/MovieBox-v97.cs3 · 200 · 937 ms · 99 KB
+12-31 17:05:24.104  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/Utils/refs/heads/main/domains.json · 200 · 88 ms
+12-31 17:05:24.129  4554  4846 I SURFT   : LOG CSLOAD CNC Verse loaded in 878 ms
+12-31 17:05:24.147  4554  4869 I SURFT   : LOG NET GET personalized.virtualpavi.com/addon/•••/manifest.json · 200 · 1312 ms
+12-31 17:05:24.154  4554  4803 I SURFT   : LOG CSLOAD CNC Verse v118 · Netflix → https://net89.cc
+12-31 17:05:24.155  4554  4803 I SURFT   : LOG CSLOAD CNC Verse v118 · Prime Video → https://net89.cc
+12-31 17:05:24.177  4554  4803 I SURFT   : LOG CSLOAD CNC Verse v118 · Hotstar → https://net89.cc
+12-31 17:05:24.179  4554  4803 I SURFT   : LOG CSLOAD CNC Verse v118 · Disney → https://net89.cc
+12-31 17:05:24.184  4554  4803 I SURFT   : LOG CSLOAD CNC Verse v118 · Marvel → https://net89.cc
+12-31 17:05:24.193  4554  4803 I SURFT   : LOG CSLOAD CNC Verse v118 · Star Wars → https://net89.cc
+12-31 17:05:24.205  4554  4803 I SURFT   : LOG CSLOAD CNC Verse v118 · Pixar → https://net89.cc
+12-31 17:05:24.311  4554  4798 I SURFT   : LOG CSLOAD MovieBoxProviderIN loaded in 930 ms
+12-31 17:05:24.316  4554  4849 I SURFT   : LOG CSLOAD MovieBoxProviderIN v60 · MovieBoxIN → https://api3.aoneroom.com
+12-31 17:05:24.318  4554  4803 I SURFT   : LOG CSLOAD AllOtt loaded in 1091 ms
+12-31 17:05:24.318  4554  4861 I SURFT   : LOG CSLOAD AllOtt v12 · Netflix → https://net89.cc
+12-31 17:05:24.319  4554  4861 I SURFT   : LOG CSLOAD AllOtt v12 · Hotstar → https://net89.cc
+12-31 17:05:24.319  4554  4861 I SURFT   : LOG CSLOAD AllOtt v12 · Disney+ → https://net89.cc
+12-31 17:05:24.319  4554  4861 I SURFT   : LOG CSLOAD AllOtt v12 · Prime Video → https://net89.cc
+12-31 17:05:24.495  4554  4820 I SURFT   : LOG CSLOAD MovieBox loaded in 1083 ms
+12-31 17:05:24.496  4554  4727 I SURFT   : LOG NET GET raw.githubusercontent.com/phisher98/Utils/refs/heads/main/domains.json · 200 · 148 ms
+12-31 17:05:24.508  4554  4631 I SURFT   : LOG CSLOAD MovieBox v97 · MovieBox → https://api3.aoneroom.com
+12-31 17:05:24.576  4554  4631 I SURFT   : LOG CSLOAD MovieBoxProvider loaded in 2644 ms
+12-31 17:05:24.606  4554  4600 I SURFT   : LOG CSLOAD MovieBoxProvider v56 · MovieBox → https://apig.inmoviebox.com
+12-31 17:05:24.902  4554  4863 I SURFT   : LOG CSLOAD MovieBoxProvider loaded in 1370 ms
+12-31 17:05:24.917  4554  4863 I SURFT   : LOG CSLOAD MovieBoxProvider v58 · MovieBox → https://api3.aoneroom.com
+12-31 17:05:25.030  4554  4803 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 592 ms
+12-31 17:05:25.083  4554  4846 I SURFT   : LOG CSLOAD VegaMovies loaded in 1671 ms
+12-31 17:05:25.084  4554  4846 I SURFT   : LOG CSLOAD VegaMovies v96 · VegaMovies → https://vegamoviez.im
+12-31 17:05:25.120  4554  4846 I SURFT   : LOG CSLOAD VegaMovies v96 · Rogmovies → https://rogmovies.hair
+12-31 17:05:25.120  4554  4846 I SURFT   : LOG CSLOAD VegaMovies v96 · GokuHD → https://gokuhd.my
+12-31 17:05:25.140  4554  4628 I SURFT   : LOG NET GET raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/builds/MovieBoxProvider.cs3 · 200 · 95 ms · 94 KB
+12-31 17:05:25.288  4554  4628 I SURFT   : LOG CSLOAD CNC Verse Mobile loaded in 1183 ms
+12-31 17:05:25.301  4554  4824 I SURFT   : LOG CSLOAD CNC Verse Mobile v16 · NetflixM → https://net89.cc
+12-31 17:05:25.301  4554  4824 I SURFT   : LOG CSLOAD CNC Verse Mobile v16 · PrimeVideoM → https://net89.cc
+12-31 17:05:25.302  4554  4824 I SURFT   : LOG CSLOAD CNC Verse Mobile v16 · HotstarM → https://net89.cc
+12-31 17:05:25.302  4554  4824 I SURFT   : LOG CSLOAD CNC Verse Mobile v16 · DisneyM → https://net89.cc
+12-31 17:05:25.302  4554  4824 I SURFT   : LOG CSLOAD CNC Verse Mobile v16 · MarvelM → https://net89.cc
+12-31 17:05:25.302  4554  4824 I SURFT   : LOG CSLOAD CNC Verse Mobile v16 · Star WarsM → https://net89.cc
+12-31 17:05:25.357  4554  4824 I SURFT   : LOG CSLOAD CNC Verse Mobile v16 · PixarM → https://net89.cc
+12-31 17:05:25.372  4554  5039 I SURFT   : LOG CACHE cache · start · removed 0 MB · now 0 MB (cap 495 MB)
+12-31 17:05:25.597  4554  4737 I SURFT   : LOG NET GET cncverse.dpdns.org/u/•••/manifest.json · 403 · 1142 ms · 0 KB
+12-31 17:05:25.602  4554  4869 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 1159 ms · 0 KB
+12-31 17:05:25.603  4554  4869 I SURFT   : LOG PLUGIN step · /wefeed-mobile-bff/tab/ranking-list · 403 · 1160 ms
+12-31 17:05:25.945  4554  4854 I SURFT   : LOG CSLOAD MovieBoxProvider loaded in 688 ms
+12-31 17:05:25.966  4554  4854 I SURFT   : LOG CSLOAD MovieBoxProvider v58 · MovieBox → https://api3.aoneroom.com
+12-31 17:05:26.565  4554  4869 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 933 ms
+12-31 17:05:26.573  4554  4869 I SURFT   : LOG PLUGIN step · /wefeed-mobile-bff/subject-api/search/v2 · 403 · 939 ms
+12-31 17:05:26.576  4554  4803 I SURFT   : LOG NET Home bundle: 8 of 8 catalogs from Cloudflare in 2139 ms
+12-31 17:05:26.742  4554  4737 I SURFT   : LOG NET GET pengu.uk/%7B%22auth_token:•••%22%7D/manifest.json · 200 · 1012 ms
+12-31 17:05:26.783  4554  4624 I SURFT   : LOG CSPLAY MovieBoxIN: 0 results, none matched "The Further Mis-Adventures of Cliff Booth" — top: 
+12-31 17:05:26.795  4554  4624 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json|MovieBoxProviderIN|tt36408401 · 0 links
+12-31 17:05:26.799  4554  4624 I SURFT   : LOG PLUGIN MovieBoxIN: 0 links in 4630 ms · tt36408401
+12-31 17:05:27.178  4554  4727 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 309 ms
+12-31 17:05:27.244  4554  4797 I SURFT   : LOG PLUGIN HDhub4u: not loaded — StandaloneCoroutine was cancelled
+12-31 17:05:27.244  4554  4822 I SURFT   : LOG PLUGIN UHDmoviesProvider: not loaded — StandaloneCoroutine was cancelled
+12-31 17:05:27.245  4554  4629 I SURFT   : LOG PLUGIN FourKHDHub: not loaded — StandaloneCoroutine was cancelled
+12-31 17:05:27.275  4554  4856 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 398 ms
+12-31 17:05:27.348  4554  4727 I SURFT   : LOG NET GET api6.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 158 ms
+12-31 17:05:27.579  4554  4869 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 711 ms · 0 KB
+12-31 17:05:27.719  4554  4737 I SURFT   : LOG NET POST apig.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 854 ms
+12-31 17:05:27.728  4554  4856 I SURFT   : LOG NET Home bundle: 8 of 8 catalogs from Cloudflare in 852 ms
+12-31 17:05:27.757  4554  4869 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 175 ms
+12-31 17:05:27.764  4554  4820 I SURFT   : LOG CSPLAY MovieBox: 0 results, none matched "The Further Mis-Adventures of Cliff Booth" — top: 
+12-31 17:05:27.764  4554  4820 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json|MovieBoxProvider|tt36408401 · 0 links
+12-31 17:05:27.962  4554  4760 I SURFT   : LOG NET GET st.111477.xyz/config/•••/manifest.json · 200 · 1079 ms
+12-31 17:05:28.264  4554  4797 I SURFT   : LOG CSLOAD FourKHDHub loaded in 1019 ms
+12-31 17:05:28.265  4554  4797 I SURFT   : LOG CSLOAD FourKHDHub v54 · 4K HDHUB → https://4khdhub.lol
+12-31 17:05:28.723  4554  4859 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 371 ms
+12-31 17:05:28.870  4554  4867 I SURFT   : LOG CSLOAD HDhub4u loaded in 166 ms
+12-31 17:05:28.870  4554  4867 I SURFT   : LOG CSLOAD HDhub4u v70 · HDHub4U → https://new19.hdhub4u.cl
+12-31 17:05:28.891  4554  4859 I SURFT   : LOG NET Home bundle: 8 of 8 catalogs from Cloudflare in 539 ms
+12-31 17:05:29.091  4554  4737 I SURFT   : LOG NET GET api6.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 221 ms
+12-31 17:05:29.349  4554  4819 I SURFT   : LOG CSLOAD UHDmoviesProvider loaded in 160 ms
+12-31 17:05:29.350  4554  4852 I SURFT   : LOG CSLOAD UHDmoviesProvider v58 · UHDmovies → https://uhdmovies.forum
+12-31 17:05:29.491  4554  4869 I SURFT   : LOG NET POST api.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 1568 ms
+12-31 17:05:29.491  4554  4869 I SURFT   : LOG PLUGIN step · /wefeed-mobile-bff/user-api/visitor-login · 403 · 1568 ms
+12-31 17:05:29.619  4554  4760 I SURFT   : LOG NET GET hdhub.thevolecitor.qzz.io/•••/manifest.json · 200 · 1264 ms
+12-31 17:05:29.945  4554  4737 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 724 ms · 0 KB
+12-31 17:05:29.962  4554  4760 I SURFT   : LOG NET GET aiostreamsfortheweebsstable.midnightignite.me/stremio/•id•/•••/manifest.json · 200 · 249 ms
+12-31 17:05:30.077  4554  4737 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 125 ms
+12-31 17:05:30.106  4554  4859 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 380 ms
+12-31 17:05:30.393  4554  4853 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 397 ms
+12-31 17:05:30.504  4554  4853 I SURFT   : LOG NET Home bundle: 8 of 8 catalogs from Cloudflare in 509 ms
+12-31 17:05:30.521  4554  4869 I SURFT   : LOG NET POST apii.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 1020 ms
+12-31 17:05:30.521  4554  4869 I SURFT   : LOG PLUGIN step · /wefeed-mobile-bff/user-api/visitor-login · 403 · 1020 ms
+12-31 17:05:30.800  4554  4737 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 720 ms · 0 KB
+12-31 17:05:30.807  4554  4760 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/manifest.json · 200 · 805 ms
+12-31 17:05:30.831  4554  4727 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 404 · 124 ms
+12-31 17:05:30.928  4554  4737 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 123 ms
+12-31 17:05:30.932  4554  4856 I SURFT   : LOG CSPLAY MovieBoxIN: 0 results, none matched "Harry Potter" — top: 
+12-31 17:05:30.934  4554  4856 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json|MovieBoxProviderIN|tt13918446:1:1 · 0 links
+12-31 17:05:30.972  4554  4856 I SURFT   : LOG PLUGIN MovieBoxIN: 0 links in 1784 ms · tt13918446:1:1
+12-31 17:05:31.000  4554  4727 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 404 · 162 ms
+12-31 17:05:31.005  4554  4852 I SURFT   : LOG CSPLAY MovieBox: search gave nothing (timeout or no answer)
+12-31 17:05:31.005  4554  4852 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/repo.json|MovieBox|tt36408401 · 0 links
+12-31 17:05:31.129  4554  5105 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 404 · 125 ms
+12-31 17:05:31.171  4554  5103 I SURFT   : LOG NET GET aiostreamsfortheweebsstable.midnightignite.me/stremio/•id•/•••/manifest.json · 200 · 182 ms
+12-31 17:05:31.228  4554  4869 I SURFT   : LOG NET POST api.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 693 ms · 0 KB
+12-31 17:05:31.261  4554  5105 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 404 · 127 ms
+12-31 17:05:31.280  4554  4853 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 354 ms
+12-31 17:05:31.370  4554  4853 I SURFT   : LOG NET Home bundle: 8 of 8 catalogs from Cloudflare in 444 ms
+12-31 17:05:31.385  4554  5105 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 404 · 121 ms
+12-31 17:05:31.389  4554  4760 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145843.json · failed (IOException: Canceled) · 453 ms
+12-31 17:05:31.390  4554  4737 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145844.json · failed (IOException: Canceled) · 455 ms
+12-31 17:05:31.394  4554  5100 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145846.json · failed (IOException: Canceled) · 387 ms
+12-31 17:05:31.398  4554  5101 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_random_public_movie.json · failed (IOException: Canceled) · 409 ms
+12-31 17:05:31.401  4554  5102 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_random_public_series.json · failed (IOException: Canceled) · 393 ms
+12-31 17:05:31.424  4554  5099 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145845.json · failed (IOException: Canceled) · 463 ms
+12-31 17:05:31.546  4554  5105 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 404 · 124 ms
+12-31 17:05:31.551  4554  4856 I SURFT   : LOG CSPLAY MovieBox: search gave nothing (timeout or no answer)
+12-31 17:05:31.556  4554  4856 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/RVRBEAST76/allforu-repo/builds/repo.json|MovieBox|tt13918446:1:1 · 0 links
+12-31 17:05:31.563  4554  4856 I SURFT   : LOG PLUGIN MovieBox: 0 links in 2375 ms · tt13918446:1:1
+12-31 17:05:31.657  4554  4737 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145844.json · 200 · 252 ms
+12-31 17:05:31.681  4554  5104 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 670 ms · 0 KB
+12-31 17:05:31.682  4554  5103 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145846.json · 200 · 252 ms
+12-31 17:05:31.702  4554  5109 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_random_public_movie.json · 200 · 253 ms
+12-31 17:05:31.745  4554  5100 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145843.json · 200 · 342 ms
+12-31 17:05:31.857  4554  5102 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_random_public_series.json · 200 · 449 ms
+12-31 17:05:31.857  4554  4727 I SURFT   : LOG NET POST apig.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 851 ms
+12-31 17:05:31.858  4554  4854 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 456 ms
+12-31 17:05:31.859  4554  5104 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 170 ms
+12-31 17:05:31.897  4554  4760 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145845.json · 200 · 481 ms
+12-31 17:05:31.976  4554  5101 I SURFT   : LOG NET GET topx.stremio-italia.eu/c/•••/manifest.json · 200 · 566 ms
+12-31 17:05:31.990  4554  4854 I SURFT   : LOG NET Home bundle: 8 of 8 catalogs from Cloudflare in 589 ms
+12-31 17:05:32.025  4554  4869 I SURFT   : LOG NET POST api7.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 794 ms
+12-31 17:05:32.155  4554  4869 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 122 ms
+12-31 17:05:32.246  4554  4727 I SURFT   : LOG NET POST api.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 384 ms
+12-31 17:05:32.342  4554  5100 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145846.json · 200 · 214 ms
+12-31 17:05:32.351  4554  5101 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145843.json · 200 · 189 ms
+12-31 17:05:32.360  4554  4760 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145844.json · 200 · 198 ms
+12-31 17:05:32.360  4554  5103 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_random_public_series.json · 200 · 230 ms
+12-31 17:05:32.367  4554  4869 I SURFT   : LOG NET POST api5.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 210 ms
+12-31 17:05:32.374  4554  5109 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_random_public_movie.json · 200 · 246 ms
+12-31 17:05:32.390  4554  5102 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145845.json · 200 · 250 ms
+12-31 17:05:32.410  4554  4737 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/search/manifest.json · 200 · 280 ms
+12-31 17:05:32.583  4554  5101 I SURFT   : LOG NET POST api4.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 203 ms
+12-31 17:05:32.733  4554  5104 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 871 ms · 0 KB
+12-31 17:05:32.786  4554  4737 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145843.json · 200 · 196 ms
+12-31 17:05:32.792  4554  4760 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145845.json · 200 · 213 ms
+12-31 17:05:32.802  4554  5102 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145844.json · 200 · 228 ms
+12-31 17:05:32.802  4554  5109 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145846.json · 200 · 223 ms
+12-31 17:05:32.851  4554  5103 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_random_public_movie.json · 200 · 271 ms
+12-31 17:05:32.865  4554  5104 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 127 ms
+12-31 17:05:32.868  4554  4853 I SURFT   : LOG CSPLAY MovieBox: 0 results, none matched "Harry Potter" — top: 
+12-31 17:05:32.868  4554  4853 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/NivinCNC/CNCVerse-Cloud-Stream-Extension/refs/heads/builds/CNC.json|MovieBoxProvider|tt13918446:1:1 · 0 links
+12-31 17:05:32.870  4554  4869 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_random_public_series.json · 200 · 290 ms
+12-31 17:05:32.872  4554  4856 I SURFT   : LOG PLUGIN MovieBox: 0 links in 3684 ms · tt13918446:1:1
+12-31 17:05:33.019  4554  4727 I SURFT   : LOG NET POST apii.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 768 ms
+12-31 17:05:33.021  4554  4854 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 880 ms
+12-31 17:05:33.171  4554  4727 I SURFT   : LOG NET POST api.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 146 ms · 0 KB
+12-31 17:05:33.258  4554  4820 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 669 ms
+12-31 17:05:33.276  4554  5100 I SURFT   : LOG NET GET postersplus.slokker.cc/trending/tl-m:tmdb.trakt.fp_hotstar_in.fp_netflix_in.fp_amazon-prime_in.fp_zee5_in,t:tmdb · 200 · 696 ms
+12-31 17:05:33.420  4554  4727 I SURFT   : LOG NET POST api7.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 241 ms
+12-31 17:05:33.521  4554  5101 I SURFT   : LOG NET POST api4sg.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 929 ms
+12-31 17:05:33.525  4554  5101 I SURFT   : LOG PLUGIN step · /wefeed-mobile-bff/user-api/visitor-login · 403 · 933 ms
+12-31 17:05:33.591  4554  4727 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 165 ms
+12-31 17:05:33.593  4554  4554 I SURFT   : LOG PLUGIN plugins changed (published set) · on: MPlayerProvider · off: FourKHDHub, HDhub4u, MovieBoxProvider, UHDmoviesProvider, CNC Verse, CNC Verse Mobile, MovieBoxProvider, MovieBoxProviderIN, MovieBox, AllOtt, VegaMovies
+12-31 17:05:33.656  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:33.688  4554  5101 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 130 ms
+12-31 17:05:33.700  4554  5100 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145843.json · 200 · 240 ms
+12-31 17:05:33.701  4554  5104 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_list_145845.json · 200 · 235 ms
+12-31 17:05:33.704  4554  4869 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145844.json · 200 · 211 ms
+12-31 17:05:33.837  4554  5109 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_random_public_series.json · 200 · 341 ms
+12-31 17:05:33.839  4554  4727 I SURFT   : LOG NET POST api5.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 222 ms
+12-31 17:05:33.840  4554  5103 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/series/aicat_list_145846.json · 200 · 344 ms
+12-31 17:05:33.841  4554  5102 I SURFT   : LOG NET GET bingecat.com/stremio/•id•/25367/nuvio/catalog/movie/aicat_random_public_movie.json · 200 · 344 ms
+12-31 17:05:34.063  4554  5101 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 370 ms · 0 KB
+12-31 17:05:34.064  4554  5102 I SURFT   : LOG NET POST api4.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 205 ms
+12-31 17:05:34.374  4554  5102 I SURFT   : LOG NET GET api.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 296 ms · 0 KB
+12-31 17:05:34.458  4554  5101 I SURFT   : LOG NET POST api4sg.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 379 ms
+12-31 17:05:34.594  4554  5101 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 134 ms
+12-31 17:05:34.923  4554  5101 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 300 ms · 0 KB
+12-31 17:05:34.980  4554  4854 I SURFT   : LOG NET POST streamx-home.callmerick093.workers.dev/bundle · 200 · 1517 ms
+12-31 17:05:34.982  4554  5102 I SURFT   : LOG NET GET apii.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 604 ms · 0 KB
+12-31 17:05:35.177  4554  5102 I SURFT   : LOG NET GET api.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 190 ms · 0 KB
+12-31 17:05:35.260  4554  5103 I SURFT   : LOG NET GET api.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 327 ms · 0 KB
+12-31 17:05:35.420  4554  4854 I SURFT   : LOG NET Home bundle: 28 of 28 catalogs from Cloudflare in 1962 ms
+12-31 17:05:35.441  4554  5103 I SURFT   : LOG NET GET api7.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 179 ms
+12-31 17:05:35.634  4554  5103 I SURFT   : LOG NET GET api6.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 188 ms
+12-31 17:05:35.906  4554  5103 I SURFT   : LOG NET GET api5.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 180 ms
+12-31 17:05:35.912  4554  5102 I SURFT   : LOG NET GET apii.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 646 ms · 0 KB
+12-31 17:05:36.052  4554  5102 I SURFT   : LOG NET GET api.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 135 ms · 0 KB
+12-31 17:05:36.109  4554  5103 I SURFT   : LOG NET GET api4.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 190 ms
+12-31 17:05:36.216  4554  5101 I SURFT   : LOG NET GET api7.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 148 ms
+12-31 17:05:36.348  4554  5101 I SURFT   : LOG NET GET api6.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 125 ms
+12-31 17:05:36.488  4554  5101 I SURFT   : LOG NET GET api5.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 138 ms
+12-31 17:05:36.524  4554  5103 I SURFT   : LOG NET GET api4sg.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 412 ms
+12-31 17:05:36.620  4554  5101 I SURFT   : LOG NET GET api4.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 128 ms
+12-31 17:05:36.659  4554  5103 I SURFT   : LOG NET GET api3.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 129 ms
+12-31 17:05:37.069  4554  5103 I SURFT   : LOG NET POST apig.inmoviebox.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 338 ms · 0 KB
+12-31 17:05:37.078  4554  5101 I SURFT   : LOG NET GET api4sg.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 454 ms
+12-31 17:05:37.215  4554  5101 I SURFT   : LOG NET GET api3.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 136 ms
+12-31 17:05:37.461  4554  5103 I SURFT   : LOG NET POST apig.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 381 ms
+12-31 17:05:37.862  4554  5103 I SURFT   : LOG NET POST api.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 399 ms
+12-31 17:05:37.874  4554  5101 I SURFT   : LOG NET POST apig.inmoviebox.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 654 ms · 0 KB
+12-31 17:05:38.395  4554  4554 I SURFT   : LOG TITLE looked ahead · Harry Potter · 0 links in 9225 ms
+12-31 17:05:38.601  4554  5103 I SURFT   : LOG NET POST apii.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 734 ms
+12-31 17:05:38.685  4554  5101 I SURFT   : LOG NET POST apig.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 782 ms
+12-31 17:05:38.750  4554  5103 I SURFT   : LOG NET POST api.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 133 ms · 0 KB
+12-31 17:05:38.969  4554  5103 I SURFT   : LOG NET POST api7.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 190 ms
+12-31 17:05:39.160  4554  5103 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 182 ms
+12-31 17:05:39.168  4554  5102 I SURFT   : LOG NET POST api.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 457 ms
+12-31 17:05:39.301  4554  5103 I SURFT   : LOG NET POST api5.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 127 ms
+12-31 17:05:39.431  4554  5103 I SURFT   : LOG NET POST api4.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 125 ms
+12-31 17:05:39.855  4554  5103 I SURFT   : LOG NET POST api4sg.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 419 ms
+12-31 17:05:39.900  4554  5102 I SURFT   : LOG NET POST apii.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 727 ms
+12-31 17:05:39.982  4554  5103 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 123 ms
+12-31 17:05:40.041  4554  5102 I SURFT   : LOG NET POST api.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 129 ms · 0 KB
+12-31 17:05:40.180  4554  5102 I SURFT   : LOG NET POST api7.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 134 ms
+12-31 17:05:40.330  4554  5102 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 131 ms
+12-31 17:05:40.458  4554  5101 I SURFT   : LOG NET POST api5.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 125 ms
+12-31 17:05:40.591  4554  5101 I SURFT   : LOG NET POST api4.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 404 · 126 ms
+12-31 17:05:40.713  4554  5103 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 726 ms · 0 KB
+12-31 17:05:41.000  4554  5101 I SURFT   : LOG NET POST api4sg.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 407 ms
+12-31 17:05:41.060  4554  5103 I SURFT   : LOG NET GET api.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 340 ms · 0 KB
+12-31 17:05:41.373  4554  5101 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · 403 · 316 ms
+12-31 17:05:41.748  4554  5102 I SURFT   : LOG NET GET apii.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 610 ms · 0 KB
+12-31 17:05:41.812  4554  4849 I SURFT   : LOG CSPLAY MovieBox: no answer to "The Further Mis-Adventures of Cliff Booth" in 15 s
+12-31 17:05:41.813  4554  4849 I SURFT   : LOG CSPLAY MovieBox: search gave nothing (timeout or no answer)
+12-31 17:05:41.814  4554  4849 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json|MovieBoxProvider|tt36408401 · 0 links
+12-31 17:05:41.814  4554  5102 I SURFT   : LOG NET GET api.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · failed (IOException: Canceled) · 64 ms
+12-31 17:05:41.881  4554  5103 I SURFT   : LOG NET POST api.inmoviebox.com/wefeed-mobile-bff/subject-api/search/v2 · failed (IOException: Canceled) · 0 ms
+12-31 17:05:42.132  4554  5101 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 657 ms · 0 KB
+12-31 17:05:42.388  4554  5101 I SURFT   : LOG NET GET api.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 254 ms · 0 KB
+12-31 17:05:42.922  4554  4554 I SURFT   : cmd two
+12-31 17:05:42.994  4554  5101 I SURFT   : LOG NET GET apii.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · 403 · 602 ms · 0 KB
+12-31 17:05:43.126  4554  5101 I SURFT   : LOG NET GET api.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 130 ms · 0 KB
+12-31 17:05:43.282  4554  5101 I SURFT   : LOG NET GET api7.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 141 ms
+12-31 17:05:43.425  4554  5101 I SURFT   : LOG NET GET api6.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 135 ms
+12-31 17:05:43.857  4554  5101 I SURFT   : LOG NET GET api5.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 427 ms
+12-31 17:05:43.991  4554  5101 I SURFT   : LOG NET GET api4.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 404 · 128 ms
+12-31 17:05:44.789  4554  5101 I SURFT   : LOG NET GET api4sg.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 779 ms
+12-31 17:05:44.789  4554  4554 I SURFT   : LOG TITLE looked ahead · Ray Gunn · 0 links in 872 ms
+12-31 17:05:44.854  4554  4554 I SURFT   : cmd faces
+12-31 17:05:45.220  4554  5101 I SURFT   : LOG NET GET api3.aoneroom.com/wefeed-mobile-bff/tab/ranking-list · 403 · 424 ms
+12-31 17:05:45.492  4554  5103 I SURFT   : LOG NET POST api.inmoviebox.com/wefeed-mobile-bff/subject-api/search/v2 · 403 · 270 ms · 0 KB
+12-31 17:05:46.041  4554  4795 I SURFT   : LOG CSPLAY MovieBox: no answer to "Harry Potter" in 15 s
+12-31 17:05:46.043  4554  5102 I SURFT   : LOG NET POST apii.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.044  4554  4727 I SURFT   : LOG NET POST api.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.044  4554  5109 I SURFT   : LOG NET POST api7.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.044  4554  5103 I SURFT   : LOG NET POST apig.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 550 ms
+12-31 17:05:46.045  4554  5101 I SURFT   : LOG NET POST api.inmoviebox.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.045  4554  4869 I SURFT   : LOG NET POST api6.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.045  4554  5104 I SURFT   : LOG NET POST api5.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.046  4554  5100 I SURFT   : LOG NET POST api4.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.046  4554  4737 I SURFT   : LOG NET POST api4sg.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.046  4554  4760 I SURFT   : LOG NET POST api3.aoneroom.com/wefeed-mobile-bff/user-api/visitor-login · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.046  4554  5105 I SURFT   : LOG NET POST apii.inmoviebox.com/wefeed-mobile-bff/subject-api/search/v2 · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.047  4554  4727 I SURFT   : LOG NET GET apig.inmoviebox.com/wefeed-mobile-bff/tab/ranking-list · failed (IOException: Canceled) · 0 ms
+12-31 17:05:46.060  4554  4795 I SURFT   : LOG CSPLAY MovieBox: no answer or a check page for two titles: left alone for 2 min
+12-31 17:05:46.061  4554  4795 I SURFT   : LOG CSPLAY MovieBox: search gave nothing (timeout or no answer)
+12-31 17:05:46.061  4554  4795 I SURFT   : LOG MBCACHE miss · https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json|MovieBoxProvider|tt13918446:1:1 · 0 links
+12-31 17:05:46.065  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:49.374  4554  4727 I SURFT   : LOG NET GET v3-cinemeta.strem.io/meta/series/tt26598805.json · 200 · 633 ms
+12-31 17:05:50.101  4554  4554 I SURFT   : cmd tab4
+12-31 17:05:50.159  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:50.554  4554  4554 I SURFT   : LOG SCREEN Live
+12-31 17:05:50.555  4554  4554 I SURFT   : LOG APP frames · Home · 98 drawn · 98 late (100.0 %) · 60 Hz · avg 634.4 ms · worst 1772 ms
+12-31 17:05:50.709  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:51.342  4554  4554 I SURFT   : LOG TITLE looked ahead · Dexter: Resurrection · 0 links in 681 ms
+12-31 17:05:51.377  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:52.419  4554  4554 I SURFT   : barY 2215.0
+12-31 17:05:55.557  4554  4846 I SURFT   : LOG APP memory · Live · app 36 / 192 MB · native 169 MB · players 0 · downloads 0 · searches 0
+12-31 17:05:56.650  4554  4554 I SURFT   : cmd chata
+12-31 17:05:57.208  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:05:57.208  4554  4554 I SURFT   : mic 977 2234
+12-31 17:05:57.528  4554  4554 I SURFT   : barY 2455.5125
+12-31 17:05:57.781  4554  4554 I SURFT   : barY 2599.1409
+12-31 17:05:57.783  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:05:57.783  4554  4554 I SURFT   : mic 1019 2234
+12-31 17:05:58.163  4554  4554 I SURFT   : barY 2604.4375
+12-31 17:05:58.165  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:05:58.166  4554  4554 I SURFT   : mic 977 2234
+12-31 17:06:07.386  4554  4554 I SURFT   : LOG TAP Live › · (299,2076)
+12-31 17:06:12.647  4554  4554 I SURFT   : LOG TAP Live › · (90,2030)
+12-31 17:06:17.235  4554  4554 I SURFT   : LOG TAP Live › · (299,2076)
+12-31 17:06:20.596  4554  4554 I SURFT   : LOG TAP Live › · (160,2030)
+12-31 17:06:26.648  4554  4554 I SURFT   : LOG TAP Live › · (299,2076)
+12-31 17:06:30.174  4554  4554 I SURFT   : LOG TAP Live › · (920,230)
+12-31 17:06:35.690  4554  4554 I SURFT   : LOG TAP Live › · (644,812)
+12-31 17:06:35.759  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:06:35.759  4554  4554 I SURFT   : mic 977 2234
+12-31 17:06:38.538  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:06:38.538  4554  4554 I SURFT   : mic 977 2234
+12-31 17:06:40.738  4554  4554 I SURFT   : LOG TAP Live › · (696,2238)
+12-31 17:06:40.782  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:06:40.782  4554  4554 I SURFT   : mic 977 2234
+12-31 17:06:40.783  4554  4554 I SURFT   : barY 2604.4375
+12-31 17:06:45.988  4554  4554 I SURFT   : LOG KEY BACK · Live
+12-31 17:06:46.661  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:06:46.664  4554  4554 I SURFT   : mic 977 2234
+12-31 17:06:46.665  4554  4554 I SURFT   : barY 2604.4375
+12-31 17:06:48.252  4554  4554 I SURFT   : LOG TAP Live › · (450,235)
+12-31 17:06:48.360  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:06:48.363  4554  4554 I SURFT   : mic 977 2234
+12-31 17:06:58.004  4554  4554 I SURFT   : cmd gfreeze
+12-31 17:07:05.952  4554  4554 I SURFT   : LOG TAP Live › · (437,1506)
+12-31 17:07:14.426  4554  4554 I SURFT   : LOG TAP Live › · (300,1500)
+12-31 17:07:17.731  4554  4554 I SURFT   : LOG KEY BACK · Live
+12-31 17:07:20.015  4554  4554 I SURFT   : LOG KEY BACK · Live
+12-31 17:07:20.805  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:07:20.805  4554  4554 I SURFT   : mic 977 2234
+12-31 17:07:24.632  4554  4554 I SURFT   : cmd callring
+12-31 17:07:24.710  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:07:24.710  4554  4554 I SURFT   : mic 977 2234
+12-31 17:07:24.942  4554  4554 I SURFT   : LOG APP to background
+12-31 17:07:24.973  4554  4554 I SURFT   : barY 2604.4375
+12-31 17:07:24.977  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:07:24.977  4554  4554 I SURFT   : mic 977 2234
+12-31 17:07:25.256  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:07:25.256  4554  4554 I SURFT   : mic 977 2234
+12-31 17:07:25.744  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:07:25.744  4554  4554 I SURFT   : mic 977 2234
+12-31 17:07:32.532  4554  4554 I SURFT   : cmd callon
+12-31 17:07:40.643  4554  4554 I SURFT   : cmd callend
+12-31 17:07:41.682  4554  4554 I SURFT   : LOG APP in front
+12-31 17:07:41.727  4554  4554 I SURFT   : barY 2604.4375
+12-31 17:07:41.727  4554  4554 I SURFT   : bar 2143 2337 ime=0 shrink=0
+12-31 17:07:41.728  4554  4554 I SURFT   : mic 977 2234
+12-31 17:07:43.906  4554  4554 I SURFT   : cmd tab0
