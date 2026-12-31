@@ -487,7 +487,10 @@ fun App(vm: AppViewModel = viewModel()) {
                 if (surf) SurfMeFan(vm)
                 // 0.9.82: Aiden comes out of his window when you can't choose (only Home, nothing open).
                 if (surf && profile != null) { val asking by VoiceAskBus.pending.collectAsState()
-                    GenieHost(vm, free = tab == 0 && stack.isEmpty() && !voiceOpen && asking == null) { m -> pendingDetailPlay.value = m.id; open(m) } }
+                    GenieHost(vm, free = tab == 0 && stack.isEmpty() && !voiceOpen && asking == null) { m -> pendingDetailPlay.value = m.id; open(m) }
+                    // 0.9.85 (extras): a shake on Home starts one film; two of you swipe the same films on one phone.
+                    SurpriseShake(vm, active = tab == 0 && stack.isEmpty() && !voiceOpen) { m -> pendingDetailPlay.value = m.id; open(m) }
+                    PickTogetherLayer(vm) { m -> pendingDetailPlay.value = m.id; open(m) } }
                 val bellTogether by BellNav.together.collectAsState()
                 LaunchedEffect(bellTogether) { if (bellTogether) { BellNav.together.value = false; stack.add(Screen.Together()) } }
                 surfPanels?.let { SurfPanelHost(it) }

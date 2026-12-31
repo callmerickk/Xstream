@@ -970,6 +970,10 @@ fun PlayerScreen(
     /** Sleep timer: stops at this time (elapsed realtime), or at the end of this video. */
     var sleepAt by remember { mutableStateOf<Long?>(null) }
     var sleepEnd by remember { mutableStateOf(false) }
+    // 0.9.85 (Bedtime mode, an extra): darker over the last ten minutes, then it stops and says good night.
+    var bedtime by remember { mutableStateOf(false) }
+    var bedDim by remember { mutableFloatStateOf(0f) }
+    var goodNight by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         PipState.playerOpen = true
@@ -3504,6 +3508,7 @@ fun PlayerScreen(
         if (at == null && !sleepEnd) return@LaunchedEffect
         while (true) {
             val left = if (sleepEnd) (curDur() - curPos()).coerceAtLeast(0L) else at!! - SystemClock.elapsedRealtime()
+            if (bedtime) bedDim = ((600_000L - left) / 600_000f).coerceIn(0f, 1f) * 0.62f
             if (left <= 30_000) {
                 if (!usingVlc) player.volume = (left / 30_000f).coerceIn(0f, 1f)
                 if (left <= 300) break
@@ -3513,6 +3518,7 @@ fun PlayerScreen(
         pauseNow()
         if (!usingVlc) player.volume = 1f
         sleepAt = null; sleepEnd = false
+        if (bedtime) { bedtime = false; bedDim = 0f; goodNight = true } else
         Snack.show("Sleep timer: paused. Sleep well!")
     }
     // Paused: the info screen appears after 6 s without any touch (a touch on the controls, › included, starts the 6 s again).
@@ -6113,6 +6119,15 @@ fun PlayerScreen(
                 LaunchedEffect(poke) { delay(2500); if (locked) controls = false }
             }
 
+            // 0.9.85 (Bedtime mode): the picture gets darker towards the end; afterwards a quiet good night.
+            val dimA by animateFloatAsState(bedDim, tween(5_000), label = "bedDim")
+            if (dimA > 0.01f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dimA)))
+            if (goodNight) Box(Modifier.fillMaxSize().background(Color(0xF505060F)).pointerInput(Unit) { detectTapGestures { goodNight = false } }, Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Good night.", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("The next episode waits for you.", Modifier.padding(top = 8.dp), fontSize = 16.sp, color = Color(0xB3FFFFFF))
+                }
+            }
             // Info screen while paused. 0.9.8 (wt2): completely off while in a room.
             AnimatedVisibility(
                 showInfo && !(Feature.wt2 && roomCode != null), Modifier.fillMaxSize(),
@@ -6629,9 +6644,12 @@ fun PlayerScreen(
                         "sleep" -> {
                             val mins = listOf(0, 15, 30, 45, 60)
                             val cur = sleepAt?.let { ((it - SystemClock.elapsedRealtime()) / 60_000L).toInt() }
+                            val bedOk = remember { Extras.on(ctx, "bedtime") }
                             OptionList(mins.map { m -> (if (m == 0) "Off" else "$m minutes") to (if (m == 0) sleepAt == null && !sleepEnd else false) } +
-                                listOf("End of this video" to sleepEnd)) { i ->
-                                if (i < mins.size) {
+                                listOf("End of this video" to (sleepEnd && !bedtime)) + (if (bedOk) listOf("Bedtime: darker, then stop after this episode" to bedtime) else emptyList())) { i ->
+                                bedtime = false; bedDim = 0f
+                                if (i > mins.size) { sleepAt = null; sleepEnd = true; bedtime = true; Snack.show("Bedtime: it gets darker and stops at the end of this episode") }
+                                else if (i < mins.size) {
                                     sleepEnd = false
                                     sleepAt = if (mins[i] == 0) null else SystemClock.elapsedRealtime() + mins[i] * 60_000L
                                     Snack.show(if (mins[i] == 0) "Sleep timer off" else "Pausing in ${mins[i]} minutes (the sound fades out first)")

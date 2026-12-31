@@ -331,6 +331,7 @@ private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
                             GenieBig("Ask me three things", true) { step = Step.Time; say("How much time do you have?") }
                             GenieBig("This or that") { duel = films.shuffled().take(6); round = 0; step = Step.Duel; say("Which one more?") }
                             GenieBig("Surprise me") { ringFast = true; step = Step.Spin; say("Tell me when.") }
+                            if (remember { Extras.on(ctx, "pick") }) GenieBig("Pick together") { leave { PickTogether.open.value = true } }   // 0.9.85 (an extra)
                         }
                         Step.Time -> GenieOrbs(Times) { time = it; step = Step.Mood; say("What should it do to you?") }
                         Step.Mood -> GenieOrbs(Moods) { mood = it; step = Step.Who; say("Who's watching?") }
