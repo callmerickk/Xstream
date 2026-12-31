@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="name">Xconnect phone control</string>
-    <string name="about">Lets a friend you allowed tap and scroll on this phone during an Xconnect call, only while you share your screen. A red sign with Stop is always shown. Bank and payment apps, passwords and the lock screen stay covered. While nobody controls the phone, it does nothing and reads nothing.</string>
-</resources>

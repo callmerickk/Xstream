@@ -1,7 +1,0 @@
-package kotlinx.coroutines.test
-import kotlinx.coroutines.*
-import kotlinx.coroutines.internal.*
-import kotlin.coroutines.CoroutineContext
-@OptIn(InternalCoroutinesApi::class) class MF:MainDispatcherFactory{ override val loadPriority=1; override fun createDispatcher(all:List<MainDispatcherFactory>):MainCoroutineDispatcher=D }
-@OptIn(InternalCoroutinesApi::class) object D:MainCoroutineDispatcher(){ lateinit var d:CoroutineDispatcher; override val immediate get()=this; override fun dispatch(c:CoroutineContext,b:Runnable)=d.dispatch(c,b) }
-fun setMain0(x:CoroutineDispatcher){ D.d=x }

@@ -1,0 +1,14 @@
+name: voice samples
+on: {push: {branches: [voice-test]}}
+permissions: {contents: write}
+jobs:
+  v:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q supertonic soundfile numpy && sudo apt-get install -y -q ffmpeg >/dev/null
+      - run: python v.py 2>&1 | tee log.txt
+      - run: |
+          mkdir -p o; for f in *.wav; do ffmpeg -loglevel error -y -i $f -ac 1 -ar 24000 -b:a 40k o/${f%.wav}.mp3; done; cp log.txt o/
+          git config user.name ci; git config user.email ci@x; git checkout -q --orphan voice-out; git rm -rq --cached .; git add -f o; git commit -qm out; git push -q -f origin voice-out
