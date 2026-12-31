@@ -21,6 +21,10 @@ class XpressStore(ctx: Context, profileId: String) {
         /** "Not interested": ids of videos and channels. */
         val hidden: List<String> = emptyList())
     private val file = File(File(ctx.filesDir, "xpress").apply { mkdirs() }, profileId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+    /** 0.9.82: the last Home page, shown at once the next time (on weak internet it was big grey boxes for long). */
+    private val homeFile = File(File(ctx.filesDir, "xpress"), profileId.replace(Regex("[^A-Za-z0-9_-]"), "_") + "-home.json")
+    fun savedHome(): List<XpItem> = runCatching { Api.json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(XpItem.serializer()), homeFile.readText()) }.getOrDefault(emptyList())
+    fun saveHome(l: List<XpItem>) { runCatching { val t = File(homeFile.path + ".tmp"); t.writeText(Api.json.encodeToString(kotlinx.serialization.builtins.ListSerializer(XpItem.serializer()), l.take(40))); if (!t.renameTo(homeFile)) { homeFile.delete(); t.renameTo(homeFile) } } }
     private val start = runCatching { Api.json.decodeFromString(Data.serializer(), file.readText()) }.getOrDefault(Data())
     val seen = MutableStateFlow(start.seen)
     val asked = MutableStateFlow(start.asked)

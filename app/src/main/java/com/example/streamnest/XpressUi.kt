@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -93,6 +95,8 @@ internal class Feed(private val scope: CoroutineScope, private val first: suspen
     var loading by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     var loaded by mutableStateOf(false); private set
+    /** 0.9.82: the last saved page is showing until the new one comes. */
+    private var seeded = false
     private var next: String? = null
     private var emptyPages = 0
     private var job: kotlinx.coroutines.Job? = null
@@ -105,7 +109,9 @@ internal class Feed(private val scope: CoroutineScope, private val first: suspen
             val p = first()
             loading = false
             if (p == null) { failed = true; return@launch }
-            items = p.items; next = p.next; title = p.title; avatar = p.avatar; sorts = p.sorts; loaded = true; emptyPages = 0
+            // The saved page stays when you already scroll in it; otherwise the new one takes its place.
+            if (!seeded || list.firstVisibleItemIndex <= 1) items = p.items
+            seeded = false; next = p.next; title = p.title; avatar = p.avatar; sorts = p.sorts; loaded = true; emptyPages = 0
         }
     }
     fun more() {
@@ -128,6 +134,10 @@ internal class Feed(private val scope: CoroutineScope, private val first: suspen
     suspend fun refresh() { job?.cancel(); loading = false; reload(); job?.join(); if (failed && items.isNotEmpty()) { failed = false; Snack.show("Couldn't load. Check your internet.") } else list.scrollToItem(0) }
     fun insertAfter(id: String?, v: XpItem) { val l = items.filter { it.id != v.id }; val i = l.indexOfFirst { it.id == id }; items = l.take(i + 1) + v + l.drop(i + 1) }
     fun fill(list: List<XpItem>, name: String) { items = list; title = name; loaded = true }
+    /** 0.9.82: the last saved page, shown at once; the new one is still asked for. */
+    fun seed(list: List<XpItem>) { if (items.isEmpty() && list.isNotEmpty()) { items = list; seeded = true } }
+    /** "Try again" while it still loads: asks once more from the start. */
+    fun again() { job?.cancel(); loading = false; reload() }
 }
 
 internal sealed interface XpRoute {
@@ -298,10 +308,11 @@ internal class XpState(ctx: android.content.Context, val scope: CoroutineScope, 
     fun go(p: XpRoute) { if (pages.lastOrNull() != p) pages.add(p); big = false; full = false }
     fun watchedChannels(): List<String> = store.seen.value.map { it.item.channel }.filter { it.isNotBlank() }.distinct()
 
-    fun home(topic: String): Feed = if (topic == "All") feed("home", moreOf = { t -> if (t.startsWith("mix|")) XpressApi.mix(t.substringAfter('|').toInt(), watchedChannels(), turn) else XpressApi.more(t) }) {
+    fun home(topic: String): Feed = if (topic == "All") feeds["home"] ?: feed("home", moreOf = { t -> if (t.startsWith("mix|")) XpressApi.mix(t.substringAfter('|').toInt(), watchedChannels(), turn) else XpressApi.more(t) }) {
         // Signed in: the account's own Home. If YouTube sends nothing, the mix.
-        (if (MusicAccount.activeCookie() != null) XpressApi.browse("FEwhat_to_watch")?.takeIf { it.items.isNotEmpty() } else null) ?: XpressApi.mix(0, watchedChannels(), turn)
-    } else feed("topic:$topic") { if (topic == "Live") XpressApi.search("live now", XpressApi.LIVE) else XpressApi.weekTop(topic.lowercase()) }
+        ((if (MusicAccount.activeCookie() != null) XpressApi.browse("FEwhat_to_watch")?.takeIf { it.items.isNotEmpty() } else null) ?: XpressApi.mix(0, watchedChannels(), turn))
+            ?.also { p -> if (p.items.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.saveHome(p.items) } }
+    }.also { f -> feedScope.launch { val l = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.savedHome() }; f.seed(l) } } else feed("topic:$topic") { if (topic == "Live") XpressApi.search("live now", XpressApi.LIVE) else XpressApi.weekTop(topic.lowercase()) }
 }
 
 // ───────────── the app ─────────────
@@ -530,7 +541,13 @@ private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: Str
         }
         when {
             f.failed && rows.isEmpty() -> item { Message("Couldn't load this page.", "Try again") { f.reload() } }
-            f.loading && rows.isEmpty() -> items(4) { Skeleton() }
+            f.loading && rows.isEmpty() -> {
+                // 0.9.82: a soft light moves over the empty boxes; after 6 s one line with Try again.
+                item(key = "slow") { var late by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { delay(6_000); late = true }
+                    androidx.compose.animation.AnimatedVisibility(late) { Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Slow internet, still trying.", Modifier.weight(1f), fontSize = 14.sp, color = XpSub); XpPill("Try again", false) { f.again() } } } }
+                items(4) { Skeleton() }
+            }
             f.loading || (f.hasMore && rows.isNotEmpty()) -> item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { XpWait(28.dp) } }
             f.loaded && rows.isEmpty() && f.items.isEmpty() && empty.isNotEmpty() -> item { Message(empty) }
         }
@@ -554,17 +571,26 @@ internal fun XpPill(text: String, strong: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun Skeleton() {
+    val light = xpLight()
     Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole))
+        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole).xpShine(light))
         Row(Modifier.padding(12.dp)) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(XpHole))
+            Box(Modifier.size(38.dp).clip(CircleShape).background(XpHole).xpShine(light))
             Column(Modifier.padding(start = 12.dp)) {
-                Box(Modifier.fillMaxWidth(0.9f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(XpHole))
-                Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.55f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(XpHole))
+                Box(Modifier.fillMaxWidth(0.9f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(XpHole).xpShine(light))
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth(0.55f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(XpHole).xpShine(light))
             }
         }
     }
 }
+
+/** 0.9.82: a soft light that moves over a box while it loads (no blur, one value for the whole screen). */
+@Composable
+internal fun xpLight(): androidx.compose.runtime.State<Float> = androidx.compose.animation.core.rememberInfiniteTransition(label = "xpLight").animateFloat(-0.4f, 1.4f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1_400, easing = androidx.compose.animation.core.LinearEasing)), label = "xpLight")
+internal fun Modifier.xpShine(at: androidx.compose.runtime.State<Float>): Modifier = this.then(Modifier.drawWithContent {
+    drawContent(); val x = at.value * size.width; val w = size.width * 0.45f
+    drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, Color(0x16FFFFFF), Color.Transparent), startX = x - w, endX = x + w))
+})
 
 @Composable
 internal fun Thumb(st: XpState?, v: XpItem, modifier: Modifier) {
@@ -676,7 +702,7 @@ private fun HomeTab(st: XpState) {
                 FeedList(st, f, hide = hide) {
                     Column {
                         Spacer(Modifier.height(6.dp))   // never empty: the list must start at the deck, also when it arrives later
-                        if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 66.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole))
+                        if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 66.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole).xpShine(xpLight()))
                         val near by remember(f) { derivedStateOf { f.list.firstVisibleItemIndex == 0 && f.list.firstVisibleItemScrollOffset < 380 } }
                         if (front.isNotEmpty()) XpDeck(front, st.deckAt, { st.deckAt = it }, active = near && !st.big && !st.pip && st.hold.item == null && st.panel.key == null, onOpen = { st.open(it) },
                             onHold = { v, s -> st.hold.show(v, s, 24.dp) }, hold = st.hold, poster = { Thumb(st, it, Modifier.fillMaxSize()) }) { FrontWords(st, it, going) }
