@@ -63,7 +63,7 @@ def run(g,pose,fr=0.):
         if not male:   # nails
             pass
         sl=[f for f in ff if max(along[i] for i in f)<.97]; wd=np.interp(along,[-1.2,0,.6,.9,1],[.13,.16,.17,.13,.06] if male else [.09,.09,.08,.06,.04])
-        o=sub(sl,vv+N*wd[:,None],'slv'+sd,cloth,None,0); objs.append(o)
+        o=sub(sl,vv+N*wd[:,None],'slv'+sd,cloth,None,0); objs.append(o); o.hide_render=bool(g['A'].get('bare'))
         s=o.modifiers.new('sm','SMOOTH'); s.iterations=5; s.factor=.5; s=o.modifiers.new('so','SOLIDIFY'); s.thickness=.07; s.offset=1; s=o.modifiers.new('su','SUBSURF'); s.render_levels=2; s.levels=0
         tx=bpy.data.textures.new('wr','CLOUDS'); tx.noise_scale=.34; s=o.modifiers.new('d','DISPLACE'); s.texture=tx; s.strength=.05; s.mid_level=.5; s.texture_coords='GLOBAL'
         # the cuff
@@ -92,6 +92,8 @@ def run(g,pose,fr=0.):
         E_=np.array([k*1.62,4.30,1.0]); arm(sd,E_+nz(np.array([k*(.03+math.sin(an)*.55),1,.28]))*2.02,dirn,(k*-.10,-.05,1),(k*.55,-1,.1),[(.05,.05,.05),(-.32,-.18,-.10),(-.36,-.18,-.1),(-.34,-.18,-.1),(-.28,-.18,-.1)],thumb=(0,k*-.35,0),spread=.30)
     if pose=='hi':      # waves inside the window: the elbow stays in front of the chest
         an=.42*math.sin(fr*2*math.pi); d=np.array([-.10-math.sin(an)*.9,math.cos(an),.05]); arm('R',np.array([-1.28-math.sin(an)*.42,6.02,1.75]),d,(.10,-.05,1),(-.3,-1,.25),[(.05,.05,.05),(-.32,-.18,-.10),(-.36,-.18,-.1),(-.34,-.18,-.1),(-.28,-.18,-.1)],thumb=(0,.35,0),spread=.30)
+    if g['A'].get('bare'):
+        pass
     if pose=='kiss0':
         arm('R',(-.72,5.72,2.05) if male else (-.66,5.78,1.98),(.60,.80,-.42),(.25,.30,-1),(-1,-.9,.1),[(.1,.1,.1),(-.05,.05,.05),(-.05,.05,.05),(-.03,.05,.05),(0,.08,.05)],spread=.05)
     if pose=='kiss1':

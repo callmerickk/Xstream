@@ -18,13 +18,15 @@ EX={'neutral':{'mouth-corner-puller':.6},'smile':({'mouth-corner-puller':1.25,'m
 EX['down']={'mouth-corner-puller':.75,'eye-left-closure':(.13 if male else .40),'eye-right-closure':(.13 if male else .40)}
 EX['kiss']={'mouth-pursing':.95,'mouth-open':.04,'eye-left-closure':.95,'eye-right-closure':.95}
 EX['push']={'mouth-parling':.9,'mouth-corner-puller':.55,'mouth-open':.03,'eye-left-closure':.42,'eye-right-closure':.42,'eyebrows-left-down':.6,'eyebrows-right-down':.6}
+EX['ouch']={'mouth-parling':.75,'mouth-open':.12,'eye-left-closure':1.,'eye-right-closure':1.,'eyebrows-left-down':.8,'eyebrows-right-down':.8,'eyebrows-left-inner-up':.5,'eyebrows-right-inner-up':.5}
+EX['tired']={'mouth-open':.22,'mouth-pursing':.35,'eye-left-closure':.45,'eye-right-closure':.45,'eyebrows-left-inner-up':.7,'eyebrows-right-inner-up':.7}
 EX['wow']={'mouth-open':.34,'mouth-corner-puller':.7,'eyebrows-left-up':.5,'eyebrows-right-up':.5}
 if expr=='down': OP_=0
 EX['blink']={**EX['smile'],'eye-left-closure':1.,'eye-right-closure':1.}
 EX=EX[expr]
 B0=V.copy()
 OP=.85 if male else .22
-if expr not in('blink','down','kiss','push'): EX={**EX,'eye-left-opened-up':EX.get('eye-left-opened-up',0)+OP,'eye-right-opened-up':EX.get('eye-right-opened-up',0)+OP}
+if expr not in('blink','down','kiss','push','ouch','tired'): EX={**EX,'eye-left-opened-up':EX.get('eye-left-opened-up',0)+OP,'eye-right-opened-up':EX.get('eye-right-opened-up',0)+OP}
 for k,w in EX.items():
     tg(V,'expression/units/caucasian/'+k,w)
 def ctr(n):
@@ -102,7 +104,9 @@ L=np.clip((lip[ids]-(.05 if male else .16))/(.25 if male else .16),0,1); mixc(L*
 L_skin=L
 if male: 
     bd=np.clip((ey-.62-bv[:,1])/.25,0,1)*np.clip((bv[:,1]-(ey-1.5))/.3,0,1)*np.clip((bv[:,2]-.45)/.4,0,1)*(1-L); mixc(bd*.16,np.array(srgb('#4a3a34')))
-body=mesh('body',bv,bf,2 if W>300 else 1,skin,col)
+PART=A.get('part','')
+_bf=[f for f in bf if (PART=='head' and min(bv[i][1] for i in f)>5.62 and max(abs(bv[i][0]) for i in f)<.80) or (PART=='body' and max(bv[i][1] for i in f)<6.12) or not PART]
+body=mesh('body',bv,_bf,2 if W>300 else 1,skin,col)
 fk=body.data.attributes.new('Frk','FLOAT','POINT'); fk.data.foreach_set('value',np.clip(sum(ga((sx*.26,ey-.27,ez+.12),(.33,.17,.6)) for sx in(-1,1))*.55,0,.6).astype('f'))
 # ---- eyes
 def eye(c,r,sx):
@@ -151,6 +155,9 @@ def hairmat(c,ro=.28,ra=.35,co=.0):
     if 'Random Roughness' in b.inputs: b.inputs['Random Roughness'].default_value=.2
     t.links.new(b.outputs[0],o.inputs[0]); return m
 import s2; s2.run(globals())
+if PART:
+    for o in list(C.objects):
+        if o.type in('MESH','CURVE','CURVES') and o.name!='body' and (('cl' in o)==(PART=='head')): o.hide_render=True
 if A.get('pose'):
     import arms; arms.run(globals(),A['pose'],float(A.get('fr',0)))
 # ---- light + camera

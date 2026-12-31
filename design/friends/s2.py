@@ -58,7 +58,9 @@ def run(g):
             for i,x in enumerate(pt): sp.points[i].co=P(x)+(1,); sp.points[i].radius=.5+.8*(i/(len(pt)-1) if ce[0]>0 else 1-i/(len(pt)-1))
             C.objects.link(bpy.data.objects.new('ln',cu)); cu.materials.append(lm)
     if ls: curves('lash',ls,.0030 if not male else .0036,hairmat('#0d0806',.3),.1)
-    clothes(ex,ey,N)
+    _b={o.name for o in C.objects}; clothes(ex,ey,N)
+    for o in C.objects:
+        if o.name not in _b: o['cl']=1
     global L_all; L_all=np.asarray(g['L_skin'])
     if HAIR: (aiden if male else june)(ex,ey,top)
     if male: glasses(ex,ey,ez)
