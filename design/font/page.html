@@ -1,0 +1,67 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Surf UI balloon font</title>
+<style>/*FONTS*/
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}:root{--h:#ff3d5a;--soft:#ffffffc4}
+html{background:#0b0a12;color:#fff;color-scheme:dark}body{min-height:100vh;font-family:var(--H),system-ui,sans-serif;font-weight:440;font-size:17px;line-height:1.45;overflow-x:hidden}
+main{max-width:460px;margin:0 auto;padding:0 18px 64px;position:relative}
+#sky{position:absolute;left:0;right:0;top:0;height:560px;overflow:hidden;transition:opacity .8s;background:linear-gradient(#1b2350,#4b3a78 38%,#b45a78 68%,#f0a276 88%,#0b0a12)}#sky.day{background:linear-gradient(#5db4ee,#a5d9f6 45%,#e6f3f6 72%,#cfe0dd 86%,#0b0a12)}
+#sky i{position:absolute;border-radius:50%;background:#fff;filter:blur(18px);opacity:.16;will-change:transform}#sky.day i{opacity:.75}
+#sky svg.hl{position:absolute;left:0;right:0;bottom:0;width:100%;height:150px}
+button,input{font:inherit;color:inherit;border:0;background:none}button{cursor:pointer}:focus-visible{outline:2.5px solid #fff;outline-offset:3px}
+.w{touch-action:pan-y;user-select:none;-webkit-user-select:none;font-family:var(--V);font-weight:620;line-height:1.38;letter-spacing:-.012em;text-align:center;cursor:default}
+.w .wd{display:inline-block;white-space:nowrap}.w .l{display:inline-block;position:relative;will-change:transform;transform-origin:50% 76%}
+.w svg{position:absolute;left:0;top:0;width:1em;height:1em;overflow:visible;pointer-events:none}.w svg path.s{fill:none;stroke:currentColor;stroke-width:.018;stroke-linecap:round;opacity:.85}.w svg .b{fill:var(--h)}.w svg .g{fill:none;stroke:#fff;stroke-width:.16;stroke-linecap:round;opacity:.75}
+#hero{position:relative;font-size:clamp(56px,17.5vw,80px);padding-top:92px;min-height:420px;text-shadow:0 2px 18px #0004}.dayon #hero{color:#111418;text-shadow:none}
+.pick{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#0b0a1299;border-radius:32px;padding:6px}.pick button{border-radius:26px;min-height:66px;font-size:30px;font-weight:640;transition:background .3s,color .3s}.pick [aria-pressed=true]{background:#fff;color:#16111d}
+.acts{position:relative;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:12px 0 8px}.acts button{min-height:48px;padding:0 20px;border-radius:24px;background:#ffffff24;font-weight:600}.dayon .acts button{background:#0b0a12b0}.acts button:active,.pick button:active,.pill:active{transform:scale(.96)}
+h2{font-size:25px;font-weight:620;line-height:1.3;margin:38px 0 12px;text-wrap:balance}p{color:var(--soft);text-wrap:pretty}
+#in{width:100%;height:58px;border-radius:29px;background:#ffffff1a;padding:0 24px;font-size:20px;box-shadow:inset 0 0 0 1px #ffffff2b}#in::placeholder{color:#ffffff94}#mine{font-size:46px;margin-top:18px;min-height:1.4em;overflow-wrap:anywhere}
+.scr{border-radius:34px;overflow:hidden;position:relative;background:#15131d;margin-bottom:14px}
+.film{height:320px;background:linear-gradient(#0000 34%,#0b0a12ee),radial-gradient(circle at 72% 28%,#ffe2b0 0 34px,#0000 36px),linear-gradient(#3c2c63,#a8485d 46%,#f09a5a 62%,#28344f 63%,#101726);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding:22px}.film .w{font-size:42px}.film p{color:#fff;margin-top:2px}
+.pill{display:inline-flex;align-items:center;height:54px;padding:0 36px;border-radius:27px;background:#fff;color:#16111d;font-weight:640;font-size:21px;margin-top:14px}
+.song{padding:30px 20px 34px;background:linear-gradient(150deg,#22306e,#5b2360 60%,#1a0f24);min-height:210px;display:grid;place-items:center}.song .w{font-size:37px}
+.chat{padding:22px 18px;display:flex;flex-direction:column;gap:10px;font-size:18px}.b_{max-width:80%;padding:11px 17px;border-radius:24px;background:#2a2734}.me{align-self:flex-end;background:#8a3042}
+.up{position:fixed;left:0;top:0;pointer-events:none;z-index:9}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><div id="sky"><i style="width:230px;height:70px;left:-30px;top:70px"></i><i style="width:290px;height:84px;left:44%;top:150px"></i><i style="width:200px;height:56px;left:14%;top:262px"></i><svg class="hl" viewBox="0 0 400 150" preserveAspectRatio="none"><path d="M0 74Q70 40 150 62T290 44Q350 40 400 84V150H0z" fill="#2a2a4a" opacity=".6"/><path d="M0 104Q90 74 190 96T400 92V150H0z" fill="#0b0a12"/></svg></div>
+<main><div id="hero" class="w" data-s="Drifting in the wind"></div>
+<div class="acts"><button id="blow">Blow</button><button id="again">Grow again</button><button id="day">Day</button></div>
+<div class="pick" id="pick"></div>
+<h2>Write something with i or j</h2><input id="in" maxlength="28" aria-label="Your words" placeholder="Your name, a film, anything" autocomplete="off"><div id="mine" class="w" data-s="Night in Paris"></div>
+<h2>In Xstream</h2>
+<div class="scr film"><div class="w" data-s="Midnight Ship"></div><p>2026, Drama, 1 h 58 min in Hindi</p><button class="pill">Play it</button></div>
+<div class="scr song"><div class="w" data-s="Tonight I find my light in you" data-sing></div></div>
+<div class="scr chat"><span class="b_">Is it still raining in Mumbai?</span><span class="b_ me">Just a little. Bring the big umbrella</span><span class="b_">Missing it already</span></div>
+<p>Hindi letters keep the phone's own font for now.</p></main><script>
+const M=/*M*/,$=(q,e=document)=>e.querySelector(q),$$=(q,e=document)=>[...e.querySelectorAll(q)],still=matchMedia('(prefers-reduced-motion:reduce)').matches,cl=(v,a,b)=>v<a?a:v>b?b:v,HP='M0 1Q-.42 .62-.74 .28Q-1.06-.08-1.04-.46Q-1.02-.98-.52-1Q-.16-1 0-.58Q.16-1 .52-1Q1.02-.98 1.04-.46Q1.06-.08 .74 .28Q.42 .62 0 1z';
+let F='brush',gust=0;const NS='http://www.w3.org/2000/svg',all=new Map(),mm=(c,w)=>{const m=M[F],k=(w-m.min)/(m.max-m.min),a=m[m.min][c],b=m[m.max][c],L=n=>a[n]+(b[n]-a[n])*k;return{sx:L('sx'),top:L('top'),cy:L('cy'),r:L('r')}};
+/* the wind: slow swells, the same for everything on the page */
+const wind=(T,x)=>still?0:Math.sin(T*.7-x*1.1)*.5+Math.sin(T*1.63-x*2.3)*.28+Math.sin(T*3.1-x*3.7)*.10+gust*Math.exp(-Math.pow((x-gx)*1.1,2));let gx=0;
+function make(el,text){el.innerHTML='';const L=[];el.setAttribute('aria-label',text);el.setAttribute('role','img');text.split(' ').forEach((wd,wi,ar)=>{const w=document.createElement('span');w.className='wd';w.ariaHidden='true';for(const c of wd){const s=document.createElement('span');s.className='l';s.textContent=c;const l={s,c,x:0,g:0,vg:0,w:0,vw:0,k:0,vk:0,lw:-1};if(c=='i'||c=='j'){const h=document.createElementNS(NS,'svg');h.setAttribute('viewBox','0 0 1 1');h.innerHTML=`<path class="s"/><g><path class="b" d="${HP}"/><path class="g" d="M-.72-.42Q-.68-.70-.44-.74"/></g>`;s.append(h);Object.assign(l,{h,st:h.firstChild,b:h.lastChild,bx:0,by:0,ux:0,uy:0,z:0,vz:0,cut:0})}w.append(s);L.push(l)}el.append(w);if(wi<ar.length-1)el.append(' ')});const o={el,L,t:0,p:null,sing:'sing'in el.dataset};all.set(el,o);grow(o);return o}
+/* letters grow out of the line like plants; then each heart is blown up and rises to the end of its string */
+function grow(o){o.t=0;o.geo=0;o.L.forEach((l,i)=>{l.at=.1+i*.055;l.g=still?1:0;l.vg=0;l.k=still?0:(i%2?14:-14);l.vk=0;if(l.h){l.zt=.35+o.L.length*.055+i*.05;l.z=still?1:0;l.vz=0;l.bx=0;l.by=still?-.2:0;l.ux=l.uy=0;l.cut=0}})}
+function geo(o){o.geo=1;o.fs=parseFloat(getComputedStyle(o.el).fontSize);o.L.forEach(l=>{const r=l.s.getBoundingClientRect();l.px=r.left+r.width/2;l.py=r.top+r.height*.5+scrollY;l.x=l.px/200})}
+function step(o,d,T){o.t+=d;if(!o.geo||o.t%1.5<d)geo(o);const cyc=o.t%8;
+ o.L.forEach((l,i)=>{const W=wind(T,l.x);let near=0,push=0;if(o.p){const dx=(l.px-o.p.x)/o.fs,dy=(l.py-scrollY-o.p.y)/o.fs;near=Math.exp(-(dx*dx*1.4+dy*dy*.8));push=cl(dx,-1,1)*Math.exp(-(dx*dx*.7+dy*dy*.6))}
+  let sung=1;if(o.sing&&!still){sung=cl((cyc-.9)*6-i,0,3)/3;near=Math.max(near,Math.sin(sung*Math.PI)*.9)}
+  const tg=still||o.t>l.at?1:0;l.vg+=((tg-l.g)*150-l.vg*13)*d;l.g+=l.vg*d;l.vw+=((near-l.w)*190-l.vw*14)*d;l.w+=l.vw*d;
+  l.vk+=((W*3.2+push*13-l.k)*120-l.vk*11)*d;l.k+=l.vk*d;
+  const m=M[F],wt=Math.round(cl(620+l.w*110,m.min,m.max)/6)*6,g=Math.max(0,l.g);if(wt!=l.lw){l.lw=wt;l.s.style.fontWeight=wt}
+  l.s.style.opacity=o.sing?.3+.7*sung:1;l.s.style.transform=`skewX(${-l.k}deg) scale(${.6+.4*Math.min(g,1.2)+l.w*.08},${g+l.w*.13})`;
+  if(l.h){const q=mm(l.c,wt),mid=.5*1.38+0,base=.69+(m.asc+m.desc)/2,sy=base-q.top,len=(q.cy-q.top)-q.r*.86;
+   const up=still||o.t>l.zt?1:0;l.vz+=((up-l.z)*130-l.vz*11)*d;l.z+=l.vz*d;const Ln=len*(1+near*.35)*Math.max(.02,l.z);
+   if(!still){const ax=W*1.5+push*9-l.ux*2.2,ay=-5.2+Math.sin(T*2.1+i)*.35-l.uy*2.2;l.ux+=ax*d;l.uy+=ay*d;l.bx+=l.ux*d;l.by+=l.uy*d;const D=Math.hypot(l.bx,l.by)||1e-4;if(D>Ln){const nx=l.bx/D,ny=l.by/D;l.bx=nx*Ln;l.by=ny*Ln;const v=l.ux*nx+l.uy*ny;if(v>0){l.ux-=v*nx;l.uy-=v*ny}}}else{l.bx=.02;l.by=-Ln}
+   const X=q.sx,Y=sy,ex=X+l.bx,ey=Y+l.by,an=Math.atan2(l.bx,-l.by)*57.3*.8,r=q.r*Math.max(0,l.z)*(1+near*.16),slack=Math.max(0,Ln-Math.hypot(l.bx,l.by));l.ex=ex;l.ey=ey;l.r=r;
+   l.st.setAttribute('d',`M${X} ${Y+.03}Q${X+l.bx*.35+slack*.7-l.ux*.05} ${Y+l.by*.5} ${ex} ${ey}`);l.st.style.opacity=l.z>.1?.85:0;l.b.setAttribute('transform',`translate(${ex} ${ey}) rotate(${an}) scale(${r*(1-l.uy*.02)} ${r*(1+l.uy*.02)}) translate(0 -1)`)}})}
+let last=0;function loop(n){const d=Math.min(.033,(n-last)/1000||.016),T=n/1000;last=n;gust*=Math.exp(-1.1*d);if(gust>.02)gx+=d*2.6;for(const o of all.values())if(o.vis)for(let i=0;i<3;i++)step(o,d/3,T);$$('#sky i').forEach((e,i)=>e.style.transform=`translateX(${Math.sin(T*.05+i*2)*40+gust*10}px)`);requestAnimationFrame(loop)}
+/* tapped: the string lets go, the balloon flies off, and a new one is blown up */
+function free(l,fs){if(still)return;const r=l.h.getBoundingClientRect(),z=fs*l.r*2.2,x=r.left+l.ex*fs,y=r.top+l.ey*fs-z/2,s=document.createElementNS(NS,'svg');s.setAttribute('class','up');s.setAttribute('viewBox','-1.1 -1.1 2.2 4.4');s.setAttribute('width',z);s.setAttribute('height',z*2);s.innerHTML=`<path d="${HP}" fill="#ff3d5a"/><path d="M-.72-.42Q-.68-.70-.44-.74" fill="none" stroke="#fff" stroke-width=".16" stroke-linecap="round" opacity=".75"/><path d="M0 1Q.5 1.8 0 2.4T.1 3.2" fill="none" stroke="#fff" stroke-width=".11" stroke-linecap="round" opacity=".8"/>`;document.body.append(s);const k=(Math.random()-.4)*160,P=(a,b,q)=>`translate(${x-z/2+a}px,${y-z/2+b}px) rotate(${q}deg)`;s.animate([{transform:P(0,0,0),opacity:1},{transform:P(k*.3+16,-90,14),offset:.25},{transform:P(k*.5-12,-210,-12),offset:.5},{transform:P(k+18,-360,12),opacity:1,offset:.78},{transform:P(k*1.3,-540,-6),opacity:0}],{duration:4200,easing:'cubic-bezier(.35,.1,.6,1)'}).onfinish=()=>s.remove();navigator.vibrate&&navigator.vibrate(10);l.z=0;l.vz=0;l.bx=l.by=l.ux=l.uy=0;const o=[...all.values()].find(o=>o.L.includes(l));l.zt=o.t+.7}
+function touch(el){let lx=0;const mv=e=>{const o=all.get(el);if(!o.p){geo(o);lx=e.clientX}o.p={x:e.clientX,y:e.clientY};const v=e.clientX-lx;lx=e.clientX;if(Math.abs(v)>9){o.L.forEach(l=>{l.vk+=cl(v*1.4,-60,60)*Math.exp(-Math.pow((l.px-e.clientX)/o.fs,2));if(l.h)l.ux+=cl(v*.02,-.7,.7)})}};
+ el.addEventListener('pointerdown',e=>{mv(e);const o=all.get(el);let b=null,bd=1e9;o.L.forEach(l=>{if(!l.h||l.z<.6)return;const r=l.h.getBoundingClientRect(),q=Math.hypot(r.left+l.ex*o.fs-e.clientX,r.top+(l.ey-l.r)*o.fs-e.clientY);if(q<bd){bd=q;b=l}});if(b&&bd<34)free(b,o.fs)});el.addEventListener('pointermove',mv);['pointerup','pointerleave','pointercancel'].forEach(t=>el.addEventListener(t,()=>all.get(el).p=null))}
+function font(k){F=k;const s=document.documentElement.style;s.setProperty('--V',k+'V');s.setProperty('--H',k+'H');$$('#pick button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==k));for(const o of all.values()){o.L.forEach(l=>l.lw=-1);grow(o)}}
+$('#pick').innerHTML=[['brush','Brush'],['pen','Pen in ink']].map(([k,n])=>`<button data-k="${k}" style="font-family:${k}H">${n}</button>`).join('');$$('#pick button').forEach(b=>b.onclick=()=>font(b.dataset.k));
+const io=new IntersectionObserver(es=>es.forEach(e=>{const o=all.get(e.target);o.vis=e.isIntersecting;if(e.isIntersecting&&!o.seen){o.seen=1;grow(o)}}),{threshold:.2});
+$$('.w').forEach(e=>{make(e,e.dataset.s);touch(e);io.observe(e)});font('brush');
+$('#blow').onclick=()=>{gust=3.4;gx=-1.2};$('#again').onclick=()=>grow(all.get($('#hero')));$('#day').onclick=e=>{const d=$('#sky').classList.toggle('day');document.body.classList.toggle('dayon',d);e.currentTarget.textContent=d?'Evening':'Day'};
+$('#in').oninput=e=>{const m=$('#mine'),v=e.target.value.trim()||'Night in Paris',old=all.get(m),n=old.txt||'',keep=v.startsWith(n)||n.startsWith(v),O=old.L,o=make(m,v);o.vis=1;o.seen=1;o.txt=v;if(keep)o.L.forEach((l,i)=>{l.at=0;if(O[i]&&O[i].c==l.c){for(const k of['g','vg','k','vk','bx','by','ux','uy','z','vz'])if(k in O[i])l[k]=O[i][k];l.zt=0}else l.zt=.3})};
+document.fonts.ready.then(()=>{for(const o of all.values())grow(o)});requestAnimationFrame(loop);
+</script></body></html>

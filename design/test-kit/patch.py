@@ -139,3 +139,22 @@ s=open(J+'Screens.kt').read(); s=s.replace('SurfTest.app = { c -> when { ','''Su
 s=open(J+'ActLog.kt').read(); import re
 m=re.search(r'fun add\(([^)]*)\)[^{=]*\{',s); print('ACT',m and m.group(0)); a=[x.split(':')[0].strip().split()[-1] for x in m.group(1).split(',')]
 s=s[:m.end()]+' android.util.Log.i("SURFT", "LOG $%s $%s");'%(a[0],a[1])+s[m.end():]; open(J+'ActLog.kt','w').write(s)
+
+import re as _r
+s=open(J+'FriendWindow.kt').read(); s=s.replace('private class WinBody','internal class WinBody',1).replace('private class WinBit','internal class WinBit',1)
+s=_r.sub(r'(val body = remember\(june\) \{ WinBody \{.*\} \})\n',r'\1; SurfTest.win = body\n',s,1); assert 'SurfTest.win' in s; open(J+'FriendWindow.kt','w').write(s)
+s=open(J+'SurfTest.kt').read(); s=s.replace('var voiceIn = false;','var voiceIn = false; internal var win: WinBody? = null;',1); open(J+'SurfTest.kt','w').write(s)
+s=open(J+'Screens.kt').read(); s=s.replace('c == "vin" ->','c.startsWith("win") -> SurfTest.win?.play(c.drop(3).toInt())\n             c == "pals" -> Social.friends.value = listOf(Person("u1", "Meera"), Person("u2", "Sam"))\n             c == "vin" ->',1); open(J+'Screens.kt','w').write(s)
+
+s=open(J+'Screens.kt').read(); s=s.replace('c == "vin" ->','c == "song" -> { SurfTune.set(vm.appContext, true); val l = (1..5).map { LiveServer.Track(id = "t$it", title = "Tone $it", artist = "Test") }; l.forEach { MusicPlayer.resolved[it.id] = "http://10.0.2.2:8077/${it.id}.wav" }; MusicPlayer.play(vm.appContext, l, 0) }\n             c == "nx" -> MusicPlayer.next()\n             c == "vin" ->',1)
+s=s.replace('SurfTest.app = { c -> when {','val scope0 = kotlinx.coroutines.MainScope(); SurfTest.app = { c -> when {',1); assert 'scope0' in s; open(J+'Screens.kt','w').write(s)
+s=open(J+'MusicLog.kt').read() if __import__('os').path.exists(J+'MusicLog.kt') else None
+import glob
+for f in glob.glob(J+'*.kt'):
+    x=open(f).read()
+    m=_r.search(r'object MusicLog\b[\s\S]*?fun add\((\w+): String[^)]*\)[^{=]*([{=])',x)
+    if m:
+        if m.group(2)=='{': x=x[:m.end()]+' android.util.Log.i("SURFT", "MUS $%s");'%m.group(1)+x[m.end():]; open(f,'w').write(x)
+        print('MUSLOG',f[-20:],m.group(2)); break
+
+s=open(J+'MusicFade.kt').read(); s=s.replace('live = this; main.addListener(this) }','live = this; main.addListener(this); h.post(object : Runnable { override fun run() { if (main.playWhenReady) android.util.Log.i("SURFT", "VOL ${main.currentMediaItem?.mediaId} v=${"%.2f".format(main.volume)} p=${main.currentPosition} ${main.isPlaying} | tail ${tail?.let { "v=${"%.2f".format(it.volume)} p=${it.currentPosition} ${it.isPlaying}" }}"); h.postDelayed(this, 100) } }) }',1); assert 'VOL' in s; open(J+'MusicFade.kt','w').write(s)

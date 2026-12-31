@@ -14,10 +14,11 @@ def run(g,pose,fr=0.):
     sk=json.load(open(D+'rigs/default.mhskel')); wt=json.load(open(D+'rigs/default_weights.mhw'))['weights']; J=lambda b,e='head':V[sk['joints'][sk['bones'][b][e]]].mean(0)
     cloth=bpy.data.materials['cloth']; objs=[]
     HS=.86 if male else .80
-    def arm(sd,T,H,PA,pole,curl,thumb=(0,0,0),spread=0):
+    def arm(sd,T,H,PA,pole,curl,thumb=(0,0,0),spread=0,elbow=None,palm=False):
         x='.'+sd; sg=1 if sd=='L' else -1
-        Sj,E0,W0=J('upperarm01'+x),J('lowerarm01'+x),J('wrist'+x); l1=np.linalg.norm(E0-Sj); l2=np.linalg.norm(W0-E0); T=np.array(T,float)
+        Sj,E0,W0=J('upperarm01'+x),J('lowerarm01'+x),J('wrist'+x); l1=np.linalg.norm(E0-Sj); l2=np.linalg.norm(W0-E0); T0=T; T=np.array(T,float)
         d=T-Sj; L=min(np.linalg.norm(d),(l1+l2)*.995); u=nz(d); T=Sj+u*L; a=(l1*l1-l2*l2+L*L)/(2*L); h=math.sqrt(max(l1*l1-a*a,0)); pl=np.array(pole,float); pl=nz(pl-u*(pl@u)); E=Sj+u*a+pl*h
+        if elbow is not None: E=np.array(elbow,float); T=E+nz(np.array(T0,float)-E)*l2
         h0=J('finger3-1'+x)-W0; tip=J('finger3-3'+x,'tail')-J('finger3-1'+x); p0=tip-nz(h0)*(tip@nz(h0)); RH=frame(H,PA)@frame(h0,p0).T*HS
         RU=a2b(E0-Sj,E-Sj); RL=a2b(W0-E0,T-E); ax=nz(T-E); q=RH@nz(h0+0*p0); y0=RL@nz(p0); y1=RH@nz(p0); y0=y0-ax*(y0@ax); y1=y1-ax*(y1@ax); tw=math.atan2(np.cross(y0,y1)@ax,y0@y1)
         X={}
@@ -56,13 +57,41 @@ def run(g,pose,fr=0.):
                 R,t=X[f'finger{f}-{s}']; c=R@J(f'finger{f}-{s}'+x)+t; kn=np.maximum(kn,np.exp(-(np.linalg.norm(vv-c,axis=1)/.13)**2))
             R,t=X[f'finger{f}-3']; c=R@J(f'finger{f}-3'+x,'tail')+t; kn=np.maximum(kn,.8*np.exp(-(np.linalg.norm(vv-c,axis=1)/.14)**2))
         red=np.array(srgb('#c26a52' if male else '#e08a78')); col=col*(1-.38*kn[:,None])+red*.38*kn[:,None]
+        if palm:
+            # the inside of the hand: two soft pads, pinker skin, and the lines
+            n1=np.clip(N@PP,0,1)*np.clip(hh,0,1); m1=J('finger1-1'+x); m1=X['finger1-1'][0]@m1+X['finger1-1'][1]; m5=hnd[0]@J('finger5-1'+x)+hnd[1]; m2=hnd[0]@J('finger2-1'+x)+hnd[1]
+            pads=[(T*.42+m1*.38+m2*.20,.20,.085),(T*.52+m5*.48,.20,.060),(m2*.5+m5*.5,.26,.03)]
+            for c,rd,am in pads: vv=vv+N*(am*HS*np.exp(-(np.linalg.norm(vv-c-PP*.12,axis=1)/(rd*HS*1.25))**2)*n1)[:,None]
+            c=(T+m2+m5)/3; hol=np.exp(-(np.linalg.norm(vv-c-PP*.1,axis=1)/(.17*HS))**2)*n1; vv=vv-N*(.035*hol)[:,None]
+            pk=np.array(srgb('#d9775c' if male else '#e88f82')); w=(n1**.7)[:,None]*(.20+.16*np.exp(-(np.linalg.norm(vv-c,axis=1)/.5)**4))[:,None]; col=col*(1-w)+pk*w
+            tips=np.zeros(len(vv))
+            for f in range(1,6): R,t=X[f'finger{f}-3']; q=R@J(f'finger{f}-3'+x,'tail')+t; tips=np.maximum(tips,np.exp(-(np.linalg.norm(vv-q,axis=1)/.15)**2)*n1)
+            col=col*(1-.3*tips[:,None])+pk*.3*tips[:,None]
         vis=[f for f in ff if max(along[i] for i in f)>.80]
         def sub(fs_,v,nm,m,c=None,sb=2):
             q=sorted({i for f in fs_ for i in f}); r={j:k for k,j in enumerate(q)}; return mesh(nm,v[q],[[r[i] for i in f] for f in fs_],sb,m,None if c is None else c[q])
         objs.append(sub(vis,vv,'hand'+sd,skin,col,3))
-        if not male:   # nails
-            pass
-        sl=[f for f in ff if max(along[i] for i in f)<.97]; wd=np.interp(along,[-1.2,0,.6,.9,1],[.13,.16,.17,.13,.06] if male else [.09,.09,.08,.06,.04])
+        if palm:
+            from mathutils.bvhtree import BVHTree
+            bpy.context.view_layer.update(); dg=bpy.context.evaluated_depsgraph_get(); ho=objs[-1]; bv=BVHTree.FromObject(ho,dg); lm,lb,_=mat('ln',Base_Color=c4('#a9563c' if male else '#c2685a'),Roughness=.7)
+            sd1=nz(m2-m5); Lh=np.linalg.norm((m2+m5)/2-T)
+            def line(pts,wd):
+                cu=bpy.data.curves.new('ln','CURVE'); cu.dimensions='3D'; cu.bevel_depth=wd; cu.bevel_resolution=2; q=[]
+                for i in range(25):      # through the points, on the skin
+                    u=i/24*(len(pts)-1); k=min(int(u),len(pts)-2); fu=u-k; p0,p1,p2,p3=[np.array(pts[min(max(j,0),len(pts)-1)],float) for j in(k-1,k,k+1,k+2)]
+                    p=.5*((2*p1)+(p2-p0)*fu+(2*p0-5*p1+4*p2-p3)*fu**2+(3*p1-p0-3*p2+p3)*fu**3); a=p+PP*1.0; h,_,_,_=bv.ray_cast(Vector(P(a)),Vector(P(-PP)))
+                    if h is not None: q.append(h)
+                if len(q)<3: return
+                sp=cu.splines.new('POLY'); sp.points.add(len(q)-1)
+                for i,h in enumerate(q): sp.points[i].co=(*h,1); sp.points[i].radius=.25+.75*math.sin(math.pi*(i+.3)/(len(q)-.4))
+                o=bpy.data.objects.new('ln',cu); C.objects.link(o); cu.materials.append(lm)
+            at=lambda a,b:T+HH*(Lh*a)+sd1*(np.linalg.norm(m2-m5)*b)      # a: wrist to knuckles, b: little finger to thumb side
+            W1=.011*HS
+            line([at(.80,-.62),at(.74,-.25),at(.80,.12),at(.98,.36)],W1); line([at(.52,-.50),at(.60,-.1),at(.72,.35),at(.74,.62)],W1); line([at(.76,.62),at(.60,.30),at(.36,.10),at(.12,.04)],W1*1.1)
+            for f in range(2,6):
+                for s_,k_ in((1,.30),(2,0),(3,0)):
+                    R,t=X[f'finger{f}-{s_}']; c0=R@J(f'finger{f}-{s_}'+x)+t; c1=R@J(f'finger{f}-{s_}'+x,'tail')+t; c0=c0+(c1-c0)*k_; wv=nz(np.cross(c1-c0,PP))*.062*HS*(1 if f<5 else .82); line([c0-wv,c0,c0+wv],W1*.62)
+        sl=[f for f in ff if max(along[i] for i in f)<.97 and (elbow is None or min(along[i] for i in f)>-.02)]; wd=np.interp(along,[-1.2,0,.6,.9,1],[.13,.16,.17,.13,.06] if male else [.09,.09,.08,.06,.04])
         o=sub(sl,vv+N*wd[:,None],'slv'+sd,cloth,None,0); objs.append(o); o.hide_render=bool(g['A'].get('bare'))
         s=o.modifiers.new('sm','SMOOTH'); s.iterations=5; s.factor=.5; s=o.modifiers.new('so','SOLIDIFY'); s.thickness=.07; s.offset=1; s=o.modifiers.new('su','SUBSURF'); s.render_levels=2; s.levels=0
         tx=bpy.data.textures.new('wr','CLOUDS'); tx.noise_scale=.34; s=o.modifiers.new('d','DISPLACE'); s.texture=tx; s.strength=.05; s.mid_level=.5; s.texture_coords='GLOBAL'
@@ -87,6 +116,9 @@ def run(g,pose,fr=0.):
         for i in(-1,1):
             bpy.ops.mesh.primitive_uv_sphere_add(radius=.066*sc,location=P(cc+R[:,0]*.17*sc+R[:,1]*.082*i*sc-R[:,2]*.02)); bpy.context.object.scale=(1,.5,1); bpy.context.object.data.materials.append(gl); bpy.ops.object.shade_smooth()
         return R
+    if pose=='fore':      # only the forearm, straight up, the inside of the hand to you; fr = how the wrist gives way
+        E1=np.array([0,4.55,2.4]); q=fr*.34
+        arm('R',E1+np.array([.0,1.,.02]),(math.sin(q)+.02,math.cos(q),.02),(0,.02,1),(0,-1,0),[(.05,.06,.05),(.10,.12,.08),(.07,.10,.08),(.10,.13,.09),(.16,.17,.10)],thumb=(0,.30,0),spread=.34,elbow=E1,palm=True)
     if pose=='wave':
         sd=A_=g['A'].get('sd','R'); k=-1 if sd=='R' else 1; an=.34*math.sin(fr*2*math.pi); dirn=np.array([k*(.16+math.sin(an)*.9),math.cos(an),.12])
         E_=np.array([k*1.62,4.30,1.0]); arm(sd,E_+nz(np.array([k*(.03+math.sin(an)*.55),1,.28]))*2.02,dirn,(k*-.10,-.05,1),(k*.55,-1,.1),[(.05,.05,.05),(-.32,-.18,-.10),(-.36,-.18,-.1),(-.34,-.18,-.1),(-.28,-.18,-.1)],thumb=(0,k*-.35,0),spread=.30)
