@@ -1,3 +1,14 @@
+Xstream 0.9.79
+
+• Aiden and June answer again, and faster: they ask Groq directly, and if it is busy or can't be reached, the next one answers.
+• They hear you with their own ear. Tap once when you are done talking.
+• June speaks with a woman's voice and Aiden with a man's, if your phone has one.
+• Ask from a film's page and they open on top of it, with your answer first.
+• If they can't answer, they say why: no internet, or the free answers are used up for a moment.
+• The screen stays on while a video plays: films, trailers, Xpress and music videos.
+
+---
+
 Xstream 0.9.78
 
 • Home: the big pictures stand in a fan you can swipe both ways, with the IMDb rating and the kind of film on each. The stack is still there: Settings, Home.

@@ -116,6 +116,7 @@ internal fun SurfVideoLayer(poster: Rect?, page: Rect?, isVideo: Boolean, art: S
     var shown by remember { mutableIntStateOf(SurfTune.SONG) }       // still drawn while it goes back into the poster
     if (view != SurfTune.SONG && shown != view) shown = view
     if (shown == SurfTune.SONG) return
+    KeepScreenOn()
     val ctx = LocalContext.current
     val act = remember(ctx) { generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull() }
     val scope = rememberCoroutineScope()

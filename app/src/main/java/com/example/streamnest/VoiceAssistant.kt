@@ -195,7 +195,10 @@ private var greetedThisSession = false
  */
 internal class XSession(private val ctx: Context, private val vm: AppViewModel, private val scope: CoroutineScope) {
     private val convo = XConversation(vm)
-    private val main = Handler(Looper.getMainLooper())
+    // Not held up behind the drawing of a busy page.
+    private val main = androidx.core.os.HandlerCompat.createAsync(Looper.getMainLooper())
+    /** Sentences on their way to the screen. */
+    private val coming = java.util.concurrent.atomic.AtomicInteger()
 
     val lines = mutableStateListOf<ChatLine>()
     var state by mutableStateOf(XState.Idle)
@@ -252,7 +255,8 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
     fun start() {
         alive = true
         tts = try {
-            TextToSpeech(ctx) { status -> main.post { onTtsInit(status) } }
+            // Google's engine knows women's and men's voices; the phone maker's own often has only one.
+            if (surfOn) TextToSpeech(ctx, { status -> main.post { onTtsInit(status) } }, "com.google.android.tts") else TextToSpeech(ctx) { status -> main.post { onTtsInit(status) } }
         } catch (e: Exception) { null }
         main.post { if (alive) { if (micGranted()) scheduleBegin() else requestMic() } }
     }
@@ -337,8 +341,12 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
 
     private fun micGranted() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    /** 0.9.79: our own ear (Surf UI). It is left for the phone's recogniser when it can't work. */
+    private var ear: Job? = null
+    private var earOff = false
+    private var earDone = false
     private fun dropRecognizer() {
-        token++
+        token++; ear?.cancel(); ear = null
         rec?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
         rec = null
     }
@@ -360,13 +368,21 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
         cancelAfter()
         stopSpeaking()
         if (!micGranted()) { state = XState.Idle; hint = "Tap to talk"; requestMic(); return }
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
-            if (surfOn && Friend.hub()) {
-                dropRecognizer(); handsFree = true; partial = ""; hint = ""; state = XState.Listening; val my = token
-                scope.launch { val t = Friend.hear { l -> if (my == token) level = l }; if (!stillListening(my)) return@launch
-                    if (t.isNullOrBlank()) { handsFree = false; state = XState.Idle; hint = if (t == null) "Voice input isn't available on this phone. Type instead." else "Tap to talk" } else handleUser(t, voice = true) }
-                return
+        if (surfOn && !earOff && Friend.hears(vm)) {
+            dropRecognizer(); handsFree = true; partial = ""; hint = ""; level = 0f; earDone = false; state = XState.Listening; val my = token
+            ear = scope.launch {
+                val t = Friend.hear(vm, { earDone }, { main.post { if (my == token) { level = 0f; partial = "\u2026" } } }) { l -> if (my == token) level = l }
+                if (!stillListening(my)) return@launch
+                ear = null; partial = ""
+                when {
+                    t == null -> { earOff = true; listen(); if (state == XState.Listening) hint = "Say that once more" }
+                    t.isBlank() -> onSilence(my)
+                    else -> { silentRetries = 0; handleUser(t, voice = true) }
+                }
             }
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
             state = XState.Idle; hint = "Voice input isn't available on this phone. Type instead."
             return
         }
@@ -411,7 +427,7 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
             silentRetries = 0
             dropRecognizer()
             handsFree = false
-            state = XState.Idle; hint = "Tap to talk"
+            state = XState.Idle; hint = if (surfOn) "I didn't hear anything. Tap to talk." else "Tap to talk"
         }
     }
 
@@ -486,17 +502,22 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
         addLine(true, q)
         state = XState.Thinking
         val my = ++seq
+        begun = true   // a question came first: no hello on top of the answer
         job = scope.launch {
+            if (surfOn) { var w = 0; while (voiceOut && tts != null && !ttsReady && w < 1_800) { delay(60); w += 60 } }
             // 0.9.73 (from Xstream): simple commands run at once, without waiting for the AI ("play Avengers", "open Loki",
             // "search Marvel", "my list").
             val quick = runCatching { quickCommand(q) }.getOrNull()
             val r = try {
-                quick ?: if (surfOn) convo.reply(q) { one -> main.post { if (alive && my == seq) sayPiece(humanize(one)) } } else convo.reply(q)
+                quick ?: if (surfOn) convo.reply(q) { one -> coming.incrementAndGet(); main.post { coming.decrementAndGet(); if (alive && my == seq) sayPiece(humanize(one)) } } else convo.reply(q)
             } catch (e: CancellationException) {
                 return@launch
             } catch (e: Exception) {
                 XResult("Sorry, something went wrong. Try again?", emptyList(), "", null, true)
             }
+            if (!alive || my != seq) return@launch
+            // A quick answer can be finished before its sentences got here: without them the turn never ended (0.9.78 stayed on your question).
+            while (coming.get() > 0) delay(8)
             if (!alive || my != seq) return@launch
             // Said already while it was written: what is left are its pictures, and what it asked the app to do.
             if (pieceLine >= 0L) {
@@ -667,10 +688,11 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
         val all: List<TtsVoice> = (try { t.voices?.toList() } catch (e: Exception) { null }) ?: emptyList()
         // 0.9.78, Surf UI: June has a woman's voice, Aiden a man's (or the one you picked for him).
         if (surfOn && (Friend.june() || (vm.store("aiVoice") == null && vm.store(if (hindi) "aiVoiceHi" else "aiVoiceEn") == null))) {
-            val v = Friend.voice(all, hindi, Friend.june())
+            val v = Friend.voice(all, hindi, Friend.june()) ?: if (Friend.june()) Friend.voice(all, !hindi, true) else null
+            ActLog.add("AI", "voice: ${v?.name ?: "none known of ${all.size}"} for ${aiName()}")
             if (v != null) { runCatching { t.setPitch(1f); t.setVoice(v) }; if (runCatching { t.voice?.name }.getOrNull() == v.name) { voiceIsHindi = null; return } }
             // No known voice of that kind: the phone's own, a little higher or lower.
-            runCatching { t.setPitch(if (Friend.june()) 1.16f else 0.86f) }
+            runCatching { t.setPitch(if (Friend.june()) 1.32f else 0.86f) }
         } else if (surfOn) runCatching { t.setPitch(1f) }
         // The voice you chose in Help & Settings › Integrations › Her voice — applied before every reply (and checked:
         // some engines only take a voice after its language is set first).
@@ -852,6 +874,11 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
         }
         when (state) {
             XState.Listening -> {
+                if (ear != null) {
+                    // The first tap = done talking, a second one = never mind.
+                    if (!earDone && partial.isEmpty()) earDone = true else { dropRecognizer(); handsFree = false; partial = ""; state = XState.Idle; hint = "Tap to talk" }
+                    return
+                }
                 val p = partial.trim()
                 dropRecognizer()
                 if (p.isNotEmpty()) handleUser(p, voice = true)

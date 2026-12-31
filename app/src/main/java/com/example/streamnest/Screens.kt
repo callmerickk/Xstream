@@ -483,9 +483,6 @@ fun App(vm: AppViewModel = viewModel()) {
                 if (surf) SurfMeFan(vm)
                 val bellTogether by BellNav.together.collectAsState()
                 LaunchedEffect(bellTogether) { if (bellTogether) { BellNav.together.value = false; stack.add(Screen.Together()) } }
-                // Voice search handed a request to the AI.
-                val voiceAsk by VoiceAskBus.pending.collectAsState()
-                voiceAsk?.let { said -> key(said) { VoiceAssistant(vm, onClose = { VoiceAskBus.pending.value = null }, onOpen = { VoiceAskBus.pending.value = null; open(it) }, firstAsk = said) } }
                 surfPanels?.let { SurfPanelHost(it) }
             }
             }   // LocalLiquidBackdrop
@@ -497,6 +494,9 @@ fun App(vm: AppViewModel = viewModel()) {
             key(m.id) { VoteCapsule(m, onVote = { v -> vm.vote(m, v) }, onDismiss = { voteFor = null }) }
         }
         // The AI card: over any screen (the wake word can call it during a movie). Playing a title leaves the player.
+        // A question from the search or a film's page. On top of that page too (it used to open behind it).
+        val voiceAsk by VoiceAskBus.pending.collectAsState()
+        if (profile != null) voiceAsk?.let { said -> key(said) { VoiceAssistant(vm, onClose = { VoiceAskBus.pending.value = null }, onOpen = { VoiceAskBus.pending.value = null; open(it) }, firstAsk = said) } }
         if (profile != null && voiceOpen) VoiceAssistant(vm, onClose = { voiceOpen = false; AiPlayerBus.unduck() }, onOpen = { m ->
             voiceOpen = false
             if (pendingDetailPlay.value != null) while (stack.lastOrNull() is Screen.Player) stack.removeAt(stack.lastIndex) else AiPlayerBus.unduck()

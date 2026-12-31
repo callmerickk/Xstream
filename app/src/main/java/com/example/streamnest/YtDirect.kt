@@ -777,6 +777,7 @@ fun DirectTrailer(
     // The movie is starting (player opened): the trailer stops downloading at once and keeps its last frame on screen,
     // so the internet is free for the movie.
     val hold by TrailerHold.on.collectAsState()
+    if (!BuildConfig.IS_TV) KeepScreenOn(!muted)
     LaunchedEffect(hold) { if (hold) { player.playWhenReady = false; player.stop() } }
     // Invisible over the backdrop until the first picture, then a 420 ms fade in (never a black box).
     val shown = remember(src) { androidx.compose.animation.core.Animatable(0f) }

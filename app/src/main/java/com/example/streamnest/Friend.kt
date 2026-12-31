@@ -42,12 +42,22 @@ object Friend {
     }
     fun forget(vm: AppViewModel, f: String) = vm.storePut("friend_facts", Api.json.encodeToString(facts(vm) - f))
 
-    // ── the hub: it keeps the keys, so none is needed in the app ──
-    private const val HUB = "https://130-210-108-240.sslip.io/api/xconnect/friend/"
+    // ── who answers: Groq directly (the key in Integrations), then our server, then another provider ──
+    // 0.9.79: the server was asked only at its own address, which some phone networks can't reach. The short address goes first.
+    private val HUBS = listOf(XcHub.INVITE + "/api/xc/friend/", XcHub.URL + "/api/xconnect/friend/")
+    @Volatile private var way = 0
     @Volatile private var hubBack = 0L   // not asked before this time
     fun hub() = Cloud.user.value != null && System.currentTimeMillis() >= hubBack
+    private val groq get() = AiProviders.first { it.id == "groq" }
+    private fun groqKey(vm: AppViewModel) = if (isOn(vm.texts.value["aiOn"] ?: "yes")) vm.aiKey(groq) else ""
+    fun ready(vm: AppViewModel) = groqKey(vm).isNotEmpty() || hub() || vm.aiReady()
+    /** Groq counts its free limit for each model: a used up one rests, the next one answers. */
+    private val rest = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun awake(m: String) = System.currentTimeMillis() >= (rest[m] ?: 0L)
+    /** Why nobody answered: "net", "limit", "key" or "". */
+    @Volatile var why = ""; private set
     private val http by lazy { Api.http.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build() }
-    private fun rest(code: Int) { hubBack = System.currentTimeMillis() + when (code) { 404, 501 -> 30 * 60_000L; 429 -> 60_000L; else -> 5 * 60_000L } }
+    private fun hubRests(code: Int) { hubBack = System.currentTimeMillis() + when (code) { 404, 501 -> 30 * 60_000L; 429, 503 -> 60_000L; else -> 2 * 60_000L } }
 
     /**
      * An answer that arrives piece by piece; [onText] gets everything so far. The hub first, then the key in Integrations.
@@ -60,12 +70,13 @@ object Friend {
             history.forEach { (q, a) -> addJsonObject { put("role", "user"); put("content", q) }; addJsonObject { put("role", "assistant"); put("content", a) } }
             addJsonObject { put("role", "user"); put("content", user) }
         }
-        suspend fun read(req: Request, who: String, piece: (JsonObject) -> String?): String? {
+        /** The text, or null; [refused] hears the answer's code when it is not 200. */
+        suspend fun read(req: Request, who: String, refused: (okhttp3.Response) -> Unit, piece: (JsonObject) -> String?): String? {
             val call = http.newCall(req); val out = StringBuilder(); var first = 0L
             val job = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { call.cancel() }
             try {
                 call.execute().use { r ->
-                    if (!r.isSuccessful) { ActLog.add("AI", "$who: ${r.code}"); if (who == "hub") rest(r.code); return null }
+                    if (!r.isSuccessful) { ActLog.add("AI", "$who: ${r.code}"); refused(r); return null }
                     val src = r.body?.source() ?: return null
                     while (true) {
                         currentCoroutineContext().ensureActive()
@@ -73,7 +84,7 @@ object Friend {
                         if (!line.startsWith("data:")) continue
                         val d = line.substring(5).trim(); if (d == "[DONE]") break
                         val o = runCatching { Api.json.parseToJsonElement(d).jsonObject }.getOrNull() ?: continue
-                        if (o["error"] != null) { if (out.isEmpty()) return null; break }
+                        if (o["error"] != null) { ActLog.add("AI", "$who: stopped in the middle"); if (out.isEmpty()) return null; break }
                         val p = piece(o) ?: continue
                         if (first == 0L) first = System.currentTimeMillis() - t0
                         out.append(p); onText(out.toString())
@@ -83,52 +94,91 @@ object Friend {
             ActLog.add("AI", "$who: first words after $first ms, all after ${System.currentTimeMillis() - t0} ms")
             return out.toString().takeIf { it.isNotBlank() }
         }
-        val json = "application/json".toMediaType()
-        if (hub()) try {
-            val token = Cloud.token()
-            if (token != null) read(Request.Builder().url(HUB + "chat").header("Authorization", "Bearer $token").post(buildJsonObject { talk(); put("max", 420) }.toString().toRequestBody(json)).build(), "hub") { it["t"]?.jsonPrimitive?.contentOrNull }?.let { return@withContext it }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { currentCoroutineContext().ensureActive(); rest(0); ActLog.add("AI", "hub: ${e.javaClass.simpleName}") }
-        val p = vm.aiProvider(); val key = vm.aiKey(p)
-        if (key.isEmpty() || !vm.aiReady()) return@withContext null
-        try {
-            val model = vm.aiModel(p)
+        val json = "application/json".toMediaType(); why = ""
+        fun failed(who: String, e: Exception) { if (why.isEmpty()) why = "net"; ActLog.add("AI", "$who: ${e.javaClass.simpleName}") }
+        suspend fun provider(p: AiProvider, key: String, model: String): String? = try {
             val body = buildJsonObject {
-                put("model", model); put("temperature", 0.7); put("stream", true); put("max_tokens", 1200)
+                put("model", model); put("temperature", 0.7); put("stream", true); put("max_tokens", 900)
                 if (p.id == "groq" && model.contains("gpt-oss")) put("reasoning_effort", "low")
                 talk()
             }
-            read(Request.Builder().url(p.url).header("Authorization", "Bearer $key").post(body.toString().toRequestBody(json)).build(), p.id) {
-                it["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("delta")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+            read(Request.Builder().url(p.url).header("Authorization", "Bearer $key").post(body.toString().toRequestBody(json)).build(), if (p.id == "groq") "groq ${model.substringAfterLast('/')}" else p.id, { r ->
+                why = when (r.code) { 429 -> "limit"; 401, 403 -> "key"; else -> why }
+                val wait = r.header("retry-after")?.toDoubleOrNull()?.times(1000)?.toLong() ?: 60_000L
+                rest[model] = System.currentTimeMillis() + when (r.code) { 429 -> wait.coerceIn(2_000L, 6 * 3600_000L); 401, 403 -> 10 * 60_000L; 400, 404 -> 30 * 60_000L; else -> 20_000L }
+            }) { it["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("delta")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { currentCoroutineContext().ensureActive(); failed(p.id, e); null }
+
+        // 1. Groq itself: the shortest way.
+        val gk = groqKey(vm)
+        if (gk.isNotEmpty()) for (m in listOf(vm.aiModel(groq), "openai/gpt-oss-120b", "openai/gpt-oss-20b").distinct()) {
+            if (!awake(m)) continue
+            provider(groq, gk, m)?.let { return@withContext it }
+            if (why == "net" || why == "key") break
+        }
+        // 2. Our server, with its own Groq accounts.
+        if (hub()) {
+            val token = Cloud.token()
+            if (token == null) ActLog.add("AI", "hub: no sign-in") else for (k in 0..1) {
+                val n = (way + k) % 2; var code = 0
+                val got = try {
+                    read(Request.Builder().url(HUBS[n] + "chat").header("Authorization", "Bearer $token").post(buildJsonObject { talk(); put("max", 420) }.toString().toRequestBody(json)).build(), if (n == 0) "hub" else "hub (own address)", { code = it.code }) { it["t"]?.jsonPrimitive?.contentOrNull }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { currentCoroutineContext().ensureActive(); failed("hub", e); null }
+                if (got != null) { way = n; return@withContext got }
+                if (code == 429 || code == 503) { why = "limit"; hubRests(code); break }
+                if (k == 1) hubRests(code)
             }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { currentCoroutineContext().ensureActive(); ActLog.add("AI", "${p.id}: ${e.javaClass.simpleName}"); null }
+        }
+        // 3. Another provider you chose in Integrations.
+        val p = vm.aiProvider(); val key = vm.aiKey(p)
+        if (p.id == "groq" || key.isEmpty() || !vm.aiReady()) null else provider(p, key, vm.aiModel(p))
     }
 
-    /** Hears with the hub (used when the phone has no speech service of its own). Stops by itself after a short silence. */
+    // ── hearing ──
+    fun hears(vm: AppViewModel) = (groqKey(vm).isNotEmpty() && awake(EAR)) || hub()
+    private const val EAR = "whisper-large-v3-turbo"
+
+    /**
+     * Records you until a short silence (or until [done] says you tapped) and writes down what you said.
+     * "" = nothing was said, null = this way doesn't work now (the phone's own recogniser is used then).
+     */
     @android.annotation.SuppressLint("MissingPermission")
-    suspend fun hear(level: (Float) -> Unit): String? = withContext(Dispatchers.IO) {
-        val token = (if (hub()) Cloud.token() else null) ?: return@withContext null
+    suspend fun hear(vm: AppViewModel, done: () -> Boolean, heard: () -> Unit, level: (Float) -> Unit): String? = withContext(Dispatchers.IO) {
         val rate = 16_000; val size = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(3200)
-        val rec = runCatching { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size * 2) }.getOrNull()?.takeIf { it.state == AudioRecord.STATE_INITIALIZED } ?: return@withContext null
+        val rec = runCatching { AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size * 2) }.getOrNull()?.takeIf { it.state == AudioRecord.STATE_INITIALIZED } ?: run { ActLog.add("AI", "ear: the mic did not open"); return@withContext null }
         val pcm = java.io.ByteArrayOutputStream()
         try {
-            rec.startRecording(); val b = ShortArray(800); var spoke = 0; var quiet = 0; var floor = 400f; var n = 0
+            rec.startRecording(); val b = ShortArray(800); var spoke = 0; var quiet = 0; var floor = 400f; var n = 0; var none = 0
             while (n < 20 * 15) {   // 15 seconds at most, 50 ms at a time
                 currentCoroutineContext().ensureActive()
-                val k = rec.read(b, 0, b.size); if (k <= 0) break; n++
+                val k = rec.read(b, 0, b.size); if (k <= 0) { ActLog.add("AI", "ear: the mic gave nothing ($k)"); return@withContext null }; n++; if (done()) break
                 var s = 0.0; for (i in 0 until k) { s += b[i] * b[i].toDouble(); pcm.write(b[i].toInt() and 0xFF); pcm.write((b[i].toInt() shr 8) and 0xFF) }
                 val loud = kotlin.math.sqrt(s / k).toFloat(); level((loud / 4000f).coerceIn(0f, 1f))
                 if (loud > floor * 2.6f + 220f) { spoke++; quiet = 0 } else { quiet++; floor = floor * 0.95f + loud * 0.05f }
+                if (loud < 1f) { if (++none == 30) { ActLog.add("AI", "ear: only silence from the mic, another app may hold it"); return@withContext null } } else none = 0
                 if (spoke > 5 && quiet > 14) break
                 if (spoke <= 5 && n > 20 * 6) return@withContext ""
             }
         } finally { runCatching { rec.stop() }; rec.release(); level(0f) }
-        val a = pcm.toByteArray(); val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        heard()
+        val a = pcm.toByteArray(); if (a.size < 8_000) return@withContext ""
+        val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         h.put("RIFF".toByteArray()).putInt(36 + a.size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16).put("data".toByteArray()).putInt(a.size)
-        runCatching {
-            http.newCall(Request.Builder().url(HUB + "hear").header("Authorization", "Bearer $token").post((h.array() + a).toRequestBody("audio/wav".toMediaType())).build()).execute().use { r ->
-                if (!r.isSuccessful) { rest(r.code); null } else Api.json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject["text"]?.jsonPrimitive?.contentOrNull?.trim()
+        val wav = h.array() + a; val t0 = System.currentTimeMillis()
+        suspend fun ask(who: String, req: Request, refused: (Int) -> Unit): String? = try {
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) { ActLog.add("AI", "ear $who: ${r.code}"); refused(r.code); null }
+                else Api.json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject["text"]?.jsonPrimitive?.contentOrNull?.trim()?.also { ActLog.add("AI", "ear $who: ${it.length} letters after ${System.currentTimeMillis() - t0} ms") }
             }
-        }.getOrNull()
+        } catch (e: Exception) { currentCoroutineContext().ensureActive(); ActLog.add("AI", "ear $who: ${e.javaClass.simpleName}"); null }
+        val gk = groqKey(vm)
+        if (gk.isNotEmpty() && awake(EAR)) ask("groq", Request.Builder().url("https://api.groq.com/openai/v1/audio/transcriptions").header("Authorization", "Bearer $gk").post(
+            okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM).addFormDataPart("model", EAR).addFormDataPart("temperature", "0").addFormDataPart("file", "a.wav", wav.toRequestBody("audio/wav".toMediaType())).build()).build()) { rest[EAR] = System.currentTimeMillis() + if (it == 429) 60_000L else 10 * 60_000L }?.let { return@withContext it }
+        val token = (if (hub()) Cloud.token() else null) ?: return@withContext null
+        for (k in 0..1) { val n = (way + k) % 2; var code = 0
+            ask("hub", Request.Builder().url(HUBS[n] + "hear").header("Authorization", "Bearer $token").post(wav.toRequestBody("audio/wav".toMediaType())).build()) { code = it }?.let { way = n; return@withContext it }
+            if (code == 429 || code == 503) break }
+        null
     }
 
     // ── voices: Google's own names say nothing, these are known ──

@@ -223,7 +223,7 @@ Answer in exactly this form, nothing before it: first the words you say aloud, a
         }
         // 0.9.78, Surf UI: spoken from the first sentence on, while the rest is still being written.
         var streamed: XTurn? = null
-        if (onSay != null && (vm.aiReady() || Friend.hub())) {
+        if (onSay != null && Friend.ready(vm)) {
             var told = 0
             fun tell(all: String, end: Boolean) {
                 val s = all.substringBefore("#").replace("\n", " ")
@@ -241,6 +241,12 @@ Answer in exactly this form, nothing before it: first the words you say aloud, a
                 val tail = raw.substringAfter('#', "")
                 streamed = (if (tail.contains('{')) parseXTurn(tail) else XTurn("", "none", "", emptyList())).copy(say = cleanSpoken(raw.substringBefore('#').ifBlank { "" }))
             }
+        }
+        // Surf UI has asked everyone already: say why, and still do what works without the AI.
+        if (onSay != null && streamed == null && Friend.why.isNotEmpty()) {
+            val off = offline(text, hint = false)
+            val say = when (Friend.why) { "limit" -> "My free answers are used up for a moment."; "key" -> "My Groq key isn't accepted. Check it in Integrations."; else -> "I can't reach the internet right now." }
+            return off.copy(say = if (off.items.isNotEmpty()) "$say Here's what I found on my own." else "$say Try again in a minute.", failed = true)
         }
         if (streamed == null && !vm.aiReady()) return offline(text, hint = !keyHintGiven).also { keyHintGiven = true }
 

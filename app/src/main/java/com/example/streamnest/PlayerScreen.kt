@@ -4993,6 +4993,7 @@ fun PlayerScreen(
     LaunchedEffect(playing) { if (!playing && firstFrame) { delay(800); saveNow() } }
     LaunchedEffect(saveSoon) { if (saveSoon > 0) { delay(1_500); saveNow() } }
     LaunchedEffect(creditsReached) { if (creditsReached) saveNow() }
+    KeepScreenOn()
     DisposableEffect(Unit) {
         val activity = ctx as Activity
         val ctrl = WindowCompat.getInsetsController(activity.window, activity.window.decorView)

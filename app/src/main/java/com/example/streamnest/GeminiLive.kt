@@ -56,7 +56,8 @@ object GeminiLiveDev {
     fun on(ctx: Context) = p(ctx).getBoolean("geminiLive", false)
     fun set(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("geminiLive", v).apply()
     /** Live voice for this AI card: developer, switched on, a Gemini key, phone. */
-    fun usable(ctx: Context, vm: AppViewModel): Boolean = !BuildConfig.IS_TV && Public.dev && on(ctx) &&
+    fun usable(ctx: Context, vm: AppViewModel): Boolean = !BuildConfig.IS_TV && !XcSurf.look &&   // Surf UI: Aiden and June answer with Groq
+         Public.dev && on(ctx) &&
         vm.aiKey(AiProviders.first { it.id == "gemini" }).isNotEmpty()
 }
 

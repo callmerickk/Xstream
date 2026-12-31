@@ -83,5 +83,5 @@ internal val film140 = listOf(
     },
 )
 
-private inline fun androidx.compose.ui.graphics.drawscope.DrawScope.clipPathOf(p: Path, block: () -> Unit) { drawContext.canvas.save(); drawContext.canvas.clipPath(p); block(); drawContext.canvas.restore() }
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageIn(i: androidx.compose.ui.graphics.ImageBitmap, r: Rect, a: Float) = drawImage(i, dstOffset = androidx.compose.ui.unit.IntOffset(r.left.toInt(), r.top.toInt()), dstSize = androidx.compose.ui.unit.IntSize(r.width.toInt(), r.height.toInt()), alpha = a)
+internal inline fun androidx.compose.ui.graphics.drawscope.DrawScope.clipPathOf(p: Path, block: () -> Unit) { drawContext.canvas.save(); drawContext.canvas.clipPath(p); block(); drawContext.canvas.restore() }
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageIn(i: androidx.compose.ui.graphics.ImageBitmap, r: Rect, a: Float) = drawImage(i, dstOffset = androidx.compose.ui.unit.IntOffset(r.left.toInt(), r.top.toInt()), dstSize = androidx.compose.ui.unit.IntSize(r.width.toInt(), r.height.toInt()), alpha = a)

@@ -349,6 +349,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
         }
     }
     val view = LocalView.current
+    KeepScreenOn(st.play.playing)
     LaunchedEffect(st.play.playing) { view.keepScreenOn = st.play.playing }
     // 0.9.78: leaving the page (another tab) never leaves the screen kept awake.
     DisposableEffect(view) { onDispose { view.keepScreenOn = false } }

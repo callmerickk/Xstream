@@ -460,7 +460,7 @@ internal fun DevCorner(vm: AppViewModel, onBack: () -> Unit) {
             }
         }
         item { DevFold("AI assistant", "Analyse logs, tune auto-play, design the AI's name — with the app's AI or by copy & paste", false) { subPage = "assistant" } }
-        if (!BuildConfig.IS_TV) item {
+        if (!BuildConfig.IS_TV && !XcSurf.look) item {
             // Gemini Live (developer only): the AI card talks in real time with Google's live voice (your Gemini key).
             val ctx = androidx.compose.ui.platform.LocalContext.current
             var on by remember { mutableStateOf(GeminiLiveDev.on(ctx)) }

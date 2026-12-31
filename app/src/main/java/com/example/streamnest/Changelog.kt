@@ -13,6 +13,14 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.79", "31 Dec 2026", "Aiden and June answer again", listOf(
+        "Aiden and June answer again, and faster: they ask Groq directly, and if it is busy or can't be reached, the next one answers.",
+        "They hear you with their own ear. Tap once when you are done talking.",
+        "June speaks with a woman's voice and Aiden with a man's, if your phone has one.",
+        "Ask from a film's page and they open on top of it, with your answer first.",
+        "If they can't answer, they say why: no internet, or the free answers are used up for a moment.",
+        "The screen stays on while a video plays: films, trailers, Xpress and music videos.",
+    )),
     Release("0.9.78", "31 Dec 2026", "Aiden and June, a new Home and film page", listOf(
         "Home: the big pictures stand in a fan you can swipe both ways, with the IMDb rating and the kind of film on each. The stack is still there: Settings, Home.",
         "Film page: the picture runs down to a curved edge with Play on it, then the story, rings for the ratings and the episodes as cards.",
@@ -1024,6 +1032,14 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.79", "31 Dec 2026", "Aiden and June answer again", listOf(
+        "Aiden and June answer again, and faster: they ask Groq directly, and if it is busy or can't be reached, the next one answers.",
+        "They hear you with their own ear. Tap once when you are done talking.",
+        "June speaks with a woman's voice and Aiden with a man's, if your phone has one.",
+        "Ask from a film's page and they open on top of it, with your answer first.",
+        "If they can't answer, they say why: no internet, or the free answers are used up for a moment.",
+        "The screen stays on while a video plays: films, trailers, Xpress and music videos.",
+    )),
     Release("0.9.77", "30 Dec 2026", "Surf UI: Xstream itself, logos, guide film", listOf(
         "SurfFrame.kt (SurfFilmFrame: page out of / into its picture on the AnimatedContent transition, pull to close, SurfRoom, SurfTop), SurfHome.kt (SurfDeck, SurfTen, SurfGoOn), SurfFilm.kt (page drawn from DetailScreen's own state), SurfMe.kt (Me, SurfSpin, moods), SurfEdge.kt (surfEdge + SurfPop edges)",
         "Surf.startWith (surf0977, once per profile), XcSurf s77; TourOverlay, QuickGuide, WhatsNewShowcase and FirstLook off when Surf.EVERYONE; SurfGuide.kt: GuideFilms.all, one film per version",
