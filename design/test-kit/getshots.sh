@@ -1,0 +1,1 @@
+cd /home/claude/xstream; git fetch -q --depth 1 origin surf-shots && rm -rf /home/claude/work/sh && mkdir /home/claude/work/sh && git archive FETCH_HEAD | tar x -C /home/claude/work/sh; find /home/claude/work/sh | head -70; cat /home/claude/work/sh/shots/icons.txt /home/claude/work/sh/shots/crash.txt | head -90
