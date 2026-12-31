@@ -810,7 +810,8 @@ fun SurfXpress(vm: AppViewModel, onExit: () -> Unit) {
         c?.addOnPictureInPictureModeChangedListener(l)
         onDispose { c?.removeOnPictureInPictureModeChangedListener(l); XpressPip.on.value = false; if (a != null && before != null) a.requestedOrientation = before }
     }
-    CompositionLocalProvider(LocalSurf provides true) { XpressApp(p?.id ?: "p1", p?.name ?: "You", vm, onExit = onExit) }
+    val go by XpressGo.video.collectAsState()   // 0.9.82: a video Aiden found
+    CompositionLocalProvider(LocalSurf provides true) { XpressApp(p?.id ?: "p1", p?.name ?: "You", vm, start = go, onStarted = { XpressGo.video.value = null }, onExit = onExit) }
 }
 
 /** Small tabs inside a panel: the white pill springs to the one you tap. */

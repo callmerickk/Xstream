@@ -19,7 +19,7 @@ import java.util.Locale
  */
 
 /** One parsed AI turn. */
-data class XTurn(val say: String, val action: String, val query: String, val titles: List<String>, val remember: String = "", val text: String = "", val time: String = "")
+data class XTurn(val say: String, val action: String, val query: String, val titles: List<String>, val remember: String = "", val text: String = "", val time: String = "", val songs: String = "")
 
 /** What the overlay shows / does after a turn. [open] = a title to open right after speaking. */
 data class XResult(val say: String, val items: List<Meta>, val rowTitle: String, val open: Meta?, val failed: Boolean = false,
@@ -30,7 +30,9 @@ data class XResult(val say: String, val items: List<Meta>, val rowTitle: String,
     /** 0.9.78, Surf UI: something done, shown as a card: "music", "plan", "auto", "recap", "know". */
     val card: String = "", val songs: List<YtmItem> = emptyList(),
     /** 0.9.80: a message they wrote for someone in Xconnect. */
-    val post: PostDraft? = null)
+    val post: PostDraft? = null,
+    /** 0.9.82: videos found for Xpress ("video" card), a tap opens one there. */
+    val videos: List<XpItem> = emptyList())
 
 /** "play dark season 2 episode 3" → ("dark", 2, 3); also "s2 e3", "season 2". */
 private val epAsk = Regex("\\s+(?:season|s)\\s*(\\d{1,2})(?:\\s*(?:,|and)?\\s*(?:episode|ep|e)\\s*(\\d{1,3}))?\\s*$")
@@ -72,8 +74,8 @@ fun parseXTurn(raw: String): XTurn {
             else -> null
         }
     }.orEmpty()
-    val action = str("action").lowercase().let { if (it in listOf("search", "recommend", "play", "open", "music", "plan", "auto", "recap", "know", "message")) it else "none" }
-    return XTurn(cleanSpoken(say), action, str("query"), titles, str("remember"), str("text"), str("time"))
+    val action = str("action").lowercase().let { if (it in listOf("search", "recommend", "play", "open", "music", "plan", "auto", "recap", "know", "message", "video")) it else "none" }
+    return XTurn(cleanSpoken(say), action, str("query"), titles, str("remember"), str("text"), str("time"), str("songs"))
 }
 
 /** What of a half-written answer is meant to be said (and whether that part is finished). Also when the model answers in the form for the app only. */
@@ -200,7 +202,7 @@ ${Social.friends.value.take(20).joinToString { it.name }.takeIf { it.isNotBlank(
 ${if (home.isNotEmpty()) "On Home: $home" else ""}
 ${if (past.isNotEmpty()) "They asked before: $past" else ""}
 Audio languages, best first: ${vm.qsLangs().joinToString()}
-${when (FriendCall.place) { "music" -> "They opened you in Music, so think of songs first."; "chat" -> "They opened you in Xconnect, so think of messages to friends first."; else -> "" }}
+${FriendApps.where(FriendCall.place)}
 
 How you talk:
 - Like a real friend in a voice call. One short sentence, two at most, under 18 words together. Only longer when they ask you to explain or tell something.
@@ -214,19 +216,18 @@ How you talk:
 - Don't make up facts, and never say something is done that the app hasn't done.
 
 Good answers:
-They: I'm bored. You: Same. This one's silly and only ninety minutes.
-They: rough day. You: Ugh, sorry. Want to talk, or just switch off with something warm?
-They: kuch mast dikha. You: Ye dekh, first scene mein hi hook kar legi.
-They: tell Meera I'm late. You: Wrote it. Have a look and tap send.
+${FriendApps.examples(FriendCall.place)}
 
 What the app can do (one action each time):
 none = just talking. recommend = show 4 to 8 real titles, as Title (Year). search = find by name, actor, genre or word, in "query". play = start one title now. open = show one title's page.
 music = play a song or a film's songs, what to search in "query". plan = watch something with a friend, title in "titles", friend in "query". auto = next episodes ready by themselves, "query" is on or off. recap = what happened so far in what they are watching, title in "titles", tell it in under 50 words, never further than they are. know = what you know about them.
+video = find videos for Xpress, what to search in "query".
+With recommend you may also fill "songs" with what to search for songs that fit, but only when they asked for songs too.
 message = write to a friend in Xconnect: friend in "query", the message in their own voice in "text", and "time" as yyyy-MM-ddTHH:mm if it should go later, else empty. If you don't know who or what, ask first with none.
 
 Write it exactly like this: the words you say, then a new line with ### and one JSON object. Never put the spoken words into the JSON.
 Same. This one's silly and only ninety minutes.
-###{"action":"recommend","query":"","titles":["Title (Year)"],"text":"","time":"","remember":"only a lasting fact they just told you about themselves, else empty"}
+###{"action":"recommend","query":"","titles":["Title (Year)"],"songs":"","text":"","time":"","remember":"only a lasting fact they just told you about themselves, else empty"}
 """.trim().replace(Regex("\n{3,}"), "\n\n")
     }
 
@@ -254,6 +255,8 @@ Same. This one's silly and only ninety minutes.
 
     /** Fast local path for "play Interstellar" / "open Dark" / "play Dark season 2 episode 3": no AI round-trip. */
     private suspend fun fastPath(text: String): XResult? {
+        // 0.9.82: in Music "play X" means a song, in Xpress a video.
+        FriendApps.quick(FriendCall.place, text.lowercase().trim().trimEnd('.', '!', '?'))?.let { return it }
         val m = Regex("^(please )?(play|open|start|put on|chalao|lagao)\\s+(.+)$").find(text.lowercase().trim().trimEnd('.', '!', '?')) ?: return null
         val verb = m.groupValues[2]
         var rest = m.groupValues[3].trim().removeSuffix(" please").removePrefix("the movie ").removePrefix("the series ").trim()
@@ -352,6 +355,7 @@ Same. This one's silly and only ninety minutes.
             }
             "auto" -> { vm.setText("friendNext", if (turn.query.contains("off", true)) "no" else "yes"); return XResult(turn.say, emptyList(), "", null, card = "auto") }
             "know" -> return XResult(turn.say, emptyList(), "", null, card = "know")
+            "video" -> { val v = FriendApps.videos(turn.query.ifBlank { text }); return XResult(turn.say.ifBlank { if (v.isEmpty()) "I couldn't find a video for that." else "Here you go." }, emptyList(), turn.query, null, card = if (v.isEmpty()) "" else "video", videos = v).also { memorize(text, it) } }
             "message" -> if (turn.text.isNotBlank()) return XResult(turn.say, emptyList(), "", null, card = "message", post = PostDraft(turn.query.trim(), turn.text.trim().take(1000), FriendPost.parseTime(turn.time)))
         }
         val items: List<Meta>
@@ -384,7 +388,9 @@ Same. This one's silly and only ninety minutes.
             }
             else -> items = emptyList()
         }
-        val result = XResult(turn.say.ifBlank { if (items.isNotEmpty()) "Here you go." else "Okay!" }, items, row, open, play = turn.action == "play" && open != null)
+        // 0.9.82: asked for both, films and the songs that fit them: posters plus a card that plays the songs.
+        val fit = if (turn.action == "recommend" && turn.songs.isNotBlank()) FriendApps.songs(turn.songs) else emptyList()
+        val result = XResult(turn.say.ifBlank { if (items.isNotEmpty()) "Here you go." else "Okay!" }, items, row, open, play = turn.action == "play" && open != null, card = if (fit.isEmpty()) "" else "fit", songs = fit)
         memorize(text, result, turn.titles)
         return result
     }

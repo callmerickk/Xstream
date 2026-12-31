@@ -184,7 +184,7 @@ object AiPlayerBus {
 
 internal enum class XState { Idle, Listening, Thinking, Speaking }
 
-internal class ChatLine(val id: Long, val user: Boolean, val text: String, val items: List<Meta> = emptyList(), val rowTitle: String = "", val card: String = "", val songs: List<YtmItem> = emptyList(), val post: PostDraft? = null)
+internal class ChatLine(val id: Long, val user: Boolean, val text: String, val items: List<Meta> = emptyList(), val rowTitle: String = "", val card: String = "", val songs: List<YtmItem> = emptyList(), val post: PostDraft? = null, val videos: List<XpItem> = emptyList())
 
 /** Kept for compatibility: X now says hello every time you open it. */
 private var greetedThisSession = false
@@ -533,7 +533,7 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
             if (pieceLine >= 0L) {
                 kotlinx.coroutines.yield()
                 val i = lines.indexOfFirst { it.id == pieceLine }
-                if (i >= 0) lines[i] = lines[i].let { ChatLine(it.id, false, it.text, r.items, r.rowTitle, r.card, r.songs, r.post) }
+                if (i >= 0) lines[i] = lines[i].let { ChatLine(it.id, false, it.text, r.items, r.rowTitle, r.card, r.songs, r.post, r.videos) }
                 did(r)
                 closeAfterSpeech = r.closeAfter; pendingOpen = r.open; pendingPlay = if (r.open != null && r.play) (r.episode ?: "") else null
                 more = false; pieceLine = -1L
@@ -543,7 +543,7 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
             // The bubble shows exactly the words the voice says (same text), so they can light up together.
             val say = humanize(r.say)
             val id = addLine(false, say, r.items, r.rowTitle)
-            if (r.card.isNotEmpty()) { val i = lines.lastIndex; lines[i] = ChatLine(id, false, say, r.items, r.rowTitle, r.card, r.songs, r.post) }
+            if (r.card.isNotEmpty()) { val i = lines.lastIndex; lines[i] = ChatLine(id, false, say, r.items, r.rowTitle, r.card, r.songs, r.post, r.videos) }
             did(r)
             closeAfterSpeech = r.closeAfter
             speak(id, say, r.open, if (r.play) (r.episode ?: "") else null)
@@ -576,6 +576,8 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
     /** "play / watch / start X", "open / show X", "search / find X", "my list": done locally, or null for the AI. */
     private suspend fun quickCommand(q: String): XResult? {
         val t = q.lowercase().trim().trimEnd('.', '!', '?')
+        // 0.9.82: in Music "play X" is a song, in Xpress a video (also without the AI).
+        FriendApps.quick(FriendCall.place, t)?.let { return it }
         Regex("^(?:please\\s+)?(play|watch|start|put on|chalao|chala do|lagao)\\s+(.+?)(?:\\s+(?:movie|film|series|show))?$").find(t)?.let { m ->
             val name = m.groupValues[2].trim().takeIf { it.length >= 2 && it !in setOf("something", "anything", "a movie", "a film") } ?: return null
             // Episodes, "next episode" and "something funny" are left to the AI (it knows seasons and moods).
@@ -616,7 +618,8 @@ internal class XSession(private val ctx: Context, private val vm: AppViewModel, 
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val part = when (hour) { in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; in 17..21 -> "Good evening"; else -> "Hey night owl" }
         val last = vm.progress.value.firstOrNull()?.title?.substringBefore("  S")?.takeIf { it.isNotBlank() }
-        val hello = if (Locale.getDefault().language == "hi") {
+        // 0.9.82: each app has its own hello (Music: songs, Xconnect: friends and messages, Xpress: videos).
+        val hello = FriendApps.hello(FriendCall.place, n, part, Locale.getDefault().language == "hi") ?: if (Locale.getDefault().language == "hi") {
             listOfNotNull(
                 "Hey$n! Aaj kya dekhne ka mood hai?",
                 "Hi$n! Movie ya series, kya chalega aaj?",

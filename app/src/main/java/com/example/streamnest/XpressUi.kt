@@ -1236,7 +1236,9 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
         // 0.9.81: ask Aiden (or June) what this video is about.
         if (FriendCall.host && !BuildConfig.IS_TV && XcSurf.look) {
             val title = info?.title?.ifEmpty { null } ?: v.title
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).press(0.97f) { VoiceAskBus.pending.value = "What is this video about: $title" }.clip(CircleShape).background(Color(0x1CFFFFFF)).border(1.dp, Color(0x21FFFFFF), CircleShape).padding(start = 7.dp, end = 18.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 0.9.82: with the channel and the description, so he can really answer; he knows he is in Xpress.
+            val ask = buildString { append("What is this video about: $title"); (info?.channel?.ifEmpty { null } ?: v.channel).takeIf { it.isNotBlank() }?.let { append("\nChannel: $it") }; info?.about?.takeIf { it.isNotBlank() }?.let { append("\nDescription: ${it.take(900)}") } }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).press(0.97f) { FriendCall.place = "xpress"; VoiceAskBus.pending.value = ask }.clip(CircleShape).background(Color(0x1CFFFFFF)).border(1.dp, Color(0x21FFFFFF), CircleShape).padding(start = 7.dp, end = 18.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 FriendFace(32.dp)
                 Text("Ask ${if (Friend.june()) "June" else "Aiden"}", Modifier.padding(start = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }

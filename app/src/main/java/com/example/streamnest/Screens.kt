@@ -503,6 +503,9 @@ fun App(vm: AppViewModel = viewModel()) {
         // The AI card: over any screen (the wake word can call it during a movie). Playing a title leaves the player.
         // A question from the search or a film's page. On top of that page too (it used to open behind it).
         val voiceAsk by VoiceAskBus.pending.collectAsState()
+        // 0.9.82: a video Aiden found opens in the Xpress tab.
+        val goVideo by XpressGo.video.collectAsState()
+        LaunchedEffect(goVideo) { if (goVideo != null && Surf.on(texts) && Feature.xpress) { voiceOpen = false; VoiceAskBus.pending.value = null; stack.clear(); tab = Surf.XPRESS } }
         val called by FriendCall.wants.collectAsState()
         LaunchedEffect(called) { if (called) { FriendCall.wants.value = false; voiceOpen = true } }
         DisposableEffect(profile != null) { FriendCall.host = profile != null; onDispose { FriendCall.host = false } }
