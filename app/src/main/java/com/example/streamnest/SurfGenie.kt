@@ -219,7 +219,7 @@ private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
         while (true) withFrameNanos { n++; val now = android.os.SystemClock.uptimeMillis(); ringA.floatValue += (now - last) / 1000f * speedNow; last = now
             if (!(small && n % 2 == 1)) clock.floatValue = (now - t0) / 1000f } }
     // Once he is out and talking, his light calms down: about a quarter, and it stops above his words.
-    val calm by androidx.compose.animation.core.animateFloatAsState(if (showOptions) 1f else 0f, androidx.compose.animation.core.tween(900), label = "calm")
+    val calm by androidx.compose.animation.core.animateFloatAsState(if (showOptions || said.isNotEmpty()) 1f else 0f, androidx.compose.animation.core.tween(600), label = "calm")   // calm before his words and buttons are there
     val bust = remember { android.graphics.Bitmap.createBitmap(320, 384, android.graphics.Bitmap.Config.ARGB_8888) }
     val bustImg = remember { bust.asImageBitmap() }
     val drawn = remember { arrayOf("-") }
@@ -239,7 +239,7 @@ private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
         val scene: androidx.compose.ui.graphics.drawscope.DrawScope.(Int) -> Unit = scene@{ part ->
             val t = clock.floatValue; val gv = g.value; val dp1 = density
             // Dark glowing ground (no blur: cheap on weak phones).
-            if (part == 0) drawRect(Color(0xF50A0716), alpha = ez(gv * 1.6f))   // 0.9.82 review: Home doesn't show through his words
+            if (part == 0) drawRect(Color(0xFF0A0716), alpha = ez(gv * 1.6f))   // 0.9.82 review: Home doesn't show through his words
             val glow = ez(gv * 1.4f)
             if (part == 0 && glow > 0.01f) {
                 val ax = W * (0.5f + 0.07f * sin(t * 0.55f)); val ay = H * (0.38f + 0.03f * cos(t * 0.4f))
@@ -398,6 +398,8 @@ private fun GenieOrbs(l: List<Pair<String, String>>, onPick: (String) -> Unit) {
 @Composable
 private fun GeniePoster(f: GenieFilm, wide: Dp, onClick: (() -> Unit)?) {
     Box(Modifier.width(wide).aspectRatio(146f / 200f).clip(RoundedCornerShape(24.dp)).background(Color(0x33FFFFFF)).then(if (onClick != null) Modifier.press(0.95f, onClick) else Modifier)) {
+        // The poster Home already showed comes at once (it is in memory); the sharper one goes over it when it is there.
+        f.meta.poster?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         AsyncImage(hiResArt(f.meta.poster ?: hdPoster(f.meta)), f.meta.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (onClick != null) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color(0xCC000000))))
