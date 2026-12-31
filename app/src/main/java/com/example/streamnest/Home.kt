@@ -1431,7 +1431,9 @@ private fun FloatingFilters(
             }
             Icon(Icons.Default.KeyboardArrowUp, "Back to top", Modifier.clip(CircleShape).clickable(onClick = onTop).padding(horizontal = 8.dp, vertical = 10.dp).size(24.dp))
         }
-        Box(Modifier.align(Alignment.CenterEnd).tourTarget("ai")) { if (Surf.on(vm.texts.collectAsStateWithLifecycle().value)) Box(Modifier.size(62.dp).wrapContentSize(Alignment.BottomEnd, unbounded = true)) { FriendWindow(Modifier.graphicsLayer { val v = hide.value; translationY = v * 210.dp.toPx(); alpha = if (v >= 0.999f) 0f else 1f - v; compositingStrategy = CompositingStrategy.ModulateAlpha }, onAi) } else AiOrbButton(vm, 52.dp, hide, onAi) }
+        Box(Modifier.align(Alignment.CenterEnd).tourTarget("ai")) { if (Surf.on(vm.texts.collectAsStateWithLifecycle().value)) Box(Modifier.size(62.dp).wrapContentSize(Alignment.BottomEnd, unbounded = true)) { FriendWindow(Modifier.graphicsLayer {
+            // 0.9.82: always there. Without the bar the window sits small in the corner; with the bar it is big and he wants out.
+            val v = hide.value; val z = 1f - 0.44f * v; scaleX = z; scaleY = z; translationY = v * 80.dp.toPx(); translationX = v * 4.dp.toPx(); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }, hide) { if (Genie.knock.value) Genie.come() else onAi() } } else AiOrbButton(vm, 52.dp, hide, onAi) }
         // AIDEN wakes up when the app opens: slides out of the button, says hello, and goes back to sleep.
         Box(Modifier.align(Alignment.CenterEnd).padding(end = 56.dp).offset(y = (-58).dp)) { AidenWake(vm, onAi) }
     }

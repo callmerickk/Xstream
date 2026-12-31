@@ -80,17 +80,17 @@ private val FriendParts = listOf("blink", "mbp", "fv", "ah", "eh", "oh", "grin",
 private fun partsOf(june: Boolean) = if (june) listOf(R.drawable.friend_j_blink, R.drawable.friend_j_mbp, R.drawable.friend_j_fv, R.drawable.friend_j_ah, R.drawable.friend_j_eh, R.drawable.friend_j_oh, R.drawable.friend_j_grin, R.drawable.friend_j_listen, R.drawable.friend_j_think)
     else listOf(R.drawable.friend_a_blink, R.drawable.friend_a_mbp, R.drawable.friend_a_fv, R.drawable.friend_a_ah, R.drawable.friend_a_eh, R.drawable.friend_a_oh, R.drawable.friend_a_grin, R.drawable.friend_a_listen, R.drawable.friend_a_think)
 
-private class FriendArt(val body: ImageBitmap, val parts: Map<String, ImageBitmap>)
+internal class FriendArt(val body: ImageBitmap, val parts: Map<String, ImageBitmap>)
 
 internal fun phoneIsSmall(ctx: android.content.Context): Boolean = (ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).let { it.isLowRamDevice || it.memoryClass <= 192 }
 
-private fun loadFriend(ctx: android.content.Context, june: Boolean): FriendArt? = runCatching {
+internal fun loadFriend(ctx: android.content.Context, june: Boolean): FriendArt? = runCatching {
     val o = android.graphics.BitmapFactory.Options().apply { inScaled = false; inSampleSize = if (phoneIsSmall(ctx)) 2 else 1 }
     fun pic(id: Int) = android.graphics.BitmapFactory.decodeResource(ctx.resources, id, o).apply { prepareToDraw() }.asImageBitmap()
     FriendArt(pic(if (june) R.drawable.friend_j_smile else R.drawable.friend_a_smile), partsOf(june).mapIndexed { i, r -> FriendParts[i] to pic(r) }.toMap())
 }.getOrNull()
 
-private fun friendGround(june: Boolean): Brush = if (june) Brush.linearGradient(listOf(Color(0xFFB03A86), Color(0xFF5A2A62), Color(0xFF1F8A9A))) else Brush.linearGradient(listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)))
+internal fun friendGround(june: Boolean): Brush = if (june) Brush.linearGradient(listOf(Color(0xFFB03A86), Color(0xFF5A2A62), Color(0xFF1F8A9A))) else Brush.linearGradient(listOf(Color(0xFF7A67B4), Color(0xFFA5718F), Color(0xFFCF9A72)))
 
 /** The small round face, wherever they speak up. */
 @Composable
@@ -176,7 +176,7 @@ private class FriendDoor(val at: Offset, val k: Float) : Shape {
 }
 
 /** Where the round button stands (their page grows out of it). */
-internal object FriendSpot { var at: Offset? = null }
+internal object FriendSpot { var at: Offset? = null; var look: () -> Unit = {} }
 
 /** 0.9.80: they are doing something when you open them (typing, reading, on a call), then look up at you. The hello waits for it. */
 internal object FriendBusy {
