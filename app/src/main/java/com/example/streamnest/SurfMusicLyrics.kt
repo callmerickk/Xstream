@@ -34,8 +34,11 @@ internal fun rememberSurfLines(t: LiveServer.Track?, vid: String?): SurfLines {
     var picks by remember(id) { mutableStateOf(id?.let { LyricsHub.cached(it) }) }
     LaunchedEffect(id) { if (picks == null && t != null) picks = LyricsHub.candidates(t, vid) }
     val which = id?.let { LyricsHub.choice[it] } ?: 0
-    val pick = picks?.let { it.getOrNull(which) ?: it.firstOrNull() }
     val mode = remember(id) { LyricsRoman.savedMode(ctx) }
+    // 0.9.82: Roman letters: a version the source already has in Latin letters is better written than any conversion.
+    val pick = picks?.let { l -> val p0 = l.getOrNull(which) ?: l.firstOrNull()
+        if (mode == "roman" && id != null && LyricsHub.choice[id] == null && p0 != null && LyricsRoman.scriptLabel(p0.lines.map { it.text }) != null)
+            l.firstOrNull { it.synced && LyricsRoman.scriptLabel(it.lines.map { x -> x.text }) == null && it.score >= p0.score - 0.15 } ?: p0 else p0 }
     val roman by produceState<List<String>?>(null, pick, mode) {
         val texts = pick?.lines?.map { it.text }
         value = if (mode == "roman" && !texts.isNullOrEmpty()) withContext(Dispatchers.IO) { LyricsRoman.lines((vid ?: "") + "#$which", texts) } else null

@@ -515,13 +515,16 @@ private fun SurfHero(slot: HeroSlot, songs: List<YtmItem>, onPlay: () -> Unit) {
     val a = rememberArrive(null, 0)
     val inf = rememberInfiniteTransition(label = "crate")
     val sway by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(9_000, easing = LinearEasing), RepeatMode.Restart), label = "sway")
-    Box(Modifier.padding(horizontal = 16.dp).padding(top = 6.dp).fillMaxWidth().height(214.dp).arrives(a).press(0.975f, onPlay).clip(RoundedCornerShape(30.dp))) {
+    BoxWithConstraints(Modifier.padding(horizontal = 16.dp).padding(top = 6.dp).fillMaxWidth().height(214.dp).arrives(a).press(0.975f, onPlay).clip(RoundedCornerShape(30.dp))) {
+        // 0.9.82: the words keep their own space on the left (they ran into the posters): the fan opens less far, the
+        // words stop where the last poster begins, the name takes two lines at most.
+        val words = (maxWidth - 214.dp).coerceAtLeast(128.dp)
         SurfMelt(songs.first().coverUrl(), dim = 0.55f)
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 26.dp).size(150.dp), Alignment.Center) {
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).size(150.dp), Alignment.Center) {
             songs.take(5).forEachIndexed { i, s ->
                 Box(Modifier.zIndex(5f - i).graphicsLayer {
                     val v = a.value; val w = sin(sway * 6.2832f + i * 0.7f)
-                    translationX = -i * 24.dp.toPx() * v; rotationZ = (-7f * i + w * 1.6f) * v; translationY = (i * 5f + w * 3f).dp.toPx()
+                    translationX = -i * 15.dp.toPx() * v; rotationZ = (-7f * i + w * 1.6f) * v; translationY = (i * 5f + w * 3f).dp.toPx()
                     val k = 1f - 0.09f * i; scaleX = k; scaleY = k; alpha = 1f - 0.16f * i
                 }.size(132.dp)) {
                     SurfCover(s.coverUrl(), s.title, artistOf(s), Tint, Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)), px = 544)
@@ -530,9 +533,9 @@ private fun SurfHero(slot: HeroSlot, songs: List<YtmItem>, onPlay: () -> Unit) {
             }
         }
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xA6000000), 0.62f to Color.Transparent)))
-        Column(Modifier.align(Alignment.BottomStart).padding(18.dp).fillMaxWidth(0.62f)) {
-            Text(slot.reason, fontSize = 13.sp, color = Color(0xD9FFFFFF), fontWeight = FontWeight.Medium)
-            Text(slot.title, fontSize = 27.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, color = Color.White)
+        Column(Modifier.align(Alignment.BottomStart).padding(18.dp).width(words)) {
+            Text(slot.reason, fontSize = 13.sp, color = Color(0xD9FFFFFF), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(slot.title, fontSize = 25.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(heroArtistLine(songs.map(::artistOf), 3), Modifier.padding(top = 3.dp), fontSize = 12.5.sp, lineHeight = 16.sp, color = Color(0xCCFFFFFF), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 12.dp).height(42.dp).clip(CircleShape).background(Color.White).padding(start = 13.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.PlayArrow, null, Modifier.size(24.dp), tint = Color.Black); Text("Play", Modifier.padding(start = 5.dp), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color.Black)

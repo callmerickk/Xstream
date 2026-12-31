@@ -69,45 +69,58 @@ object LyricsRoman {
 
     @RequiresApi(29)
     private fun convert(lines: List<String>): List<String> {
-        val deva = Transliterator.getInstance("Devanagari-Latin; Latin-ASCII")
+        // 0.9.82: Latin with its marks first, so the nasal sounds can be written as people write them; ASCII after that.
+        val deva = Transliterator.getInstance("Devanagari-Latin")
+        val guru = Transliterator.getInstance("Gurmukhi-Latin")
+        val ascii = Transliterator.getInstance("Latin-ASCII")
         val any = Transliterator.getInstance("Any-Latin; Latin-ASCII")
-        return lines.map { romanLine(it, deva, any) }
+        return lines.map { romanLine(it, deva, guru, ascii, any) }
     }
 
     private fun isNonLatinLetter(c: Char): Boolean =
         c.isLetter() && Character.UnicodeScript.of(c.code) != Character.UnicodeScript.LATIN
 
     private fun isDeva(c: Char) = c in '\u0900'..'\u097F'
+    private fun isGuru(c: Char) = c in '\u0A00'..'\u0A7F'
+    private val guruRun = Regex("[\\u0A01-\\u0A63\\u0A70-\\u0A75]+")
 
     @RequiresApi(29)
-    private fun romanLine(line: String, deva: Transliterator, any: Transliterator): String {
+    private fun romanLine(line: String, deva: Transliterator, guru: Transliterator, ascii: Transliterator, any: Transliterator): String {
         if (line.none(::isNonLatinLetter)) return line
         var s = line
-        val hindi = s.any(::isDeva)
-        if (hindi) {
-            // Danda marks are dropped; every Devanagari word is converted on its own (the silent-"a" rule is per word).
-            s = devaRun.replace(s.replace("\u0964", "").replace("\u0965", "")) { m -> hindiWord(m.value, deva) }
-        }
-        // Anything else that is not Latin (Gurmukhi, Tamil, Bengali, Urdu, Arabic ...).
-        if (s.any(::isNonLatinLetter)) s = any.transliterate(s)
+        val indic = s.any { isDeva(it) || isGuru(it) }
+        // Danda marks are dropped; every Hindi or Punjabi word is converted on its own (the silent-"a" rule is per word).
+        if (s.any(::isDeva)) s = devaRun.replace(s.replace("\u0964", "").replace("\u0965", "")) { m -> indicWord(m.value, deva, ascii, false) }
+        if (s.any(::isGuru)) s = guruRun.replace(s.replace("\u0964", "").replace("\u0965", "")) { m -> indicWord(m.value, guru, ascii, true) }
+        // Anything else that is not Latin (Tamil, Bengali, Urdu, Arabic ...).
+        if (s.any(::isNonLatinLetter)) s = joinVowels(any.transliterate(s))
         s = stripMarks(s)
-        if (hindi) s = capital(spaces.replace(s, " ").trim())
+        if (indic) s = capital(spaces.replace(s, " ").trim())
         return s
     }
 
+    /** "ha'e" → "haye", "di'e" → "diye": ICU's mark between two vowels; never a stray '. */
+    private fun joinVowels(s: String): String = Regex("([aeiouAEIOU])['\u02BC\u2019]([aeiouAEIOU])").replace(s) { m ->
+        val a = m.groupValues[1].lowercase(); m.groupValues[1] + (if (a == "a" || a == "i" || a == "e") "y" else "") + m.groupValues[2] }.replace(Regex("(?<=\\p{L})['\u02BC](?=\\p{L})"), "")
+
     @RequiresApi(29)
-    private fun hindiWord(raw: String, t: Transliterator): String {
-        val w = raw.filter { it != '\u200C' && it != '\u200D' }
+    private fun indicWord(raw: String, t: Transliterator, ascii: Transliterator, punjabi: Boolean): String {
+        var w = raw.filter { it != '\u200C' && it != '\u200D' }
         if (w.isEmpty()) return ""
-        var r = stripMarks(t.transliterate(w))
+        // Punjabi's addak doubles the next sound: written as that consonant with a virama in front of itself.
+        if (punjabi) w = Regex("\u0A71([\u0A15-\u0A39\u0A59-\u0A5E])").replace(w) { m -> m.groupValues[1] + "\u0A4D" + m.groupValues[1] }
+        var r = java.text.Normalizer.normalize(t.transliterate(w), java.text.Normalizer.Form.NFD)
+        // Nasal sounds (anusvara, chandrabindu, bindi, tippi): "n", but "m" before p, b and m (hain, main, tumhen, kamp).
+        r = Regex("(?:m\u0307|m\u0323|m\u0310|\u1E41|\u1E43|\u0303|n\u0310)(?=(.?))").replace(r) { m -> if (m.groupValues[1].lowercase().let { it == "p" || it == "b" || it == "m" }) "m" else "n" }
+        r = stripMarks(ascii.transliterate(r))
         // A word that ends on a consonant with no vowel sign loses ICU's added final "a" (तुम -> tum, दिल -> dil).
         // Ends with a vowel sign (मेरा, हो), a virama or a nasal mark: left as it is.
         val last = w.last()
-        val bareConsonant = last in '\u0915'..'\u0939' || last in '\u0958'..'\u095F' || last == '\u093C'
+        val bareConsonant = if (punjabi) last in '\u0A15'..'\u0A39' || last in '\u0A59'..'\u0A5E' || last == '\u0A3C' else last in '\u0915'..'\u0939' || last in '\u0958'..'\u095F' || last == '\u093C'
         if (bareConsonant && r.endsWith("a")) r = r.dropLast(1)
         r = r.replace("~", "").replace(".", "")
         r = aaEnd.replace(r, "a"); r = iiEnd.replace(r, "i"); r = uuEnd.replace(r, "u")
-        return r
+        return joinVowels(r)
     }
 
     private fun stripMarks(s: String): String =
