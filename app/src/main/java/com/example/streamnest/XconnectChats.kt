@@ -751,7 +751,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             Composer(
                 text = text, onText = { text = it.take(4000); if (editing == null) store.typing(chatId, it.isNotBlank()) }, reply = editing?.let { XcQuote("", "Editing your message", it.text) } ?: reply, onCancelReply = { if (editing != null) { editing = null; text = "" } else reply = null },
                 onSend = ::send,
-                onAttach = { if (panels != null) panels.show("xcClip", 316.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }) } else attach = true }, light = bub, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
+                onAttach = { if (panels != null) panels.show("xcClip", 438.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }, onRecent = { u -> if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else offer(u) }) } else attach = true }, light = bub, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
                 onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
                 voice = store.voiceNotes, editing = editing != null,
             ) { barPad ->

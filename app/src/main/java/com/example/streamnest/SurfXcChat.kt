@@ -24,6 +24,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -429,8 +430,9 @@ internal fun SurfName(chat: XcChat, status: String, playing: Boolean, light: Col
 // ───────────── what the paperclip opens ─────────────
 
 @Composable
-internal fun SurfAttach(panels: SurfPanels, onPhoto: () -> Unit, onCamera: () -> Unit, onSong: () -> Unit, onFilm: () -> Unit, onPoll: () -> Unit) {
+internal fun SurfAttach(panels: SurfPanels, onPhoto: () -> Unit, onCamera: () -> Unit, onSong: () -> Unit, onFilm: () -> Unit, onPoll: () -> Unit, onRecent: ((android.net.Uri) -> Unit)? = null) {
     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 22.dp, bottom = 20.dp)) {
+        if (onRecent != null) XcRecentStrip(onCamera = { panels.close(); onCamera() }) { u -> panels.close(); onRecent(u) }
         val l = listOf(Triple(Icons.Outlined.Image, "Photo", Color(0xFFB8435F)) to onPhoto, Triple(Icons.Outlined.PhotoCamera, "Camera", Color(0xFF6A5E70)) to onCamera, Triple(Icons.Outlined.MusicNote, "Song", Color(0xFF2F9F98)) to onSong,
             Triple(Icons.Outlined.Movie, "Film", Color(0xFFC4283A)) to onFilm, Triple(Icons.Outlined.BarChart, "Poll", Color(0xFFC98A1E)) to onPoll)
         l.chunked(3).forEachIndexed { r, row -> Row(Modifier.fillMaxWidth().padding(top = if (r > 0) 18.dp else 0.dp)) {
@@ -525,5 +527,51 @@ internal fun SurfQuick(muted: Boolean, group: Boolean, onCall: (Boolean) -> Unit
         if (!group) { b(Icons.Outlined.Call, "Call") { onCall(false) }; b(Icons.Outlined.Videocam, "Video") { onCall(true) } }
         b(Icons.Outlined.Search, "Search", go = onSearch)
         b(if (muted) Icons.Outlined.NotificationsOff else Icons.Outlined.Notifications, if (muted) "Muted" else "Mute", muted, onMute)
+    }
+}
+
+/** 0.9.83 (C6): your newest photos above the attach buttons, as in the preview. The photo permission is asked only when you
+ *  tap the first tile; without it the strip just offers that tile, and Photo and Camera work as before. */
+object XcRecent {
+    fun allowed(ctx: android.content.Context): Boolean {
+        fun has(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(ctx, p) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return if (android.os.Build.VERSION.SDK_INT >= 33) has(android.Manifest.permission.READ_MEDIA_IMAGES) || android.os.Build.VERSION.SDK_INT >= 34 && has("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+        else has(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+    val ask: Array<String> get() = when {
+        android.os.Build.VERSION.SDK_INT >= 34 -> arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+        android.os.Build.VERSION.SDK_INT >= 33 -> arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES)
+        else -> arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+    /** The newest [n] photos on the phone (only ids, read in the background). */
+    fun newest(ctx: android.content.Context, n: Int = 24): List<android.net.Uri> = runCatching {
+        val base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        ctx.contentResolver.query(base, arrayOf(android.provider.MediaStore.Images.Media._ID), null, null, "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
+            val out = ArrayList<android.net.Uri>(); while (c.moveToNext() && out.size < n) out += android.content.ContentUris.withAppendedId(base, c.getLong(0)); out
+        }.orEmpty()
+    }.getOrDefault(emptyList())
+}
+
+@Composable
+private fun XcRecentStrip(onCamera: () -> Unit, onPick: (android.net.Uri) -> Unit) {
+    val ctx = LocalContext.current
+    var ok by remember { mutableStateOf(XcRecent.allowed(ctx)) }
+    val photos by produceState(emptyList<android.net.Uri>(), ok) { if (ok) value = withContext(kotlinx.coroutines.Dispatchers.IO) { XcRecent.newest(ctx) } }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { ok = XcRecent.allowed(ctx) }
+    LazyRow(Modifier.fillMaxWidth().padding(bottom = 18.dp).clip(RoundedCornerShape(26.dp)), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item("cam") {
+            Box(Modifier.size(84.dp, 104.dp).clip(RoundedCornerShape(21.dp)).background(Color(0x1FFFFFFF)).xcPress(onCamera).semantics { contentDescription = "Camera" }, Alignment.Center) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(30.dp), tint = Color.White) }
+        }
+        if (!ok) item("ask") {
+            Column(Modifier.size(124.dp, 104.dp).clip(RoundedCornerShape(21.dp)).background(Color(0x1FFFFFFF)).xcPress { runCatching { ask.launch(XcRecent.ask) } }.padding(10.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.Image, null, Modifier.size(26.dp), tint = Color.White)
+                Text("Recent photos", Modifier.padding(top = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+            }
+        }
+        items(photos, key = { it.toString() }) { u ->
+            Box(Modifier.size(84.dp, 104.dp).clip(RoundedCornerShape(21.dp)).background(Color(0x14FFFFFF)).xcPress { onPick(u) }.semantics { contentDescription = "Send this photo" }) {
+                AsyncImage(coil.request.ImageRequest.Builder(ctx).data(u).size(252, 312).build(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
     }
 }
