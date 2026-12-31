@@ -519,6 +519,18 @@ fun UpdatePrompt() {
     }
     val i = info ?: return
     fun bg() { Updater.inBackground.value = true; if (Updater.progress.value == null) Updater.start(ctx, i); info = null }
+    // 0.9.84 (B1): Surf UI's own update page, with Home's posters going round the logo.
+    if (!BuildConfig.IS_TV) {
+        val vm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+        val texts by vm.texts.collectAsState()
+        if (Surf.on(texts)) {
+            val posters = remember { vm.shelves.value.flatMap { it.items }.mapNotNull { it.poster?.takeIf { p -> p.startsWith("http") } }.distinct().take(9) }
+            SurfUpdatePage(i, posters, onLater = { Updater.laterThisRun = true; Updater.laterAt = System.currentTimeMillis(); info = null }, onBackground = { bg() }) {
+                if (pillOn) { Updater.inBackground.value = false; Updater.start(ctx, i) } else Updater.start(ctx, i)
+            }
+            return
+        }
+    }
     UpdateDialog(i, onLater = { Updater.laterThisRun = true; Updater.laterAt = System.currentTimeMillis(); info = null }, onSkip = { Updater.skip(ctx, i); info = null },
         onBackground = { bg()
             if (!pillOn) android.widget.Toast.makeText(ctx, "Downloading in the background — the installer opens when it's done.", android.widget.Toast.LENGTH_LONG).show() }) {
