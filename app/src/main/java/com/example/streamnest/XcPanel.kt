@@ -152,7 +152,8 @@ internal object XcPins {
     val changed = kotlinx.coroutines.flow.MutableStateFlow(0)
     private fun prefs(ctx: android.content.Context) = ctx.getSharedPreferences("xc-pins", android.content.Context.MODE_PRIVATE)
     fun of(ctx: android.content.Context, chatId: String): String? = prefs(ctx).getString(chatId, null)
-    fun toggle(ctx: android.content.Context, chatId: String, messageId: String) {
-        val p = prefs(ctx); if (p.getString(chatId, null) == messageId) p.edit().remove(chatId).apply() else p.edit().putString(chatId, messageId).apply(); changed.value++
+    fun toggle(ctx: android.content.Context, chatId: String, messageId: String) = set(ctx, chatId, if (of(ctx, chatId) == messageId) null else messageId)
+    fun set(ctx: android.content.Context, chatId: String, messageId: String?) {
+        val p = prefs(ctx); if (messageId == null) p.edit().remove(chatId).apply() else p.edit().putString(chatId, messageId).apply(); changed.value++
     }
 }

@@ -639,6 +639,9 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     val nowList by XcNow.list.collectAsState()
     val messages = remember(allMessages, going) { if (going.isEmpty()) allMessages else allMessages.filter { it.id !in going } }
     val goingNow by rememberUpdatedState(going)
+    // 0.9.83 (C9): the pinned message: the newest pin the chat shares, else the one kept on this phone.
+    val pinTick by XcPins.changed.collectAsState()
+    val pinned = remember(messages, pinTick) { messages.filter { it.pinnedAt > 0L }.maxByOrNull { it.pinnedAt } ?: XcPins.of(ctx, chatId)?.let { id -> messages.firstOrNull { it.id == id } } }
     val lastHeld = remember { arrayOf("") }
     LaunchedEffect(going) { if (going.isNotEmpty()) { delay(5_000); store.deleteForAll(chatId, going); going = emptyList() } }
     LaunchedEffect(messages) { if (picked.any { p -> messages.none { it.id == p } }) picked = picked.filter { p -> messages.any { it.id == p } } }
@@ -807,6 +810,20 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                     Text(if (keyNews == "You") "  You signed in on another phone. Tap to allow it" else if (keyNews.startsWith("+")) "  ${keyNews.drop(1)} is new in this group. Tap to allow" else "  $keyNews has a new phone or reinstalled. Tap to allow it", fontSize = 14.sp, color = Color.White)
                 }
             }
+            // 0.9.83 (C9): the pinned bar at the top: a tap goes to the message, the cross lets it go.
+            AnimatedVisibility(pinned != null && picked.isEmpty() && !searching, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (keyNews.isNotEmpty()) 128.dp else 74.dp),
+                enter = fadeIn() + slideInVertically(spring(dampingRatio = 0.7f, stiffness = 380f)) { -it / 2 } + scaleIn(spring(dampingRatio = 0.7f, stiffness = 380f), 0.9f), exit = fadeOut() + slideOutVertically { -it / 2 }) {
+                val p = xcLast(pinned)
+                if (p != null) Row(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp)).then(if (look) Modifier.xcGlass(RoundedCornerShape(26.dp), Color(0xEB241B21)) else Modifier.background(XcBar))
+                    .clickable { val i = rows.indexOfFirst { ((it as? Pair<*, *>)?.first as? XcMessage)?.id == p.id }; if (i >= 0) scope.launch { list.animateScrollToItem(i + 1) } }.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.PushPin, null, Modifier.size(18.dp), tint = Color.White)
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text("Pinned", fontSize = 11.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = XcLights.of(chat).let { androidx.compose.ui.graphics.lerp(it, Color.White, 0.45f) })
+                        Text(XcRich.plain(p.text).ifBlank { if (p.voice != null) "Voice message" else if (p.photo != null) "Photo" else "Message" }, fontSize = 14.sp, lineHeight = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Box(Modifier.size(44.dp).clip(CircleShape).clickable { store.pin(chatId, p.id, false); XcPins.set(ctx, chatId, null) }, Alignment.Center) { Icon(Icons.Filled.Close, "Unpin", Modifier.size(18.dp), tint = Color(0xCCFFFFFF)) }
+                }
+            }
             // ── The name bar floats over the messages; holding a message turns it into that message's actions ──
             Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0x8007090D), Color.Transparent))).statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
                 AnimatedContent(if (picked.isNotEmpty()) 2 else if (searching) 1 else if (look) 3 else 0, Modifier.fillMaxWidth().height(58.dp).then(if (look) Modifier else Modifier.clip(CircleShape).background(XcBar).border(1.dp, XcBarLine, CircleShape)),
@@ -935,7 +952,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                 act(Icons.Outlined.Info, "Info") { infoOf = m }
                 act(Icons.Filled.Add, "Select") { picked = listOf(m.id) }
                 // 0.9.82 (C9): pin a message; it waits under More with the others that have no room.
-                act(Icons.Outlined.PushPin, if (XcPins.of(ctx, chatId) == m.id) "Unpin" else "Pin") { XcPins.toggle(ctx, chatId, m.id); XcToast.show(if (XcPins.of(ctx, chatId) == m.id) "Pinned" else "Unpinned") }
+                act(Icons.Outlined.PushPin, if (pinned?.id == m.id) "Unpin" else "Pin") { val on = pinned?.id != m.id; store.pin(chatId, m.id, on); XcPins.set(ctx, chatId, if (on) m.id else null); XcToast.show(if (on) "Pinned on top" else "Unpinned") }
             } }.orEmpty().let { a -> remember(held) { a } }.let { a -> xcLast(a.ifEmpty { null }).orEmpty() }, onPick = { e -> held?.let { store.react(chatId, it.id, e) }; held = null }, onMore = { reactTo = held?.id; held = null }) { held = null }
             XcSheet(pickSong, { pickSong = false }) { SurfSongPick { id, t, by -> pickSong = false; val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.song(id, t, by), r) } } }
             XcSheet(pickFilm, { pickFilm = false }) { SurfFilmPick { series, id, t -> pickFilm = false; val r = reply; reply = null; XcSound.sent(ctx); scope.launch { store.sendText(chatId, XcRich.film(if (series) "series" else "movie", id, t), r) } } }

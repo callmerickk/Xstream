@@ -326,7 +326,7 @@ object SocialXcStore : XcStore {
             photo = if (kept != null) { val f = keptFile(l.id)?.takeIf { it.exists() }; XcPhoto(f?.absolutePath, if (f == null) "Loading…" else leftOf(l.at), kept) } else if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
             reply = reply, reactions = reacts, tick = tick, forwarded = fwd, starred = ConnectLocal.has("star", "${c.id}/${l.id}"),
             deliveredAt = if (mine && allGot) got.maxOrNull() ?: 0L else 0L, readAt = if (mine && allRead) read.maxOrNull() ?: 0L else 0L,
-            viewOnce = l.img, edited = l.edited, editedAt = l.editedAt,
+            viewOnce = l.img, edited = l.edited, editedAt = l.editedAt, pinnedAt = l.pinnedAt,
         )
     }
 
@@ -468,6 +468,19 @@ object SocialXcStore : XcStore {
         io.launch {
             val back = was.filter { !Social.deleteLine(chatId, it.id) }
             if (back.isNotEmpty()) { synchronized(lines) { lines[chatId] = (lines[chatId].orEmpty() + back).distinctBy { it.id }.sortedBy { it.at } }; rebuild(); toast("Not deleted. Check the connection") }
+        }
+    }
+
+    /** 0.9.83 (C9): one pinned message a chat, for everyone; the one pinned before is let go. */
+    override fun pin(chatId: String, messageId: String, on: Boolean) {
+        val c = info(chatId) ?: return
+        val before = synchronized(lines) { lines[chatId] }.orEmpty().filter { it.pinnedAt > 0L && it.id != messageId }
+        val now = System.currentTimeMillis()
+        synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { when { it.id == messageId -> it.copy(pinnedAt = if (on) now else 0L); on && it.pinnedAt > 0L -> it.copy(pinnedAt = 0L); else -> it } } }
+        rebuild()
+        io.launch {
+            if (on) before.forEach { Social.pinLine(c, it.id, false) }
+            if (!Social.pinLine(c, messageId, on)) ActLog.add("XC", "a pin wasn't shared (kept on this phone)")
         }
     }
 

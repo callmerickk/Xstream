@@ -56,6 +56,8 @@ data class XcMessage(
     val edited: Boolean = false,
     /** 0.9.83 (C7): when it was changed (0 = not known). */
     val editedAt: Long = 0L,
+    /** 0.9.83 (C9): pinned on top of the chat, when; 0 = not. */
+    val pinnedAt: Long = 0L,
     /** 0.9.41: stays the same when a sent message gets its cloud id, so its bubble isn't drawn as a new one. */
     val key: String = id,
 ) {
@@ -133,6 +135,8 @@ interface XcStore {
     fun toggleArchive(chatId: String) {}
     fun toggleMute(chatId: String) {}
     fun toggleStar(chatId: String, messageId: String) {}
+    /** 0.9.83 (C9): pin a message on top of the chat (also kept on this phone, XcPins). */
+    fun pin(chatId: String, messageId: String, on: Boolean) {}
     /** Hides the message on this phone only. */
     fun deleteForMe(chatId: String, messageId: String) {}
     /** 0.9.49: your own messages can be changed or taken back for everyone in the chat. */
