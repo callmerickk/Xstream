@@ -485,6 +485,9 @@ fun App(vm: AppViewModel = viewModel()) {
                     else -> BottomNav(tab, vm, compact = barAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                 }
                 if (surf) SurfMeFan(vm)
+                // 0.9.82: Aiden comes out of his window when you can't choose (only Home, nothing open).
+                if (surf && profile != null) { val asking by VoiceAskBus.pending.collectAsState()
+                    GenieHost(vm, free = tab == 0 && stack.isEmpty() && !voiceOpen && asking == null) { m -> pendingDetailPlay.value = m.id; open(m) } }
                 val bellTogether by BellNav.together.collectAsState()
                 LaunchedEffect(bellTogether) { if (bellTogether) { BellNav.together.value = false; stack.add(Screen.Together()) } }
                 surfPanels?.let { SurfPanelHost(it) }

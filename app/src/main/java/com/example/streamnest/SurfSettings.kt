@@ -157,6 +157,9 @@ internal fun ColumnScope.SurfFriendSettings(vm: AppViewModel, open: (String) -> 
         RowDivider(18.dp)
         ToggleRow("Ask how it was", "After a film: Go for it, Skip, Just surfing", isOn(texts["askVote"] ?: "yes")) { vm.setText("askVote", if (it) "yes" else "no") }
     }
+    // 0.9.82: after long scrolling on Home without choosing.
+    SectionLabel("When you can't choose")
+    Box(Modifier.padding(horizontal = 16.dp)) { SurfTabs(listOf("Comes out", "Only knocks", "Never"), listOf("out", "knock", "never").indexOf(Genie.mode(texts))) { vm.setText("friendGenie", listOf("out", "knock", "never")[it]) } }
     if (facts.isNotEmpty()) {
         SectionLabel("What you told ${if (june) "June" else "Aiden"}")
         SettingsCard { facts.forEachIndexed { i, f -> if (i > 0) RowDivider(18.dp); Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(f, Modifier.weight(1f), fontSize = 15.sp, color = Color.White); Box(Modifier.size(44.dp).press(0.86f) { Friend.forget(vm, f); facts = facts - f }, Alignment.Center) { Icon(Icons.Default.Close, "Forget this", Modifier.size(19.dp), tint = Color(0xBDFFFFFF)) } } } }

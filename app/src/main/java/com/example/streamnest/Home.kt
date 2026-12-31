@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -385,6 +386,8 @@ fun HomeScreen(
                     (if (recs.isNotEmpty() && showRecs) listOf(SurfShelf("recs", recTitle, "From what you watch", "portrait", Shelf(recTitle, recs))) else emptyList()) +
                     (if (Feature.tasteRows) tasteExtras.mapIndexed { i, sh -> SurfShelf("taste:$i:${sh.title}", sh.title, "Because you like it", "portrait", sh) } else emptyList()) + own.drop(2)
             }
+            // 0.9.82: Home's scrolling (the list and its rows) tells Aiden you can't choose (SurfGenie.kt).
+            Box(Modifier.fillMaxSize().nestedScroll(Genie.watch)) {
             SurfHome(vm, listState, if (showHero) deck else emptyList(), surfRows, loading, if (cwShow) progress else emptyList(), continueTitle, filter, { filter = it }, onOpen, { cwAll = true },
                 cw = { p ->
                     Box(Modifier.onGloballyPositioned { cwRects[p.key] = it.boundsInRoot() }.graphicsLayer { alpha = if (lifted == p.key) 0f else 1f }) {
@@ -401,6 +404,7 @@ fun HomeScreen(
                 },
                 downloads = { DownloadsButton(onPlay) },
                 collections = { CollectionsRows(vm) { c, f -> onOpenCollection(c, f) } })
+            }
         } else {
         // 0.9.75: Glass theme (phones): the top card's picture, small and blurred, behind the whole page (like the TV).
         val liquidOn = Liquid.on(Public.vm?.texts?.value)
