@@ -74,6 +74,7 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.ui.focus.focusRequester
@@ -632,6 +633,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     // 0.9.76 Surf UI: the friend's light, the lifted message, what the paperclip opens.
     val look = XcSurf.look
     val light = XcLights.of(chat)
+    val bub = XcBubble.light(chat, light)   // 0.9.83 (C10): your bubbles and the mic take your colour
     val panels = if (look) LocalSurfPanels.current else null
     var held by remember(chatId) { mutableStateOf<XcMessage?>(null) }
     val lift = remember { Animatable(0f) }
@@ -749,7 +751,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             Composer(
                 text = text, onText = { text = it.take(4000); if (editing == null) store.typing(chatId, it.isNotBlank()) }, reply = editing?.let { XcQuote("", "Editing your message", it.text) } ?: reply, onCancelReply = { if (editing != null) { editing = null; text = "" } else reply = null },
                 onSend = ::send,
-                onAttach = { if (panels != null) panels.show("xcClip", 316.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }) } else attach = true }, light = light, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
+                onAttach = { if (panels != null) panels.show("xcClip", 316.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }) } else attach = true }, light = bub, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
                 onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
                 voice = store.voiceNotes, editing = editing != null,
             ) { barPad ->
@@ -768,14 +770,14 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
                         is String -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
                             Text(r.removePrefix("day:"), Modifier.clip(RoundedCornerShape(if (look) 14.dp else 9.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 4.dp), fontSize = 12.sp, color = XcColors.Sub)
                         }
-                        is com.example.streamnest.xconnect.XcCallRecord -> SurfCallLine(r, light) { startCall(r.video) }
+                        is com.example.streamnest.xconnect.XcCallRecord -> SurfCallLine(r, bub) { startCall(r.video) }
                         else -> {
                             val pr = r as Pair<*, *>; val m = pr.first as XcMessage; val first = pr.second as Boolean
                             if (m.from == XcStore.SYSTEM) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) {
                                 Text(m.text, Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(10.dp)).background(XcColors.Card).padding(horizontal = 11.dp, vertical = 5.dp),
                                     fontSize = 12.sp, color = XcColors.Sub, textAlign = TextAlign.Center)
                             } else Box(Modifier.graphicsLayer { alpha = if (picked.isEmpty() || m.id in picked) 1f else 0.5f }.animateItem(fadeInSpec = null, placementSpec = spring(dampingRatio = 0.9f, stiffness = 420f), fadeOutSpec = tween(160)).then(if (hits.getOrNull(searchAt) == i) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33E8323F)) else Modifier)) {
-                                if (look) SurfBubble(m, chat.group, first, light, held = { held?.id == m.id && lift.value > 0.001f || held == null && lift.value > 0.001f && lastHeld[0] == m.id },
+                                if (look) SurfBubble(m, chat.group, first, bub, held = { held?.id == m.id && lift.value > 0.001f || held == null && lift.value > 0.001f && lastHeld[0] == m.id },
                                     onReply = { reply = quoteOf(m); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                                     onLong = { if (!m.id.startsWith("local-") && picked.isEmpty()) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); focusMan.clearFocus(); lastHeld[0] = m.id; held = m } },
                                     onDouble = { store.react(chatId, m.id, "❤️") }, onReaction = { e -> store.react(chatId, m.id, e) }, onPhoto = { viewing = m }, onFilm = { f -> scope.launch { surfWatch(ctx, chatId, f) } })
@@ -940,7 +942,7 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             }
         }
         if (look) {
-            SurfHold(held, lift, chat.group, false, light, held?.let { m -> buildList {
+            SurfHold(held, lift, chat.group, false, bub, held?.let { m -> buildList {
                 fun act(i: androidx.compose.ui.graphics.vector.ImageVector, n: String, go: () -> Unit) { add(Triple(i, n) { held = null; go() }) }
                 val words = m.text.isNotBlank() && !XcRich.special(m.text)
                 act(Icons.AutoMirrored.Filled.Reply, "Reply") { reply = quoteOf(m) }
@@ -1571,6 +1573,8 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     var tab by remember { mutableIntStateOf(0) }
     var pickWall by remember { mutableStateOf(false) }
+    var pickBubble by remember { mutableStateOf(false) }
+    val bubbles by XcBubble.changed.collectAsState()
     var pickKeep by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     var tone by remember { mutableStateOf<String?>(null) }
@@ -1615,6 +1619,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     if (!look) InfoRow(Icons.AutoMirrored.Outlined.VolumeOff, "Mute notifications", if (chat.muted) "On" else "Off") { store.toggleMute(chat.id) }
                     if (!chat.group) InfoRow(Icons.Outlined.Call, "Ringtone", remember(tone, tones) { XcTones.label(ctx, "r_${chat.peer}") }) { tone = "r_${chat.peer}" }
                     InfoRow(Icons.Outlined.MusicNote, "Message sound", remember(tone, tones) { XcTones.label(ctx, "m_${chat.id}") }) { tone = "m_${chat.id}" }
+                    if (look) InfoRow(Icons.Outlined.Palette, "Bubble colour", remember(bubbles) { if (XcBubble.of(ctx, chat.id) == null) "Follows the picture" else "Your colour" }) { pickBubble = true }
                     InfoRow(Icons.Outlined.Wallpaper, "Chat background", remember(walls) { when (XcWalls.kind(ctx, chat.id)) { "video" -> "Your video"; "gif" -> "Your GIF"; "img" -> "Your picture"; else -> if (look && chat.wallpaper <= 0) "Their light" else xcWallpapers.getOrNull(chat.wallpaper)?.first ?: "Default" } }) { pickWall = true }
                     InfoRow(Icons.Outlined.Timer, "Disappearing messages", if (keep.isEmpty()) "${xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }}, fixed" else xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }) {
                         if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${xcKeepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true
@@ -1676,6 +1681,24 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                 Column(Modifier.weight(1f)) { Text("The whole phone", fontSize = 16.sp, color = Color.White); Text("For your own phones or family. Needs a small add-on and a switch in Android. Off: only Xstream.", fontSize = 13.sp, color = XcColors.Sub) }
                 androidx.compose.material3.Switch(whole, { XcControl.setWhole(it) }, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = XcColors.Accent))
             }
+        }
+        // 0.9.83 (C10): bubble colour, as in the preview: a small chat to see it, six colours, or follow the picture.
+        XcSheet(pickBubble, { pickBubble = false }) {
+            val own = remember(bubbles) { XcBubble.of(ctx, chat.id) }
+            val now = own?.let { Color(it) } ?: light
+            Text("Bubble colour", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Column(Modifier.padding(vertical = 14.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color(0x66000000)).padding(horizontal = 14.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("How does this look?", Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xF22B2229)).padding(horizontal = 13.dp, vertical = 8.dp), fontSize = 15.sp, color = Color.White)
+                val c by androidx.compose.animation.animateColorAsState(now, androidx.compose.animation.core.spring(stiffness = 300f), label = "pv")
+                Text("Much better", Modifier.align(Alignment.End).clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(XcSurf.deep(c, 0.76f), XcSurf.deep(c, 0.36f)))).padding(horizontal = 13.dp, vertical = 8.dp), fontSize = 15.sp, color = Color.White)
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                XcBubble.colours.forEach { k ->
+                    val on = own == k
+                    Box(Modifier.size(46.dp).then(if (on) Modifier.border(2.5.dp, Color.White, CircleShape).padding(5.dp) else Modifier).clip(CircleShape).background(Color(k)).xcPress { XcBubble.set(ctx, chat.id, k) }.semantics { contentDescription = "Colour" })
+                }
+            }
+            SurfSwitchRow("Follow the chat picture", "Takes a colour out of the background", own == null, first = true) { on -> XcBubble.set(ctx, chat.id, if (on) null else XcBubble.colours[1]) }
         }
         XcSheet(pickWall, { pickWall = false }) {
             Text("Chat background", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
