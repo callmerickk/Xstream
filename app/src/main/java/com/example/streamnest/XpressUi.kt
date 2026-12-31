@@ -471,6 +471,7 @@ private fun TopBar(st: XpState, title: String? = null) {
                 pushStyle(androidx.compose.ui.text.SpanStyle(color = XpRed)); append("X"); pop(); append("press")
             }, Modifier.weight(1f), fontFamily = BrandFont, fontWeight = FontWeight.Bold, fontSize = 25.sp, letterSpacing = (-1.1).sp)
         }
+        FriendHere("xpress")   // 0.9.81: their small face, as in Music and Xconnect
         GlassIcon(Icons.Default.Search, "Search") { st.go(XpRoute.Find) }
     }
 }
@@ -1221,6 +1222,14 @@ private fun About(st: XpState, v: XpItem, info: XpInfo?) {
             }
             GlassIcon(Icons.Default.Share, "Share") {
                 runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${v.id}"), "Share")) }
+            }
+        }
+        // 0.9.81: ask Aiden (or June) what this video is about.
+        if (FriendCall.host && !BuildConfig.IS_TV && XcSurf.look) {
+            val title = info?.title?.ifEmpty { null } ?: v.title
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).press(0.97f) { VoiceAskBus.pending.value = "What is this video about: $title" }.clip(CircleShape).background(Color(0x1CFFFFFF)).border(1.dp, Color(0x21FFFFFF), CircleShape).padding(start = 7.dp, end = 18.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                FriendFace(32.dp)
+                Text("Ask ${if (Friend.june()) "June" else "Aiden"}", Modifier.padding(start = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         // Chapters: tap one to go there.
