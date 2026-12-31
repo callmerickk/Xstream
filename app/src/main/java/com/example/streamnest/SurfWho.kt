@@ -30,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -122,7 +125,7 @@ private fun WhoFan(items: List<HzItem>, app: FamApp, center: Int, enter: () -> F
     val at = remember(items) { Animatable(center.toFloat()) }
     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(items) {
         var from = 0f; val vt = VelocityTracker()
-        fun end() { val v = vt.calculateVelocity().x / den; var to = (at.value - v * 0.0016f).roundToInt().coerceIn((from - 1).roundToInt(), (from + 1).roundToInt()); if (n < 3) to = to.coerceIn(0, n - 1)
+        fun end() { val v = vt.calculateVelocity().x / den; var to = (at.value - v * 0.0016f).roundToInt().coerceIn((from - 1).roundToInt(), (from + 1).roundToInt()); if (n < 2) to = 0
             scope.launch { at.animateTo(to.toFloat(), surfSpring(0.46f, 0.76f), -v / 230f) }; onCenter(to.mod(n)); hap.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
         detectHorizontalDragGestures(onDragStart = { from = at.value; vt.resetTracking(); scope.launch { at.stop() } }, onDragEnd = { end() }, onDragCancel = { end() }) { c, dx ->
             c.consume(); vt.addPosition(c.uptimeMillis, c.position); val to = at.value - dx / (230f * den); scope.launch { at.snapTo(to) }
@@ -131,18 +134,28 @@ private fun WhoFan(items: List<HzItem>, app: FamApp, center: Int, enter: () -> F
         val shape = when (app) { FamApp.MUSIC -> 1f; FamApp.XPRESS -> 9f / 16f; else -> 1.46f }
         val wide = minOf(maxWidth * (if (shape < 1f) 0.76f else if (shape == 1f) 0.62f else 0.56f), (maxHeight - 34.dp) / shape)
         val step = wide.value * (if (shape < 1f) 0.72f else 0.63f)
-        items.forEachIndexed { i, it ->
-            fun d(): Float { val r = i - at.value; return if (n < 3) r else (r + n / 2f).mod(n.toFloat()) - n / 2f }
-            val z by remember(items) { derivedStateOf { 9f - abs(d()).roundToInt() } }
-            Box(Modifier.zIndex(z).size(wide, wide * shape).graphicsLayer {
-                val q = d(); val a = abs(q); val k = a.coerceAtMost(1f); val far = (a - 1f).coerceIn(0f, 1.5f); val e = enter().coerceIn(0f, 1f); val l = leave()
-                translationX = sign(q) * (step * k + step * 0.7f * far) * den * e * (1f + l * 0.6f); translationY = ((14f * k + 26f * far) * den) + (1f - e) * 40f * den
-                rotationZ = (q * 9f).coerceIn(-16f, 16f) * e; val s = (1f - 0.3f * k - 0.2f * far) * (0.7f + 0.3f * e) * (if (a < 0.5f) 1f + 0.42f * l else 1f); scaleX = s; scaleY = s
-                alpha = (1.55f - a).coerceIn(0f, 1f) * (if (a < 0.5f) 1f else 1f - l)
-            }.pointerInput(items) { detectTapGestures { if (abs(d()) < 0.5f) onTap() else { val to = (at.value + d()).roundToInt(); onCenter(to.mod(n)); scope.launch { at.animateTo(to.toFloat(), surfSpring(0.46f, 0.76f)) } } } }
-                .clip(RoundedCornerShape(26.dp)).background(Color(0xFF1B1C22)).border(1.dp, Color(0x3DFFFFFF), RoundedCornerShape(26.dp))) {
-                AsyncImage(it.poster, it.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                it.progress?.let { p -> Box(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x66FFFFFF))) { Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(CircleShape).background(Color.White)) } }
+        // 0.9.84 (B4): full posters on both sides, without an end (as in the preview and the Music player): seven places
+        // round the middle one, each turned a little and darker the further out it stands, with the dark edge.
+        val mid by remember(items) { derivedStateOf { at.value.roundToInt() } }
+        val ks = if (n < 2) 0..0 else (mid - 3)..(mid + 3)
+        for (k in ks) {
+            val it = items[k.mod(n)]
+            fun d(): Float = k - at.value
+            key(k) {
+                Box(Modifier.zIndex(9f - abs(k - mid)).size(wide, wide * shape).graphicsLayer {
+                    val q = d(); val a = abs(q); val e = enter().coerceIn(0f, 1f); val l = leave()
+                    translationX = q * wide.value * 0.64f * den * e * (1f + l * 0.6f); translationY = (a * 20f * den) + (1f - e) * 40f * den
+                    rotationY = q.coerceIn(-2f, 2f) * -20f * e; rotationZ = (q * 4f) * e; cameraDistance = 12f * den
+                    val s = (1f - a.coerceAtMost(3f) * 0.12f) * (0.7f + 0.3f * e) * (if (a < 0.5f) 1f + 0.42f * l else 1f); scaleX = s; scaleY = s
+                    alpha = (3f - a).coerceIn(0f, 1f) * (if (a < 0.5f) 1f else 1f - l)
+                }.pointerInput(items, k) { detectTapGestures { if (abs(d()) < 0.5f) onTap() else { onCenter(k.mod(n)); scope.launch { at.animateTo(k.toFloat(), surfSpring(0.46f, 0.76f)) } } } }
+                    .drawBehind { val r = 26.dp.toPx(); val o = 4.dp.toPx(); drawRoundRect(Color(0xFF0A080B), Offset(-o, -o), Size(size.width + 2 * o, size.height + 2 * o), CornerRadius(r + o)) }
+                    .clip(RoundedCornerShape(26.dp)).background(Color(0xFF1B1C22))
+                    .drawWithContent { drawContent(); val a = abs(d()); if (a > 0.02f) drawRect(Color.Black, alpha = a.coerceAtMost(2f) * 0.35f) }
+                    .border(1.dp, Color(0x3DFFFFFF), RoundedCornerShape(26.dp))) {
+                    AsyncImage(it.poster, it.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    it.progress?.let { p -> Box(Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x66FFFFFF))) { Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(CircleShape).background(Color.White)) } }
+                }
             }
         }
     }
