@@ -89,6 +89,7 @@
         <!-- Watch together: reminders for planned watches (Social.kt). -->
         <receiver android:name=".PlanAlarmReceiver" android:exported="false" />
         <receiver android:name=".FriendPostReceiver" android:exported="false" />
+        <receiver android:name=".MusicWakeReceiver" android:exported="false" />
         <receiver
             android:name=".ContinueWidget"
             android:exported="false"

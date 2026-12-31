@@ -186,6 +186,7 @@ fun MusicApp(
     LaunchedEffect(profileId) { MusicPlayer.init(ctx); MusicLibraryStore.open(ctx, profileId); libVersion++; MusicAccountLibrary.open(ctx, profileId) }
     // 0.9.84 (B6): a guest's taste comes back after a new install; it is kept on the hub when Music goes to the background.
     LaunchedEffect(profileId) { MusicLibraryStore.open(ctx, profileId); GuestTaste.retry(ctx); if (GuestTaste.restore(ctx)) libVersion++ }
+    LaunchedEffect(Unit) { MusicEarbuds.start(ctx) }   // 0.9.85 (Sound per earbuds, an extra)
     val tasteLife = androidx.compose.ui.platform.LocalLifecycleOwner.current
     val tasteScope = rememberCoroutineScope()
     DisposableEffect(tasteLife) {

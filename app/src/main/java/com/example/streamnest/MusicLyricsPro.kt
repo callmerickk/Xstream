@@ -50,6 +50,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -347,7 +349,11 @@ fun LyricsPro(vid: String?, t: LiveServer.Track?, onNowPlaying: (() -> Unit)?) {
     var miniOn by remember { mutableStateOf(LyricsHub.mini(ctx)) }
     var options by remember { mutableStateOf(false) }
     val lowGlass = remember { MusicPerf.lightGlass(ctx) }
-    val fontSize = listOf(24f, 28f, 33f)[sizeIdx.coerceIn(0, 2)]
+    // 0.9.85 (Sing along, an extra): the voices go down and the words get big; off again when you leave the lyrics.
+    val singOk = remember { Extras.on(ctx, "sing") }
+    var sing by remember { mutableStateOf(MusicSound.sing) }
+    DisposableEffect(Unit) { onDispose { if (MusicSound.sing) MusicSound.setSing(false) } }
+    val fontSize = listOf(24f, 28f, 33f)[sizeIdx.coerceIn(0, 2)] * (if (sing) 1.35f else 1f)
 
     // Roman / हिंदी / English, as before.
     var mode by remember { mutableStateOf(LyricsRoman.savedMode(ctx)) }
@@ -467,6 +473,7 @@ fun LyricsPro(vid: String?, t: LiveServer.Track?, onNowPlaying: (() -> Unit)?) {
         Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (onNowPlaying != null) GlassChip(Icons.Default.Album, "Now playing") { LyricsHub.backToNow.value++; onNowPlaying() }
             if (has) GlassChip(Icons.Default.Translate, if (tr && english == null) "Translating…" else "Translate", on = tr) { pickMode(if (tr) "orig" else "en") }
+            if (singOk && has) GlassChip(Icons.Default.Mic, "Sing along", on = sing) { sing = !sing; MusicSound.setSing(sing); MusicLog.add("sing along ${if (sing) "on" else "off"}") }
             GlassChip(Icons.Default.Tune, "Options", on = options) { options = !options }
         }
 

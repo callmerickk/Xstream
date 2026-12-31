@@ -57,6 +57,10 @@ object MusicSound {
         "Night" to intArrayOf(-200, 0, 150, 0, -300),
     )
     private var player: ExoPlayer? = null
+    /** 0.9.85 (Sing along, an extra): the band where voices sit goes far down while it is on; the rest stays. */
+    @Volatile var sing = false; private set
+    fun setSing(v: Boolean) { sing = v; apply(null, state.value, save = false) }
+    private val singGains = intArrayOf(0, -900, -1500, -900, 0)
     private var eq: Equalizer? = null
     private var bb: BassBoost? = null
     private var le: LoudnessEnhancer? = null
@@ -91,13 +95,13 @@ object MusicSound {
         runCatching {
             val e = eq
             if (e != null) {
-                val gains = presets[s.preset] ?: presets.getValue("Normal")
+                val gains = if (sing) singGains else presets[s.preset] ?: presets.getValue("Normal")
                 val n = e.numberOfBands.toInt(); val range = e.bandLevelRange
                 for (b in 0 until n) {
                     val src = gains[((b.toFloat() / (n - 1).coerceAtLeast(1)) * (gains.size - 1)).toInt().coerceIn(0, gains.size - 1)]
                     e.setBandLevel(b.toShort(), src.coerceIn(range[0].toInt(), range[1].toInt()).toShort())
                 }
-                e.enabled = s.preset != "Normal"
+                e.enabled = sing || s.preset != "Normal"
             }
         }
         runCatching { bb?.let { if (it.strengthSupported) it.setStrength((s.bass * 1000).toInt().toShort()); it.enabled = s.bass > 0.01f } }

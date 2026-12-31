@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -401,6 +402,11 @@ private fun MusicSettings(look: MusicLook.Look, useLive: Boolean, onLive: (Boole
             }
             Text("EXTRAS", Modifier.padding(top = 16.dp, bottom = 4.dp), fontSize = 12.sp, color = Sub, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)   // 0.9.85
             ExtrasList("music", sub = Sub)
+            val xt by Extras.changed.collectAsState()
+            if (remember(xt) { Extras.on(ctx, "wake") }) MusicWakeRow(Sub)
+            var month by remember { mutableStateOf(false) }
+            if (remember(xt) { Extras.on(ctx, "month") }) Text("Your month", Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color(0x22FFFFFF)).clickable { month = true }.padding(vertical = 12.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            if (month) MusicMonthFilm { month = false }
             Text("PLAYER COLOURS", Modifier.padding(top = 16.dp, bottom = 8.dp), fontSize = 12.sp, color = Sub, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicLook.all.forEach { l ->
