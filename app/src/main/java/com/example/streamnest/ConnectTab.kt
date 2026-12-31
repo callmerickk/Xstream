@@ -218,6 +218,7 @@ private fun ConnectYou() {
                 user?.email?.let { Text(it, fontSize = 13.sp, color = XcColors.Sub) }
             }
         }
+        if (XcSurf.look) { YouHeader("Extras"); Box(Modifier.padding(horizontal = 6.dp)) { ExtrasList("xconnect") } }   // 0.9.85: each off until turned on
         YouHeader("Privacy")
         if (XcSurf.look) {
             val nowN by XcNow.changed.collectAsState(); val now = remember(nowN) { XcNow.sharing(ctx) }

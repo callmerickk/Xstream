@@ -101,6 +101,7 @@ private fun SettingsPage(vm: AppViewModel, pages: List<String>, devUnlocked: Boo
         "friend" -> Page(if (Friend.june()) "June" else "Aiden", back) { SurfFriendSettings(vm, open) }
         "network" -> NetworkPage(vm, back)
         "advanced" -> AdvancedPage(vm, back, open)
+        "extras" -> Page("Extras", back) { Text("Each one stays off until you turn it on.", Modifier.padding(start = 22.dp, end = 22.dp, bottom = 10.dp), fontSize = 14.sp, color = Color(0xB3FFFFFF)); listOf("xstream" to Brand.NAME, "music" to "Music", "xpress" to "Xpress", "xconnect" to "Xconnect").forEach { (k, n) -> Text(n.uppercase(), Modifier.padding(start = 24.dp, top = 14.dp, bottom = 6.dp), fontSize = 13.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold, color = Color(0x99FFFFFF)); Box(Modifier.padding(horizontal = 12.dp)) { ExtrasCard(k) } } }   // 0.9.85
         "dev" -> if (devUnlocked) DevCorner(vm, back) else DevGate(vm, onUnlocked = { unlock(true); vm.setText("devEver", "yes") }, onBack = back)
         else -> SettingsRootPage(vm, onClose, open, query, onQuery)
     }

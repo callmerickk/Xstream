@@ -112,6 +112,8 @@ internal fun ColumnScope.SurfSettingsRoot(vm: AppViewModel, open: (String) -> Un
         SettingRow(Icons.Default.Link, "Integrations", "Keys, ratings, debrid services") { open("integrations") }
         RowDivider(18.dp)
         SettingRow(Icons.Default.Notifications, "Notifications", "New episodes of what is in My list") { open("notifications") }
+        RowDivider(18.dp)
+        SettingRow(Icons.Default.AutoAwesome, "Extras", "Bedtime mode, Pick together and more: each off until you turn it on") { open("extras") }   // 0.9.85
     }
     Spacer(Modifier.height(12.dp))
     SettingsCard {

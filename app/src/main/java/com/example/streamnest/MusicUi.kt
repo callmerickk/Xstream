@@ -399,6 +399,8 @@ private fun MusicSettings(look: MusicLook.Look, useLive: Boolean, onLive: (Boole
                 }
                 androidx.compose.material3.Switch(taste, { taste = it; tasteScope.launch { GuestTaste.set(ctx, it) } })
             }
+            Text("EXTRAS", Modifier.padding(top = 16.dp, bottom = 4.dp), fontSize = 12.sp, color = Sub, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)   // 0.9.85
+            ExtrasList("music", sub = Sub)
             Text("PLAYER COLOURS", Modifier.padding(top = 16.dp, bottom = 8.dp), fontSize = 12.sp, color = Sub, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicLook.all.forEach { l ->
