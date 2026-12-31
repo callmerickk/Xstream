@@ -638,8 +638,19 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
     var held by remember(chatId) { mutableStateOf<XcMessage?>(null) }
     val lift = remember { Animatable(0f) }
     var pickSong by remember { mutableStateOf(false) }; var pickFilm by remember { mutableStateOf(false) }; var makePoll by remember { mutableStateOf(false) }
+    // 0.9.85 (Send later, an extra): hold the send button, pick a time; the message waits (and the server holds a sealed copy).
+    val extrasTick by Extras.changed.collectAsState()
+    val laterOn = remember(extrasTick) { Extras.on(ctx, "later") }
+    var later by remember { mutableStateOf(false) }
+    if (later) XcLaterSheet({ later = false }) { at ->
+        later = false; val words = text.trim(); if (words.isEmpty()) return@XcLaterSheet
+        text = ""; store.typing(chatId, false)
+        scope.launch { val ok = FriendPost.send(ctx.applicationContext, Person(chat.peer, chat.name), words, at); XcToast.show(if (ok) "It goes ${FriendPost.say(at)}" else "Couldn't plan it. Try again"); if (!ok) text = words }
+    }
     val nowList by XcNow.list.collectAsState()
     val messages = remember(allMessages, going) { if (going.isEmpty()) allMessages else allMessages.filter { it.id !in going } }
+    // 0.9.85 (Memory of the day, an extra): the first photo of each day stays on this phone after the photo itself is gone.
+    LaunchedEffect(messages) { XcMemory.keep(ctx, chatId, messages.mapNotNull { m -> m.photo?.file?.let { m.at to it } }) }
     val goingNow by rememberUpdatedState(going)
     // 0.9.83 (C9): the pinned message: the newest pin the chat shares, else the one kept on this phone.
     val pinTick by XcPins.changed.collectAsState()
@@ -754,9 +765,10 @@ fun XcChatScreen(store: XcStore, chatId: String, onBack: () -> Unit) {
             Composer(
                 text = text, onText = { text = it.take(4000); if (editing == null) store.typing(chatId, it.isNotBlank()) }, reply = editing?.let { XcQuote("", "Editing your message", it.text) } ?: reply, onCancelReply = { if (editing != null) { editing = null; text = "" } else reply = null },
                 onSend = ::send,
-                onAttach = { if (panels != null) panels.show("xcClip", 438.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }, onRecent = { u -> if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else offer(u) }, onFile = if (cloud) ({ runCatching { pickFile.launch(arrayOf("*/*")) } }) else null) } else attach = true }, light = bub, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
+                onAttach = { if (panels != null) panels.show("xcClip", 438.dp) { SurfAttach(panels, { if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else pickPhoto.launch("image/*") }, ::camera, { pickSong = true }, { pickFilm = true }, { makePoll = true }, onRecent = { u -> if (chat.group && !store.keepsPhotos) XcToast.show("Photos go in one-to-one chats (view once)") else offer(u) }, onFile = if (cloud) ({ runCatching { pickFile.launch(arrayOf("*/*")) } }) else null, onSticker = if (cloud && !chat.group && Extras.on(ctx, "stickers")) ({ f -> offer(android.net.Uri.fromFile(f)) }) else null) } else attach = true }, light = bub, onCamera = ::camera, onPic = ::sendPic, onGif = ::sendGif,
                 onVoice = { f, ms, wave -> val r = reply; reply = null; scope.launch { store.sendVoice(chatId, f, ms, wave, r) } },
                 voice = store.voiceNotes, editing = editing != null,
+                onLater = if (laterOn && !chat.group && cloud && editing == null) ({ later = true }) else null,
             ) { barPad ->
             // ── Messages ──
             val topPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 74.dp
@@ -1272,6 +1284,7 @@ private fun VoiceRow(id: String, v: XcVoice, mine: Boolean) {
 private fun Composer(
     text: String, onText: (String) -> Unit, reply: XcQuote?, onCancelReply: () -> Unit, onSend: () -> Unit,
     onAttach: () -> Unit, onCamera: () -> Unit, onPic: (XcPic) -> Unit, onGif: (String, Boolean) -> Unit, onVoice: (File, Long, List<Float>) -> Unit, voice: Boolean = true, editing: Boolean = false, light: Color? = null,
+    /** 0.9.85 (Send later): holding the send button picks a time instead. */ onLater: (() -> Unit)? = null,
     messages: @Composable BoxScope.(androidx.compose.ui.unit.Dp) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -1380,8 +1393,8 @@ private fun Composer(
                 Modifier.padding(start = if (look) 8.dp else 6.dp).size(if (look) 54.dp else 50.dp)
                     .graphicsLayer { scaleX = grow; scaleY = grow; translationX = if (recording) slide.coerceAtMost(0f) * (if (look) 0.8f else 0.35f) else 0f }
                     .clip(CircleShape).then(if (look && !recording && ink != null) Modifier.background(ink) else Modifier.background(if (recording) XcColors.Red else XcColors.Accent))
-                    .pointerInput(canSend, voice, heard != null) {
-                        if (sendButton) detectTapGestures(onTap = { if (heard != null) sendHeard() else if (canSend) onSend() })
+                    .pointerInput(canSend, voice, heard != null, onLater != null) {
+                        if (sendButton) detectTapGestures(onTap = { if (heard != null) sendHeard() else if (canSend) onSend() }, onLongPress = { if (onLater != null && heard == null && text.isNotBlank() && !editing) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onLater() } })
                         else awaitEachGesture {
                             val down = awaitFirstDown()
                             val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -1580,11 +1593,13 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
     var pickWall by remember { mutableStateOf(false) }
     var pickBubble by remember { mutableStateOf(false) }
     val bubbles by XcBubble.changed.collectAsState()
+    var memory by remember { mutableStateOf(false) }   // 0.9.85 (Memory of the day, an extra)
     var pickKeep by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     var tone by remember { mutableStateOf<String?>(null) }
     val tones by XcTones.changed.collectAsState()
     tone?.let { XcToneSheet(it, chat.name, null) { tone = null } }
+    if (memory) XcMemorySheet(chat.id, chat.name) { memory = false }
     // 0.9.45: the chat's own background, from the gallery, a link or the GIF search.
     val walls by XcWalls.changed.collectAsState()
     var wallLink by remember { mutableStateOf<String?>(null) }
@@ -1625,6 +1640,7 @@ private fun XcChatInfo(store: XcStore, chat: XcChat, messages: List<XcMessage>, 
                     if (!chat.group) InfoRow(Icons.Outlined.Call, "Ringtone", remember(tone, tones) { XcTones.label(ctx, "r_${chat.peer}") }) { tone = "r_${chat.peer}" }
                     InfoRow(Icons.Outlined.MusicNote, "Message sound", remember(tone, tones) { XcTones.label(ctx, "m_${chat.id}") }) { tone = "m_${chat.id}" }
                     if (look) InfoRow(Icons.Outlined.Palette, "Bubble colour", remember(bubbles) { if (XcBubble.of(ctx, chat.id) == null) "Follows the picture" else "Your colour" }) { pickBubble = true }
+                    if (remember { Extras.on(ctx, "memory") }) InfoRow(Icons.Outlined.Image, "Memory of the day", remember { "${XcMemory.days(ctx, chat.id).size} days" }) { memory = true }
                     InfoRow(Icons.Outlined.Wallpaper, "Chat background", remember(walls) { when (XcWalls.kind(ctx, chat.id)) { "video" -> "Your video"; "gif" -> "Your GIF"; "img" -> "Your picture"; else -> if (look && chat.wallpaper <= 0) "Their light" else xcWallpapers.getOrNull(chat.wallpaper)?.first ?: "Default" } }) { pickWall = true }
                     InfoRow(Icons.Outlined.Timer, "Disappearing messages", if (keep.isEmpty()) "${xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }}, fixed" else xcKeepLabel(chat.keepHours).replaceFirstChar { it.uppercase() }) {
                         if (keep.isEmpty()) XcToast.show(if (chat.group) "Group messages clear after ${xcKeepLabel(chat.keepHours)}" else "This chat can't change it") else pickKeep = true

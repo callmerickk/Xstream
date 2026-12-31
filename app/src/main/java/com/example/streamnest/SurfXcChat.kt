@@ -164,6 +164,8 @@ internal fun SurfBubble(m: XcMessage, group: Boolean, first: Boolean, light: Col
 @Composable
 private fun SurfBody(m: XcMessage, group: Boolean, first: Boolean, light: Color, live: Boolean, onLong: () -> Unit = {}, onDouble: () -> Unit = {}, onReaction: (String) -> Unit = {}, onPhoto: () -> Unit = {}, onFilm: (XcRich.Film) -> Unit = {}) {
     val mine = m.mine
+    val xctx = androidx.compose.ui.platform.LocalContext.current; val xtick by Extras.changed.collectAsState()
+    val v2t = m.voice != null && remember(xtick) { Extras.on(xctx, "v2t") }   // 0.9.85 (an extra)
     val pic = remember(m.text) { XcRich.stickerId(m.text)?.let(::xcPic) }
     val gif = remember(m.text) { XcRich.gifOf(m.text) }
     val song = remember(m.text) { XcRich.songOf(m.text) }
@@ -210,7 +212,7 @@ private fun SurfBody(m: XcMessage, group: Boolean, first: Boolean, light: Color,
                         }
                     }
                 }
-                m.voice?.let { v -> SurfVoice(m.id, v) }
+                m.voice?.let { v -> SurfVoice(m.id, v); if (v2t) XcVoiceText(m.id, v.file) }   // 0.9.85 (Voice to text, an extra)
                 if (poll != null) PollCard(poll, m, light, live, onReaction)
                 else if (m.text.isNotBlank()) SurfWords(XcRich.plain(m.text), m)
                 if (m.text.isBlank() || poll != null) Box(Modifier.align(Alignment.End).padding(top = 3.dp, end = if (m.photo != null && !m.viewOnce) 8.dp else 0.dp)) { XcMeta(m) }
@@ -482,7 +484,7 @@ internal fun SurfName(chat: XcChat, status: String, playing: Boolean, light: Col
 // ───────────── what the paperclip opens ─────────────
 
 @Composable
-internal fun SurfAttach(panels: SurfPanels, onPhoto: () -> Unit, onCamera: () -> Unit, onSong: () -> Unit, onFilm: () -> Unit, onPoll: () -> Unit, onRecent: ((android.net.Uri) -> Unit)? = null, onFile: (() -> Unit)? = null) {
+internal fun SurfAttach(panels: SurfPanels, onPhoto: () -> Unit, onCamera: () -> Unit, onSong: () -> Unit, onFilm: () -> Unit, onPoll: () -> Unit, onRecent: ((android.net.Uri) -> Unit)? = null, onFile: (() -> Unit)? = null, onSticker: ((java.io.File) -> Unit)? = null) {
     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 22.dp, bottom = 20.dp)) {
         if (onRecent != null) XcRecentStrip(onCamera = { panels.close(); onCamera() }) { u -> panels.close(); onRecent(u) }
         val l = listOf(Triple(Icons.Outlined.Image, "Photo", Color(0xFFB8435F)) to onPhoto, Triple(Icons.Outlined.PhotoCamera, "Camera", Color(0xFF6A5E70)) to onCamera, Triple(Icons.Outlined.MusicNote, "Song", Color(0xFF2F9F98)) to onSong,
@@ -497,6 +499,7 @@ internal fun SurfAttach(panels: SurfPanels, onPhoto: () -> Unit, onCamera: () ->
             }
             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         } }
+        if (onSticker != null) XcStickerRow { f -> panels.close(); onSticker(f) }   // 0.9.85 (Your own stickers, an extra)
     }
 }
 
