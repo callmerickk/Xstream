@@ -55,6 +55,11 @@ object Ranker {
         observed += prefs?.getStringSet("observed", emptySet()).orEmpty()
         deadHosts += prefs?.getStringSet("deadHosts", emptySet()).orEmpty()
         SrcMemo.init(ctx)
+        // 0.9.84, once: good playlists labelled "web page" were counted as failures; their marks go.
+        if (prefs?.getBoolean("html84", false) != true) {
+            observed.removeAll { it.contains("StreamPlay") || it.contains("CineStream") }; deadHosts.clear()
+            prefs?.edit()?.putBoolean("html84", true)?.putStringSet("observed", observed.toSet())?.remove("deadHosts")?.apply()
+        }
         loadUnseekable()
         runCatching { use(Api.json.decodeFromString<RankFile>(File(ctx.filesDir, "ranking.json").readText())) }
     }
@@ -140,6 +145,8 @@ object Ranker {
 
     /** Reliability score: higher = more reliable and faster. Unknown = 0; under observation = far below everything. */
     fun score(s: StreamItem): Double {
+        // 0.9.84: a site inside StreamPlay / CineStream changes its server with every title: judged by the site's name, not by the server.
+        if (!BuildConfig.IS_TV && MultiAsk.isMultiName(s.addonName)) return SrcMemo.score(s) ?: 0.0
         val k = groupKey(s)
         if (k in observed) return -1000.0
         val sc = scores["$k|${bucket(s.effectiveRes())}|${lang(s)}"] ?: anyScores[k] ?: SrcMemo.score(s) ?: 0.0

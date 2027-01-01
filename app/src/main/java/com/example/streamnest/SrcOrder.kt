@@ -22,6 +22,7 @@ object OrigLang {
         if (of.put(t, c) != c) prefs?.edit()?.putString(t, c)?.apply()
     }
     fun open(id: String) { title = id.substringBefore(':') }
+    fun openTitle(): String? = title
     /** "en", "hi", "ko"… of the title on screen; null = not known (yet). */
     fun code(): String? = title?.let { of[it] }
     fun name(): String? = code()?.let { c -> QsLanguages.keys.firstOrNull { langCodeOf(it) == c } ?: langName(c) }
@@ -112,6 +113,8 @@ object SrcOrder {
 
     /** The links that may start [waited] ms after the title was asked: only those of the best source there. */
     fun now(vm: AppViewModel, list: List<StreamItem>, waited: Long, done: Boolean, hd: Boolean = false): List<StreamItem> {
+        // 0.9.84: Play4u and Vidly get up to 2.6 s before any other source than MovieBox starts.
+        val hold = !done && waited < 2_600 && MultiAsk.favPending(OrigLang.openTitle())
         val ok = list.filter { s ->
             val t = tier(s, hd); val l = lang(vm, s)
             when {
@@ -124,7 +127,8 @@ object SrcOrder {
                 // The MovieBox plugin before the CNCVerse add-on's copy of it, unless that one is sure to be right already.
                 t == 0 && AddonFirst.isCnc(s) -> waited >= 2_500 || !ManifestPeek.of(s.stream.url)?.langs.isNullOrEmpty()
                 t == 0 -> true
-                else -> waited >= 1_200
+                hold -> false
+                else -> waited >= 1_200 || fastHls(s)
             }
         }
         fun cost(s: StreamItem) = listOf(lang(vm, s) / 2, if (weak(s)) 1 else 0, tier(s, hd))
@@ -133,6 +137,7 @@ object SrcOrder {
     }
     /** [c] is worth replacing [cur] on the title page (before Play): a better source, in a language as good. */
     fun better(vm: AppViewModel, c: StreamItem, cur: StreamItem, hd: Boolean): Boolean =
+        !hd && MultiAsk.isFav(c) && !MultiAsk.isFav(cur) && !cur.isMovieBox() && !weak(c) && Ranker.score(c) >= 0 && lang(vm, c) <= lang(vm, cur) ||
         !weak(c) && tier(c, hd) <= 2 && (tier(c, hd) < tier(cur, hd) || weak(cur) || lang(vm, c) < lang(vm, cur)) && lang(vm, c) <= lang(vm, cur) &&
             !(!hd && tier(cur) <= 2 && !weak(cur) && lang(vm, cur) <= 1)
 }

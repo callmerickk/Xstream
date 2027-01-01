@@ -13,6 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.84", "1 Jan 2027", "The right stream, the right language", listOf(
+        "The best streams are really chosen now: one copy with Hindi and English inside starts first when a title has it.",
+        "Far fewer searches: the app stops looking once it has a good stream, and nothing else is searched beside the player. Films run smoother.",
+        "MovieBox is back in the list.",
+        "Audio: two clear lists, “In this video” (changes at once) and “Not in this video” (another copy opens at the same moment).",
+        "The language you tap stays. It no longer jumps back to English.",
+    )),
     Release("0.9.83", "1 Jan 2027", "Faster starts, smoother languages", listOf(
         "Videos start sooner: fast streams are asked first, and the player no longer waits behind slow ones.",
         "More sources, and many of them carry Hindi and English in one stream, so changing the language is smooth.",
@@ -1081,6 +1088,13 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.84", "1 Jan 2027", "The right stream, the right language", listOf(
+        "SrcOrder.hold: Play4u / Vidly up to 2.6 s before others; Prepare re-reads the list after the playlists and replaces a non-favourite until Play.",
+        "MultiAsk.links: favourites at 0 s, 9 quick sites only without them, all 74 and CineStream only in a wide search or the test. QuickAsk: 3 s / 4.5 s per request.",
+        "Staged MovieBox waited on HeavyGate.playable (any source): now only on another MovieBox. MbSpeed: phisher98 first, three empty answers = last.",
+        "StreamCache.probe: a playlist sent as text/html is judged by its first bytes (Play4u was dropped in Prepare, a manual tap played it). Scores of multi plugins by site, not host.",
+        "audioAutoFor effect is TV only; langAsked / lacksLang; ladder leaves a playing 1080p playlist alone; no look-ahead while a player or page is open.",
+    )),
     Release("0.9.83", "1 Jan 2027", "Faster starts, smoother languages", listOf(
         "StreamPlay + CineStream asked by TMDB/IMDb number (MultiAsk); Play4u, Vidly, BingeAPI called directly and first, 20 s each, two rounds; off in StreamPlay's own round.",
         "SrcOrder.fastHls tier 1 (favourites tier 0, failing ones 5); Prepare checks a fast playlist twice; PlayerScreen secondTry.",

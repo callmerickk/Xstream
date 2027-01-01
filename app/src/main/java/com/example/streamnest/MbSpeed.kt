@@ -18,7 +18,7 @@ object MbSpeed {
         if (prefs != null) return
         val p = ctx.applicationContext.getSharedPreferences("mb_speed2", Context.MODE_PRIVATE); prefs = p
         titles = p.getInt("titles", 0)
-        p.all.forEach { (k, v) -> if (k.startsWith("s_") && v is String) last[k.drop(2)] = v.split(',').mapNotNull { it.toLongOrNull() } }
+        p.all.forEach { (k, v) -> if (k.startsWith("e_") && v is Int) empty[k.drop(2)] = v; if (k.startsWith("s_") && v is String) last[k.drop(2)] = v.split(',').mapNotNull { it.toLongOrNull() } }
     }
     fun isMb(e: CsPluginEntry) = e.internalName.contains("moviebox", true) || e.name.contains("moviebox", true)
     private fun avg(k: String): Long? = last[k]?.takeIf { it.isNotEmpty() }?.average()?.toLong()
@@ -26,7 +26,14 @@ object MbSpeed {
     fun places(l: List<CsPluginEntry>, id: String): Map<String, Int>? {
         if (counted.add(id)) { titles++; prefs?.edit()?.putInt("titles", titles)?.apply() }
         if (l.isEmpty()) return null   // 0.9.56: never all at once any more
-        return l.sortedWith(compareBy({ if (it.internalName.endsWith("IN")) 0 else 1 }, { avg(it.key) ?: if (it.internalName.endsWith("IN")) 2_500L else if (it.repo.contains("phisher98")) 3_000L else 3_500L }, { if (it.internalName.endsWith("IN")) 0 else 1 })).mapIndexed { i, e -> e.key to i }.toMap()
+        return l.sortedWith(compareBy({ if ((empty[it.key] ?: 0) >= 3) 1 else 0 }, { if (it.repo.contains("phisher98")) 0 else 1 }, { avg(it.key) ?: if (it.internalName.endsWith("IN")) 2_500L else if (it.repo.contains("phisher98")) 3_000L else 3_500L }, { if (it.internalName.endsWith("IN")) 0 else 1 })).mapIndexed { i, e -> e.key to i }.toMap()
+    }
+    /** 0.9.84: answers in a row without a link (1 Jan: two of the three found every title and had no link for any). */
+    private val empty = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    fun answered(e: CsPluginEntry, links: Int) {
+        val n = if (links > 0) 0 else (empty[e.key] ?: 0) + 1
+        empty[e.key] = n; prefs?.edit()?.putInt("e_" + e.key, n)?.apply()
+        if (n == 3) ActLog.add("PLUGIN", "${e.name} (${e.repo.substringAfter(".com/").substringBefore('/')}): no link for 3 titles, asked last now")
     }
     /** [ms] to the first link; null = it had none. */
     fun note(e: CsPluginEntry, ms: Long?, id: String) {

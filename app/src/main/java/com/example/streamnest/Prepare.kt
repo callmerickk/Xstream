@@ -411,7 +411,12 @@ object Prepare {
                     val ranked = withContext(Dispatchers.Default) { vm.rankedCandidates(list, level, quickOnly = false) }.filter { it.stream.url !in tried && it.stream.url !in bad }
                     // 0.9.52: languages and length from the playlists themselves, before one is chosen.
                     val unread = ranked.filter { it.isPlaylist() && !ManifestPeek.asked(it.stream.url) }.take(6)
-                    if (unread.isNotEmpty()) { ManifestPeek.ask(unread); if (OrigLang.code() == null) withTimeoutOrNull(300) { langJob.join() } }
+                    if (unread.isNotEmpty()) {
+                        val fav = unread.filter { MultiAsk.isFav(it) }
+                        ManifestPeek.ask(fav.ifEmpty { unread }, if (fav.isNotEmpty()) 700 else if (MultiAsk.favPending(id.substringBefore(':'))) 350 else 900)
+                        // What came while the playlists were read counts too: Play4u was there, and a source read before it was taken.
+                        if (fav.isEmpty() && live.value.first.any { s -> MultiAsk.isFav(s) && s.stream.url !in tried && s.stream.url !in bad && list.none { it.stream.url == s.stream.url } }) continue
+                        if (OrigLang.code() == null) withTimeoutOrNull(300) { langJob.join() } }
                     val args = lastArgs
                     var dropped = false
                     for (s in ranked) {
@@ -444,7 +449,7 @@ object Prepare {
                     }
                     quiet = false
                     val g = got
-                    if (g != null && !stuck && SrcOrder.tier(g, hd) <= (if (hd) 1 else 2) && !SrcOrder.weak(g) && SrcOrder.lang(vm, g) <= 1) {
+                    if (g != null && !stuck && SrcOrder.tier(g, hd) <= (if (hd) 1 else 2) && !SrcOrder.weak(g) && SrcOrder.lang(vm, g) <= 1 && (hd || g.isMovieBox() || MultiAsk.isFav(g) || !MultiAsk.favPending(id.substringBefore(':')))) {
                         // 0.9.56 (phone): only finished once its player is really open. 6 s without: the next copy may take its place.
                         withTimeoutOrNull(6_000) { state.first { it?.key != id || it.playerReady } }
                         if (state.value?.let { it.key != id || it.playerReady } != false || !Preloader.has(id)) return@launch

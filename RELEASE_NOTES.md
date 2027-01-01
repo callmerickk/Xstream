@@ -1,3 +1,11 @@
+Xstream 0.9.84
+
+• The best streams are really chosen now: one copy with Hindi and English inside starts first when a title has it.
+• Far fewer searches: the app stops looking once it has a good stream, and nothing else is searched beside the player. Films run smoother.
+• MovieBox is back in the list.
+• Audio: two clear lists, “In this video” (changes at once) and “Not in this video” (another copy opens at the same moment).
+• The language you tap stays. It no longer jumps back to English.
+
 Xstream 0.9.83
 
 • Videos start sooner: fast streams are asked first, and the player no longer waits behind slow ones.

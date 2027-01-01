@@ -66,6 +66,7 @@ object CsPlugins {
     private val loadLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
     private var prefs: android.content.SharedPreferences? = null
     private lateinit var appCtx: Context
+    fun context(): Context = appCtx
     fun prefsOrNull(): android.content.SharedPreferences? = prefs
 
     fun init(ctx: Context) {

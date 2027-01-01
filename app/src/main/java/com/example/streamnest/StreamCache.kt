@@ -407,6 +407,13 @@ object StreamCache {
     }
 
     /** One quick request for the first byte: is the server answering, how fast, how big, and can we jump inside the file? */
+    /** Reads the first part without a range: does it begin like an HLS playlist? */
+    private fun realPlaylist(url: String, h: Map<String, String>): Boolean = runCatching {
+        val b = Request.Builder().url(url); h.forEach { (k, v) -> b.header(k, v) }
+        if (h.keys.none { it.equals("User-Agent", true) }) b.header("User-Agent", PlayerUserAgent)
+        Api.http.newCall(b.build()).execute().use { r -> r.isSuccessful && r.peekBody(4_096).string().trimStart('\uFEFF', ' ', '\n', '\r').startsWith("#EXTM3U") }
+    }.getOrDefault(false)
+
     suspend fun probe(url: String): LinkProbe = withContext(Dispatchers.IO) {
         val host = runCatching { Uri.parse(url).host }.getOrNull()
         if (!url.startsWith("http")) return@withContext LinkProbe(false, 0, 0, -1, false, null, host, host, "not a web link")
@@ -428,6 +435,9 @@ object StreamCache {
                 if (playlist && r.code == 200) runCatching { ResMemory.fromPlaylist(url, r.peekBody(300_000).string()) }
                 // A web page instead of a video (link-page hosts): not playable.
                 if (r.isSuccessful && ct.startsWith("text/html")) {
+                    // 0.9.84: some servers (Play4u's) call their playlist "text/html". What is inside decides: a good stream was thrown away
+                    // here, while a tap in Sources, which doesn't check, played it.
+                    if (playlist && realPlaylist(url, h)) { StreamType.remember(url, StreamType.HLS); return@use LinkProbe(true, r.code, ms, size, true, "application/vnd.apple.mpegurl", host, r.request.url.host, null) }
                     return@use LinkProbe(false, r.code, ms, size, false, ct, host, r.request.url.host, "web page, not a video")
                 }
                 // The server already says what the file is: the player needs no extra "what type is it?" request.

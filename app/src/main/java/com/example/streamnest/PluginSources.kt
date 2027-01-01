@@ -486,8 +486,8 @@ object PluginSources {
         var finished = false
         try {
             withDeadline(if (BuildConfig.IS_TV) 45_000 else if (MultiAsk.isMulti(api)) 25_000 else 30_000) {
-                MultiAsk.links(api, data, { s -> if (subs.size < 120 && subs.none { it.url == s.url }) subs += Subtitle(id = s.url, url = s.url, lang = s.lang) },
-                    cb@{ l ->
+                MultiAsk.links(api, data, sub = { s -> if (subs.size < 120 && subs.none { it.url == s.url }) subs += Subtitle(id = s.url, url = s.url, lang = s.lang) },
+                    link = cb@{ l ->
                         if (l is com.lagradost.cloudstream3.utils.DrmExtractorLink) return@cb   // protected: can't play
                         if (l.type == ExtractorLinkType.TORRENT || l.type == ExtractorLinkType.MAGNET) return@cb
                         if (isInstantDownloadName(l.name, l.source) || isDownloadHost(l.url)) return@cb
@@ -588,7 +588,7 @@ object PluginSources {
         val now = System.currentTimeMillis()
         val d = synchronized(answers) {
             val cur = answers[k]
-            if (cur != null && now - cur.first < 10 * 60_000L && !(cur.second.isCompleted && runCatching { cur.second.getCompleted() }.getOrNull().isNullOrEmpty() && now - cur.first > 60_000L)) cur.second
+            if (cur != null && now - cur.first < 10 * 60_000L && !(cur.second.isCompleted && runCatching { cur.second.getCompleted() }.getOrNull().isNullOrEmpty() && now - cur.first > (if (BuildConfig.IS_TV) 60_000L else 240_000L))) cur.second
             else bg.async { runCatching { fetch() }.getOrDefault(emptyList()) }.also { answers[k] = now to it }
         }
         if (partial.size > 200) partial.clear()
@@ -635,7 +635,8 @@ object PluginSources {
     }
     /** 0.9.83: a wider search (a language is missing): every source may run, and those that had nothing are asked once more. */
     fun widen(id: String) {
-        HeavyGate.open(id)
+        HeavyGate.open(id); MultiAsk.widen(id)
+        answers.entries.toList().filter { it.key.endsWith("|$id") && (it.key.contains("StreamPlay") || it.key.contains("CineStream")) }.forEach { answers.remove(it.key) }
         answers.entries.toList().filter { it.key.endsWith("|$id") && it.value.second.isCompleted && runCatching { it.value.second.getCompleted().isEmpty() }.getOrDefault(true) }.forEach { answers.remove(it.key) }
     }
     fun forget(id: String) { answers.keys.filter { it.endsWith("|$id") }.forEach { answers.remove(it) } }
@@ -774,11 +775,11 @@ object PluginSources {
                     val part = if (BuildConfig.IS_TV) null else partial.getOrPut(pk) { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }
                     val place = if (isMb) mbPlace?.get(e.key) ?: 0 else 0
                     if (place > 0 && staged) {
-                        kotlinx.coroutines.withTimeoutOrNull(if (place == 1) 2_500L else 4_000L) { mbFirst.await() }
-                        if (HeavyGate.playable(id)) { HeavyGate.settled(id, stagedAt); if (HeavyGate.playable(id)) { add(emptyList()); return@launch } }
-                    } else if (!isMb && staged && api.name == MultiAsk.PLAY_PLUGIN) {
-                        // 0.9.83 (owner): MovieBox is asked first; the fast playlists come 0.7 s after it, whatever it says.
-                        while (System.currentTimeMillis() - stagedAt < 700 && !(mbFirst.isCompleted && !mbFirst.await())) kotlinx.coroutines.delay(60)
+                        // 0.9.84: the next MovieBox waits only for a MovieBox. Any other source with a link used to send it home, so the one that works was never asked.
+                        val has = kotlinx.coroutines.withTimeoutOrNull(if (place == 1) 1_200L else 2_200L) { mbFirst.await() }
+                        if (has == true) { HeavyGate.settled(id, stagedAt); if (HeavyGate.playable(id)) { add(emptyList()); return@launch } }
+                    } else if (!isMb && staged && MultiAsk.isMultiName(api.name)) {
+                        // The favourites start with MovieBox; MultiAsk itself holds the other sites back.
                     } else if (!isMb && staged) {
                         while (System.currentTimeMillis() - stagedAt < 3_000 && !HeavyGate.playable(id) && !(mbFirst.isCompleted && !mbFirst.await())) kotlinx.coroutines.delay(100)
                         if (HeavyGate.playable(id)) HeavyGate.settled(id, stagedAt)
@@ -808,6 +809,7 @@ object PluginSources {
                     if (!BuildConfig.IS_TV && isMb) {
                         if (fresh) { if (l.isNotEmpty()) MbApis.found() else MbApis.missed(id) }
                         if (l.isNotEmpty()) mbFirst.complete(true) else if (place == 0 && mbPlace != null) mbFirst.complete(false)
+                        if (fresh) MbSpeed.answered(e, l.size)
                         if (fresh) MbSpeed.note(e, if (l.isEmpty()) null else (firstAt.get().takeIf { it > 0 } ?: System.currentTimeMillis()) - tAsk, id)
                     }
                     if (isMb && got != null && l.isNotEmpty()) MovieBoxDirect.noteBroken("nothing found for \"${meta.name}\" while ${api.name} found ${l.size}")
@@ -901,7 +903,13 @@ object HeavyGate {
     suspend fun settled(id: String, t0: Long) {
         while (System.currentTimeMillis() - t0 < 10_000 && playable(id)) {
             val s = Prepare.state.value
-            if (s?.key == id && s.playerReady || PlayingSrc.open > 0 && System.currentTimeMillis() - t0 > 4_000) { kotlinx.coroutines.delay(1_500); return }
+            if (s?.key == id && s.playerReady || PlayingSrc.open > 0 && System.currentTimeMillis() - t0 > 4_000) {
+                if (BuildConfig.IS_TV) { kotlinx.coroutines.delay(1_500); return }
+                // 0.9.84: never while the player opens: 4 s on the page, or 5 s into the film.
+                val g0 = System.currentTimeMillis(); while (PlayingSrc.open == 0 && System.currentTimeMillis() - g0 < 4_000) kotlinx.coroutines.delay(150)
+                if (PlayingSrc.open > 0) kotlinx.coroutines.delay(5_000)
+                return
+            }
             kotlinx.coroutines.delay(150)
         }
     }

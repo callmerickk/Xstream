@@ -677,6 +677,9 @@ fun PlayerScreen(
     var otherLangsOpen by remember { mutableStateOf(false) }
     /** 0.9.83: a language you tapped that no link has yet ("hindi"); it starts by itself when found. */
     var langWait by remember(p.key) { mutableStateOf<String?>(null) }
+    /** 0.9.84: the language you tapped last, and "link|language" pairs that turned out wrong. */
+    var langAsked by remember(p.key) { mutableStateOf<String?>(null) }
+    val lacksLang = remember(p.key) { mutableStateListOf<String>() }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var playing by remember { mutableStateOf(true) }
     var pos by remember { mutableLongStateOf(p.resumeMs) }
@@ -2866,7 +2869,8 @@ fun PlayerScreen(
         val t0 = SystemClock.elapsedRealtime()
         while (SystemClock.elapsedRealtime() - t0 < 15_000) {
             delay(1_500)
-            val more = vm.filtered(PluginSources.soFar(p.key)).list.filter { s -> known.none { it.stream.url == s.stream.url } }
+            val have = known.mapNotNullTo(HashSet()) { it.stream.url }
+            val more = withContext(Dispatchers.Default) { vm.filtered(PluginSources.soFar(p.key)).list.filter { it.stream.url !in have } }
             if (more.isNotEmpty()) { known = (known + more).distinctBy { it.stream.url }; ManifestPeek.ask(more, 1_200) }
         }
         if (langWait == null) PluginSources.close(p.key)
@@ -3402,7 +3406,8 @@ fun PlayerScreen(
     var audioAutoFor by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tracks, now?.url) {
         val u = now?.url ?: return@LaunchedEffect
-        if (usingVlc || audioAutoFor == u) return@LaunchedEffect
+        // 0.9.84: phones have their own rule below; this older one put English back right after you chose French or Hindi.
+        if (usingVlc || !BuildConfig.IS_TV || audioAutoFor == u) return@LaunchedEffect
         val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         if (groups.size < 2) return@LaunchedEffect
         audioAutoFor = u
@@ -3567,6 +3572,12 @@ fun PlayerScreen(
             LangLock.missing(all.map { roomLangCode(it.first.getTrackFormat(it.second)) }, lock)) {
             audioFixedFor += u; tried += u
             PlayTiming.mark("this copy has no $lock audio — next one"); tryNextSource(now, keepPos(), "NO_LANGUAGE", quiet = true); return@LaunchedEffect
+        }
+        // 0.9.84: you asked for a language and this copy doesn't have it after all: said plainly, and the copy isn't offered for it again.
+        langAsked?.takeIf { u == handUrl && all.isNotEmpty() && !BuildConfig.IS_TV }?.let { w ->
+            val named = all.mapNotNull { it.third }.filter { it != "original" && it != "unlabelled" }
+            val want = if (w == "original") OrigLang.name() else w
+            if (named.isNotEmpty() && want != null && want !in named) { lacksLang += "$u|$w"; Snack.show("That copy has no ${langLabel(w)} after all. Pick it again to try the next one"); ActLog.add("PLAY", "audio wanted: $w · the copy has ${named.distinct().joinToString()}") }
         }
         if (all.size < 2) return@LaunchedEffect
         audioFixedFor += u
@@ -4045,8 +4056,8 @@ fun PlayerScreen(
     }
     /** 0.9.83: the best copy of this title that has [lang] inside (its playlist's own list beats its name). */
     fun copyIn(lang: String): StreamItem? = (known + quickList).distinctBy { it.stream.url }
-        .filter { it.stream.url != now?.url && it.stream.url !in tried && !Ranker.isDead(it) && lang in versionLangs(it) }
-        .minWithOrNull(compareBy({ if (it.isPlaylist()) 0 else 1 }, { if (Ranker.score(it) < 0) 1 else 0 }, { SrcOrder.tier(it) }, { -it.effectiveRes().coerceAtMost(1080) }))
+        .filter { it.stream.url != now?.url && it.stream.url !in tried && !Ranker.isDead(it) && "${it.stream.url}|$lang" !in lacksLang && lang in versionLangs(it) }
+        .minWithOrNull(compareBy({ if (it.isPlaylist()) 0 else 1 }, { if (Ranker.score(it) < 0) 1 else 0 }, { MultiAsk.favRank(it) }, { SrcOrder.tier(it) }, { -it.effectiveRes().coerceAtMost(1080) }))
     LaunchedEffect(langWait) {
         val lang = langWait ?: return@LaunchedEffect
         val label = langLabel(lang)
@@ -4066,7 +4077,7 @@ fun PlayerScreen(
         val h = hit
         if (h == null) { Snack.show("$label wasn't found for this title"); ActLog.add("PLAY", "audio wanted: $lang · not found"); return@LaunchedEffect }
         ActLog.add("PLAY", "audio wanted: $lang · found after ${SystemClock.elapsedRealtime() - t0} ms in ${h.addonName}")
-        vm.setTitleLang(p.key, lang); fadeTo(h, label, "Audio → $label (found later)")
+        langAsked = lang; vm.setTitleLang(p.key, lang); fadeTo(h, label, "Audio → $label (found later)")
     }
     // The picture turned out HDR after a switch the app made while "no HDR" is set: back to what played before.
     LaunchedEffect(hdrHit) {
@@ -4204,6 +4215,8 @@ fun PlayerScreen(
                     if (buffering && firstFrame) stallTicks.addLast(tNow)
                     while (stallTicks.isNotEmpty() && tNow - stallTicks.first() > 60_000) stallTicks.removeFirst()
                     val struggling = stallTicks.size >= Rules.int(Rules.WEAK_STRUGGLE)
+                    // 0.9.84: a 1080p playlist that plays stays. Five tries with a second player in two minutes made the film stutter.
+                    if (SrcOrder.fastHls(cur) && !struggling) { delay(1_000); continue }
                     // 0.9.7 (addonFirst): the quality lane goes first; the ladder climbs only when it found nothing (≤ 90 s wait).
                     // 0.9.49: on phones this ladder goes first (the lane's 4KHDHub came in while VegaMovies was there).
                     if (BuildConfig.IS_TV && Feature.addonFirst && !struggling) {
@@ -6599,10 +6612,11 @@ fun PlayerScreen(
                                 // Per language: the link it last played from, then streaming playlists (MovieBox .mpd — start at
                                 // once), working servers, the quality closest to now. (Hindi → Original → Hindi = the same Hindi.)
                                 pool.flatMap { s -> (if (BuildConfig.IS_TV) s.languagesOrOriginal() else versionLangs(s)).map { it to s } }.groupBy({ it.first }, { it.second })
-                                    .mapValues { (lang, l) -> l.sortedWith(compareBy<StreamItem>(
+                                    .mapValues { (lang, l) -> l.filter { "${it.stream.url}|$lang" !in lacksLang }.sortedWith(compareBy<StreamItem>(
                                         { if (it.stream.url == urlByLang[lang]) 0 else 1 }, { if (Ranker.isDead(it) || Ranker.keepsFailing(it)) 1 else 0 },
+                                        { if (BuildConfig.IS_TV) 0 else if (Ranker.score(it) < 0) 9 else MultiAsk.favRank(it) },
                                         { if (BuildConfig.IS_TV || cur == null || it.addonName == cur.addonName) 0 else 1 + SrcOrder.tier(it) },
-                                        { if (it.isPlaylist()) 0 else 1 }, { if (it.languagesOrOriginal().size == 1) 0 else 1 },
+                                        { if (it.isPlaylist()) 0 else 1 }, { if (!BuildConfig.IS_TV || it.languagesOrOriginal().size == 1) 0 else 1 },
                                         { kotlin.math.abs(it.effectiveRes() - curRes) })).take(3) }
                             }
                             val order = (listOfNotNull(LangPick.current) + vm.qsLangs()).distinct()
@@ -6610,7 +6624,7 @@ fun PlayerScreen(
                                 tracks, player, order, groups, now?.url, cur?.languagesOrOriginal().orEmpty(), LangAhead.saved, panelFocus,
                                 onTrack = { code -> vm.setPlayerPref("audio", code); langName(code)?.let { vm.setTitleLang(p.key, it) } },
                                 orig = if (BuildConfig.IS_TV) null else OrigLang.name() ?: "original", waiting = langWait, onMissing = { l -> panel = null; langWait = l },
-                            ) { lang, v -> panel = null; vm.setTitleLang(p.key, lang); fadeTo(v, langLabel(lang), "Audio → ${langLabel(lang)}") }
+                            ) { lang, v -> panel = null; langAsked = lang; vm.setTitleLang(p.key, lang); fadeTo(v, langLabel(lang), "Audio → ${langLabel(lang)}") }
                         }
                     }
                     CompositionLocalProvider(LocalFirstFocus provides panelFocus) {
@@ -7284,16 +7298,24 @@ private fun AudioByLanguage(
         }
         if (inFile.isEmpty() && currentLangs.any { it in keys }) { TrackRow(label, true, listOf("In this video"), true, null) {}; return }
         val v = keys.firstNotNullOfOrNull { k -> versions[k].orEmpty().firstOrNull { it.stream.url != currentUrl } }
-        if (v != null) TrackRow(label, false, listOfNotNull("Another copy, switches at the same moment", v.effectiveRes().takeIf { it > 0 }?.let { if (it >= 2160) "4K" else "${it}p" }), true, nextFocus()) { onVersion(lang, v) }
-        else TrackRow(if (waiting == lang) "$label · looking…" else label, false, listOf("Not available yet. Tap to look for it; it switches by itself when found"), true, nextFocus()) { if (waiting == null) onMissing(lang) }
+        if (v != null) TrackRow(label, false, null, true, nextFocus(), note = "Changes the video file" + (v.effectiveRes().takeIf { it > 0 }?.let { if (it >= 2160) " · 4K" else " · ${it}p" } ?: "")) { onVersion(lang, v) }
+        else TrackRow(label, false, null, true, nextFocus(), note = if (waiting == lang) "Looking for it…" else "Not found yet. Tap to look for it") { if (waiting == null) onMissing(lang) }
     }
     if (orig != null) {
-        val o = if (orig == "original") "Original" else "Original (${langLabel(orig)})"
-        val fixed = listOf(orig to o, "english" to "English", "hindi" to "Hindi")
-        val seen = setOf(orig, "original", "english", "hindi", "multi", "unlabelled")
+        // The same sound is one line: "English (original)". Two lines with two ticks for one sound only confuse.
+        val fixed = listOf(orig to (if (orig == "original") "Original" else "${langLabel(orig)} (original)"), "english" to "English", "hindi" to "Hindi").distinctBy { it.first }
+        fun has(l: String) = inFile.any { it.lang == l || l == orig && it.lang == "original" } || inFile.isEmpty() && currentLangs.any { it == l || l == orig && it == "original" }
+        val hidden = setOf("original", "multi", "unlabelled")
+        val others = langs.filter { l -> l !in hidden && fixed.none { it.first == l } }.sortedBy { l -> order.indexOf(l).let { if (it < 0) 99 else it } }.map { it to langLabel(it) }
+        val rows = (fixed + others).distinctBy { it.second }
+        val here = rows.filter { has(it.first) }; val away = rows.filter { !has(it.first) }
         Column {
-            fixed.forEach { (l, name) -> fixedRow(l, name) }
-            langs.filter { it !in seen }.sortedBy { l -> order.indexOf(l).let { if (it < 0) 99 else it } }.forEach { l -> fixedRow(l, langLabel(l)) }
+            // What this video holds, and what would change the video, are two lists (1 Jan: they were one, and nobody could tell).
+            @Composable fun head(t: String, sub: String) = Column(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 4.dp)) {
+                Text(t, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDFE3EC)); Text(sub, fontSize = 11.5.sp, color = Color(0xFF9AA3B5)) }
+            if (here.isNotEmpty()) { head("In this video", "Changes at once"); here.forEach { (l, n) -> fixedRow(l, n) } }
+            else head("In this video", "One sound, its language isn't named")
+            if (away.isNotEmpty()) { head("Not in this video", "Another copy opens at the same moment"); away.forEach { (l, n) -> fixedRow(l, n) } }
         }
         return
     }
@@ -7349,14 +7371,17 @@ private fun AudioChip(title: String, sub: String?, selected: Boolean, enabled: B
 
 /** One choice in Audio & Subtitles: the name, a small ⓘ with its details, and a tick when it is the one playing. */
 @Composable
-private fun TrackRow(name: String, selected: Boolean, details: List<String>?, enabled: Boolean, focus: FocusRequester? = null, ready: Boolean = false, onClick: () -> Unit) {
+private fun TrackRow(name: String, selected: Boolean, details: List<String>?, enabled: Boolean, focus: FocusRequester? = null, ready: Boolean = false, note: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
             .focusFill().clickable(enabled = BuildConfig.IS_TV || (enabled && !selected)) { if (enabled && !selected) onClick() }.padding(vertical = 11.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(name, Modifier.weight(1f, fill = false), fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (enabled) Color.White else Color(0xFF6B7280), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(name, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (enabled) Color.White else Color(0xFF6B7280), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (note != null) Text(note, fontSize = 11.5.sp, color = Color(0xFF9AA3B5), maxLines = 2)
+        }
         if (ready) Box(Modifier.padding(start = 8.dp).size(6.dp).clip(CircleShape).background(Color(0xFF5FE0A8)))
         if (!details.isNullOrEmpty()) InfoDot(name, details)
         Spacer(Modifier.weight(1f))
