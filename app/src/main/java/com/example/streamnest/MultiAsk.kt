@@ -241,7 +241,13 @@ object MultiAsk {
                 }
                 if (!everything) {
                     withTimeoutOrNull(1_500) { while (got.get() == 0 && two.any { it.isActive }) delay(50) }
-                    if (got.get() > 0) return@coroutineScope true   // one of them has it: no other site is asked
+                    if (got.get() > 0) {
+                        // One of them has it: no other site is asked, unless none of those links opens.
+                        val t0 = System.currentTimeMillis(); delay(700)
+                        while (System.currentTimeMillis() - t0 < 9_000 && HeavyGate.playable(id)) { if (PlayingSrc.open > 0 || Prepare.state.value?.let { it.key == id && it.playerReady } == true) return@coroutineScope true; delay(250) }
+                        if (HeavyGate.playable(id)) return@coroutineScope true
+                        ActLog.add("PLUGIN", "StreamPlay: the favourites' links didn't open, the quick sites are asked · $id")
+                    }
                 }
             }
             siteLock.lock(); try { sites(CsPlugins.context(), everything) } finally { siteLock.unlock() }

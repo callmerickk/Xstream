@@ -1092,6 +1092,7 @@ private val AllReleases get() = listOf(
         "SrcOrder.hold: Play4u / Vidly up to 2.6 s before others; Prepare re-reads the list after the playlists and replaces a non-favourite until Play.",
         "MultiAsk.links: favourites at 0 s, 9 quick sites only without them, all 74 and CineStream only in a wide search or the test. QuickAsk: 3 s / 4.5 s per request.",
         "Staged MovieBox waited on HeavyGate.playable (any source): now only on another MovieBox. MbSpeed: phisher98 first, three empty answers = last.",
+        "StreamCache.probe: a playlist sent as text/html is judged by its first bytes (Play4u was dropped in Prepare, a manual tap played it). Scores of multi plugins by site, not host.",
         "audioAutoFor effect is TV only; langAsked / lacksLang; ladder leaves a playing 1080p playlist alone; no look-ahead while a player or page is open.",
     )),
     Release("0.9.83", "1 Jan 2027", "Faster starts, smoother languages", listOf(
