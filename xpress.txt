@@ -1,0 +1,75 @@
+--------- beginning of main
+01-01 14:44:45.810  3078  3078 I XPRESS  : stopped (queue cleared)
+01-01 14:44:46.054  3078  3078 I XPRESS  : stopped (queue cleared)
+01-01 14:45:19.346  3078  3078 I XPRESS  : Music app in front
+01-01 14:45:19.429  3078  3078 I XPRESS  : stopped (queue cleared)
+01-01 14:45:37.679  5653  5653 I XPRESS  : Account: profile smoke opened (not asked yet)
+01-01 14:45:38.755  5653  5653 I XPRESS  : search (filter) · 30 items · more · 853 ms
+01-01 14:45:38.919  5653  5653 I XPRESS  : top this week · 20 items · more · 993 ms
+01-01 14:45:38.919  5653  5653 I XPRESS  : top this week · 20 items · more · 1008 ms
+01-01 14:45:38.919  5653  5653 I XPRESS  : top this week · 20 items · more · 1018 ms
+01-01 14:46:28.501  5653  5653 I XPRESS  : top this week · 20 items · more · 497 ms
+01-01 14:46:28.693  5653  5653 I XPRESS  : top this week · 20 items · more · 689 ms
+01-01 14:46:28.717  5653  5653 I XPRESS  : top this week · 20 items · more · 713 ms
+01-01 14:46:28.717  5653  5653 I XPRESS  : top this week · 20 items · more · 713 ms
+01-01 14:46:28.718  5653  5653 I XPRESS  : top this week · 20 items · more · 714 ms
+01-01 14:46:28.753  5653  5653 I XPRESS  : search (filter) · 25 items · more · 749 ms
+01-01 14:46:28.962  5653  5653 I XPRESS  : top this week · 20 items · more · 958 ms
+01-01 14:46:57.569  5653  5653 I XPRESS  : top this week · 20 items · more · 466 ms
+01-01 14:46:57.633  5653  5653 I XPRESS  : top this week · 20 items · more · 530 ms
+01-01 14:46:57.634  5653  5653 I XPRESS  : top this week · 20 items · more · 531 ms
+01-01 14:46:57.634  5653  5653 I XPRESS  : top this week · 20 items · more · 531 ms
+01-01 14:46:57.750  5653  5653 I XPRESS  : search (filter) · 25 items · more · 647 ms
+01-01 14:46:57.751  5653  5653 I XPRESS  : top this week · 20 items · more · 648 ms
+01-01 14:46:57.845  5653  5653 I XPRESS  : top this week · 26 items · more · 742 ms
+01-01 14:46:59.990  5653  5653 I XPRESS  : ArhcyylHzBA · first picture after 842 ms · 360p · test file
+01-01 14:47:05.035  5653  5653 I XPRESS  : next by itself
+01-01 14:47:05.412  5653  5653 I XPRESS  : Q1CxNREKHDA · first picture after 376 ms · 360p · test file
+01-01 14:47:06.767  5653  5653 I XPRESS  : Q1CxNREKHDA · black bars in the file · sides 0 % · top 4 %
+01-01 14:47:50.729  5653  5653 I XPRESS  : next by itself
+01-01 14:47:51.043  5653  5653 I XPRESS  : OXCTvsPaq9I · first picture after 313 ms · 360p · test file
+01-01 14:47:52.464  5653  5653 I XPRESS  : OXCTvsPaq9I · black bars in the file · sides 0 % · top 4 %
+01-01 14:48:04.678  6702  6702 I XPRESS  : Account: profile smoke opened (not asked yet)
+01-01 14:48:05.624  6702  6702 I XPRESS  : top this week · 20 items · more · 831 ms
+01-01 14:48:05.624  6702  6702 I XPRESS  : top this week · 20 items · more · 831 ms
+01-01 14:48:05.624  6702  6702 I XPRESS  : top this week · 20 items · more · 831 ms
+01-01 14:48:05.655  6702  6702 I XPRESS  : top this week · 20 items · more · 862 ms
+01-01 14:48:05.695  6702  6702 I XPRESS  : top this week · 20 items · more · 902 ms
+01-01 14:48:05.779  6702  6702 I XPRESS  : search (filter) · 34 items · more · 986 ms
+01-01 14:48:05.932  6702  6702 I XPRESS  : top this week · 20 items · more · 1139 ms
+01-01 14:48:28.889  6702  6702 I XPRESS  : Shorts feed · 8 more
+01-01 14:48:29.444  6702  6702 I XPRESS  : -PJfSZADmRI · first picture after 503 ms · 360p · test file
+01-01 14:48:40.249  6702  6702 I XPRESS  : yss0y4b9Qjk · first picture after 343 ms · 360p · test file
+01-01 14:49:04.815  6702  6702 I XPRESS  : 113i_R6bmzM · first picture after 355 ms · 360p · test file
+01-01 14:49:06.111  6702  6702 I XPRESS  : 113i_R6bmzM · black bars in the file · sides 0 % · top 4 %
+01-01 14:49:13.231  6702  6736 I XPRESS  : channel · 7 tabs · 11 rows
+01-01 14:49:31.265  6702  6702 I XPRESS  : search · 49 items · more · 830 ms
+01-01 14:49:48.044  7231  7231 I XPRESS  : Account: profile smoke opened (not asked yet)
+01-01 14:49:48.712  7231  7231 I XPRESS  : top this week · 0 items · 553 ms
+01-01 14:49:48.911  7231  7231 I XPRESS  : search (filter) · 30 items · more · 752 ms
+01-01 14:49:48.956  7231  7231 I XPRESS  : top this week · 20 items · more · 797 ms
+01-01 14:49:48.960  7231  7231 I XPRESS  : top this week · 20 items · more · 801 ms
+01-01 14:49:48.979  7231  7231 I XPRESS  : top this week · 20 items · more · 820 ms
+01-01 14:49:49.006  7231  7231 I XPRESS  : top this week · 20 items · more · 847 ms
+01-01 14:49:49.006  7231  7231 I XPRESS  : top this week · 20 items · more · 847 ms
+01-01 14:50:00.735  7231  7231 I XPRESS  : 113i_R6bmzM · first picture after 509 ms · 360p · test file
+01-01 14:50:01.895  7231  7231 I XPRESS  : 113i_R6bmzM · black bars in the file · sides 0 % · top 6 %
+01-01 14:50:06.476  7231  7231 I XPRESS  : 113i_R6bmzM · black bars in the file · sides 0 % · top 5 %
+01-01 14:50:07.996  7231  7231 I XPRESS  : 113i_R6bmzM · black bars in the file · sides 0 % · top 4 %
+01-01 14:50:19.378  7231  7231 I XPRESS  : 113i_R6bmzM · goes on in the background
+01-01 14:50:19.857  7231  7231 I XPRESS  : next by itself (in the background)
+01-01 14:50:20.034  7231  7231 I XPRESS  : unrCOPsPP7E · first picture after 176 ms · 360p · test file
+01-01 14:51:00.076  7231  7231 I XPRESS  : next by itself (in the background)
+01-01 14:51:11.651  7231  7231 I XPRESS  : BPZkZpGMpXA · first picture after 11575 ms · 360p · test file
+01-01 14:51:13.231  7231  7231 I XPRESS  : BPZkZpGMpXA · black bars in the file · sides 0 % · top 5 %
+01-01 14:51:13.778  7231  7231 I XPRESS  : BPZkZpGMpXA · black bars in the file · sides 0 % · top 4 %
+01-01 14:52:19.685  7849  7849 I XPRESS  : Account: profile smoke opened (not asked yet)
+01-01 14:52:20.368  7849  7849 I XPRESS  : top this week · 0 items · 549 ms
+01-01 14:52:20.411  7849  7849 I XPRESS  : search (filter) · 25 items · more · 595 ms
+01-01 14:52:20.552  7849  7849 I XPRESS  : top this week · 20 items · more · 733 ms
+01-01 14:52:20.564  7849  7849 I XPRESS  : top this week · 20 items · more · 745 ms
+01-01 14:52:20.565  7849  7849 I XPRESS  : top this week · 20 items · more · 746 ms
+01-01 14:52:20.850  7849  7849 I XPRESS  : top this week · 20 items · more · 1031 ms
+01-01 14:52:20.860  7849  7849 I XPRESS  : top this week · 20 items · more · 1041 ms
+01-01 14:52:35.194  7849  7849 I XPRESS  : Music app in front
+01-01 14:52:35.264  7849  7849 I XPRESS  : stopped (queue cleared)

@@ -1,0 +1,15 @@
+running pid: 7849
+router ->     topResumedActivity=ActivityRecord{a4b79a4 u0 com.example.xstream/com.example.streamnest.MainActivity t8}
+music ->     topResumedActivity=ActivityRecord{ed1caef u0 com.example.xstream/com.example.streamnest.MusicActivity t10}
+xpress ->     topResumedActivity=ActivityRecord{e819005 u0 com.example.xstream/com.example.streamnest.XpressActivity t11}
+== causes:
+== crash:
+----
+screen off: isForeground=true · state=PlaybackState {state=PLAYING(3) description=Daddy Cool (KING Version)(Lyrical) |Shah 
+40 s after Home: isForeground=true · state=PlaybackState {state=PLAYING(3) description=KING: Tu Mil Jaaye | Shah Rukh Khan 
+after the X:     topResumedActivity=ActivityRecord{66a2ef2 u0 com.example.xstream/com.example.streamnest.XpressActivity t15}
+01-01 14:51:11.233  7231  7648 D CCodec  :   int32_t profile = 65536
+01-01 14:51:50.101  7704  7805 D ProfileInstaller: Skipping profile installation for com.example.xstream
+01-01 14:52:08.614  7849  7951 D ProfileInstaller: Skipping profile installation for com.example.xstream
+01-01 14:52:19.685  7849  7849 I XPRESS  : Account: profile smoke opened (not asked yet)
+     19 com.example.streamnest.MusicActivity       9 com.example.streamnest.XpressActivity 
