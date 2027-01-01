@@ -190,7 +190,7 @@ fun HomeScreen(
         delay(3_000)
         AppFront.await()
         if (!BuildConfig.IS_TV) runCatching { SavedLinks.check(progress.take(3)) }
-        if (vm.qsActive()) runCatching { vm.quickStreams(if (k.contains(":")) "series" else "movie", k) }
+        if (vm.qsActive() && (BuildConfig.IS_TV || !vm.pluginMode())) runCatching { vm.quickStreams(if (k.contains(":")) "series" else "movie", k) }   // phones: AppViewModel looks ahead
     }
     // 0.9.4 (cloudPrep): the Continue-watching titles (type + IMDb id only) go to the Worker once a day, so the cloud prepares them.
     if (Feature.cloudPrep && !BuildConfig.IS_TV) LaunchedEffect(progress.take(10).map { it.key }) {

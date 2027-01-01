@@ -180,41 +180,108 @@ object MultiAsk {
         inst to ms
     }.getOrNull()
 
-    /** All links of a title from [api]; for StreamPlay the two favourites start at the same moment as the rest. */
-    suspend fun links(api: MainAPI, data: String, sub: (com.lagradost.cloudstream3.SubtitleFile) -> Unit, link: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {
-        val fav = if (api.javaClass.name == PLAY) favCalls(api.javaClass.classLoader) else null
-        if (fav == null) return api.loadLinks(data, false, sub, link)
+    /** Titles whose favourites (Play4u, Vidly) are still answering: nothing else may turn the light green before them, for a moment. */
+    private val favBusy = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    fun favPending(imdb: String?): Boolean = imdb != null && (favBusy[imdb] ?: 0) > 0
+    /** Titles a wide search was asked for (a missing language): every site may run. */
+    private val wide = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun widen(id: String) { wide += id.substringBefore(':') }
+
+    /**
+     * 0.9.84: the quick, steady sites of StreamPlay, asked only when neither Play4u nor Vidly has the title. All 74 at once (about
+     * 250 requests in 10 s) made the player stutter and found little more. All of them run only in a wide search or the source test.
+     */
+    private val quickSites = setOf("vidrock", "cyneva", "cno", "movenerds", "sweetfox", "framextv", "vumeto", "vidrift", "vidlink")
+    private val allSites = ("uhdmovies hianime animetosho ReAnime anidream kickass animepahe anichi zokoanime aninami anikage anilight anikoto tokyoinsider anizone miruro anisuge aniwaves enma animo anidap kyren anipm " +
+        "topmovies moviesmod bollyflix vegamovies Rogmovies multimovies zshow moviesdrive superstream vidsrcxyz vidzeeapi 4khdhub hdhub4u hdmovie2 moviebox vidrock vidlink kisskh dahmermovies vidfast HexaSU Hindmoviez " +
+        "Movies4u M4uhd SubtitleAPI CineVood Filmyfiy 2Embed Dudefilms XDMovies Cinejoy Cinefreak Asiaflix Vidy Atlantic XPass LMScript framextv VidUp bingeapi vidstuck play4u moviezwap extraflix mxplayer cno movenerds " +
+        "vivarium vidly citadel allmovieland sweetfox flystream flicx vumeto catflix mapple vidnest castle anv koianime cyneva vidrift anivault zenbu gramcinema").split(' ').toSet()
+    private val siteLock = kotlinx.coroutines.sync.Mutex()
+    /** Which sites StreamPlay asks in its next round (it reads the list at the start of each one). */
+    private fun sites(ctx: Context, all: Boolean) {
+        runCatching {
+            val sp = ctx.getSharedPreferences("StreamPlay", Context.MODE_PRIVATE); val mine = ctx.getSharedPreferences("multi_ask", Context.MODE_PRIVATE)
+            val now = sp.getStringSet("disabled_providers", emptySet()).orEmpty().toSet()
+            // What you (or [prepare]) switched off stays off: kept apart from the short list set here.
+            val quickSet = mine.getStringSet("quickSet", null)?.toSet()
+            val base = if (quickSet != null && now == quickSet) mine.getStringSet("base", emptySet()).orEmpty().toSet() else now
+            val next = if (all) base else base + (allSites - quickSites)
+            if (next != now) sp.edit().putStringSet("disabled_providers", next).commit()
+            mine.edit().putStringSet("base", base).apply { if (all) remove("quickSet") else putStringSet("quickSet", next) }.commit()
+        }
+    }
+
+    /** All links of a title from [api]; StreamPlay's favourites at once, the rest only as far as needed. [all] = the source test. */
+    suspend fun links(api: MainAPI, data: String, all: Boolean = false, sub: (com.lagradost.cloudstream3.SubtitleFile) -> Unit, link: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {
+        if (!isMulti(api)) return api.loadLinks(data, false, sub, link)
+        val d = Api.json.parseToJsonElement(data) as JsonObject
+        fun str(k: String) = (d[k] as? JsonPrimitive)?.contentOrNull
+        fun n(k: String) = (d[k] as? JsonPrimitive)?.intOrNull
+        val imdb = str("imdbId") ?: str("imdb_id") ?: ""
+        val id = if (n("season") != null) "$imdb:${n("season")}:${n("episode")}" else imdb
+        val everything = all || BuildConfig.IS_TV || imdb in wide
+        if (api.javaClass.name != PLAY) {
+            // CineStream brings mostly files that need several seconds: only when nothing else has the title, or for a missing language.
+            if (!everything) { val t0 = System.currentTimeMillis(); while (System.currentTimeMillis() - t0 < 8_000) { if (HeavyGate.playable(id)) return true; delay(300) } }
+            return api.loadLinks(data, false, sub, link)
+        }
+        val fav = favCalls(api.javaClass.classLoader)
+        val got = java.util.concurrent.atomic.AtomicInteger()
         return kotlinx.coroutines.coroutineScope {
-            val d = Api.json.parseToJsonElement(data) as JsonObject
-            fun n(k: String) = (d[k] as? JsonPrimitive)?.intOrNull
-            val both: (Any?) -> Unit = { x -> when (x) { is com.lagradost.cloudstream3.SubtitleFile -> sub(x); is com.lagradost.cloudstream3.utils.ExtractorLink -> link(x) } }
-            fav.second.forEach { m ->
-                launch(Dispatchers.IO) {
+            val two = ArrayList<kotlinx.coroutines.Job>()
+            if (fav != null) {
+                favBusy[imdb] = 2
+                fav.second.forEach { m ->
                     val name = when (m.name) { "invokePlay4u" -> PLAY4U; "invokeVidly" -> VIDLY; else -> BINGE }
-                    val got = java.util.concurrent.atomic.AtomicInteger()
-                    val cb: (Any?) -> Unit = { if (it is com.lagradost.cloudstream3.utils.ExtractorLink) got.incrementAndGet(); both(it) }
-                    val t0 = System.currentTimeMillis()
-                    var why = ""
-                    for (round in 0..1) {
-                        try {
-                            withTimeoutOrNull(20_000) {
-                                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c ->
-                                    try { if (name == PLAY4U) m.invoke(fav.first, (d["imdbId"] as? JsonPrimitive)?.contentOrNull, n("season"), n("episode"), cb, cb, c)
-                                        else if (name == VIDLY) m.invoke(fav.first, n("id"), n("season"), n("episode"), cb, cb, c)
-                                        else m.invoke(fav.first, n("id"), (d["imdbId"] as? JsonPrimitive)?.contentOrNull, n("season"), n("episode"), cb, cb, c)
-                                    } catch (e: java.lang.reflect.InvocationTargetException) { throw e.targetException }
-                                }
-                            } ?: run { why = "stopped after 20 s" }
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { why = e.message?.take(80) ?: e.javaClass.simpleName }
-                        if (got.get() > 0 || System.currentTimeMillis() - t0 > 8_000) break
-                        if (round == 0) delay(1_200)   // one refusal isn't the end: it often answers the second time
+                    val job = launch(Dispatchers.IO) {
+                        try { favourite(name, m, fav.first, d, sub) { got.incrementAndGet(); link(it) } }
+                        finally { if (name != BINGE) favBusy.computeIfPresent(imdb) { _, v -> if (v <= 1) null else v - 1 } }
                     }
-                    ActLog.add("CSPLAY", "$name: ${got.get()} link(s) in ${System.currentTimeMillis() - t0} ms" + if (why.isNotEmpty()) " · $why" else "")
-                    if (got.get() == 0) CsBridge.sink?.invoke("[W/StreamPlay] Provider $name stopped after ${if (why.isEmpty()) "no links" else why}")
+                    if (name != BINGE) two += job
+                }
+                if (!everything) {
+                    withTimeoutOrNull(1_500) { while (got.get() == 0 && two.any { it.isActive }) delay(50) }
+                    if (got.get() > 0) return@coroutineScope true   // one of them has it: no other site is asked
                 }
             }
+            siteLock.lock(); try { sites(CsPlugins.context(), everything) } finally { siteLock.unlock() }
             api.loadLinks(data, false, sub, link)
         }
+    }
+
+    private suspend fun favourite(name: String, m: java.lang.reflect.Method, inst: Any, d: JsonObject, sub: (com.lagradost.cloudstream3.SubtitleFile) -> Unit, link: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit) {
+        fun n(k: String) = (d[k] as? JsonPrimitive)?.intOrNull
+        val imdb = (d["imdbId"] as? JsonPrimitive)?.contentOrNull
+        val got = java.util.concurrent.atomic.AtomicInteger()
+        val cb: (Any?) -> Unit = { x -> when (x) { is com.lagradost.cloudstream3.SubtitleFile -> sub(x); is com.lagradost.cloudstream3.utils.ExtractorLink -> { got.incrementAndGet(); link(x) } } }
+        val t0 = System.currentTimeMillis()
+        var why = ""
+        for (round in 0..1) {
+            // No single request may hang: 15 s on one playlist (Vidly) or one page (BingeAPI) is what made them late.
+            val quick = com.lagradost.nicehttp.QuickAsk(if (name == BINGE) 4_500 else 3_000)
+            try {
+                withTimeoutOrNull(if (name == BINGE) 15_000 else 7_000) {
+                    withContext(quick) {
+                        kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c ->
+                            try { when (name) {
+                                PLAY4U -> m.invoke(inst, imdb, n("season"), n("episode"), cb, cb, c)
+                                VIDLY -> m.invoke(inst, n("id"), n("season"), n("episode"), cb, cb, c)
+                                else -> m.invoke(inst, n("id"), imdb, n("season"), n("episode"), cb, cb, c)
+                            } } catch (e: java.lang.reflect.InvocationTargetException) { throw e.targetException }
+                        }
+                    }
+                    Unit
+                } ?: run { why = "stopped" }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive == false) throw e
+                why = "stopped"
+            } catch (e: Throwable) { why = e.message?.take(80) ?: e.javaClass.simpleName }
+            if (got.get() > 0) break
+            if (quick.lastCode == 404) { why = "doesn't have it"; break }
+            if (round == 0) delay(500)
+        }
+        ActLog.add("CSPLAY", "$name: ${got.get()} link(s) in ${System.currentTimeMillis() - t0} ms" + if (why.isNotEmpty()) " · $why" else "")
+        if (got.get() == 0) CsBridge.sink?.invoke("[W/StreamPlay] Provider $name stopped after no links${if (why.isEmpty()) "" else " ($why)"}")
     }
 
     /** Asked directly → off in StreamPlay's own round; if a new version of the plugin has them no more where they were: back on. */

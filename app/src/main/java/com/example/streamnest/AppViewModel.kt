@@ -163,7 +163,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
                     // Only the quick ones: the streaming playlists and MovieBox (their pages are then kept 15 minutes).
                     val q = qsAddons().filter { n -> listOf("netflix", "prime", "hotstar", "moviebox").any { n.contains(it, true) } && !n.endsWith("M") }.toSet()
                     if (q.isNotEmpty()) kotlinx.coroutines.withTimeoutOrNull(30_000) { streamsFlow(type, pr.key, only = q).first { it.second } }
-                } else runCatching { if (qsActive()) quickStreams(type, pr.key) else allStreams(type, pr.key) }
+                } else {
+                    // 0.9.84: only MovieBox, and never while a film plays or a page is open (every source was asked for 3 titles beside the player).
+                    while (PlayingSrc.open > 0 || Prepare.state.value != null) delay(5_000)
+                    AppFront.await()
+                    runCatching { kotlinx.coroutines.withTimeoutOrNull(15_000) { PluginSources.modeStreams(this@AppViewModel, type, pr.key, setOf(MB_ANY), null).first { it.second } } }
+                }
             }
         }
     }

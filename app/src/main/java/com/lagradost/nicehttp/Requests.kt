@@ -63,6 +63,12 @@ class NiceResponse(val okhttpResponse: Response, val parser: ResponseParser?) {
     override fun toString(): String = text
 }
 
+/** A caller's own limit for each request made inside it (a favourite site must not hang 15 s on one playlist), and the last answer's code. */
+class QuickAsk(val maxMs: Long) : kotlin.coroutines.AbstractCoroutineContextElement(QuickAsk) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<QuickAsk>
+    @Volatile var lastCode = 0
+}
+
 open class Requests(
     var baseClient: OkHttpClient = OkHttpClient(),
     var defaultHeaders: Map<String, String> = mapOf("user-agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
@@ -103,7 +109,11 @@ open class Requests(
         return rb.build()
     }
 
-    private suspend fun execute(c: OkHttpClient, r: Request, parser: ResponseParser?): NiceResponse = suspendCancellableCoroutine { cont ->
+    private suspend fun execute(c: OkHttpClient, r: Request, parser: ResponseParser?): NiceResponse {
+        val q = kotlin.coroutines.coroutineContext[QuickAsk] ?: return send(c, r, parser)
+        return send(c.newBuilder().callTimeout(q.maxMs, TimeUnit.MILLISECONDS).build(), r, parser).also { q.lastCode = it.code }
+    }
+    private suspend fun send(c: OkHttpClient, r: Request, parser: ResponseParser?): NiceResponse = suspendCancellableCoroutine { cont ->
         val call = c.newCall(r)
         val t0 = System.currentTimeMillis()
         cont.invokeOnCancellation { runCatching { call.cancel() } }

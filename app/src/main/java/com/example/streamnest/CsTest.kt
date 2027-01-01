@@ -258,7 +258,7 @@ object CsTester {
         val subs = java.util.concurrent.CopyOnWriteArrayList<SubtitleFile>()
         var skipped = 0
         val ok = try {
-            withDeadline(45_000) { MultiAsk.links(api, data, { subs += it }, { l ->
+            withDeadline(45_000) { MultiAsk.links(api, data, all = true, sub = { subs += it }, link = { l ->
                 // "Instant Download" links are left out everywhere.
                 if (isInstantDownloadName(l.name, l.source)) skipped++ else links += (SystemClock.elapsedRealtime() - t2) to l
             }) }
