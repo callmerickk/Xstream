@@ -9,7 +9,7 @@ const [, o] = await api('POST', 'owner/new', 'u1abc'); await api('POST', 'owner/
 const br = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
 const shot = async (p, n) => { await new Promise((r) => setTimeout(r, 700)); await p.screenshot({ path: `h6/${n}.png` }); log('shot', n); };
 const byText = async (p, sel, t) => p.evaluateHandle((s, t) => [...document.querySelectorAll(s)].find((e) => e.textContent.trim() === t || e.getAttribute('aria-label') === t) || null, sel, t);
-const click = async (p, sel, t) => { const h = await byText(p, sel, t); const e = h.asElement(); if (!e) { log('  not found:', t); return false; } await e.click(); return true; };
+const click = async (p, sel, t) => { const ok = await p.evaluate((s, t) => { const e = [...document.querySelectorAll(s)].find((e) => (e.textContent.trim() === t || e.getAttribute('aria-label') === t) && e.offsetParent !== null && getComputedStyle(e).visibility !== 'hidden'); if (!e) return false; e.click(); return true; }, sel, t); if (!ok) log('  not found (visible):', t); return ok; };
 const ctx1 = await br.createBrowserContext(); const ctx2 = await br.createBrowserContext();
 const g = await ctx1.newPage(); await g.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: false, deviceScaleFactor: 2 });
 g.on('pageerror', (e) => log('guest page error:', e.message));
