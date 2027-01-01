@@ -42,7 +42,7 @@ log('guest sees pin bar:', await g.evaluate(() => !document.getElementById('pnb'
 // she edits her message
 if (await held(g, 'hello from the guest page')) { await click(g, '#hs button', 'Edit'); await g.evaluate(() => { document.getElementById('tx').value = ''; }); await g.type('#tx', 'hello again, changed'); await g.click('#sd'); }
 await new Promise((r) => setTimeout(r, 2500));
-await shot(h, '06-owner-sees-edited-with-time'); log('owner sees:', await h.evaluate(() => [...document.querySelectorAll('#ls .m time')].map((e) => e.textContent).join(' | ')));
+await shot(h, '06-owner-sees-edited-with-time'); await shot(g, '06b-guest-after-edit'); log('owner pin bar after edit:', await h.evaluate(() => document.getElementById('pnb').textContent)); log('owner sees:', await h.evaluate(() => [...document.querySelectorAll('#ls .m time')].map((e) => e.textContent).join(' | ')));
 // bubble colour on his page, then online switch on hers
 await h.click('#mo').catch(() => {}); await new Promise((r) => setTimeout(r, 800)); await shot(h, '07-owner-chat-sheet');
 await h.evaluate(() => [...document.querySelectorAll('#sh .rw')].find((e) => e.textContent.includes('Bubble colour'))?.click());
