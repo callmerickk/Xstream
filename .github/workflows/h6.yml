@@ -1,0 +1,21 @@
+name: Duet H6 check (never released)
+on: { push: { branches: [duet-h6] } }
+jobs:
+  h6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          mkdir -p /tmp/t/src /tmp/t/web && cp -r hub/src/guest.js /tmp/t/src/ && cp -r hub/web/x /tmp/t/web/x && cp tools/h6/stubs/*.js /tmp/t/src/ && cp tools/h6/*.mjs /tmp/t/
+          cd /tmp/t && npm init -y >/dev/null && npm i express@4 puppeteer-core@23 >/dev/null 2>&1
+          (node server.mjs > server.log 2>&1 &) ; sleep 2
+          node run.mjs || true
+          cat server.log | grep -v "^LOG info" | tail -20
+      - run: |
+          cd /tmp/t && git config --global user.email noreply@anthropic.com && git config --global user.name Claude
+          mkdir -p /tmp/o && cp -r h6 /tmp/o/ && cd /tmp/o && git init -q && git checkout -q -b duet-h6-shots && git add -A && git commit -qm "H6 pictures (never released)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" duet-h6-shots
+    permissions: { contents: write }

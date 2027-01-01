@@ -1,6 +1,0 @@
-package okio
-class Buffer
-interface Source { fun read(sink:Buffer,byteCount:Long):Long }
-class BufferedSource(val i:java.io.InputStream):Source { val r=java.io.BufferedReader(java.io.InputStreamReader(i)); fun readUtf8Line():String?=r.readLine(); override fun read(sink:Buffer,byteCount:Long)=0L }
-open class ForwardingSource(val d:Source):Source { override fun read(sink:Buffer,byteCount:Long)=d.read(sink,byteCount) }
-fun Source.buffer():BufferedSource = (this as? BufferedSource) ?: (this as ForwardingSource).d as BufferedSource
