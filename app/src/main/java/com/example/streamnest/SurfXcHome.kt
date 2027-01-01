@@ -37,6 +37,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -148,6 +152,11 @@ internal fun SurfChats(
     var first by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { XcNow.start(ctx); launch { delay(900); first = false }; while (true) { XcNow.tidy(); delay(60_000) } }
     var finding by remember { mutableStateOf(query.isNotEmpty()) }
+    // 0.9.84 (C): choose several chats ("Select" in a chat's menu); then a tap adds or takes away.
+    var chosen by remember { mutableStateOf<List<String>>(emptyList()) }
+    var askDel by remember { mutableStateOf<List<String>>(emptyList()) }
+    androidx.activity.compose.BackHandler(chosen.isNotEmpty()) { chosen = emptyList() }
+    fun flip(id: String) { chosen = if (id in chosen) chosen - id else chosen + id }
     val stored = chats.filter { it.archived }
     val unread = chats.count { it.unread > 0 && !it.archived }
     val pinned = if (archived) emptyList() else chats.filter { it.pinned && !it.archived }.sortedByDescending { it.last?.at ?: 0L }.take(9)
@@ -239,11 +248,13 @@ internal fun SurfChats(
                     Modifier.animateItem().fillMaxWidth().padding(36.dp), color = Soft, fontSize = 15.sp, textAlign = TextAlign.Center)
             }
             items(shown, key = { it.id }) { c ->
-                Box(Modifier.animateItem(placementSpec = surfSpring(0.46f, 0.82f)).xcIn(7 + shown.indexOf(c), first)) {
-                    ChatRow(c, store, XcNow.of(now, c.peer), archived, onOpen = { onOpen(c.id) }) { r ->
+                Box(Modifier.animateItem(placementSpec = surfSpring(0.46f, 0.82f)).xcIn(7 + shown.indexOf(c), first).background(if (c.id in chosen) Color(0x2EE8323F) else Color.Transparent)) {
+                    ChatRow(c, store, XcNow.of(now, c.peer), archived, onOpen = { if (chosen.isNotEmpty()) flip(c.id) else onOpen(c.id) }) { r ->
+                        if (chosen.isNotEmpty()) { flip(c.id); return@ChatRow }
                         panels?.let { p -> p.places["xcRow"] = r
                             p.show("xcRow", 252.dp) {
                                 SurfMenu(*listOfNotNull<Triple<ImageVector, String, () -> Unit>>(
+                                    Triple(Icons.Outlined.CheckCircle, "Select") { chosen = listOf(c.id) },
                                     if (c.archived) null else Triple(Icons.Outlined.PushPin, if (c.pinned) "Unpin" else "Pin") { store.togglePin(c.id) },
                                     Triple(Icons.Outlined.StarOutline, if (c.favourite) "Remove from Favourites" else "Add to Favourites") { store.toggleFavourite(c.id) },
                                     Triple(Icons.AutoMirrored.Outlined.VolumeOff, if (c.muted) "Unmute" else "Mute") { store.toggleMute(c.id) },
@@ -251,13 +262,28 @@ internal fun SurfChats(
                                 ).toTypedArray(), panels = p)
                             } }
                     }
+                    if (c.id in chosen) Box(Modifier.align(Alignment.CenterStart).padding(start = 52.dp, top = 24.dp).size(22.dp).clip(CircleShape).background(Color(0xFFE8323F)).border(2.dp, XcSurf.Night, CircleShape), Alignment.Center) { Icon(Icons.Filled.Check, "Chosen", Modifier.size(14.dp), tint = Color.White) }
                 }
             }
         }
         // ── The head: large at the top, small once you scroll ──
         Box(Modifier.fillMaxWidth().drawBehind { val k = fold(); if (k > 0f) drawRect(Brush.verticalGradient(0f to XcSurf.Night.copy(alpha = 0.96f * k), 0.6f to XcSurf.Night.copy(alpha = 0.82f * k), 1f to Color.Transparent)) }.statusBarsPadding().padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 18.dp)) {
             Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (archived) { XcGlassIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") { onArchived(false) }; Spacer(Modifier.width(12.dp)); Text("Archived", Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = Color.White) }
+                if (chosen.isNotEmpty()) {
+                    val on = chats.filter { it.id in chosen }
+                    XcGlassIcon(Icons.Filled.Close, "Stop choosing") { chosen = emptyList() }
+                    Text("${chosen.size}", Modifier.weight(1f).padding(start = 12.dp), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    val allPinned = on.isNotEmpty() && on.all { it.pinned }
+                    if (!archived) { XcGlassIcon(Icons.Outlined.PushPin, if (allPinned) "Unpin" else "Pin") { on.filter { it.pinned == allPinned }.forEach { store.togglePin(it.id) }; XcToast.show(if (allPinned) "Unpinned" else "Pinned"); chosen = emptyList() }; Spacer(Modifier.width(7.dp)) }
+                    val allMuted = on.isNotEmpty() && on.all { it.muted }
+                    XcGlassIcon(Icons.AutoMirrored.Outlined.VolumeOff, if (allMuted) "Unmute" else "Mute") { on.filter { it.muted == allMuted }.forEach { store.toggleMute(it.id) }; XcToast.show(if (allMuted) "Notifications on" else "Muted"); chosen = emptyList() }
+                    Spacer(Modifier.width(7.dp))
+                    XcGlassIcon(Icons.Outlined.DoneAll, "Mark as read") { on.forEach { store.markRead(it.id) }; XcToast.show("Marked as read"); chosen = emptyList() }
+                    Spacer(Modifier.width(7.dp))
+                    XcGlassIcon(Icons.Outlined.Archive, if (archived) "Unarchive" else "Archive") { on.forEach { store.toggleArchive(it.id) }; XcToast.show(if (archived) "Back in your chats" else "Archived"); chosen = emptyList() }
+                    Spacer(Modifier.width(7.dp))
+                    XcGlassIcon(Icons.Outlined.Delete, "Delete") { askDel = chosen }
+                } else if (archived) { XcGlassIcon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to chats") { onArchived(false) }; Spacer(Modifier.width(12.dp)); Text("Archived", Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = Color.White) }
                 else {
                     Box(Modifier.weight(1f)) { Box(Modifier.graphicsLayer { val z = 1f - 0.24f * fold(); scaleX = z; scaleY = z; transformOrigin = TransformOrigin(0f, 0.5f) }) { XcBrand(31.sp) } }
                     com.example.streamnest.FriendHere("chat")
@@ -269,6 +295,14 @@ internal fun SurfChats(
                 }
             }
         }
+    }
+    if (askDel.isNotEmpty()) {
+        val n = askDel.size
+        androidx.compose.material3.AlertDialog(onDismissRequest = { askDel = emptyList() }, containerColor = Color(0xFF241B21),
+            title = { Text(if (n == 1) "Delete this chat?" else "Delete $n chats?", color = Color.White) },
+            text = { Text("Only on this phone: ${if (n == 1) "the other side keeps it" else "the others keep theirs"}. A new message brings a chat back.", color = Soft) },
+            confirmButton = { androidx.compose.material3.TextButton({ store.deleteChats(askDel); XcToast.show(if (n == 1) "Chat deleted on this phone" else "$n chats deleted on this phone"); askDel = emptyList(); chosen = emptyList() }) { Text("Delete", color = Color(0xFFFF6B6B)) } },
+            dismissButton = { androidx.compose.material3.TextButton({ askDel = emptyList() }) { Text("Cancel", color = Color.White) } })
     }
 }
 
