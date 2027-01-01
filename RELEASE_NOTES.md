@@ -1,3 +1,12 @@
+Xstream 0.9.85
+
+• Films start faster: the first good stream that answers plays at once, in its smallest size, and climbs in a moment.
+• When the better copy with several languages arrives, it fades in once and stays.
+• Continue Watching is looked up early, so it starts almost at once.
+• MovieBox films: when an HD copy is found, a small card slides in from the right. One tap prepares it and fades it in.
+• Sources shows everything found so far. Only Refresh searches again.
+• Fixed: copying a big log closed the app, and some sources didn't load at the start.
+
 Xstream 0.9.84
 
 • The best streams are really chosen now: one copy with Hindi and English inside starts first when a title has it.

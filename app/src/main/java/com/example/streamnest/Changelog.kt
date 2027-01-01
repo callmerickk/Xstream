@@ -13,6 +13,14 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.85", "1 Jan 2027", "Starts in a blink", listOf(
+        "Films start faster: the first good stream that answers plays at once, in its smallest size, and climbs in a moment.",
+        "When the better copy with several languages arrives, it fades in once and stays.",
+        "Continue Watching is looked up early, so it starts almost at once.",
+        "MovieBox films: when an HD copy is found, a small card slides in from the right. One tap prepares it and fades it in.",
+        "Sources shows everything found so far. Only Refresh searches again.",
+        "Fixed: copying a big log closed the app, and some sources didn't load at the start.",
+    )),
     Release("0.9.84", "1 Jan 2027", "The right stream, the right language", listOf(
         "The best streams are really chosen now: one copy with Hindi and English inside starts first when a title has it.",
         "Far fewer searches: the app stops looking once it has a good stream, and nothing else is searched beside the player. Films run smoother.",
@@ -1088,6 +1096,12 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.85", "1 Jan 2027", "Starts in a blink", listOf(
+        "MultiAsk.early: Play4u by IMDb number at page open (10 min memory), not behind TMDB; no hold, 6 quick sites at 0 s; wide search and Refresh ask all.",
+        "buildPlayer(lowStart): own bandwidth meter at 300 kbit/s for quick playlists, climbs after 0.7 s. No second probe when ManifestPeek read the playlist.",
+        "CsPlugins: one plugin opened at a time; look-ahead opens only MovieBox. Answers kept 30 min. Log copy cut to the newest 200,000 characters.",
+        "Ladder: quick playlists and MovieBox MP4 stay; HD offer card. Play4u fade after 2.5 s, once.",
+    )),
     Release("0.9.84", "1 Jan 2027", "The right stream, the right language", listOf(
         "SrcOrder.hold: Play4u / Vidly up to 2.6 s before others; Prepare re-reads the list after the playlists and replaces a non-favourite until Play.",
         "MultiAsk.links: favourites at 0 s, 9 quick sites only without them, all 74 and CineStream only in a wide search or the test. QuickAsk: 3 s / 4.5 s per request.",

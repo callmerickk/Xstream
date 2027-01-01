@@ -760,7 +760,7 @@ fun SourceTestScreen(vm: AppViewModel, onBack: () -> Unit) {
                             msg = runCatching {
                                 val text = lf.readText().let { if (it.length > 900_000) it.take(900_000) + "\n…(cut: use Save for the whole log)" else it }
                                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Source Test log", text))
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Source Test log", text.takeLast(200_000)))
                                 "Log copied — paste it anywhere"
                             }.getOrElse { "Couldn't copy (${it.javaClass.simpleName}) — use Save" }
                         }

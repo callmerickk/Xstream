@@ -241,7 +241,7 @@ object PlayerHttp {
     }
 }
 
-fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, cache: Boolean = !BuildConfig.IS_TV, meter: Boolean = !BuildConfig.IS_TV, hold: HeaderHold? = null, hidden: Boolean = false, softVideo: Boolean = false): ExoPlayer {
+fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, cache: Boolean = !BuildConfig.IS_TV, meter: Boolean = !BuildConfig.IS_TV, hold: HeaderHold? = null, hidden: Boolean = false, softVideo: Boolean = false, lowStart: Boolean = false): ExoPlayer {
     // Smooth like Nuvio: start after ~1.5 s of video, then keep up to a minute ready (capped at ~200 MB so
     // big 4K files can't run the device out of memory), plus 20 s behind you so short rewinds don't reload.
     // TV sticks (Fire TV: 1 GB RAM) get a smaller budget: 64 MB, up to 40 s ahead and 10 s behind.
@@ -333,8 +333,11 @@ fun buildPlayer(ctx: android.content.Context, vm: AppViewModel, fast: Boolean, c
     val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(ctx,
         // TV 0.8.4: a streaming playlist climbs to its best quality as soon as 1.5 s are loaded (adding better pieces after
         // what is loaded — nothing thrown away, no pause); the phone keeps its 3 s.
-        androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(if (tv) 1_500 else 3_000, 25_000, 6_000, if (tv) 0.75f else 0.7f))
-    return ExoPlayer.Builder(ctx, renderers).setLoadControl(load).setTrackSelector(selector).setMediaSourceFactory(DefaultMediaSourceFactory(dataSource).setLoadErrorHandlingPolicy(RefusedFast()))
+        androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(if (tv) 1_500 else if (lowStart) 700 else 3_000, 25_000, 6_000, if (tv) 0.75f else 0.7f))
+    return ExoPlayer.Builder(ctx, renderers)
+        // 0.9.85 (owner): a quick playlist begins with its smallest picture and climbs as soon as the speed is known.
+        .apply { if (lowStart) setBandwidthMeter(androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(ctx).setInitialBitrateEstimate(300_000L).build()) }
+        .setLoadControl(load).setTrackSelector(selector).setMediaSourceFactory(DefaultMediaSourceFactory(dataSource).setLoadErrorHandlingPolicy(RefusedFast()))
         // Seeking may land up to 0.3 s off the exact spot: much faster jumps on big files (as CloudStream does).
         .setSeekParameters(androidx.media3.exoplayer.SeekParameters(300_000L, 0L))
         .build().also { PlayerCount.add(it); if (hold0 != null) HiddenCap.track(it, hold0); if (Feature.noVlc) logDecoders(it) }.apply {
@@ -677,6 +680,9 @@ fun PlayerScreen(
     var otherLangsOpen by remember { mutableStateOf(false) }
     /** 0.9.83: a language you tapped that no link has yet ("hindi"); it starts by itself when found. */
     var langWait by remember(p.key) { mutableStateOf<String?>(null) }
+    /** 0.9.85: an HD copy offered at the right edge · its "preparing" line at the top. */
+    var hdOffer by remember(p.key) { mutableStateOf<StreamItem?>(null) }
+    var hdPrep by remember(p.key) { mutableStateOf(false) }
     /** 0.9.84: the language you tapped last, and "link|language" pairs that turned out wrong. */
     var langAsked by remember(p.key) { mutableStateOf<String?>(null) }
     val lacksLang = remember(p.key) { mutableStateListOf<String>() }
@@ -2867,7 +2873,7 @@ fun PlayerScreen(
     LaunchedEffect(firstFrame, p.key) {
         if (!firstFrame || BuildConfig.IS_TV || Together.active()) return@LaunchedEffect
         val t0 = SystemClock.elapsedRealtime()
-        while (SystemClock.elapsedRealtime() - t0 < 15_000) {
+        while (SystemClock.elapsedRealtime() - t0 < 45_000) {   // 0.9.85: the HD sources start 5 s into the film and get their time
             delay(1_500)
             val have = known.mapNotNullTo(HashSet()) { it.stream.url }
             val more = withContext(Dispatchers.Default) { vm.filtered(PluginSources.soFar(p.key)).list.filter { it.stream.url !in have } }
@@ -3909,7 +3915,7 @@ fun PlayerScreen(
         }
         PlayTiming.late("swap: opening $name quietly at ${fmtTime(target)}")
         // 0.9.50 (phone): a language you tapped never hangs for 25 s: 5 s, then it is opened the direct way.
-        val openMs = if (langChange && !BuildConfig.IS_TV) 5_000L else 25_000L
+        val openMs = if (langChange && asked && !BuildConfig.IS_TV) 5_000L else 25_000L
         if (!ready(openMs)) {
             swapFail = "open"; PlayTiming.late("swap: $name didn't open in time")
             swLog(auto, "$why — failed", url, "not switched: didn't open in ${openMs / 1000} s (state ${sp.playbackState} · loading ${sp.isLoading} · ${sp.bufferedPosition - sp.currentPosition} ms loaded · ${sp.currentTracks.groups.size} tracks · ${sp.playerError?.errorCodeName ?: "no error"})")
@@ -3972,7 +3978,7 @@ fun PlayerScreen(
         val vf = sp.videoFormat
         // TV: always the freeze fade — only one video is decoded at a time on the stick.
         // 0.9.79: a tapped Upgrade always freeze-fades (one video decoded at a time while the better one comes in).
-        val heavy = BuildConfig.IS_TV || asked || (vf?.frameRate ?: 0f) >= 48f || (vf?.height ?: 0) >= 2000
+        val heavy = BuildConfig.IS_TV || asked || langChange || (vf?.frameRate ?: 0f) >= 48f || (vf?.height ?: 0) >= 2000
         if (heavy) PlayTiming.late("swap: ${vf?.height}p ${vf?.frameRate?.toInt()} fps — freeze fade")
         // Wait for the picture to reach the second player's frame; aim again if you jumped or paused for long.
         while (true) {
@@ -4216,7 +4222,9 @@ fun PlayerScreen(
                     while (stallTicks.isNotEmpty() && tNow - stallTicks.first() > 60_000) stallTicks.removeFirst()
                     val struggling = stallTicks.size >= Rules.int(Rules.WEAK_STRUGGLE)
                     // 0.9.84: a 1080p playlist that plays stays. Five tries with a second player in two minutes made the film stutter.
-                    if (SrcOrder.fastHls(cur) && !struggling) { delay(1_000); continue }
+                    if (SrcOrder.fastHls(cur) && (!struggling || isPlay4u(cur))) { delay(1_000); continue }
+                    // 0.9.85 (owner): MovieBox's MP4 stays too; a better copy is offered (HD offer). Its adaptive stream still climbs.
+                    if (!BuildConfig.IS_TV && cur.isMovieBox() && cur.mbKind() == 2 && !struggling) { delay(1_000); continue }
                     // 0.9.7 (addonFirst): the quality lane goes first; the ladder climbs only when it found nothing (≤ 90 s wait).
                     // 0.9.49: on phones this ladder goes first (the lane's 4KHDHub came in while VegaMovies was there).
                     if (BuildConfig.IS_TV && Feature.addonFirst && !struggling) {
@@ -4270,6 +4278,43 @@ fun PlayerScreen(
             }
         }
     }
+    LaunchedEffect(firstFrame, p.key, "p4u") {
+        if (!firstFrame || BuildConfig.IS_TV || Together.active()) return@LaunchedEffect
+        val t0 = SystemClock.elapsedRealtime(); var p4uTried = false
+        while (!p4uTried && SystemClock.elapsedRealtime() - t0 < 45_000) {
+            delay(1_000)
+            // 0.9.85 (owner): started on the quickest playlist; Play4u (better picture, several languages) fades in once, then stays.
+            val cur = now?.url?.let { itemFor(it) }
+            if (!p4uTried && !byHand && !userPicked && !usingVlc && shadow == null && cur != null && SrcOrder.fastHls(cur) && !isPlay4u(cur) && !buffering && SystemClock.elapsedRealtime() - t0 > 2_500) {
+                val want = LangPick.current ?: OrigLang.order(emptyList()).firstOrNull() ?: "original"
+                val code = if (want == "original") OrigLang.code() else langCodeOf(want)
+                val c = known.firstOrNull { isPlay4u(it) && it.stream.url !in tried && !Ranker.isDead(it) && ManifestPeek.good(it.stream.url.orEmpty()) && (code == null || code in ManifestPeek.of(it.stream.url)?.langs.orEmpty()) }
+                if (c != null) { p4uTried = true; runCatching { ottSwapTo(c, why = "Audio → Play4u (better picture)") } }
+            }
+        }
+    }
+    // 0.9.85 (owner): MovieBox's MP4 plays and an HD copy was found: it is offered once, nothing is saved ahead.
+    LaunchedEffect(firstFrame, p.key) {
+        if (!firstFrame || BuildConfig.IS_TV) return@LaunchedEffect
+        val t0 = SystemClock.elapsedRealtime(); val seen = HashSet<String>()
+        delay(9_000)
+        while (SystemClock.elapsedRealtime() - t0 < 180_000) {
+            val cur = now?.url?.let { itemFor(it) }
+            if (cur == null || byHand || usingVlc || !cur.isMovieBox() || cur.mbKind() != 2) return@LaunchedEffect
+            if (Together.active() || locked || inPip || buffering) { delay(2_000); continue }
+            val hear = heardLang ?: runCatching { player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).language } } }.getOrNull()
+            val c = known.filter { (it.isVega() || SrcOrder.is4kHub(it.addonName)) && it.effectiveRes() in 1000..1199 && it.stream.url !in seen && it.stream.url !in tried && !it.unplayableHere() &&
+                !Ranker.knownUnseekable(it) && !Ranker.isDead(it) && !(HdrRule.banned(vm) && HdrRule.named(it)) && hasLang(it, hear) }.minByOrNull { if (it.isVega()) 0 else 1 }
+            val u = c?.stream?.url
+            if (c == null || u == null) { delay(2_000); continue }
+            seen += u
+            val pr = StreamCache.probe(u)
+            if (!pr.ok || !pr.seekable) { delay(500); continue }
+            ActLog.add("PLAY", "HD offer shown · ${c.addonName}")
+            hdOffer = c; delay(14_000); hdOffer = null
+            return@LaunchedEffect
+        }
+    }
     // 0.9.7 (addonFirst): quality lane — quietly, once playback is steady, CNCVerse Rocky (Vega / Rog) and HdHub are asked
     // through the cloud finder; a clearly better copy (4K / 60 fps / HDR / higher bitrate) fades in with ottSwapTo (same
     // length, same audio language, same frame). One run per play.
@@ -4287,7 +4332,7 @@ fun PlayerScreen(
             delay(1_000)
         }
         val cur = now?.url?.let { itemFor(it) }
-        if (!BuildConfig.IS_TV && cur != null && rung(cur) >= 3) { laneState = 2; return@LaunchedEffect }
+        if (!BuildConfig.IS_TV && cur != null && (rung(cur) >= 3 || SrcOrder.fastHls(cur) || cur.isMovieBox() && cur.mbKind() == 2)) { laneState = 2; return@LaunchedEffect }
         if (!ready || cur == null || Together.active()) { laneState = 2; return@LaunchedEffect }
         val found = QualityLane.fetch(vm, type, p.key)
         if (found.isEmpty()) { ActLog.add("SWITCH", "auto · quality lane — nothing from the addons"); laneState = 2; return@LaunchedEffect }
@@ -5662,6 +5707,23 @@ fun PlayerScreen(
                 var show60 by remember { mutableStateOf(false) }
                 LaunchedEffect(tv60At) { if (tv60At > 0L) { show60 = true; delay(8_000); show60 = false } }
                 // TV 0.9.2, as on the phone: moves below the top bar while the controls are up; not while the screen is locked.
+                // 0.9.85: slides in from the right edge; a tap sends it back the same way and the HD copy fades in when it is ready.
+                androidx.compose.animation.AnimatedVisibility(hdOffer != null && !locked && !inPip && !switching, Modifier.align(Alignment.CenterEnd).padding(bottom = 96.dp),
+                    enter = slideInHorizontally(tween(520, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(300)), exit = slideOutHorizontally(tween(420, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(360))) {
+                    HdOffer(onClose = { hdOffer = null }) {
+                        val c = hdOffer ?: return@HdOffer
+                        hdOffer = null; hdPrep = true
+                        scope.launch { delay(2_400); hdPrep = false }
+                        scope.launch {
+                            val ok = runCatching { ottSwapTo(c, asked = true, why = "Higher definition") }.getOrDefault(false)
+                            if (ok) byHand = true else Snack.show("That copy doesn't fit this one. Your film stays as it is")
+                        }
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(hdPrep && !inPip, Modifier.align(Alignment.TopEnd).padding(top = if (controls) 86.dp else 24.dp, end = side),
+                    enter = slideInVertically(tween(320)) { -it } + fadeIn(tween(240)), exit = slideOutVertically(tween(300)) { -it } + fadeOut(tween(260))) {
+                    Text("Preparing in the background", Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC14161C)).padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 12.5.sp, color = Color.White)
+                }
                 AnimatedVisibility(show60 && firstFrame && !inPip && !locked, Modifier.align(Alignment.TopEnd).padding(top = if (controls) 86.dp else 22.dp, end = side),
                     enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { -it }, exit = fadeOut(tween(260))) {
                     Text("60fps available", Modifier.clip(RoundedCornerShape(50)).background(Color(0x66101116)).border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50))
@@ -7228,6 +7290,20 @@ private fun TrackList(tracks: Tracks, trackType: Int, player: ExoPlayer, allowOf
     }
 }
 
+internal fun isPlay4u(s: StreamItem) = MultiAsk.isMultiName(s.addonName) && s.stream.name.orEmpty().startsWith(MultiAsk.PLAY4U, true)
+
+/** 0.9.85: "Not happy with the quality?" at the right edge. */
+@Composable
+private fun HdOffer(onClose: () -> Unit, onYes: () -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)).background(Color(0xE6101218)).padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Text("Not happy with the quality?", fontSize = 13.sp, color = Color(0xFFB8BECB))
+            Text("Switch to higher definition", Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(Color.White).clickable(onClick = onYes).padding(horizontal = 16.dp, vertical = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0D0E12))
+        }
+        Text("✕", Modifier.padding(start = 6.dp).clip(RoundedCornerShape(50)).clickable(onClick = onClose).padding(12.dp), fontSize = 14.sp, color = Color(0xFF9AA3B5))
+    }
+}
+
 /** 0.9.83: the languages a copy has: its playlist's own list when it was read, else what its name says (else the original). */
 internal fun versionLangs(s: StreamItem): List<String> {
     val inside = ManifestPeek.of(s.stream.url)?.langs.orEmpty().mapNotNull { c -> QsLanguages.keys.firstOrNull { langCodeOf(it) == c } ?: langName(c) }
@@ -7467,7 +7543,7 @@ private fun DevSourcesPanel(vm: AppViewModel, type: String, key: String, playing
     var nuItems by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
     var done by remember { mutableStateOf(false) }
     LaunchedEffect(key, reload) {
-        if (reload > 0) { forgetStreams(key); qs = emptyList() }
+        if (reload > 0) { forgetStreams(key); if (!BuildConfig.IS_TV) PluginSources.widen(key); qs = emptyList() }   // Refresh asks every source
         all = emptyList(); done = false
         launch { if (qs.isEmpty()) qs = runCatching { vm.quickStreams(type, key) }.getOrDefault(emptyList()) }
         if (reload > 0) SlowAddons.poll(vm, type, key, forMs = 6_000) else SlowAddons.watch(vm, type, key)

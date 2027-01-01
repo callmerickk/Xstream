@@ -235,7 +235,7 @@ fun RefreshLabScreen(vm: AppViewModel, onBack: () -> Unit) {
                         ApPill("Copy") {
                             msg = runCatching {
                                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Refresh Lab log", lf.readText().take(900_000)))
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Refresh Lab log", lf.readText().takeLast(200_000)))
                                 "Log copied — paste it into the analyzer page"
                             }.getOrElse { "Couldn't copy — use Save or Share" }
                         }

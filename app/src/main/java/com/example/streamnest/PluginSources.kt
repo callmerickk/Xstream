@@ -588,11 +588,11 @@ object PluginSources {
         val now = System.currentTimeMillis()
         val d = synchronized(answers) {
             val cur = answers[k]
-            if (cur != null && now - cur.first < 10 * 60_000L && !(cur.second.isCompleted && runCatching { cur.second.getCompleted() }.getOrNull().isNullOrEmpty() && now - cur.first > (if (BuildConfig.IS_TV) 60_000L else 240_000L))) cur.second
+            if (cur != null && now - cur.first < (if (BuildConfig.IS_TV) 10 else 30) * 60_000L && !(cur.second.isCompleted && runCatching { cur.second.getCompleted() }.getOrNull().isNullOrEmpty() && now - cur.first > (if (BuildConfig.IS_TV) 60_000L else 20 * 60_000L))) cur.second
             else bg.async { runCatching { fetch() }.getOrDefault(emptyList()) }.also { answers[k] = now to it }
         }
         if (partial.size > 200) partial.clear()
-        if (answers.size > 400) answers.entries.filter { now - it.value.first > 10 * 60_000L }.forEach { answers.remove(it.key) }
+        if (answers.size > 400) answers.entries.filter { now - it.value.first > 30 * 60_000L }.forEach { answers.remove(it.key) }
         // 0.9.77: a search stopped by [focus] (you moved to another title) answers "nothing" to anyone still waiting.
         return try { d.await() } catch (e: kotlinx.coroutines.CancellationException) {
             if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) emptyList() else throw e }
@@ -639,7 +639,7 @@ object PluginSources {
         answers.entries.toList().filter { it.key.endsWith("|$id") && (it.key.contains("StreamPlay") || it.key.contains("CineStream")) }.forEach { answers.remove(it.key) }
         answers.entries.toList().filter { it.key.endsWith("|$id") && it.value.second.isCompleted && runCatching { it.value.second.getCompleted().isEmpty() }.getOrDefault(true) }.forEach { answers.remove(it.key) }
     }
-    fun forget(id: String) { answers.keys.filter { it.endsWith("|$id") }.forEach { answers.remove(it) } }
+    fun forget(id: String) { MultiAsk.drop(id); answers.keys.filter { it.endsWith("|$id") }.forEach { answers.remove(it) } }
     fun forgetAll() { answers.clear(); noTitle.clear() }
     private val metas = java.util.concurrent.ConcurrentHashMap<String, Meta>()
     /** "name|year" → a series' run (first year, last year): Game of Thrones 2011–2019, New Girl 2011–2018. */
@@ -681,6 +681,7 @@ object PluginSources {
         val year = meta.releaseInfo?.take(4)?.toIntOrNull()
         meta.cast?.takeIf { it.isNotEmpty() }?.let { castOf["${core(meta.name)}|$year"] = it }
         MultiAsk.open(vm, id, meta.name, year, series)
+        if (!BuildConfig.IS_TV && only != setOf(MB_ANY)) bg.launch { MultiAsk.early(id) }   // Play4u needs only the IMDb number: not behind the TMDB look-up
         // A series' run from Cinemeta ("2011–2019", or "2016–" while it still airs).
         if (series && year != null) {
             val ys = Regex("(19|20)\\d{2}").findAll(meta.releaseInfo.orEmpty()).map { it.value.toInt() }.toList()
@@ -710,7 +711,8 @@ object PluginSources {
         coroutineScope {
             // Each plugin is asked the moment it has loaded (it used to wait until every plugin had loaded: a slow
             // site held up the first link by 20 s or more).
-            val entries = CsPlugins.enabledEntries()
+            // 0.9.85 (phone): a look ahead for MovieBox opens only MovieBox (it used to start every plugin and stop it halfway).
+            val entries = CsPlugins.enabledEntries().let { l -> if (BuildConfig.IS_TV) l else l.filter { only != setOf(MB_ANY) || MbSpeed.isMb(it) }.sortedBy { CsPlugins.loadRank(it) } }
             // 0.9.3: a rule that names Nuvio plugins ("Nuvio · …") asks those too.
             val nuvio = if (only != null && only.none { it.startsWith("Nuvio · ") }) emptyList() else runCatching { NuvioPlugins.init(ctx); NuvioPlugins.enabledScrapers() }.getOrDefault(emptyList())
                 .filter { s -> wanted("Nuvio · ${s.name}") && (s.types.isEmpty() || (if (series) ("tv" in s.types || "series" in s.types) else "movie" in s.types)) }

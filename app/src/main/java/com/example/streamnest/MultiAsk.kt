@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +84,11 @@ object MultiAsk {
     suspend fun data(api: MainAPI, name: String, year: Int?, series: Boolean, season: Int?, episode: Int?): String? {
         val imdb = byName[nameKey(name, year, series)] ?: return null
         val f = facts["$imdb|$series"]
+        // 0.9.85 (phone): StreamPlay starts at once with the IMDb number (Play4u needs no more); the rest follows when TMDB answered.
+        if (!BuildConfig.IS_TV && api.javaClass.name == PLAY && f != null && !f.ready.isCompleted) {
+            later[idOf(imdb, season.takeIf { series }, episode)] = { withTimeoutOrNull(4_000) { f.ready.await() }; if (f.ready.isCompleted) data(api, name, year, series, season, episode) else null }
+            return buildJsonObject { put("imdbId", imdb); if (series) { put("season", season ?: 1); put("episode", episode ?: 1) } }.toString()
+        }
         if (f != null) withTimeoutOrNull(2_500) { f.ready.await() }
         val tmdb = f?.tmdb
         val lang = f?.lang.orEmpty()
@@ -136,8 +142,8 @@ object MultiAsk {
                 val done = mine.getStringSet("play", emptySet()).orEmpty()
                 val sp = ctx.getSharedPreferences("StreamPlay", Context.MODE_PRIVATE)
                 val p = sp.edit().putStringSet("disabled_providers", sp.getStringSet("disabled_providers", emptySet()).orEmpty() + (off - done))
-                if ("limits2" !in done) p.putInt("provider_concurrency", 10).putInt("provider_timeout_sec", 14).putInt("struggling_timeout_sec", 8)
-                p.commit(); mine.edit().putStringSet("play", done + off + "limits2").apply()
+                if ("limits3" !in done) p.putInt("provider_concurrency", 6).putInt("provider_timeout_sec", 10).putInt("struggling_timeout_sec", 8)
+                p.commit(); mine.edit().putStringSet("play", done + off + "limits3").apply()
             }
         }
     }.onFailure { ActLog.add("PLUGIN", "${e.name}: its settings weren't written (${it.javaClass.simpleName})") }
@@ -191,7 +197,7 @@ object MultiAsk {
      * 0.9.84: the quick, steady sites of StreamPlay, asked only when neither Play4u nor Vidly has the title. All 74 at once (about
      * 250 requests in 10 s) made the player stutter and found little more. All of them run only in a wide search or the source test.
      */
-    private val quickSites = setOf("vidrock", "cyneva", "cno", "movenerds", "sweetfox", "framextv", "vumeto", "vidrift", "vidlink")
+    private val quickSites = setOf("vidrock", "cyneva", "cno", "movenerds", "sweetfox", "framextv")   // 0.9.85: vumeto, vidrift, vidlink hung 8 to 14 s on his phone
     private val allSites = ("uhdmovies hianime animetosho ReAnime anidream kickass animepahe anichi zokoanime aninami anikage anilight anikoto tokyoinsider anizone miruro anisuge aniwaves enma animo anidap kyren anipm " +
         "topmovies moviesmod bollyflix vegamovies Rogmovies multimovies zshow moviesdrive superstream vidsrcxyz vidzeeapi 4khdhub hdhub4u hdmovie2 moviebox vidrock vidlink kisskh dahmermovies vidfast HexaSU Hindmoviez " +
         "Movies4u M4uhd SubtitleAPI CineVood Filmyfiy 2Embed Dudefilms XDMovies Cinejoy Cinefreak Asiaflix Vidy Atlantic XPass LMScript framextv VidUp bingeapi vidstuck play4u moviezwap extraflix mxplayer cno movenerds " +
@@ -211,6 +217,32 @@ object MultiAsk {
         }
     }
 
+    private val later = java.util.concurrent.ConcurrentHashMap<String, suspend () -> String?>()
+    private fun idOf(imdb: String, season: Int?, episode: Int?) = if (season != null) "$imdb:$season:${episode ?: 1}" else imdb
+
+    /** 0.9.85: Play4u's answer for a title, asked the moment the page opens (or earlier, for Continue watching); good for 10 minutes. */
+    private class Early(val at: Long, val links: kotlinx.coroutines.Deferred<List<com.lagradost.cloudstream3.utils.ExtractorLink>>)
+    private val earlyOf = java.util.concurrent.ConcurrentHashMap<String, Early>()
+    fun drop(id: String) { earlyOf.remove(id) }
+    suspend fun early(id: String) {
+        if (BuildConfig.IS_TV || !id.startsWith("tt")) return
+        if (earlyOf[id]?.let { System.currentTimeMillis() - it.at < 10 * 60_000L } == true) return
+        val e = CsPlugins.enabledEntries().firstOrNull { it.internalName == PLAY_PLUGIN } ?: return
+        val api = runCatching { CsPlugins.ensureLoaded(e).apis.firstOrNull { it.javaClass.name == PLAY } }.getOrNull() ?: return
+        val fav = favCalls(api.javaClass.classLoader) ?: return
+        val p = id.split(":")
+        val d = buildJsonObject { put("imdbId", p[0]); if (p.size > 2) { put("season", p[1].toIntOrNull() ?: 1); put("episode", p[2].toIntOrNull() ?: 1) } }
+        synchronized(earlyOf) {
+            if (earlyOf[id]?.let { System.currentTimeMillis() - it.at < 10 * 60_000L } == true) return
+            if (earlyOf.size > 60) earlyOf.clear()
+            earlyOf[id] = Early(System.currentTimeMillis(), scope.async(Dispatchers.IO) {
+                val l = java.util.Collections.synchronizedList(ArrayList<com.lagradost.cloudstream3.utils.ExtractorLink>())
+                runCatching { favourite(PLAY4U, fav.second.first { it.name == "invokePlay4u" }, fav.first, d, {}, { l += it }) }
+                l.toList()
+            })
+        }
+    }
+
     /** All links of a title from [api]; StreamPlay's favourites at once, the rest only as far as needed. [all] = the source test. */
     suspend fun links(api: MainAPI, data: String, all: Boolean = false, sub: (com.lagradost.cloudstream3.SubtitleFile) -> Unit, link: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {
         if (!isMulti(api)) return api.loadLinks(data, false, sub, link)
@@ -226,32 +258,21 @@ object MultiAsk {
             return api.loadLinks(data, false, sub, link)
         }
         val fav = favCalls(api.javaClass.classLoader)
-        val got = java.util.concurrent.atomic.AtomicInteger()
+        // 0.9.85 (owner): the first answer starts the film. Play4u, Vidly, BingeAPI and the six quickest sites together, nobody waits for
+        // another; all other sites only in a wide search, a refresh or the source test.
         return kotlinx.coroutines.coroutineScope {
-            val two = ArrayList<kotlinx.coroutines.Job>()
-            if (fav != null) {
-                favBusy[imdb] = 2
-                fav.second.forEach { m ->
-                    val name = when (m.name) { "invokePlay4u" -> PLAY4U; "invokeVidly" -> VIDLY; else -> BINGE }
-                    val job = launch(Dispatchers.IO) {
-                        try { favourite(name, m, fav.first, d, sub) { got.incrementAndGet(); link(it) } }
-                        finally { if (name != BINGE) favBusy.computeIfPresent(imdb) { _, v -> if (v <= 1) null else v - 1 } }
-                    }
-                    if (name != BINGE) two += job
-                }
-                if (!everything) {
-                    withTimeoutOrNull(1_500) { while (got.get() == 0 && two.any { it.isActive }) delay(50) }
-                    if (got.get() > 0) {
-                        // One of them has it: no other site is asked, unless none of those links opens.
-                        val t0 = System.currentTimeMillis(); delay(700)
-                        while (System.currentTimeMillis() - t0 < 9_000 && HeavyGate.playable(id)) { if (PlayingSrc.open > 0 || Prepare.state.value?.let { it.key == id && it.playerReady } == true) return@coroutineScope true; delay(250) }
-                        if (HeavyGate.playable(id)) return@coroutineScope true
-                        ActLog.add("PLUGIN", "StreamPlay: the favourites' links didn't open, the quick sites are asked · $id")
-                    }
-                }
-            }
+            val calls = fav?.second.orEmpty()
+            suspend fun run(m: java.lang.reflect.Method, name: String, dd: JsonObject) = favourite(name, m, fav!!.first, dd, sub, link)
+            calls.firstOrNull { it.name == "invokePlay4u" }?.let { m -> launch(Dispatchers.IO) {
+                val e = earlyOf[id]?.takeIf { !all && System.currentTimeMillis() - it.at < 10 * 60_000L }
+                if (e != null) e.links.await().forEach(link) else run(m, PLAY4U, d)
+            } }
+            val full = (if (d["id"] == null) later.remove(id)?.invoke() else data) ?: return@coroutineScope true
+            val dd = Api.json.parseToJsonElement(full) as JsonObject
+            if (dd["id"] == null) return@coroutineScope true
+            calls.filter { it.name != "invokePlay4u" }.forEach { m -> launch(Dispatchers.IO) { run(m, if (m.name == "invokeVidly") VIDLY else BINGE, dd) } }
             siteLock.lock(); try { sites(CsPlugins.context(), everything) } finally { siteLock.unlock() }
-            api.loadLinks(data, false, sub, link)
+            api.loadLinks(full, false, sub, link)
         }
     }
 

@@ -114,7 +114,8 @@ object SrcOrder {
     /** The links that may start [waited] ms after the title was asked: only those of the best source there. */
     fun now(vm: AppViewModel, list: List<StreamItem>, waited: Long, done: Boolean, hd: Boolean = false): List<StreamItem> {
         // 0.9.84: Play4u and Vidly get up to 2.6 s before any other source than MovieBox starts.
-        val hold = !done && waited < 2_600 && MultiAsk.favPending(OrigLang.openTitle())
+        // 0.9.85 (owner): no more waiting for them. The first playlist starts; Play4u fades in when it is there.
+        val hold = false
         val ok = list.filter { s ->
             val t = tier(s, hd); val l = lang(vm, s)
             when {

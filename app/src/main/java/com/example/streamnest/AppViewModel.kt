@@ -168,6 +168,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CloudHost {
                     while (PlayingSrc.open > 0 || Prepare.state.value != null) delay(5_000)
                     AppFront.await()
                     runCatching { kotlinx.coroutines.withTimeoutOrNull(15_000) { PluginSources.modeStreams(this@AppViewModel, type, pr.key, setOf(MB_ANY), null).first { it.second } } }
+                    runCatching { MultiAsk.early(pr.key) }   // 0.9.85: one small page per title, so Continue watching starts at once
                 }
             }
         }
