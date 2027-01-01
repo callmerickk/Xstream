@@ -647,7 +647,7 @@ fun App(vm: AppViewModel = viewModel()) {
             delay(2_000)
             // 0.9.79: quiet start — not while you are scrolling (at most 15 s more).
             if (!BuildConfig.IS_TV) TvIdle.waitQuiet(1_500, 15_000)
-            runCatching { CsPlugins.init(vm.appContext); CsPlugins.upkeep(); if (CsPlugins.enabled.value.isNotEmpty()) CsPlugins.loadRest() }
+            runCatching { CsPlugins.init(vm.appContext); CsPlugins.upkeep(); if (CsPlugins.enabled.value.isNotEmpty()) CsPlugins.loadRest(); MbApis.soon() }
             if (!(vm.store("csWarm") == "yes" || vm.pluginMode())) return@LaunchedEffect
             // Plugin mode: the first two Continue Watching titles get their Quick Play links fetched now (kept 10 minutes),
             // so tapping them starts at once.

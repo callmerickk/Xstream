@@ -9,5 +9,6 @@ import android.content.SharedPreferences
  * NoClassDefFoundError inside a network call, and Android closed the whole app.
  */
 object DataStore {
+    fun getFolderName(folder: String, path: String): String = "$folder/$path"
     fun Context.getSharedPrefs(): SharedPreferences = getSharedPreferences("cs_keys", Context.MODE_PRIVATE)
 }

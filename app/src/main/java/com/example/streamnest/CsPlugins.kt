@@ -115,6 +115,17 @@ object CsPlugins {
             enabled.value = enabled.value + catalog.value.filter { it.internalName.startsWith("MovieBoxProvider") }.map { it.key }
             p.edit().putBoolean("seededMovieBox", true).putStringSet("enabled", enabled.value).apply()
         }
+        seedMulti()
+    }
+    /** 0.9.83 (phone, owner): CineStream and StreamPlay switched on, once; you can switch them off again. */
+    private fun seedMulti() {
+        val p = prefs ?: return
+        if (BuildConfig.IS_TV || p.getBoolean("multi0983", false)) return
+        val on = catalog.value.filter { (it.internalName == MultiAsk.CINE_PLUGIN && it.repo.contains("SaurabhKaperwan", true)) || (it.internalName == MultiAsk.PLAY_PLUGIN && isPhisher(it)) }.map { it.key }.toSet()
+        if (on.size < 2) return
+        logChange(enabled.value, enabled.value + on, "new in 0.9.83")
+        enabled.value = enabled.value + on
+        p.edit().putBoolean("multi0983", true).putStringSet("enabled", enabled.value).putStringSet("enabledBackup", enabled.value).apply()
     }
     private fun save() {
         prefs?.edit()?.putString("repos", Api.json.encodeToString(repos.value))?.putString("catalog", Api.json.encodeToString(catalog.value))
@@ -192,6 +203,7 @@ object CsPlugins {
                 off.forEach { loaded.remove(it) }
                 prefs?.edit()?.putBoolean("phisherVega0948", true)?.putStringSet("enabledBackup", enabled.value)?.apply()
             }
+            seedMulti()
             save()
         }
         errors.takeIf { it.isNotEmpty() }?.joinToString(" · ")
@@ -225,6 +237,13 @@ object CsPlugins {
     suspend fun upkeep() {
         val p = prefs ?: return
         val backup = p.getStringSet("enabledBackup", null)?.toSet()
+        // 0.9.83: every source off or gone (1 Jan: each look ahead found 0 links in 10 ms): say why, and bring them back.
+        if (!BuildConfig.IS_TV && enabledEntries().isEmpty()) {
+            ActLog.add("PLUGIN", "no plugin can be asked: ${repos.value.size} repositories, ${catalog.value.size} in the list, ${enabled.value.size} switched on, ${backup?.size ?: 0} last time")
+            if (repos.value.isEmpty()) repos.value = defaultRepos.map { CsRepo(it) }
+            if (enabled.value.isEmpty() && !backup.isNullOrEmpty()) withContext(Dispatchers.Main) { logChange(enabled.value, backup, "put back"); enabled.value = backup; save() }
+            if (enabledEntries().isEmpty()) runCatching { refresh() }
+        }
         if (backup == null) p.edit().putStringSet("enabledBackup", enabled.value).apply()
         else if (backup.size >= 3 && enabled.value.size < backup.size && (backup - enabled.value).size >= 2) {
             withContext(Dispatchers.Main) {
@@ -269,8 +288,11 @@ object CsPlugins {
             installed.value = installed.value + (e.key to e.version); save()
         }
         setStatus(e.key, "Loading…")
+        MultiAsk.prepare(appCtx, e)
         val reg = loadOffMain(e, f)
         loaded[e.key] = reg
+        MultiAsk.loaded(e, reg)
+        MbApis.init(appCtx); MbApis.apply(e, reg)
         setStatus(e.key, readyText(reg))
         // Which site address each provider ended up with (a dead address is the usual reason a plugin finds nothing).
         kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {

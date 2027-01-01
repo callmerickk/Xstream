@@ -185,7 +185,9 @@ object PluginSources {
 
     private fun ExtractorLink.toItem(provider: String, subs: List<Subtitle>): StreamItem {
         val q = Qualities.getStringByInt(quality)
-        val item = StreamItem("CloudStream · $provider", StreamInfo(url = url, name = listOf(provider, q).filter { it.isNotBlank() }.joinToString("\n"),
+        // A plugin with many sites inside: the site's own name is shown.
+        val shown = if (MultiAsk.isMultiName(provider)) source.trim().ifBlank { provider }.take(40) else provider
+        val item = StreamItem("CloudStream · $provider", StreamInfo(url = url, name = listOf(shown, q).filter { it.isNotBlank() }.joinToString("\n"),
             title = name, subtitles = subs.takeIf { it.isNotEmpty() },
             behaviorHints = BehaviorHints(filename = name, proxyHeaders = ProxyHeaders(getAllHeaders().takeIf { it.isNotEmpty() }))))
         StreamHeaders.remember(item)
@@ -250,6 +252,13 @@ object PluginSources {
     suspend fun linksFrom(api: MainAPI, name: String, year: Int?, series: Boolean, season: Int?, episode: Int?,
                           retried: Boolean = false, altTried: Boolean = false, onLink: ((StreamItem) -> Unit)? = null): List<StreamItem> {
         fun log(s: String) = ActLog.add("CSPLAY", "${api.name}: $s")
+        // 0.9.83: CineStream / StreamPlay are asked by the title's number, without a search or a page.
+        if (MultiAsk.twin(api)) return emptyList()
+        if (MultiAsk.isMulti(api)) {
+            if (PluginRest.resting(apiKey(api), System.currentTimeMillis())) return emptyList()
+            val d = MultiAsk.data(api, name, year, series, season, episode) ?: run { log("the title's TMDB number isn't known: not asked"); return emptyList() }
+            return linksFromData(api, d, name, name, season, episode, onLink, ::log)
+        }
         // 0.9.46 (phone): a name in another script is asked in English from the start (it used to wait for the first
         // spelling to fail, up to 15 s; some sites answer it with an error).
         if (!BuildConfig.IS_TV && !altTried && !latin(name)) englishFor(name)?.let { en ->
@@ -480,6 +489,7 @@ object PluginSources {
                 api.loadLinks(data, false, { s -> if (subs.none { it.url == s.url }) subs += Subtitle(id = s.url, url = s.url, lang = s.lang) },
                     cb@{ l ->
                         if (l is com.lagradost.cloudstream3.utils.DrmExtractorLink) return@cb   // protected: can't play
+                        if (l.type == ExtractorLinkType.TORRENT || l.type == ExtractorLinkType.MAGNET) return@cb
                         if (isInstantDownloadName(l.name, l.source) || isDownloadHost(l.url)) return@cb
                         val item = l.toItem(api.name, subs.toList())
                         if (!keep(item)) return@cb
@@ -652,6 +662,7 @@ object PluginSources {
         val episode = id.split(":").getOrNull(2)?.toIntOrNull()
         val year = meta.releaseInfo?.take(4)?.toIntOrNull()
         meta.cast?.takeIf { it.isNotEmpty() }?.let { castOf["${core(meta.name)}|$year"] = it }
+        MultiAsk.open(vm, id, meta.name, year, series)
         // A series' run from Cinemeta ("2011–2019", or "2016–" while it still airs).
         if (series && year != null) {
             val ys = Regex("(19|20)\\d{2}").findAll(meta.releaseInfo.orEmpty()).map { it.value.toInt() }.toList()
@@ -725,7 +736,7 @@ object PluginSources {
             val stagedAt = HeavyGate.since(id)   // one clock per title: a later ask doesn't wait again
             entries.forEach { e -> jobs += launch {
                 val reg = runCatching { CsPlugins.ensureLoaded(e) }.onFailure { x -> ActLog.add("PLUGIN", "${e.name}: not loaded — ${x.message ?: x.javaClass.simpleName}".take(200)) }.getOrNull()
-                val apis = reg?.apis?.filter { wanted(csDisplayName(it.name)) && !musicOnly(it) && tvAsk(it.name) }.orEmpty()
+                val apis = reg?.apis?.filter { wanted(csDisplayName(it.name)) && !musicOnly(it) && !MultiAsk.twin(it) && tvAsk(it.name) }.orEmpty()
                 if (apis.isEmpty()) { add(emptyList()); return@launch }
                 lock.withLock { pending += apis.size - 1 }
                 apis.forEach { api -> launch {
@@ -775,6 +786,7 @@ object PluginSources {
                     feed?.cancel()
                     if (!BuildConfig.IS_TV) ClipWatch.note(e, l)
                     if (!BuildConfig.IS_TV && isMb) {
+                        if (fresh) { if (l.isNotEmpty()) MbApis.found() else MbApis.missed(id) }
                         if (l.isNotEmpty()) mbFirst.complete(true) else if (place == 0 && mbPlace != null) mbFirst.complete(false)
                         if (fresh) MbSpeed.note(e, if (l.isEmpty()) null else (firstAt.get().takeIf { it > 0 } ?: System.currentTimeMillis()) - tAsk, id)
                     }

@@ -129,7 +129,7 @@ object CsTester {
         }
         w("Titles: " + titles.joinToString { it.label })
         if (titles.isEmpty()) { w("No titles to test: TMDB didn't answer and Home has no rows yet. Open Home once, then run the test again."); return }
-        for (t in titles) for ((e, api) in providers) {
+        for (t in titles) for ((e, api) in providers.filter { (_, a) -> !MultiAsk.twin(a) && !PluginSources.browseShelf(a.name) && !PluginSources.musicOnly(a) }) {
             step.value = "${api.name} · ${t.name}"
             val r = testOne(ctx, vm, api, e, t, playTest)
             results.value = results.value + r
@@ -177,6 +177,12 @@ object CsTester {
         fun fail(why: String) = CsTitleResult(t.name, api.name, false, why, emptyList(), ms()).also { w("  ✗ $why (${ms()} ms)") }
         // 1. Search
         val q = t.name.substringBefore(" (").trim()
+        if (MultiAsk.isMulti(api)) {
+            val year = t.year?.take(4)?.toIntOrNull()
+            MultiAsk.open(vm, t.imdb, q, year, series)
+            val d = MultiAsk.data(api, q, year, series, season, episode) ?: return fail("the title's TMDB number isn't known")
+            return fromData(ctx, vm, api, t, playTest, d, t0)
+        }
         val found = try { withDeadline(30_000) { try { api.search(q, 1)?.items ?: api.search(q) } catch (x: NotImplementedError) { api.search(q) } } }
             catch (x: Throwable) { return fail("search error ${x.javaClass.simpleName}: ${x.message?.take(160)}") }
         if (found == null) {
@@ -210,6 +216,7 @@ object CsTester {
             ?: return fail("load: nothing in 30 s (a request the plugin made hung — see the http lines above)")
         val imdb = lr.syncData["imdb"]
         w("  load: ${lr.javaClass.simpleName} \"${lr.name}\" ${lr.year ?: ""} in ${SystemClock.elapsedRealtime() - t1} ms" + (imdb?.let { " · IMDb $it ${if (it == t.imdb) "✓ same title" else "✗ different from ${t.imdb}"}" } ?: ""))
+        if (imdb != null && imdb.startsWith("tt") && imdb != t.imdb) return fail("another title: ${lr.name} ($imdb)")
         val data: String = when (lr) {
             is MovieLoadResponse -> lr.dataUrl
             // A movie that the site keeps as a one-episode "series": play that episode.
@@ -221,6 +228,13 @@ object CsTester {
             is AnimeLoadResponse -> lr.episodes.values.flatten().firstOrNull { it.episode == (episode ?: 1) }?.data ?: return fail("episode not found")
             else -> return fail("unknown page type ${lr.javaClass.simpleName}")
         }
+        return fromData(ctx, vm, api, t, playTest, data, t0)
+    }
+
+    /** The links of one title from one provider, read and played. */
+    private suspend fun fromData(ctx: Context, vm: AppViewModel, api: MainAPI, t: TestTitle, playTest: Boolean, data: String, t0: Long): CsTitleResult {
+        fun ms() = SystemClock.elapsedRealtime() - t0
+        fun fail(why: String) = CsTitleResult(t.name, api.name, false, why, emptyList(), ms()).also { w("  ✗ $why (${ms()} ms)") }
         // 3. Links
         val t2 = SystemClock.elapsedRealtime()
         val links = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, ExtractorLink>>()
@@ -360,7 +374,7 @@ fun CsTestTab(vm: AppViewModel) {
     var manual by remember { mutableStateOf<Meta?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
-        item { Text("CloudStream plugins run on ${Brand.NAME}'s own CloudStream library. They're tested here only — Quick Play doesn't use them yet.", Modifier.padding(16.dp), fontSize = 12.5.sp, color = Muted) }
+        item { Text("CloudStream plugins run on ${Brand.NAME}'s own CloudStream library. Play uses the ones switched on here.", Modifier.padding(16.dp), fontSize = 12.5.sp, color = Muted) }
         item { CsPluginList(vm) }
         item {
             Column(Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(glassy(Color(0xFF15161C))).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

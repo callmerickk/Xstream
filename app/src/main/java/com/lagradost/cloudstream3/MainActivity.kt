@@ -12,3 +12,11 @@ var app: Requests = Requests(responseParser = object : ResponseParser {
 }).apply { defaultHeaders = mapOf("user-agent" to USER_AGENT) }
 
 const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+/** Events of CloudStream's own screens: nothing in Xstream sends or hears them. */
+class MainActivity {
+    companion object {
+        val reloadHomeEvent = com.lagradost.cloudstream3.utils.Event<Boolean>()
+        val afterPluginsLoadedEvent = com.lagradost.cloudstream3.utils.Event<Boolean>()
+    }
+}

@@ -24,6 +24,9 @@ class CloudflareKiller : Interceptor {
         private val solvedHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
     }
 
+    /** Plugins may read these; Xstream hands none out. */
+    val savedCookies: MutableMap<String, Map<String, String>> = java.util.concurrent.ConcurrentHashMap()
+
     private fun cookieFor(url: String): String? = CookieManager.getInstance().getCookie(url)
 
     override fun intercept(chain: Interceptor.Chain): Response {
