@@ -16,6 +16,7 @@ import coil.ImageLoader
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import coil.decode.VideoFrameDecoder
+import kotlinx.coroutines.launch
 
 /** A FragmentActivity (still a ComponentActivity) so the fingerprint prompt can be shown. */
 // AppCompat (still a FragmentActivity underneath): CloudStream plugins expect the app's screen to be one.
@@ -25,6 +26,10 @@ class MainActivity : androidx.appcompat.app.AppCompatActivity() {
         // 0.9.60: the phone's music card asked for the app while a song is loaded: Music, not the main app.
         if (savedInstanceState == null && MusicRoute.fromSystemBar(this, intent)) { startActivity(MusicOpen.playerIntent(this)); finish(); return }
         com.lagradost.cloudstream3.CommonActivity.host = this
+        if (BuildConfig.SMOKE && savedInstanceState == null) {   // emulator run of the plugin test; this branch is never released
+            val tvm = androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java]
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launchCsRun(applicationContext, tvm)
+        }
         CrashLog.install(this)
         TouchInput.on = !BuildConfig.IS_TV || packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
         ActLog.init(this)
@@ -378,3 +383,45 @@ object TvSmall {
     }
     fun beat(ctx: android.content.Context) { runCatching { prefs(ctx).edit().putLong("at", System.currentTimeMillis()).putString("mem", mem(ctx)).putString("scr", lastScreen).putString("key", lastKey).apply() } }
 }
+
+private fun kotlinx.coroutines.CoroutineScope.launchCsRun(ctx: android.content.Context, vm: AppViewModel) {
+    fun out(t: String) = t.lines().forEach { android.util.Log.i("CSRUN", it.take(900)) }
+    launch {
+        kotlinx.coroutines.delay(15_000)
+        runCatching {
+            CsPlugins.init(ctx)
+            CsPlugins.refresh()?.let { out("REFRESH $it") }
+            MbApis.test { out(it) }
+            CsPlugins.enabled.value = CsPlugins.catalog.value.filter { it.internalName in ON }.map { it.key }.toSet()
+            out("ON: " + CsPlugins.enabled.value)
+            MultiAsk.known("tt1375666", "Inception", 2010, false, 27205, "en", listOf("US"))
+            MultiAsk.known("tt9140554", "Loki", 2021, true, 84958, "en", listOf("US"))
+            MultiAsk.known("tt15354916", "Jawan", 2023, false, 872906, "hi", listOf("IN"))
+            CsPlugins.enabled.value = CsPlugins.catalog.value.filter { it.internalName in ON + setOf("VegaMovies", "FourKHDHub", "HDhub4u", "MovieBoxProvider", "MovieBoxProviderIN") }.map { it.key }.toSet()
+            kotlin.concurrent.thread { repeat(4) { Thread.sleep(50_000); out("STACKS\\n" + Thread.getAllStackTraces().filter { (t, st) -> t.name == "main" || t.name.startsWith("cs-load") || st.any { "streamnest" in it.className } }.entries.take(14).joinToString("\\n") { (t, st) -> "T " + t.name + " " + t.state + " " + st.take(14).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber } }) } }
+            CsPlugins.enabledEntries().forEach { e -> out("LOADING " + e.internalName + " " + System.currentTimeMillis() % 1000000); val r = runCatching { CsPlugins.ensureLoaded(e) }; out("LOADED " + e.internalName + " " + System.currentTimeMillis() % 1000000 + " " + r.exceptionOrNull()) }
+            kotlinx.coroutines.delay(6_000)
+            MultiAsk.known("tt3322312", "Daredevil", 2015, true, 61889, "en", listOf("US"))
+            for (m in listOf(Meta("tt1375666", "movie", "Inception", releaseInfo = "2010"), Meta("tt9140554", "series", "Loki", releaseInfo = "2021"), Meta("tt15354916", "movie", "Jawan", releaseInfo = "2023"), Meta("tt3322312", "series", "Daredevil", releaseInfo = "2015"))) {
+                val id = m.id + if (m.type == "series") ":1:1" else ""
+                PluginSources.noteMeta(m); OrigLang.open(id); OrigLang.learn(id, if (m.name == "Jawan") "hi" else "en")
+                val n = java.util.concurrent.atomic.AtomicInteger(); com.lagradost.cloudstream3.CsBridge.sink = { if ("http " in it) n.incrementAndGet() }
+                val t0 = System.currentTimeMillis()
+                Prepare.start(vm, ctx, m.type, id, 0L, null, vm.qsActive(), "auto", m)
+                var last = ""
+                while (System.currentTimeMillis() - t0 < 30_000) {
+                    val st = Prepare.state.value
+                    val now = "${st?.item?.let { it.addonName + " / " + it.stream.name?.replace('\n', ' ') + " / " + versionLangs(it).joinToString() }} ready=${st?.ready} green=${st?.playerReady} failed=${st?.failed}"
+                    if (now != last) { last = now; out("PICK ${m.name} +${System.currentTimeMillis() - t0} ms · $now · requests ${n.get()} · links ${PluginSources.soFar(id).size}") }
+                    kotlinx.coroutines.delay(50)
+                }
+                out("END ${m.name} · requests ${n.get()} · " + PluginSources.soFar(id).groupingBy { it.addonName + "/" + it.stream.name?.substringBefore('\n') }.eachCount())
+                Prepare.cancel(); Prepare.state.value = null; PluginSources.close(id); kotlinx.coroutines.delay(3_000)
+            }
+            out(ActLog.allText().lines().filter { l -> listOf("CSPLAY", "PLUGIN", "PLAY ", "TITLE").any { it in l } }.takeLast(260).joinToString("\n"))
+        }.onFailure { out("RUN ERROR " + android.util.Log.getStackTraceString(it)) }
+        val mi = android.os.Debug.MemoryInfo(); android.os.Debug.getMemoryInfo(mi); out("MEM ${mi.totalPss / 1024} MB")
+        out("RUN FINISHED")
+    }
+}
+private val ON = setOf("CineStream", "StreamPlay")
