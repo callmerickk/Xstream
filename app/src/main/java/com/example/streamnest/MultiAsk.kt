@@ -110,7 +110,7 @@ object MultiAsk {
      * Left off: 4KHDHub and HDHub4u (asked directly already, owner), torrents (the player can't play them), and sites whose
      * reader works its way through a bot check or keeps a hidden browser open.
      */
-    private val cineOff = listOf("p_4khdhub", "p_hdhub4u", "p_torrentio", "p_torrentsdb", "p_animetosho", "p_animetoshohttp", "p_hexa", "p_bollywood")
+    private val cineOff = listOf("p_4khdhub", "p_hdhub4u", "p_torrentio", "p_torrentsdb", "p_animetosho", "p_animetoshohttp", "p_hexa", "p_bollywood", "p_primesrc")
     private val playOff = listOf("4khdhub", "hdhub4u", "HexaSU", "anichi", "anidap", "anilight", "enma", "Atlantic", "catflix", "flicx", "XDMovies", "gramcinema", "animetosho", "anisuge", "aniwaves")
     /** …and a site you already have as its own plugin. */
     private val own = listOf(Triple("vega", listOf("p_vegamovies", "p_rogmovies"), listOf("vegamovies", "Rogmovies")), Triple("moviebox", listOf("p_moviebox"), listOf("moviebox")),

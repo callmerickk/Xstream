@@ -22,7 +22,7 @@ data class RankEntry(
     val dead: Boolean = false,
 )
 
-@Serializable data class RankFile(val at: Long = 0, val author: String = "", val entries: List<RankEntry> = emptyList())
+@Serializable data class RankFile(val at: Long = 0, val author: String = "", val entries: List<RankEntry> = emptyList(), /** 0.9.83: which source works, added up from every account (names and numbers). */ val memo: List<SrcStat> = emptyList())
 
 /** A provider group that failed twice in normal use (shown in Developer's Corner, re-tested by the next Source Test). */
 @Serializable data class FailReport(val key: String, val label: String = "", val count: Int = 0, val reason: String = "", val at: Long = 0, val device: String = "")
@@ -54,6 +54,7 @@ object Ranker {
         dir = ctx.filesDir
         observed += prefs?.getStringSet("observed", emptySet()).orEmpty()
         deadHosts += prefs?.getStringSet("deadHosts", emptySet()).orEmpty()
+        SrcMemo.init(ctx)
         loadUnseekable()
         runCatching { use(Api.json.decodeFromString<RankFile>(File(ctx.filesDir, "ranking.json").readText())) }
     }
@@ -141,7 +142,7 @@ object Ranker {
     fun score(s: StreamItem): Double {
         val k = groupKey(s)
         if (k in observed) return -1000.0
-        val sc = scores["$k|${bucket(s.effectiveRes())}|${lang(s)}"] ?: anyScores[k] ?: 0.0
+        val sc = scores["$k|${bucket(s.effectiveRes())}|${lang(s)}"] ?: anyScores[k] ?: SrcMemo.score(s) ?: 0.0
         // Older tests judged streaming playlists (DASH / HLS) "not seekable" (they are): undo that penalty.
         return if (k in unseekable && s.isPlaylist()) sc + 60 else sc
     }
@@ -292,6 +293,7 @@ object Ranker {
     suspend fun fetchShared(): Boolean = withContext(Dispatchers.IO) {
         val f = runCatching { Api.json.decodeFromString<RankFile>(XNs.read("sourceRanks")!!) }.getOrNull()
             ?: return@withContext false
+        SrcMemo.take(f.memo)
         if (f.entries.isNotEmpty() && f.at > file.at) {
             AutoPlayRules.checkpoint(Public.vm, "Before the shared ranking")
             apply(f, fromTest = false)
@@ -328,7 +330,7 @@ object Ranker {
             val body = XNs.read("reports", t) ?: "{}"
             if (body.trim() == "null") return@runCatching emptyList<FailReport>() to null
             val byUser = Api.json.decodeFromString<Map<String, Map<String, FailReport>>>(body)
-            byUser.values.flatMap { it.values }.groupBy { it.key }.map { (k, l) ->
+            byUser.values.flatMap { it.values }.filter { !SrcMemo.isMemo(it.key) }.groupBy { it.key }.map { (k, l) ->
                 FailReport(k, l.first().label, l.sumOf { it.count }, l.maxByOrNull { it.at }?.reason.orEmpty(), l.maxOf { it.at }, "${l.size} phone(s)")
             }.sortedByDescending { it.count } to null
         }.getOrElse { emptyList<FailReport>() to "Couldn't read reports (${it.message?.take(60)})" }

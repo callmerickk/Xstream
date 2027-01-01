@@ -485,7 +485,7 @@ object PluginSources {
         val out = java.util.concurrent.CopyOnWriteArrayList<StreamItem>()
         var finished = false
         try {
-            withDeadline(if (BuildConfig.IS_TV) 45_000 else 30_000) {
+            withDeadline(if (BuildConfig.IS_TV) 45_000 else if (MultiAsk.isMulti(api)) 25_000 else 30_000) {
                 api.loadLinks(data, false, { s -> if (subs.none { it.url == s.url }) subs += Subtitle(id = s.url, url = s.url, lang = s.lang) },
                     cb@{ l ->
                         if (l is com.lagradost.cloudstream3.utils.DrmExtractorLink) return@cb   // protected: can't play
@@ -621,6 +621,23 @@ object PluginSources {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun answered(id: String): List<StreamItem> = answers.entries.filter { it.key.endsWith("|$id") && it.value.second.isCompleted }
         .flatMap { e -> runCatching { e.value.second.getCompleted() }.getOrDefault(emptyList()) }
+    /** 0.9.83: every link found for [id] so far, also from sources still looking. */
+    fun soFar(id: String): List<StreamItem> = (answered(id) + partial.entries.filter { it.key.endsWith("|$id") }.flatMap { it.value.value }).distinctBy { it.stream.url }.filter { keep(it) && !it.isInstantDownload() }
+    /** 0.9.83: the asking for [id] ends; what each source found until now stays its answer. */
+    fun close(id: String) {
+        var n = 0
+        answers.entries.toList().filter { it.key.endsWith("|$id") && !it.value.second.isCompleted }.forEach { e ->
+            val got = partial[e.key]?.value.orEmpty()
+            answers[e.key] = e.value.first to kotlinx.coroutines.CompletableDeferred(got)
+            e.value.second.cancel(); n++
+        }
+        if (n > 0) ActLog.add("PLUGIN", "asking closed: $n source(s) were still looking · ${soFar(id).size} links · $id")
+    }
+    /** 0.9.83: a wider search (a language is missing): every source may run, and those that had nothing are asked once more. */
+    fun widen(id: String) {
+        HeavyGate.open(id)
+        answers.entries.toList().filter { it.key.endsWith("|$id") && it.value.second.isCompleted && runCatching { it.value.second.getCompleted().isEmpty() }.getOrDefault(true) }.forEach { answers.remove(it.key) }
+    }
     fun forget(id: String) { answers.keys.filter { it.endsWith("|$id") }.forEach { answers.remove(it) } }
     fun forgetAll() { answers.clear(); noTitle.clear() }
     private val metas = java.util.concurrent.ConcurrentHashMap<String, Meta>()
@@ -759,6 +776,9 @@ object PluginSources {
                     if (place > 0 && staged) {
                         kotlinx.coroutines.withTimeoutOrNull(if (place == 1) 2_500L else 4_000L) { mbFirst.await() }
                         if (HeavyGate.playable(id)) { HeavyGate.settled(id, stagedAt); if (HeavyGate.playable(id)) { add(emptyList()); return@launch } }
+                    } else if (!isMb && staged && api.name == MultiAsk.PLAY_PLUGIN) {
+                        // 0.9.83 (owner): MovieBox is asked first; the fast playlists come 0.7 s after it, whatever it says.
+                        while (System.currentTimeMillis() - stagedAt < 700 && !(mbFirst.isCompleted && !mbFirst.await())) kotlinx.coroutines.delay(60)
                     } else if (!isMb && staged) {
                         while (System.currentTimeMillis() - stagedAt < 3_000 && !HeavyGate.playable(id) && !(mbFirst.isCompleted && !mbFirst.await())) kotlinx.coroutines.delay(100)
                         if (HeavyGate.playable(id)) HeavyGate.settled(id, stagedAt)
@@ -885,6 +905,7 @@ object HeavyGate {
             kotlinx.coroutines.delay(150)
         }
     }
+    fun open(id: String) { opened += id }
     fun since(id: String): Long = started[id] ?: System.currentTimeMillis()
     fun playable(id: String): Boolean {
         val bad = Prepare.failedFor(id)

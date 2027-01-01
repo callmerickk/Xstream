@@ -675,6 +675,8 @@ fun PlayerScreen(
     // Every stream we know for this title (for language versions in the Audio panel).
     var known by remember { mutableStateOf(p.candidates) }
     var otherLangsOpen by remember { mutableStateOf(false) }
+    /** 0.9.83: a language you tapped that no link has yet ("hindi"); it starts by itself when found. */
+    var langWait by remember(p.key) { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf(Tracks.EMPTY) }
     var playing by remember { mutableStateOf(true) }
     var pos by remember { mutableLongStateOf(p.resumeMs) }
@@ -1583,7 +1585,7 @@ fun PlayerScreen(
     fun tryNextSource(n: Now?, start: Long, code: String, quiet: Boolean = false) {
         // This link failed every way: count it for its provider group (twice in a row = under observation).
         // 0.9.2: …but not pixeldrain's 403 (its "too fast" limit: the server is busy, the group isn't bad).
-        n?.takeIf { !(code.contains("403") && isPixeldrain(it.url)) }?.let { nn -> val it0 = itemFor(nn.url); scope.launch { Ranker.recordFail(it0, code) } }
+        n?.takeIf { !(code.contains("403") && isPixeldrain(it.url)) }?.let { nn -> val it0 = itemFor(nn.url); if (code != "NO_LANGUAGE") SrcMemo.note(it0, null); scope.launch { Ranker.recordFail(it0, code) } }
         // The best remaining link by the Source Test ranking (dead and keeps-failing groups last resort only):
         // links that already sent video in the race first, then servers that haven't failed in this play, then the rest.
         // …never the same file again through another link (e.g. a re-signed storage link) after it failed to open.
@@ -2010,6 +2012,7 @@ fun PlayerScreen(
     LaunchedEffect(firstFrame) {
         if (!firstFrame) return@LaunchedEffect
         Ranker.recordOk(now?.url?.let { itemFor(it) })
+        if (loadStartedAt > 0) SrcMemo.note(now?.url?.let { itemFor(it) }, SystemClock.elapsedRealtime() - loadStartedAt)
         now?.url?.takeIf { it.startsWith("http") && loadStartedAt > 0 }?.let { HostStats.noteOk(it, SystemClock.elapsedRealtime() - loadStartedAt) }
         PlayTiming.finish("✓ first picture" + (now?.url?.let { u -> itemFor(u)?.let { " · ${Ranker.labelOf(Ranker.groupKey(it))}" } } ?: ""))
         // A video of this title is playing: slow addons (CNCVerse) stop refreshing it.
@@ -2849,6 +2852,18 @@ fun PlayerScreen(
         if ((panel == "avsubs" || panel == "audio") && firstFrame && !BuildConfig.IS_TV) LangAhead.around(ctx, langOthers(), curPos(), curDur())
     }
     DisposableEffect(Unit) { onDispose { LangAhead.stop() } }
+    // 0.9.83 (owner): after the picture the sources go on answering for 15 s; then the asking ends. Their links are kept for
+    // other languages and as backup, and playlists are read for the languages inside.
+    LaunchedEffect(firstFrame, p.key) {
+        if (!firstFrame || BuildConfig.IS_TV || Together.active()) return@LaunchedEffect
+        val t0 = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - t0 < 15_000) {
+            delay(1_500)
+            val more = vm.filtered(PluginSources.soFar(p.key)).list.filter { s -> known.none { it.stream.url == s.stream.url } }
+            if (more.isNotEmpty()) { known = (known + more).distinctBy { it.stream.url }; ManifestPeek.ask(more, 1_200) }
+        }
+        if (langWait == null) PluginSources.close(p.key)
+    }
     // ───── Quick start + upgrade (phones) ─────
     // MovieBox starts at once; meanwhile a hidden, silent second player opens the best other file for your quality
     // (same language), from where you are. When ~12 s of it are saved — and it is the same cut (lengths within 2.5 s) —
@@ -4021,6 +4036,31 @@ fun PlayerScreen(
             else switchTo(st, label, why = why, upgrade = upgrade)
         }
     }
+    /** 0.9.83: the best copy of this title that has [lang] inside (its playlist's own list beats its name). */
+    fun copyIn(lang: String): StreamItem? = (known + quickList).distinctBy { it.stream.url }
+        .filter { it.stream.url != now?.url && it.stream.url !in tried && !Ranker.isDead(it) && lang in versionLangs(it) }
+        .minWithOrNull(compareBy({ if (it.isPlaylist()) 0 else 1 }, { if (Ranker.score(it) < 0) 1 else 0 }, { SrcOrder.tier(it) }, { -it.effectiveRes().coerceAtMost(1080) }))
+    LaunchedEffect(langWait) {
+        val lang = langWait ?: return@LaunchedEffect
+        val label = langLabel(lang)
+        Snack.show("$label isn't available yet. It will switch by itself when it's found")
+        PluginSources.widen(p.key)
+        ActLog.add("PLAY", "audio wanted: $lang · wider search for 15 s")
+        val look = scope.launch { withTimeoutOrNull(15_000) { vm.streamsFlow(type, p.key).collect { (l, _) -> val n = vm.filtered(l).list; if (n.isNotEmpty()) known = (known + n).distinctBy { it.stream.url } } } }
+        val t0 = SystemClock.elapsedRealtime()
+        var hit: StreamItem? = null
+        while (SystemClock.elapsedRealtime() - t0 < 16_000) {
+            ManifestPeek.ask((known + PluginSources.soFar(p.key)).distinctBy { it.stream.url }, 900)
+            hit = copyIn(lang); if (hit != null) break
+            delay(600)
+        }
+        look.cancel(); PluginSources.close(p.key)
+        langWait = null
+        val h = hit
+        if (h == null) { Snack.show("$label wasn't found for this title"); ActLog.add("PLAY", "audio wanted: $lang · not found"); return@LaunchedEffect }
+        ActLog.add("PLAY", "audio wanted: $lang · found after ${SystemClock.elapsedRealtime() - t0} ms in ${h.addonName}")
+        vm.setTitleLang(p.key, lang); fadeTo(h, label, "Audio → $label (found later)")
+    }
     // The picture turned out HDR after a switch the app made while "no HDR" is set: back to what played before.
     LaunchedEffect(hdrHit) {
         if (!hdrHit) return@LaunchedEffect
@@ -5006,7 +5046,15 @@ fun PlayerScreen(
             if (firstFrame) Cloud.titleClosed(vm.current.value?.id)
             // TV 0.9.11: only this player's own record (the next episode's player has already started its own).
             if (PlayTiming.active() && PlayTiming.session == timingId) PlayTiming.finish("left the player before the first picture")
-            player.release()
+            // 0.9.83 (phone): coming back lagged. The sound stops now, the loading is called off on the player's own thread, and the
+            // player is taken apart a moment later, when the page stands.
+            if (BuildConfig.IS_TV) player.release() else {
+                runCatching { player.volume = 0f; player.playWhenReady = false; player.clearVideoSurface(); player.stop() }
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    val t0 = SystemClock.elapsedRealtime(); runCatching { player.release() }
+                    val ms = SystemClock.elapsedRealtime() - t0; if (ms > 60) ActLog.add("PLAY", "player taken apart in $ms ms")
+                }, 900)
+            }
             vlc?.release()
             // Next episode prepared but not played (left the player): free it. (Taken already when it plays next.)
             nextEpState.value?.let { Preloader.release(it.id) }
@@ -6543,7 +6591,7 @@ fun PlayerScreen(
                                 val curRes = cur?.effectiveRes() ?: 0
                                 // Per language: the link it last played from, then streaming playlists (MovieBox .mpd — start at
                                 // once), working servers, the quality closest to now. (Hindi → Original → Hindi = the same Hindi.)
-                                pool.flatMap { s -> s.languagesOrOriginal().map { it to s } }.groupBy({ it.first }, { it.second })
+                                pool.flatMap { s -> (if (BuildConfig.IS_TV) s.languagesOrOriginal() else versionLangs(s)).map { it to s } }.groupBy({ it.first }, { it.second })
                                     .mapValues { (lang, l) -> l.sortedWith(compareBy<StreamItem>(
                                         { if (it.stream.url == urlByLang[lang]) 0 else 1 }, { if (Ranker.isDead(it) || Ranker.keepsFailing(it)) 1 else 0 },
                                         { if (BuildConfig.IS_TV || cur == null || it.addonName == cur.addonName) 0 else 1 + SrcOrder.tier(it) },
@@ -6554,6 +6602,7 @@ fun PlayerScreen(
                             AudioByLanguage(
                                 tracks, player, order, groups, now?.url, cur?.languagesOrOriginal().orEmpty(), LangAhead.saved, panelFocus,
                                 onTrack = { code -> vm.setPlayerPref("audio", code); langName(code)?.let { vm.setTitleLang(p.key, it) } },
+                                orig = if (BuildConfig.IS_TV) null else OrigLang.name() ?: "original", waiting = langWait, onMissing = { l -> panel = null; langWait = l },
                             ) { lang, v -> panel = null; vm.setTitleLang(p.key, lang); fadeTo(v, langLabel(lang), "Audio → ${langLabel(lang)}") }
                         }
                     }
@@ -7158,6 +7207,12 @@ private fun TrackList(tracks: Tracks, trackType: Int, player: ExoPlayer, allowOf
     }
 }
 
+/** 0.9.83: the languages a copy has: its playlist's own list when it was read, else what its name says (else the original). */
+internal fun versionLangs(s: StreamItem): List<String> {
+    val inside = ManifestPeek.of(s.stream.url)?.langs.orEmpty().mapNotNull { c -> QsLanguages.keys.firstOrNull { langCodeOf(it) == c } ?: langName(c) }
+    return (inside.ifEmpty { s.languagesOrOriginal().filter { it != "multi" && it != "unlabelled" } }).ifEmpty { listOf("original") }.let { OrigLang.same(it) }.distinct()
+}
+
 /**
  * Audio, all at once and grouped by language: each language is one line with its choices as chips — the tracks inside
  * the playing file (✓ = playing) and the other versions of this title in that language (by quality). No inner scrolling.
@@ -7172,7 +7227,7 @@ private fun TrackList(tracks: Tracks, trackType: Int, player: ExoPlayer, allowOf
 private fun AudioByLanguage(
     tracks: Tracks, player: ExoPlayer, order: List<String>, versions: Map<String, List<StreamItem>>, currentUrl: String?,
     currentLangs: List<String>, saved: Set<String>, focus: FocusRequester?,
-    onTrack: (String) -> Unit, onVersion: (String, StreamItem) -> Unit,
+    onTrack: (String) -> Unit, orig: String? = null, waiting: String? = null, onMissing: (String) -> Unit = {}, onVersion: (String, StreamItem) -> Unit,
 ) {
     class FT(val lang: String, val details: List<String>, val g: Tracks.Group, val i: Int, val sel: Boolean, val ok: Boolean, val code: String?)
     val src = if (tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO } && !player.currentTracks.isEmpty) player.currentTracks else tracks
@@ -7201,11 +7256,40 @@ private fun AudioByLanguage(
         }
     }
     val langs = (inFile.map { it.lang } + versions.keys).distinct()
-    if (langs.isEmpty()) { Text("Only one audio track.", color = Color(0xFF9AA3B5), fontSize = 13.sp); return }
+    if (langs.isEmpty() && orig == null) { Text("Only one audio track.", color = Color(0xFF9AA3B5), fontSize = 13.sp); return }
     val mine = langs.filter { it in order || inFile.any { t -> t.lang == it } }.sortedBy { order.indexOf(it).let { i -> if (i < 0) 99 else i } }
     val rest = (langs - mine.toSet()).sorted()
     var focusUsed = false
     fun nextFocus(): FocusRequester? = if (!focusUsed && focus != null) { focusUsed = true; focus } else null
+    // 0.9.83 (owner): Original, English and Hindi are always listed, there or not. "Original" is the title's own language (TMDB).
+    @Composable
+    fun fixedRow(lang: String, label: String) {
+        val keys = if (lang == orig) setOf(lang, "original") else setOf(lang)
+        val t = inFile.firstOrNull { it.lang in keys && it.sel } ?: inFile.firstOrNull { it.lang in keys && it.ok }
+        if (t != null) {
+            TrackRow(label, t.sel, t.details, t.ok, if (!t.sel) nextFocus() else null) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).setOverrideForType(TrackSelectionOverride(t.g.mediaTrackGroup, t.i))
+                    .setPreferredAudioLanguage(t.code).build()
+                onTrack(t.code.orEmpty())
+            }
+            return
+        }
+        if (inFile.isEmpty() && currentLangs.any { it in keys }) { TrackRow(label, true, listOf("In this video"), true, null) {}; return }
+        val v = keys.firstNotNullOfOrNull { k -> versions[k].orEmpty().firstOrNull { it.stream.url != currentUrl } }
+        if (v != null) TrackRow(label, false, listOfNotNull("Another copy, switches at the same moment", v.effectiveRes().takeIf { it > 0 }?.let { if (it >= 2160) "4K" else "${it}p" }), true, nextFocus()) { onVersion(lang, v) }
+        else TrackRow(if (waiting == lang) "$label · looking…" else label, false, listOf("Not available yet. Tap to look for it; it switches by itself when found"), true, nextFocus()) { if (waiting == null) onMissing(lang) }
+    }
+    if (orig != null) {
+        val o = if (orig == "original") "Original" else "Original (${langLabel(orig)})"
+        val fixed = listOf(orig to o, "english" to "English", "hindi" to "Hindi")
+        val seen = setOf(orig, "original", "english", "hindi", "multi", "unlabelled")
+        Column {
+            fixed.forEach { (l, name) -> fixedRow(l, name) }
+            langs.filter { it !in seen }.sortedBy { l -> order.indexOf(l).let { if (it < 0) 99 else it } }.forEach { l -> fixedRow(l, langLabel(l)) }
+        }
+        return
+    }
     @Composable
     fun langRows(lang: String) {
         val here = inFile.filter { it.lang == lang }

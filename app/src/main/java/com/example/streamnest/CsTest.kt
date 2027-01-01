@@ -274,6 +274,7 @@ object CsTester {
             val (ff, err) = withTimeoutOrNull(45_000) { withContext(Dispatchers.Main) { SourceTester.firstPicture(ctx, vm, best.url, null) } } ?: (null to "no picture in 45 s")
             w("    PLAY ${g.source}: " + (ff?.let { "first picture in $it ms" } ?: "failed: $err · ${linkCheck(best.url, best.getAllHeaders())}"))
             groups[i] = g.copy(playMs = ff, playErr = err)
+            SrcMemo.note(SrcMemo.key(api.name, g.source), ff, best.type == ExtractorLinkType.M3U8, best.quality.coerceAtLeast(0), emptyList())
         }
         val total = ms()
         w("  ✓ ${groups.size} server(s), first link after ${links.minOf { it.first }} ms of loadLinks · total ${total} ms")
