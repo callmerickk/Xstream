@@ -45,6 +45,8 @@ function open(file) {
     n TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'wait', tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0);
   CREATE INDEX IF NOT EXISTS later_due ON later(state, at);
   CREATE INDEX IF NOT EXISTS later_uid ON later(uid, state);`);
+  // The message's own key and time, made once on the first try: a retry writes the same place again, never a second copy.
+  for (const c of ['mkey TEXT', 'mat INTEGER']) { try { d.exec(`ALTER TABLE later ADD COLUMN ${c}`); } catch { /* already there */ } }
   // The phones' wake-up addresses live with the private space (guest.js); only read here.
   try { phones = new DatabaseSync(path.join(DATA_DIR, 'guest.db'), { readOnly: true }); } catch { phones = null; }
 }
@@ -77,21 +79,32 @@ let wake = (uid) => {
   try { for (const p of phones.prepare('SELECT address FROM phones WHERE uid=?').all(uid)) push(p.address, 'msg'); } catch { /* the wake-up is a bonus */ }
 };
 
+/** A Firebase-style key (time first, so it sorts with the phones' own), made once per row. */
+const PUSH = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
+function pushId(t) {
+  let a = ''; for (let i = 0; i < 8; i += 1) { a = PUSH[t % 64] + a; t = Math.floor(t / 64); }
+  const r = crypto.randomBytes(12); for (let i = 0; i < 12; i += 1) a += PUSH[r[i] % 64];
+  return a;
+}
+
 /** Puts one message in its chat, as its sender, and wakes the others. */
 async function deliver(row) {
   const members = await db('GET', `chats/${row.chat}/members`);
   if (!members || typeof members !== 'object' || !members[row.uid]) { x("UPDATE later SET state='gone', done=? WHERE id=?", now(), row.id); return 'gone'; }
-  const t = now();
+  // 0.9.84 (review): the key and time are made once; if Google takes it but the answer is lost, the next try
+  // writes the same key with PUT, so the chat never gets it twice.
+  if (!row.mkey) { row.mkey = pushId(now()); row.mat = now(); x('UPDATE later SET mkey=?, mat=? WHERE id=? AND mkey IS NULL', row.mkey, row.mat, row.id); row = q('SELECT * FROM later WHERE id=?', row.id) || row; }
+  const t = row.mat || now();
   // Taken back in the meantime (the phone asked while this one was on its way)? Then nothing goes.
   const claim = x("UPDATE later SET state='sending' WHERE id=? AND state='wait'", row.id);
   if (!claim.changes) return 'skip';
   try {
-    await db('POST', `msgs/${row.chat}`, { from: row.uid, n: row.n, text: row.text, at: t });
+    await db('PUT', `msgs/${row.chat}/${row.mkey}`, { from: row.uid, n: row.n, text: row.text, at: t });
   } catch (e) { x("UPDATE later SET state='wait' WHERE id=?", row.id); throw e; }
   x("UPDATE later SET state='sent', done=? WHERE id=?", t, row.id);
   for (const m of Object.keys(members)) {
     if (m === row.uid) continue;
-    db('POST', `inbox/${m}`, { t: 'msg', from: row.uid, fromName: row.n, item: row.chat, title: row.title, about: '', aboutName: '', plan: '', at: 0, code: '', sent: t }).catch(() => {});
+    db('PUT', `inbox/${m}/${row.mkey}`, { t: 'msg', from: row.uid, fromName: row.n, item: row.chat, title: row.title, about: '', aboutName: '', plan: '', at: 0, code: '', sent: t }).catch(() => {});
     wake(m);
   }
   return 'sent';
