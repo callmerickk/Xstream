@@ -28,6 +28,7 @@ internal val film147 = listOf(
         val b = go(t, 0.4f, 0.5f)
         d.drawCircle(Color(0xFFE5484D), 34f * b, Offset(110f, 640f)); d.rotate(135f, Offset(110f, 640f)) { drawLine(Color.White, Offset(98f, 640f), Offset(122f, 640f), 6f, StrokeCap.Round) }
         d.drawCircle(Color(0xFF30A46C), 34f * b * (1f + 0.06f * kotlin.math.sin(t * 7f)), Offset(280f, 640f)); d.drawLine(Color.White, Offset(268f, 640f), Offset(292f, 640f), 6f, StrokeCap.Round)
+        if (b > 0.5f) { text("Decline", 110f, 690f, 13f, Color(0xC7FFFFFF), bold = false, mid = true); text("Answer", 280f, 690f, 13f, Color(0xC7FFFFFF), bold = false, mid = true) }
         finger(Offset(280f, 640f), go(t, 4f, 0.12f, 0f) - go(t, 4.3f, 0.2f, 0f), go(t, 3.5f, 0.2f, 0f))
     },
     GuideScene("Choose several", "Hold a message or a chat and tap Select. Then copy, forward or delete them together.", 6.4f) { t ->
@@ -45,7 +46,8 @@ internal val film147 = listOf(
         room(Color(0xFF8566C9)); val p = go(t, 0.5f, 0.4f)
         if (p > 0.03f) { box(Rect(14f, 110f - 40f * (1f - p), 376f, 160f - 40f * (1f - p)), Color(0xF21D161B), 22f); text("📌  Saturday 7 pm at the café", 34f, 124f - 40f * (1f - p), 15f) }
         say("Saturday 7 pm at the café", 220f, false); say("Perfect", 300f, true)
-        val r = go(t, 1.8f, 0.4f); if (r > 0.03f) { box(Rect(28f, 256f, 28f + 70f * r, 286f), Color(0xFF3A3038), 15f); if (r > 0.6f) text("❤️ 👍", 40f, 262f, 14f) }
+        val r = go(t, 1.2f, 0.4f); if (r > 0.03f) { box(Rect(28f, 258f, 28f + 84f * r, 292f), Color(0xFF3A3038), 17f, Color(0x33FFFFFF)); if (r > 0.6f) text("❤️ 👍", 42f, 264f, 17f) }
+        val r2 = go(t, 2.4f, 0.4f); if (r2 > 0.03f) { box(Rect(300f, 338f, 300f + 56f * r2, 370f), Color(0xFF3A3038), 16f, Color(0x33FFFFFF)); if (r2 > 0.6f) text("😂", 316f, 343f, 16f) }
     },
     GuideScene("Files for 24 hours", "Big files go through Xconnect's own server and stay 24 hours. The card shows the time left.", 5.2f) { t ->
         room(Color(0xFF3F8F86)); val a = go(t, 0.4f, 0.4f)
