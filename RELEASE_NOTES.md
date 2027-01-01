@@ -1,3 +1,15 @@
+Xstream 0.9.85
+
+• Xconnect: a call keeps ringing until you answer, decline, or it's missed. Also with your own ringtone, and also with the screen off.
+• Reply to a message and the keyboard opens at once.
+• Hold a message: Reply, Copy, Forward, Select and More. Choose several, then copy, forward, star or delete them together, in the order they were written.
+• Choose several chats too: hold one, tap Select, and pin, mute, mark as read, archive or delete them together.
+• Pin a message at the top of the chat, add more than one reaction, see when a message was edited, and pick a colour for your bubbles.
+• Big files go through Xconnect's own server and stay 24 hours. The card shows the time left, and sending resumes after a break.
+• Your profile picture: Xconnect's own, a GIF, a link or a photo from your phone.
+• Recent photos right in the attach sheet, and a new call screen.
+• Your friends see you online only while Xconnect is open, and it uses less battery.
+
 Xstream 0.9.84
 
 • The best streams are really chosen now: one copy with Hindi and English inside starts first when a title has it.
