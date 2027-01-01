@@ -13,6 +13,15 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.83", "1 Jan 2027", "Faster starts, smoother languages", listOf(
+        "Videos start sooner: fast streams are asked first, and the player no longer waits behind slow ones.",
+        "More sources, and many of them carry Hindi and English in one stream, so changing the language is smooth.",
+        "The audio list always shows Original, English and Hindi. If one isn't there yet, tap it: the video goes on, and the language switches by itself when it's found.",
+        "A source that stumbles once gets a second try before the app moves to another.",
+        "Coming back from the player is smoother.",
+        "The app learns which sources work well and shares that with every account: only names and speeds, never what you watch.",
+        "Source test: results by provider or by storage, with filters for HLS, Hindi, several audio and 1080p, and the reason when something doesn't play.",
+    )),
     Release("0.9.82", "1 Jan 2027", "Aiden helps you choose", listOf(
         "Can't choose? After about 40 seconds of scrolling on Home, Aiden or June comes out of the window and helps: three questions, this or that, or a surprise. Once a day. Settings, AI friend: Comes out, Only knocks or Never.",
         "The window is always there now: small and quiet while you scroll, big and awake when the bar is back.",
@@ -1072,6 +1081,14 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.83", "1 Jan 2027", "Faster starts, smoother languages", listOf(
+        "StreamPlay + CineStream asked by TMDB/IMDb number (MultiAsk); Play4u, Vidly, BingeAPI called directly and first, 20 s each, two rounds; off in StreamPlay's own round.",
+        "SrcOrder.fastHls tier 1 (favourites tier 0, failing ones 5); Prepare checks a fast playlist twice; PlayerScreen secondTry.",
+        "PluginSources.soFar / close / widen: 15 s after the first picture, 15 s wide search for a missing language. AudioByLanguage fixed rows; versionLangs reads the playlist first.",
+        "SrcMemo: names and numbers only, reports/<uid>/m<hash>, summed daily by the owner's phone into sourceRanks/memo. The ranking no longer holds an address.",
+        "MbApis: 10 addresses, each plugin its own when 3+ work. CsPlugins: last good copy kept (.good), old copy used when an update can't be fetched.",
+        "Player: stop at once, release 900 ms later on phones. CsTestView: provider/storage groups, retest failed, test only this; three searches at a time.",
+    )),
     Release("0.9.82", "1 Jan 2027", "Aiden helps you choose", listOf(
         "SurfGenie.kt: Genie (26 s knock, 40 s out, once a day), two canvas layers with the poster ring between",
         "FriendWindow: hush() without the bar, arm clipped by the hole, June's head in two passes",

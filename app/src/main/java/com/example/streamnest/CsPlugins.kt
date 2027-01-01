@@ -271,25 +271,41 @@ object CsPlugins {
     }
 
     /** Downloads (when missing or outdated) and loads one plugin. Returns its providers, or throws with the reason. */
+    /** A version that couldn't be fetched: the older copy serves until the app opens again. */
+    private val heldBack = java.util.concurrent.ConcurrentHashMap<String, Int>()
     suspend fun ensureLoaded(e: CsPluginEntry): CsBridge.Registered = loadLocks.getOrPut(e.key) { Mutex() }.withLock {
-        loaded[e.key]?.let { if ((installed.value[e.key] ?: -1) == e.version) return it }
+        loaded[e.key]?.let { if ((installed.value[e.key] ?: -1) == e.version || heldBack[e.key] == e.version) return it }
         val f = fileFor(e)
         if (!f.exists() || (installed.value[e.key] ?: -1) != e.version) {
             setStatus(e.key, "Downloading…")
-            withContext(Dispatchers.IO) {
+            // 0.9.83 (phone): the copy that works stays beside the new one, so a broken or vanished update never takes a source away.
+            val good = java.io.File(f.path + ".good")
+            val fresh = runCatching { withContext(Dispatchers.IO) {
                 val bytes = Api.http.newCall(okhttp3.Request.Builder().url(e.url).build()).execute().use { r ->
                     if (!r.isSuccessful) error("download HTTP ${r.code}"); r.body?.bytes() ?: error("empty download")
                 }
+                if (!BuildConfig.IS_TV && f.exists() && f.length() > 0) { if (good.exists()) { good.setWritable(true); good.delete() }; f.copyTo(good, true) }
                 if (f.exists()) { f.setWritable(true); f.delete() }
                 f.writeBytes(bytes)
                 // Android 14+ only loads code from files nobody can change.
-                f.setReadOnly()
+                f.setReadOnly(); Unit
+            } }
+            fresh.exceptionOrNull()?.let { x ->
+                if (x is kotlinx.coroutines.CancellationException || BuildConfig.IS_TV || !f.exists() || f.length() == 0L) throw x
+                ActLog.add("PLUGIN", "${e.name}: the new version couldn't be fetched (${x.message?.take(60)}), the one on the phone is used")
+                heldBack[e.key] = e.version
             }
-            installed.value = installed.value + (e.key to e.version); save()
+            if (fresh.isSuccess) { installed.value = installed.value + (e.key to e.version); save() }
         }
         setStatus(e.key, "Loading…")
         MultiAsk.prepare(appCtx, e)
-        val reg = loadOffMain(e, f)
+        val reg = try { loadOffMain(e, f) } catch (x: Throwable) {
+            val good = java.io.File(f.path + ".good")
+            if (x is kotlinx.coroutines.CancellationException || BuildConfig.IS_TV || !good.exists()) throw x
+            ActLog.add("PLUGIN", "${e.name} v${e.version} doesn't start (${x.javaClass.simpleName}), back to the version before it")
+            withContext(Dispatchers.IO) { f.setWritable(true); f.delete(); good.copyTo(f, true); f.setReadOnly() }
+            loadOffMain(e, f)
+        }
         loaded[e.key] = reg
         MultiAsk.loaded(appCtx, e, reg)
         MbApis.init(appCtx); MbApis.apply(e, reg)

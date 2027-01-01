@@ -1,3 +1,13 @@
+Xstream 0.9.83
+
+• Videos start sooner: fast streams are asked first, and the player no longer waits behind slow ones.
+• More sources, and many of them carry Hindi and English in one stream, so changing the language is smooth.
+• The audio list always shows Original, English and Hindi. If one isn't there yet, tap it: the video goes on, and the language switches by itself when it's found.
+• A source that stumbles once gets a second try before the app moves to another.
+• Coming back from the player is smoother.
+• The app learns which sources work well and shares that with every account: only names and speeds, never what you watch.
+• Source test: results by provider or by storage, with filters for HLS, Hindi, several audio and 1080p, and the reason when something doesn't play.
+
 Xstream 0.9.82
 
 • Can't choose? After about 40 seconds of scrolling on Home, Aiden or June comes out of the window and helps: three questions, this or that, or a surprise. Once a day. Settings, AI friend: Comes out, Only knocks or Never.
