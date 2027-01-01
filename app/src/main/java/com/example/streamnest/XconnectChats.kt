@@ -1351,11 +1351,13 @@ private fun Composer(
     val value = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
     fun put(v: TextFieldValue) { field = v; if (v.text != text) onText(v.text) }
     BackHandler(panel) { panel = false }
-    LaunchedEffect(editing) { if (editing) { delay(120); runCatching { focus.requestFocus() }; keyboard?.show() } }
+    // 0.9.84 (B): the keyboard is asked for a moment after the box has the focus (asked at once, it was sometimes ignored).
+    suspend fun typeHere() { delay(120); runCatching { focus.requestFocus() }; delay(180); keyboard?.show(); delay(300); keyboard?.show() }
+    LaunchedEffect(editing) { if (editing) typeHere() }
     // 0.9.84 (B): a reply (swipe or Reply in the held bar) opens the keyboard, as editing does; a sticker panel makes way.
     // Closing the quote leaves the keyboard as it is. The messages sit above the box, so the quoted one stays in view.
     val replyKey = reply?.let { "${it.messageId}|${it.what.hashCode()}" }
-    LaunchedEffect(replyKey) { if (replyKey != null && !editing) { panel = false; delay(120); runCatching { focus.requestFocus() }; keyboard?.show() } }
+    LaunchedEffect(replyKey) { if (replyKey != null && !editing) { panel = false; typeHere() } }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var barH by remember { mutableIntStateOf(with(density) { 70.dp.roundToPx() }) }   // changes only when the box grows, never while the keyboard moves
     KeepKeyboardFit()
