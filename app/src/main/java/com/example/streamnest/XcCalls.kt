@@ -185,7 +185,7 @@ object XcCalls {
             }
             XcCallEffect.CloseRoom -> if (Together.callMode) Together.leave()
             is XcCallEffect.Media -> if (e.on) mediaOn(ctx, e.video) else mediaOff(ctx)
-            is XcCallEffect.Ring -> if (e.on) XcRinger.start(ctx, state.value?.peer.orEmpty()) else { XcRinger.stop(); XcCallNotify.cancelIncoming(ctx); XcCallNotify.quiet = false }
+            is XcCallEffect.Ring -> if (e.on) XcRinger.start(ctx, state.value?.peer.orEmpty()) else { XcRinger.stop(state.value?.phase?.name?.lowercase() ?: "call over"); XcCallNotify.cancelIncoming(ctx); XcCallNotify.quiet = false }
             is XcCallEffect.ShowIncoming -> {
                 // 0.9.81: the call showed twice (the full-screen page and the banner over it, also in Music or Xpress).
                 // Inside Xconnect: only the full-screen page, its notification stays quiet. Anywhere else: only the banner
@@ -580,10 +580,20 @@ object XcRinger {
     private var vib: android.os.Vibrator? = null
     private var loop: Job? = null
     private var own: XcTonePlayer? = null
+    private var since = 0L
+    private var agains = 0
+    /** 0.9.84 (A): the longest any ring goes on by itself, whatever happens to the call's own 40 s. */
+    private const val CAP_MS = 60_000L
+    private fun secs() = (System.currentTimeMillis() - since) / 1000
+    private fun note(t: String) = ActLog.add("XCALL", "ring: $t")
 
-    /** 0.9.43: [peer]'s own ringtone, else Xconnect's own, else the phone's (also when the picked sound can't be played). */
+    /** 0.9.43: [peer]'s own ringtone, else Xconnect's own, else the phone's (also when the picked sound can't be played).
+     *  0.9.84 (A): it rang only once on some phones (they ignore Ringtone.isLooping; the check that starts it again ran only
+     *  below Android 9). Now every 700 ms, on every version: still ringing and not sounding = play again. The same for
+     *  Xconnect's own tones. Vibration goes on as well. It stops at once on answer, decline, hang-up or missed. */
     @Synchronized fun start(ctx: Context, peer: String = "") {
-        stop()
+        stop("new ring")
+        since = System.currentTimeMillis(); agains = 0
         val a = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val mode = a.ringerMode
         if (mode == AudioManager.RINGER_MODE_NORMAL) own = XcTones.ring(ctx, peer)
@@ -594,7 +604,6 @@ object XcRinger {
             r.audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
             if (Build.VERSION.SDK_INT >= 28) r.isLooping = true
             r.play(); tone = r
-            if (Build.VERSION.SDK_INT < 28) loop = CoroutineScope(Dispatchers.Main).launch { while (isActive) { delay(1500); if (tone?.isPlaying == false) tone?.play() } }
         }
         if (mode != AudioManager.RINGER_MODE_SILENT) runCatching {
             val v = if (Build.VERSION.SDK_INT >= 31) (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
@@ -604,12 +613,25 @@ object XcRinger {
             else v.vibrate(pattern, 0)
             vib = v
         }
+        note("started (${when { own != null -> "own tone"; tone != null -> "phone's tone"; mode == AudioManager.RINGER_MODE_VIBRATE -> "vibrate only"; else -> "silent mode" }})")
+        loop = CoroutineScope(Dispatchers.Main).launch {
+            while (isActive) {
+                delay(700)
+                if (System.currentTimeMillis() - since > CAP_MS) { stop("60 s cap"); break }
+                val t = tone; val o = own
+                if (t != null && runCatching { t.isPlaying }.getOrDefault(true) == false) { runCatching { t.play() }; agains++; if (agains <= 20 || agains % 10 == 0) note("again (phone's tone) at ${secs()} s") }
+                if (o != null && !o.sounding()) { o.again(); agains++; if (agains <= 20 || agains % 10 == 0) note("again (own tone) at ${secs()} s") }
+            }
+        }
     }
 
-    @Synchronized fun stop() {
+    @Synchronized fun stop(why: String = "call answered, declined or over") {
+        val was = loop != null || own != null || tone != null || vib != null
         loop?.cancel(); loop = null
         own?.stop(); own = null
         runCatching { tone?.stop() }; tone = null
         runCatching { vib?.cancel() }; vib = null
+        if (was && since > 0) note("stopped ($why) after ${secs()} s, started again $agains times")
+        since = 0L
     }
 }

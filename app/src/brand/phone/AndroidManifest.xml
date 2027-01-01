@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 0.9.84: keeps the processor awake while an Xconnect call rings with the screen off (at most 70 s). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 0.9.81 Xconnect: "Send photo?" right after a screenshot, asked for only then. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- 0.9.84 (C6): Android 14's "some photos only" answer for Xconnect's Recent photos (phone app only). -->

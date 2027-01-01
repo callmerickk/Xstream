@@ -71,6 +71,9 @@ object ConnectLocal {
     fun setWallpaper(id: String, i: Int) { sp?.edit()?.putInt("wp_$id", i)?.apply(); changed.value++ }
     fun readAt(id: String) = reads?.getLong("read_$id", 0L) ?: 0L
     fun markRead(id: String) { reads?.edit()?.putLong("read_$id", System.currentTimeMillis())?.apply() }
+    /** 0.9.84 (C): a chat deleted on this phone, when; its older messages stay away, a new one brings the chat back. */
+    fun goneAt(id: String) = sp?.getLong("gone_$id", 0L) ?: 0L
+    fun markGone(id: String) { sp?.edit()?.putLong("gone_$id", System.currentTimeMillis())?.apply(); changed.value++ }
     var myName: String
         get() = sp?.getString("myName", "").orEmpty()
         set(v) { sp?.edit()?.putString("myName", v)?.apply() }
@@ -368,8 +371,9 @@ object SocialXcStore : XcStore {
     private fun rebuild() {
         val cs = synchronized(infos) { infos.values.toList() }
         val out = cs.map { c ->
-            val msgs = (synchronized(lines) { lines[c.id] }.orEmpty().filter { !ConnectLocal.has("hidden", "${c.id}/${it.id}") && !(it.at < System.currentTimeMillis() - XcRich.PHOTO_MS && XcRich.photoOf(it.text) != null) }.map { toMsg(c, it) } +
-                synchronized(local) { local[c.id] }.orEmpty()).sortedBy { it.at }
+            val gone = ConnectLocal.goneAt(c.id)
+            val msgs = (synchronized(lines) { lines[c.id] }.orEmpty().filter { it.at > gone && !ConnectLocal.has("hidden", "${c.id}/${it.id}") && !(it.at < System.currentTimeMillis() - XcRich.PHOTO_MS && XcRich.photoOf(it.text) != null) }.map { toMsg(c, it) } +
+                synchronized(local) { local[c.id] }.orEmpty().filter { it.at > gone }).sortedBy { it.at }
             flowFor(c.id).value = msgs
             val readAt = ConnectLocal.readAt(c.id)
             val last = msgs.lastOrNull { it.from != XcStore.SYSTEM }
@@ -383,7 +387,7 @@ object SocialXcStore : XcStore {
                 last = last, typing = synchronized(typers) { typers[c.id]?.takeIf { it.second > System.currentTimeMillis() }?.first }.orEmpty(),
                 online = seen > System.currentTimeMillis() - 100_000, lastSeen = if (seen > System.currentTimeMillis() - 100_000) 0L else kotlin.math.abs(seen),
             )
-        }.sortedByDescending { it.last?.at ?: 0L }
+        }.filter { it.last != null || ConnectLocal.goneAt(it.id) == 0L }.sortedByDescending { it.last?.at ?: 0L }
         // 0.9.45: chats moved into the private space show only there.
         chatState.value = out.filter { !ConnectLocal.has("priv", it.id) }
         hiddenState.value = out.filter { ConnectLocal.has("priv", it.id) }
@@ -583,6 +587,9 @@ object SocialXcStore : XcStore {
     override fun togglePin(chatId: String) = ConnectLocal.toggle("pin", chatId)
     override fun toggleArchive(chatId: String) { if (ConnectLocal.has("pin", chatId)) ConnectLocal.toggle("pin", chatId); ConnectLocal.toggle("archive", chatId) }
     override fun toggleMute(chatId: String) = ConnectLocal.toggle("muted", chatId)
+    // 0.9.84 (C): for several chats at once from the list.
+    override fun markRead(chatId: String) { ConnectLocal.markRead(chatId); app?.let { XcChatNotes.cancel(it, chatId) }; rebuild() }
+    override fun deleteChats(ids: List<String>) { ids.forEach { ConnectLocal.markGone(it); if (ConnectLocal.has("pin", it)) ConnectLocal.toggle("pin", it) }; rebuild() }
     override fun toggleStar(chatId: String, messageId: String) = ConnectLocal.toggle("star", "$chatId/$messageId")
     override fun deleteForMe(chatId: String, messageId: String) = ConnectLocal.add("hidden", "$chatId/$messageId")
     override fun setWallpaper(chatId: String, index: Int) = ConnectLocal.setWallpaper(chatId, index)

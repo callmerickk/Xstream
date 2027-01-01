@@ -428,7 +428,7 @@ internal fun BoxScope.SurfHold(target: XcMessage?, v: Animatable<Float, Animatio
                 Box(Modifier.padding(start = 3.dp).size(40.dp).xcPress(onMore).clip(CircleShape).background(Color(0x24FFFFFF)), Alignment.Center) { Icon(Icons.Filled.Add, "Any emoji", Modifier.size(22.dp), tint = Color.White) }
             }
             // 0.9.82: everything fits on the bar (it was cut at the right edge); what has no room goes under More.
-            val room = with(den) { ((W.toDp() - 36.dp) / 62.dp).toInt() }.coerceAtLeast(3)
+            val room = with(den) { ((W.toDp() - 36.dp) / 62.dp).toInt() }.coerceIn(3, 5)   // 0.9.84 (C): at most four and More
             val front = if (acts.size <= room) acts else acts.take(room - 1); val rest = if (acts.size <= room) emptyList() else acts.drop(room - 1)
             var more by remember(m.key) { mutableStateOf(false) }
             Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 10.dp, vertical = 5.dp).graphicsLayer { translationY = (v.value - 1f) * 130.dp.toPx() }.fillMaxWidth().height(64.dp).xcGlass(RoundedCornerShape(32.dp), Color(0xF7241B21)).padding(horizontal = 8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {

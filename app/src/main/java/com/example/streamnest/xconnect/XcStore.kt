@@ -134,6 +134,10 @@ interface XcStore {
     fun togglePin(chatId: String) {}
     fun toggleArchive(chatId: String) {}
     fun toggleMute(chatId: String) {}
+    /** 0.9.84 (C): choose several chats in the list. */
+    fun markRead(chatId: String) {}
+    /** Deletes chats on this phone only (friends keep theirs; a new message brings a chat back). */
+    fun deleteChats(ids: List<String>) {}
     fun toggleStar(chatId: String, messageId: String) {}
     /** 0.9.83 (C9): pin a message on top of the chat (also kept on this phone, XcPins). */
     fun pin(chatId: String, messageId: String, on: Boolean) {}
