@@ -513,7 +513,8 @@ object SocialXcStore : XcStore {
         rebuild()
         io.launch {
             if (on) before.forEach { Social.pinLine(c, it.id, false) }
-            if (!Social.pinLine(c, messageId, on)) ActLog.add("XC", "a pin wasn't shared (kept on this phone)")
+            // 0.9.84 (review): said out loud, never only in the log: the other side doesn't see it.
+            if (!Social.pinLine(c, messageId, on)) { ActLog.add("XC", "a pin wasn't shared (kept on this phone)"); toast(if (on) "Pinned only on this phone: the chat didn't take it" else "Unpinned only on this phone: the chat didn't take it") }
         }
     }
 
