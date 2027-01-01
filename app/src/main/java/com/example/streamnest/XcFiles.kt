@@ -60,16 +60,19 @@ object XcFiles {
     private fun cipher(mode: Int, key: ByteArray, start: ByteArray, i: Long) = Cipher.getInstance("AES/GCM/NoPadding").apply { init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce(start, i))); updateAAD(aad(i)) }
 
     /** The locked bytes from [from] on, in the order they go out (the same every time for the same key and start). */
-    private fun locked(src: () -> InputStream, size: Long, key: ByteArray, start: ByteArray, from: Long, take: (ByteArray, Int) -> Boolean) {
+    private fun locked(src: () -> InputStream, size: Long, key: ByteArray, start: ByteArray, from: Long, counted: (Long) -> Unit = {}, take: (ByteArray, Int) -> Boolean) {
         var at = from
         if (at < 8) { if (!take(start.copyOfRange(at.toInt(), 8), 8 - at.toInt())) return; at = 8 }
         val pieces = ((size + PLAIN - 1) / PLAIN).coerceAtLeast(1)
         var i = (at - 8) / (PLAIN + TAG)
         src().use { input ->
-            var skip = i * PLAIN; while (skip > 0) { val n = input.skip(skip); if (n <= 0) { if (input.read() < 0) return; skip -= 1 } else skip -= n }
+            var skip = i * PLAIN; while (skip > 0) { val n = input.skip(skip); if (n <= 0) { if (input.read() < 0) throw Shorter(); skip -= 1 } else skip -= n }
             val buf = ByteArray(PLAIN)
             while (i < pieces) {
                 var got = 0; while (got < PLAIN) { val n = input.read(buf, got, PLAIN - got); if (n < 0) break; got += n }
+                val want = if (i == pieces - 1) (size - i * PLAIN).toInt() else PLAIN
+                if (got < want) throw Shorter()
+                counted(got.toLong())
                 val sealed = cipher(Cipher.ENCRYPT_MODE, key, start, i).doFinal(buf, 0, got)
                 val pieceStart = 8 + i * (PLAIN + TAG); val drop = (at - pieceStart).toInt().coerceAtLeast(0)
                 if (!take(if (drop == 0) sealed else sealed.copyOfRange(drop, sealed.size), sealed.size - drop)) return
@@ -105,41 +108,69 @@ object XcFiles {
             val id = made?.use { r -> if (!r.isSuccessful) null else runCatching { Api.json.parseToJsonElement(r.body!!.string()).let { (it as kotlinx.serialization.json.JsonObject)["id"]!!.jsonPrimitive.content } }.getOrNull()
                 .also { if (!r.isSuccessful) show(0f, when (r.code) { 413 -> "Too much at once: 2 GB for 24 hours"; 507 -> "The server is full right now"; 401 -> "Sign in again"; else -> "Couldn't send it" }) } }
             if (id == null) { if (made == null) show(0f, "No connection"); delay(4_000); gone(); return@launch }
-            // Pieces of up to 4 MB; after a cut it asks where the hub got to and goes on from there (a few times, slower each time).
-            var have = 0L; var tries = 0
-            while (have < total) {
-                val pending = java.io.ByteArrayOutputStream(); var from = have
-                val ok = runCatching {
-                    locked({ app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("gone") }, size, key, start, have) { b, n ->
+            // Pieces of up to 4 MB; after a cut it asks where the hub got to and goes on from there.
+            // 0.9.84 (review): every answer is checked. A refusal (401, 404, 413, 507 or no "have") stops at once with its
+            // words; every round that brings nothing new counts, and after 6 such rounds it stops. A file that got shorter
+            // while it was being sent stops too. So it can never hammer the hub.
+            var have = 0L; var still = 0
+            var stop: String? = null
+            while (have < total && stop == null) {
+                val before = have
+                val pending = java.io.ByteArrayOutputStream(); var from = have; var read = 0L
+                val result = runCatching {
+                    locked({ app.contentResolver.openInputStream(uri) ?: throw java.io.IOException("gone") }, size, key, start, have, { read += it }) { b, n ->
                         pending.write(b, 0, n)
                         if (pending.size() >= 4 * 1024 * 1024) {
                             val piece = pending.toByteArray(); pending.reset()
-                            val r = kotlinx.coroutines.runBlocking { ask("PUT", "/api/xconnect/files/$id?at=$from", piece.toRequestBody(RAW)) } ?: throw java.io.IOException("cut")
-                            val got = r.use { x -> runCatching { (Api.json.parseToJsonElement(x.body!!.string()) as kotlinx.serialization.json.JsonObject)["have"]?.jsonPrimitive?.longOrNull }.getOrNull() }
-                            if (got == null) throw java.io.IOException("refused")
-                            val want = from + piece.size; have = got; show(have.toFloat() / total)
-                            if (got != want) return@locked false   // the hub is somewhere else: go on from there
+                            val got = kotlinx.coroutines.runBlocking { putPiece(id, from, piece) }
+                            have = got; show(have.toFloat() / total)
+                            if (got != from + piece.size) return@locked false   // the hub is somewhere else: go on from there
                             from = got
                         }
                         true
                     }
-                    if (pending.size() > 0 && from == have) {
-                        val r = ask("PUT", "/api/xconnect/files/$id?at=$from", pending.toByteArray().toRequestBody(RAW)) ?: throw java.io.IOException("cut")
-                        r.use { x -> (Api.json.parseToJsonElement(x.body!!.string()) as kotlinx.serialization.json.JsonObject)["have"]?.jsonPrimitive?.longOrNull }?.let { have = it }
-                    }
-                }.isSuccess
+                    if (pending.size() > 0 && from == have) have = putPiece(id, from, pending.toByteArray())
+                }
                 show(have.toFloat() / total)
-                if (!ok) {
-                    if (++tries > 6) { show(have.toFloat() / total, "Stopped: the connection keeps breaking"); delay(5_000); gone(); return@launch }
-                    delay(2_000L * tries)
-                    ask("GET", "/api/xconnect/files/$id/have")?.use { r -> runCatching { (Api.json.parseToJsonElement(r.body!!.string()) as kotlinx.serialization.json.JsonObject)["have"]?.jsonPrimitive?.longOrNull }.getOrNull() }?.let { have = it }
+                val err = result.exceptionOrNull()
+                when {
+                    err is Refused -> stop = words(err.code)
+                    err is Shorter -> stop = "The file changed while it was being sent"
+                    have >= total -> {}
+                    have > before -> still = 0
+                    ++still >= 6 -> stop = if (err == null) "Stopped: the server isn't taking more of it" else "Stopped: the connection keeps breaking"
+                    else -> {
+                        delay(2_000L * still)
+                        val r = ask("GET", "/api/xconnect/files/$id/have")
+                        if (r != null) r.use { x -> if (x.isSuccessful) haveOf(x)?.let { have = it } else if (x.code in listOf(401, 404)) stop = words(x.code) }
+                    }
                 }
             }
-            val fin = ask("POST", "/api/xconnect/files/$id/done", ByteArray(0).toRequestBody(null))?.use { it.isSuccessful } == true
-            if (!fin) { show(1f, "Couldn't finish sending it"); delay(4_000); gone(); return@launch }
-            runCatching { post(XcRich.file(id, b64(key), size, name)) }
+            if (stop != null) { show(have.toFloat() / total, stop); delay(6_000); gone(); return@launch }
+            val fin = ask("POST", "/api/xconnect/files/$id/done", ByteArray(0).toRequestBody(null))
+            val until = fin?.use { r -> if (!r.isSuccessful) -r.code.toLong() else runCatching { (Api.json.parseToJsonElement(r.body!!.string()) as kotlinx.serialization.json.JsonObject)["until"]?.jsonPrimitive?.longOrNull }.getOrNull() ?: 0L }
+            if (until == null || until < 0) { show(1f, if (until != null) words((-until).toInt()) else "Couldn't finish sending it: no connection"); delay(6_000); gone(); return@launch }
+            runCatching { post(XcRich.file(id, b64(key), size, name, if (until > 0) until else System.currentTimeMillis() + KEEP_MS)) }
             gone()
         }
+    }
+
+    private class Refused(val code: Int) : Exception("refused $code")
+    private class Shorter : Exception("shorter")
+    /** What a refusal means, in words. */
+    private fun words(code: Int) = when (code) {
+        401 -> "Sign in again to send files"
+        404 -> "The server no longer has this file. Send it again"
+        413 -> "Too much at once: 2 GB for 24 hours"
+        429 -> "Too many files at once. Try again in a minute"
+        507 -> "The server is full right now. Try again later"
+        else -> "The server refused it (error $code)"
+    }
+    private fun haveOf(r: okhttp3.Response): Long? = runCatching { (Api.json.parseToJsonElement(r.body!!.string()) as kotlinx.serialization.json.JsonObject)["have"]?.jsonPrimitive?.longOrNull }.getOrNull()
+    /** One piece. Returns where the hub got to (409 also says it). No connection = IOException; any other answer = Refused. */
+    private suspend fun putPiece(id: String, at: Long, piece: ByteArray): Long {
+        val r = ask("PUT", "/api/xconnect/files/$id?at=$at", piece.toRequestBody(RAW)) ?: throw java.io.IOException("cut")
+        return r.use { x -> if (x.isSuccessful || x.code == 409) haveOf(x) ?: throw Refused(x.code) else throw Refused(x.code) }
     }
 
     private fun safe(name: String) = name.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").trim().trimStart('.').ifBlank { "file" }.take(100)
@@ -151,7 +182,7 @@ object XcFiles {
         val app = ctx.applicationContext
         tidy(app)
         here(app, f)?.let { show(app, it); return }
-        if (System.currentTimeMillis() - at > KEEP_MS) { toast("Expired: files stay 24 hours"); return }
+        if (System.currentTimeMillis() > f.endsAt(at)) { toast("Expired: files stay 24 hours"); return }
         if (f.id in getting.value) return
         io.launch {
             getting.update { it + (f.id to 0f) }

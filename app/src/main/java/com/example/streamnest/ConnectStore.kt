@@ -130,14 +130,14 @@ object SocialXcStore : XcStore {
     /** While Xconnect shows: tells your one-to-one chats you are here, and reads whether they are. */
     private suspend fun beHere(on: Boolean) {
         val cs = synchronized(infos) { infos.values.toList() }.filter { !it.group }
-            .sortedByDescending { c -> synchronized(lines) { lines[c.id] }?.lastOrNull()?.at ?: 0L }.take(24)
+            .sortedByDescending { c -> synchronized(lines) { lines[c.id] }?.lastOrNull()?.at ?: 0L }.take(8)
         val show = ConnectLocal.showOnline
         if (show || shownHere) {
             val v = if (!show) 0L else if (on) System.currentTimeMillis() else -System.currentTimeMillis()
             cs.forEach { c -> Social.send("PATCH", "chats/${c.id}/rc/${Social.me}", buildJsonObject { put("o", v) }, quiet = true) }
             shownHere = show && on
         }
-        if (on && show) { cs.take(12).forEach { if (it.id != openChat) runCatching { readRc(it.id) } }; rebuild() }
+        if (on && show) { cs.forEach { if (it.id != openChat) runCatching { readRc(it.id) } }; rebuild() }
     }
     private val local = HashMap<String, List<XcMessage>>()
     /** 0.9.41: a sent message's local id -> the text it was sent with, and a cloud id -> the local id it had (so the bubble stays the same one). */
@@ -229,7 +229,12 @@ object SocialXcStore : XcStore {
         launch { delay(1_500); while (isActive) { Social.chats.value.take(40).forEach { if (it.id != openChat) runCatching { XcE2e.key(it) } }; delay(10 * 60_000) } }
         launch { ConnectLocal.changed.collect { rebuild() } }
         // 0.9.83 (C4): "online" while you are in Xconnect; leaving says when you were last here.
-        launch { try { while (isActive) { runCatching { beHere(true) }; delay(45_000) } } finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { runCatching { beHere(false) } } } }
+        // 0.9.84 (review): only while Xconnect is on the screen, every 90 s, for the 8 newest chats; one round when you leave.
+        launch { var here = false
+            try { AppFront.on.collectLatest { front ->
+                if (front) while (isActive) { runCatching { beHere(true) }; here = true; delay(90_000) }
+                else if (here) { here = false; runCatching { beHere(false) } }
+            } } finally { if (here) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { runCatching { beHere(false) } } } }
         launch { var was = ConnectLocal.showOnline; ConnectLocal.changed.collect { if (ConnectLocal.showOnline != was) { was = ConnectLocal.showOnline; runCatching { beHere(true) } } } }
         launch { Social.chats.collect { cs -> know(cs); rebuild() } }
         Unit

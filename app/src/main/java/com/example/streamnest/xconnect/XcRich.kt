@@ -26,13 +26,18 @@ object XcRich {
     fun photoOf(t: String): Float? = mark(t)?.takeIf { it.startsWith("p:") }?.drop(2)?.split('x')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 && it.all { n -> n > 0 } }?.let { it[0].toFloat() / it[1] }
     const val PHOTO_MS = 24 * 3_600_000L
     /** 0.9.83 (C2): any file for 24 hours. The locked pieces are on the hub; the key to open them is only in this message.
-     *  <mark>f:<id>:<key>:<size><mark>📎 <name> · <size>   (an older app shows the name and size) */
-    class FileRef(val id: String, val key: String, val size: Long, val name: String)
+     *  <mark>f:<id>:<key>:<size>:<until><mark>📎 <name> · <size>   (an older app shows the name and size)
+     *  0.9.84 (review): <until> is the hub's own end time (ms), so a forwarded file still counts down from when it was sent. */
+    class FileRef(val id: String, val key: String, val size: Long, val name: String, val until: Long = 0L) {
+        /** When the hub deletes it: its own time, or (older marks) 24 hours after the message. */
+        fun endsAt(messageAt: Long) = if (until > 0) until else messageAt + PHOTO_MS
+    }
     private val fileId = Regex("""[A-Za-z0-9_-]{32}"""); private val fileKey = Regex("""[A-Za-z0-9_-]{43,60}""")
-    fun file(id: String, key: String, size: Long, name: String) = "${M}f:$id:$key:$size$M📎 ${line(name, 120)} · ${sizeLabel(size)}"
-    fun fileOf(t: String): FileRef? = mark(t)?.takeIf { it.startsWith("f:") }?.split(':')?.takeIf { it.size == 4 && fileId.matches(it[1]) && fileKey.matches(it[2]) }?.let { p ->
+    fun file(id: String, key: String, size: Long, name: String, until: Long) = "${M}f:$id:$key:$size:$until$M📎 ${line(name, 120)} · ${sizeLabel(size)}"
+    fun fileOf(t: String): FileRef? = mark(t)?.takeIf { it.startsWith("f:") }?.split(':')?.takeIf { (it.size == 4 || it.size == 5) && fileId.matches(it[1]) && fileKey.matches(it[2]) }?.let { p ->
         val size = p[3].toLongOrNull()?.takeIf { it > 0 } ?: return null
-        FileRef(p[1], p[2], size, after(t).lines().first().removePrefix("📎 ").substringBeforeLast(" · ").ifBlank { "File" })
+        val until = p.getOrNull(4)?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+        FileRef(p[1], p[2], size, after(t).lines().first().removePrefix("📎 ").substringBeforeLast(" · ").ifBlank { "File" }, until)
     }
     fun sizeLabel(n: Long): String = when {
         n >= 1_000_000_000 -> "%.1f GB".format(n / 1e9)

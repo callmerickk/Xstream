@@ -288,7 +288,7 @@ private fun FileCard(f: XcRich.FileRef, m: XcMessage, light: Color, modifier: Mo
     val p = getting[f.id]
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(m.at) { while (true) { now = System.currentTimeMillis(); delay(60_000) } }
-    val leftMs = XcFiles.KEEP_MS - (now - m.at); val gone = leftMs <= 0 && XcFiles.here(ctx, f) == null
+    val leftMs = f.endsAt(m.at) - now; val gone = leftMs <= 0 && XcFiles.here(ctx, f) == null
     Column(modifier.width(252.dp).then(if (m.mine) Modifier.ink(light) else Modifier.background(Color(0xF22B2229))).padding(start = 11.dp, end = 11.dp, top = 10.dp, bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(46.dp, 54.dp).clip(RoundedCornerShape(13.dp)).background(Color(if (m.mine) 0x2BFFFFFF else 0x1FFFFFFF)), Alignment.Center) { Icon(Icons.Outlined.Description, null, Modifier.size(24.dp), tint = Color.White.copy(alpha = if (gone) 0.5f else 1f)) }
@@ -319,7 +319,7 @@ internal fun SurfFileOut(o: XcFiles.Out, light: Color) {
                 Box(Modifier.size(46.dp, 54.dp).clip(RoundedCornerShape(13.dp)).background(Color(0x2BFFFFFF)), Alignment.Center) { Icon(Icons.Outlined.Description, null, Modifier.size(24.dp), tint = Color.White) }
                 Column(Modifier.weight(1f).padding(start = 11.dp)) {
                     Text(o.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(o.why ?: "Sending, ${XcRich.sizeLabel(o.size)}", fontSize = 13.sp, color = if (o.why != null) Color(0xFFFFB3AE) else Color(0xB8FFFFFF), maxLines = 2)
+                    Text(o.why ?: "Sending, ${XcRich.sizeLabel(o.size)} · keep Xconnect open", fontSize = 13.sp, color = if (o.why != null) Color(0xFFFFB3AE) else Color(0xB8FFFFFF), maxLines = 2)
                 }
             }
             val d by animateFloatAsState(o.done, surfSpring(0.5f), label = "out")

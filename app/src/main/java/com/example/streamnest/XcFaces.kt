@@ -72,15 +72,30 @@ object XcFaces {
         sp(ctx).edit().putString("ownKind", kind).putInt("ownVer", sp(ctx).getInt("ownVer", 0) + 1).apply()
         apply(ctx, f, kind, 1000 + sp(ctx).getInt("ownVer", 0)); null
     }
+    private const val MAX_OWN = 15_000_000
+    /** 0.9.84 (review): reads at most 15 MB and one byte more; a bigger file is refused without filling the memory. Null = too big. */
+    private fun upTo15(input: java.io.InputStream): ByteArray? {
+        val o = java.io.ByteArrayOutputStream(); val buf = ByteArray(64 * 1024)
+        while (true) { val n = input.read(buf); if (n < 0) break; o.write(buf, 0, n); if (o.size() > MAX_OWN) return null }
+        return o.toByteArray()
+    }
     suspend fun ownFromUri(ctx: Context, u: android.net.Uri): String? = withContext(Dispatchers.IO) {
-        runCatching { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()?.let { setOwn(ctx, it) } ?: "Couldn't read that file"
+        val size = runCatching { ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L } }.getOrNull() ?: -1L
+        if (size > MAX_OWN) return@withContext "That file is too big (15 MB at most)"
+        val got = runCatching { ctx.contentResolver.openInputStream(u)?.use { upTo15(it) ?: ByteArray(0) } }.getOrNull() ?: return@withContext "Couldn't read that file"
+        if (got.isEmpty()) "That file is too big (15 MB at most)" else setOwn(ctx, got)
     }
     suspend fun ownFromLink(ctx: Context, link: String): String? = withContext(Dispatchers.IO) {
         val u = link.trim()
         if (!u.startsWith("https://") && !u.startsWith("http://")) return@withContext "Paste a link that starts with https://"
         val real = runCatching { WebGifs.resolve(u) }.getOrNull() ?: u   // a Tenor or GIPHY page becomes its GIF
         runCatching { Api.http.newCall(okhttp3.Request.Builder().url(real).header("User-Agent", "Mozilla/5.0").build()).execute().use { r ->
-            if (!r.isSuccessful) "The site didn't give the file (error ${r.code})" else r.body?.bytes()?.let { setOwn(ctx, it) } ?: "That file is empty" } }.getOrDefault("Couldn't download that link")
+            val said = r.header("Content-Length")?.toLongOrNull() ?: -1L
+            when {
+                !r.isSuccessful -> "The site didn't give the file (error ${r.code})"
+                said > MAX_OWN -> "That file is too big (15 MB at most)"
+                else -> r.body?.byteStream()?.use { upTo15(it) }?.let { if (it.isEmpty()) "That file is empty" else setOwn(ctx, it) } ?: "That file is too big (15 MB at most)"
+            } } }.getOrDefault("Couldn't download that link")
     }
     /** Back to the Xstream picture. */
     suspend fun clearOwn(ctx: Context) = withContext(Dispatchers.IO) {
