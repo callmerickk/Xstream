@@ -578,7 +578,7 @@ object SourceTester {
                     score = Ranker.scoreOf(ok, tests, median, seekable), dead = ok == 0 && es.all { it.dead })
             }
         }
-        return RankFile(System.currentTimeMillis(), Cloud.user.value?.email ?: "", merged)
+        return RankFile(System.currentTimeMillis(), "", merged)
     }
 
     /** The last three Source Test logs (kept on the phone, also after updates). */

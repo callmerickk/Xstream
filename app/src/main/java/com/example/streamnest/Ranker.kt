@@ -307,7 +307,7 @@ object Ranker {
         val t = Cloud.token() ?: return@withContext "Sign in first (Settings › Account & Cloud Sync)."
         runCatching {
             val req = Request.Builder().url(XNs.url("sourceRanks", t))
-                .put(Api.json.encodeToString(file).toRequestBody(jsonType)).build()
+                .put(Api.json.encodeToString(file.copy(author = "", memo = SrcMemo.shared())).toRequestBody(jsonType)).build()
             Api.http.newCall(req).execute().use { r -> if (r.isSuccessful) null else if (r.code == 401 || r.code == 403) "Not allowed: only the owner's account can upload." else "HTTP ${r.code}" }
         }.getOrElse { "Couldn't reach the cloud: ${it.javaClass.simpleName}" }
     }

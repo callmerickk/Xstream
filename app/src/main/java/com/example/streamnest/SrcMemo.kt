@@ -109,6 +109,8 @@ object SrcMemo {
         if (keep) runCatching { prefs()?.edit()?.putString("all", Api.json.encodeToString(l))?.apply() }
     }
 
+    fun shared(): List<SrcStat> = all.values.toList()
+
     // ── Cloud: reports/<account>/<number> as before, one per source; the sum in sourceRanks/memo ──
     @Volatile private var refused = false
     private suspend fun send() {
@@ -153,7 +155,7 @@ object SrcMemo {
                 val ok = l.sumOf { it.ok }
                 SrcStat(k, l.sumOf { it.n }, ok, if (ok == 0) 0 else (l.sumOf { it.ms.toLong() * it.ok } / ok).toInt(), l.any { it.hls }, l.maxOf { it.res }, l.flatMap { it.lang }.distinct().take(12), l.maxOf { it.d })
             }.sortedByDescending { it.n }.take(400)
-            val code = Api.http.newCall(Request.Builder().url(XNs.url("sourceRanks", t)).patch("{\"memo\":${Api.json.encodeToString(sum)}}".toRequestBody(json)).build()).execute().use { it.code }
+            val code = Api.http.newCall(Request.Builder().url(XNs.url("sourceRanks", t)).patch("{\"author\":\"\",\"memo\":${Api.json.encodeToString(sum)}}".toRequestBody(json)).build()).execute().use { it.code }
             if (code in 200..299) { prefs()?.edit()?.putLong("summed", System.currentTimeMillis())?.apply(); take(sum) }
             ActLog.add("APP", "source memory: ${sum.size} sources added up for everyone ($code)")
         }.onFailure { ActLog.add("APP", "source memory: adding up failed (${it.javaClass.simpleName})") }
