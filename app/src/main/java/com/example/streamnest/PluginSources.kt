@@ -186,7 +186,7 @@ object PluginSources {
     private fun ExtractorLink.toItem(provider: String, subs: List<Subtitle>): StreamItem {
         val q = Qualities.getStringByInt(quality)
         // A plugin with many sites inside: the site's own name is shown.
-        val shown = if (MultiAsk.isMultiName(provider)) source.trim().ifBlank { provider }.take(40) else provider
+        val shown = if (MultiAsk.isMultiName(provider)) (if (source.trim().equals(MultiAsk.BINGE, true)) name else source).trim().ifBlank { provider }.take(40) else provider
         val item = StreamItem("CloudStream · $provider", StreamInfo(url = url, name = listOf(shown, q).filter { it.isNotBlank() }.joinToString("\n"),
             title = name, subtitles = subs.takeIf { it.isNotEmpty() },
             behaviorHints = BehaviorHints(filename = name, proxyHeaders = ProxyHeaders(getAllHeaders().takeIf { it.isNotEmpty() }))))
@@ -486,7 +486,7 @@ object PluginSources {
         var finished = false
         try {
             withDeadline(if (BuildConfig.IS_TV) 45_000 else if (MultiAsk.isMulti(api)) 25_000 else 30_000) {
-                api.loadLinks(data, false, { s -> if (subs.none { it.url == s.url }) subs += Subtitle(id = s.url, url = s.url, lang = s.lang) },
+                MultiAsk.links(api, data, { s -> if (subs.size < 120 && subs.none { it.url == s.url }) subs += Subtitle(id = s.url, url = s.url, lang = s.lang) },
                     cb@{ l ->
                         if (l is com.lagradost.cloudstream3.utils.DrmExtractorLink) return@cb   // protected: can't play
                         if (l.type == ExtractorLinkType.TORRENT || l.type == ExtractorLinkType.MAGNET) return@cb

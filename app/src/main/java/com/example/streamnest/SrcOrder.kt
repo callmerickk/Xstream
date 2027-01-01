@@ -83,7 +83,7 @@ object SrcOrder {
         s.addonName.startsWith("Nuvio · ") || s.addonName.contains("purstream", true) -> 7
         s.isMovieBox() -> 0
         // 0.9.83: a streaming playlist from StreamPlay / CineStream shows its picture in about half a second.
-        fastHls(s) -> if (Ranker.score(s) < 0) 5 else 1
+        fastHls(s) -> if (Ranker.score(s) < 0) 5 else if (MultiAsk.isFav(s)) 0 else 1
         s.isVega() || AddonFirst.isCnc(s) && AddonFirst.isRocky(s) -> 1
         is4kHub(s.addonName) -> 2
         s.isOtt() -> 3
@@ -129,7 +129,7 @@ object SrcOrder {
         }
         fun cost(s: StreamItem) = listOf(lang(vm, s) / 2, if (weak(s)) 1 else 0, tier(s, hd))
         val best = ok.map { cost(it) }.minWithOrNull(compareBy<List<Int>>({ it[0] }, { it[1] }, { it[2] })) ?: return emptyList()
-        return ok.filter { cost(it) == best }.sortedWith(compareBy({ lang(vm, it) }, { -Ranker.score(it) }))   // 0.9.83: then the one measured fastest
+        return ok.filter { cost(it) == best }.sortedWith(compareBy({ lang(vm, it) }, { if (MultiAsk.isFav(it)) 0 else 1 }, { -Ranker.score(it) }))   // 0.9.83: then the one measured fastest
     }
     /** [c] is worth replacing [cur] on the title page (before Play): a better source, in a language as good. */
     fun better(vm: AppViewModel, c: StreamItem, cur: StreamItem, hd: Boolean): Boolean =

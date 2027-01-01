@@ -1581,8 +1581,15 @@ fun PlayerScreen(
     var keepTrying: (Now?, Long, String) -> Unit = { _, _, _ -> }
     /** 0.9.69 (from Xstream 0.8.10): quiet fresh look-ups before the picture (a resumed / remembered link that expired). */
     var autoFinds by remember(p.key) { mutableIntStateOf(0) }
+    val secondTry = remember(p.key) { HashSet<String>() }
     /** No more ways for this link: the next source; in Quick Start, then every other addon's files; else the error. */
     fun tryNextSource(n: Now?, start: Long, code: String, quiet: Boolean = false) {
+        // 0.9.83: a playlist from Vidly / BingeAPI (or any fast one that played before) gets a second try before the next source.
+        if (!BuildConfig.IS_TV && n != null && !usingVlc && code != "WRONG_TITLE" && code != "NO_LANGUAGE" && itemFor(n.url)?.let { SrcOrder.fastHls(it) && (MultiAsk.isFav(it) || Ranker.score(it) > 0) } == true && secondTry.add(n.url)) {
+            PlayTiming.mark("$code: the same playlist once more")
+            scope.launch { delay(900); if (now?.url == n.url) load(n, start) }
+            return
+        }
         // This link failed every way: count it for its provider group (twice in a row = under observation).
         // 0.9.2: …but not pixeldrain's 403 (its "too fast" limit: the server is busy, the group isn't bad).
         n?.takeIf { !(code.contains("403") && isPixeldrain(it.url)) }?.let { nn -> val it0 = itemFor(nn.url); if (code != "NO_LANGUAGE") SrcMemo.note(it0, null); scope.launch { Ranker.recordFail(it0, code) } }

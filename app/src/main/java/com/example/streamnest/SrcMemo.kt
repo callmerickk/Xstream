@@ -60,7 +60,7 @@ object SrcMemo {
     /** "plugin|site". Only plugins with many sites inside have the second part; a name that looks like a file's is left out. */
     fun key(plugin: String, site: String?): String {
         val p = plugin.removePrefix("CloudStream · ").replace('|', ' ').trim().take(30)
-        val s = site?.takeIf { MultiAsk.isMultiName(p) }?.replace('|', ' ')?.trim().orEmpty()
+        val s = site?.takeIf { MultiAsk.isMultiName(p) }?.replace('|', ' ')?.let { if (it.startsWith(MultiAsk.BINGE, true)) it.replace(Regex("(?i)\\b(\\d{3,4}p?|4k|auto|hls)\\b"), "") else it }?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         return p + "|" + when { s.isEmpty() || s == p -> ""; s.length > 28 || hide.containsMatchIn(s) || s.count { it == '.' } > 1 -> "other"; else -> s }
     }
     private fun key(s: StreamItem) = key(s.addonName, s.stream.name?.substringBefore('\n'))

@@ -291,7 +291,7 @@ object CsPlugins {
         MultiAsk.prepare(appCtx, e)
         val reg = loadOffMain(e, f)
         loaded[e.key] = reg
-        MultiAsk.loaded(e, reg)
+        MultiAsk.loaded(appCtx, e, reg)
         MbApis.init(appCtx); MbApis.apply(e, reg)
         setStatus(e.key, readyText(reg))
         // Which site address each provider ended up with (a dead address is the usual reason a plugin finds nothing).

@@ -136,15 +136,16 @@ object MultiAsk {
                 val done = mine.getStringSet("play", emptySet()).orEmpty()
                 val sp = ctx.getSharedPreferences("StreamPlay", Context.MODE_PRIVATE)
                 val p = sp.edit().putStringSet("disabled_providers", sp.getStringSet("disabled_providers", emptySet()).orEmpty() + (off - done))
-                if ("limits" !in done) p.putInt("provider_concurrency", 8).putInt("provider_timeout_sec", 10).putInt("struggling_timeout_sec", 5)
-                p.commit(); mine.edit().putStringSet("play", done + off + "limits").apply()
+                if ("limits2" !in done) p.putInt("provider_concurrency", 10).putInt("provider_timeout_sec", 14).putInt("struggling_timeout_sec", 8)
+                p.commit(); mine.edit().putStringSet("play", done + off + "limits2").apply()
             }
         }
     }.onFailure { ActLog.add("PLUGIN", "${e.name}: its settings weren't written (${it.javaClass.simpleName})") }
 
     /** StreamPlay opens a hidden browser page for one anime site while it loads: closed again (that site is off). */
-    fun loaded(e: CsPluginEntry, reg: CsBridge.Registered) {
+    fun loaded(ctx: Context, e: CsPluginEntry, reg: CsBridge.Registered) {
         if (e.internalName != PLAY_PLUGIN) return
+        favSwitch(ctx, reg)
         scope.launch {
             repeat(3) {
                 delay(2_500)
@@ -157,6 +158,69 @@ object MultiAsk {
                 }
             }
         }
+    }
+
+    // ── Vidly and BingeAPI (the owner's favourites): playlists with several qualities and languages ──
+    /**
+     * Inside StreamPlay they wait behind dozens of other sites, and its time limit cut BingeAPI off in the middle of its
+     * servers (it opens them one after the other). So both are asked by themselves, at once, each with its own time.
+     */
+    const val VIDLY = "Vidly"
+    const val BINGE = "BingeAPI"
+    private val favIds = setOf("vidly", "bingeapi")
+    fun isFav(s: StreamItem): Boolean = isMultiName(s.addonName) && s.stream.name.orEmpty().let { it.startsWith(VIDLY, true) || it.startsWith(BINGE, true) }
+    private fun favCalls(loader: ClassLoader?): Pair<Any, List<java.lang.reflect.Method>>? = runCatching {
+        val c = loader!!.loadClass("com.phisher98.StreamPlayExtractor")
+        val inst = c.getField("INSTANCE").get(null)
+        val ms = listOf("invokeVidly" to 6, "invokeBingeApi" to 7).map { (n, k) -> c.methods.first { it.name == n && it.parameterTypes.size == k } }
+        inst to ms
+    }.getOrNull()
+
+    /** All links of a title from [api]; for StreamPlay the two favourites start at the same moment as the rest. */
+    suspend fun links(api: MainAPI, data: String, sub: (com.lagradost.cloudstream3.SubtitleFile) -> Unit, link: (com.lagradost.cloudstream3.utils.ExtractorLink) -> Unit): Boolean {
+        val fav = if (api.javaClass.name == PLAY) favCalls(api.javaClass.classLoader) else null
+        if (fav == null) return api.loadLinks(data, false, sub, link)
+        return kotlinx.coroutines.coroutineScope {
+            val d = Api.json.parseToJsonElement(data) as JsonObject
+            fun n(k: String) = (d[k] as? JsonPrimitive)?.intOrNull
+            val both: (Any?) -> Unit = { x -> when (x) { is com.lagradost.cloudstream3.SubtitleFile -> sub(x); is com.lagradost.cloudstream3.utils.ExtractorLink -> link(x) } }
+            fav.second.forEach { m ->
+                launch(Dispatchers.IO) {
+                    val name = if (m.name == "invokeVidly") VIDLY else BINGE
+                    val got = java.util.concurrent.atomic.AtomicInteger()
+                    val cb: (Any?) -> Unit = { if (it is com.lagradost.cloudstream3.utils.ExtractorLink) got.incrementAndGet(); both(it) }
+                    val t0 = System.currentTimeMillis()
+                    var why = ""
+                    for (round in 0..1) {
+                        try {
+                            withTimeoutOrNull(20_000) {
+                                kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c ->
+                                    try { if (name == VIDLY) m.invoke(fav.first, n("id"), n("season"), n("episode"), cb, cb, c)
+                                        else m.invoke(fav.first, n("id"), (d["imdbId"] as? JsonPrimitive)?.contentOrNull, n("season"), n("episode"), cb, cb, c)
+                                    } catch (e: java.lang.reflect.InvocationTargetException) { throw e.targetException }
+                                }
+                            } ?: run { why = "stopped after 20 s" }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { why = e.message?.take(80) ?: e.javaClass.simpleName }
+                        if (got.get() > 0 || System.currentTimeMillis() - t0 > 8_000) break
+                        if (round == 0) delay(1_200)   // one refusal isn't the end: it often answers the second time
+                    }
+                    ActLog.add("CSPLAY", "$name: ${got.get()} link(s) in ${System.currentTimeMillis() - t0} ms" + if (why.isNotEmpty()) " · $why" else "")
+                    if (got.get() == 0) CsBridge.sink?.invoke("[W/StreamPlay] Provider $name stopped after ${if (why.isEmpty()) "no links" else why}")
+                }
+            }
+            api.loadLinks(data, false, sub, link)
+        }
+    }
+
+    /** Asked directly → off in StreamPlay's own round; if a new version of the plugin has them no more where they were: back on. */
+    private fun favSwitch(ctx: Context, reg: CsBridge.Registered) = runCatching {
+        val sp = ctx.getSharedPreferences("StreamPlay", Context.MODE_PRIVATE); val mine = ctx.getSharedPreferences("multi_ask", Context.MODE_PRIVATE)
+        val off = sp.getStringSet("disabled_providers", emptySet()).orEmpty()
+        val direct = favCalls(reg.plugin.javaClass.classLoader) != null
+        if (direct && !off.containsAll(favIds)) sp.edit().putStringSet("disabled_providers", off + favIds).commit()
+        if (!direct && mine.getBoolean("fav", false)) sp.edit().putStringSet("disabled_providers", off - favIds).commit()
+        mine.edit().putBoolean("fav", direct).apply()
+        ActLog.add("PLUGIN", "StreamPlay: Vidly and BingeAPI ${if (direct) "are asked directly" else "aren't where they were: asked with the others"}")
     }
 
     private val INDIAN = setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "or", "as", "ur", "bh", "sa")
