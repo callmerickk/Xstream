@@ -1,0 +1,5 @@
+ring: started (phone's tone)
+ring: again (phone's tone) at 5 s
+ring: again (phone's tone) at 8 s
+ring: again (phone's tone) at 14 s
+ring: stopped (test: answered) after 22 s, started again 3 times
