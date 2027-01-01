@@ -41,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -69,8 +70,9 @@ internal suspend fun <T> withDeadline(ms: Long, block: suspend () -> T): T? {
 }
 
 /** One server's links for one title, grouped like CloudStream shows them: qualities, audio and subtitles together. */
-data class CsGroup(val provider: String, val source: String, val type: String, val qualities: List<String>, val audios: List<String>, val subs: Int, val links: Int, val firstMs: Long, val playMs: Long? = null, val playErr: String? = null)
-data class CsTitleResult(val title: String, val provider: String, val ok: Boolean, val summary: String, val groups: List<CsGroup>, val totalMs: Long)
+data class CsGroup(val provider: String, val source: String, val type: String, val qualities: List<String>, val audios: List<String>, val subs: Int, val links: Int, val firstMs: Long, val playMs: Long? = null, val playErr: String? = null,
+    /** Where the file lies · why there is nothing, in plain words. */ val storage: String = "", val why: String? = null)
+data class CsTitleResult(val title: String, val provider: String, val ok: Boolean, val summary: String, val groups: List<CsGroup>, val totalMs: Long, val plugin: String = "")
 
 /**
  * Source Test › CloudStream: for each chosen title and each switched-on plugin provider — search, match (name, year,
@@ -84,19 +86,22 @@ object CsTester {
     val results = MutableStateFlow<List<CsTitleResult>>(emptyList())
     val logFile = MutableStateFlow<File?>(null)
     private var job: Job? = null
+    private var lastTitles: List<TestTitle> = emptyList()
+    /** One player at a time; the searches run three at a time. */
+    private val playing = kotlinx.coroutines.sync.Mutex()
     private val testScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
     private val buf = StringBuilder()
     private fun w(s: String) { synchronized(buf) { buf.append(SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())).append("  ").append(s).append('\n') } }
 
     fun stop() { job?.cancel(); job = null; running.value = false; step.value = "Stopped" }
 
-    fun start(scope: CoroutineScope, ctx: Context, vm: AppViewModel, manual: Meta?, playTest: Boolean) {
+    fun start(scope: CoroutineScope, ctx: Context, vm: AppViewModel, manual: Meta?, playTest: Boolean, only: Set<String>? = null) {
         if (running.value) return
-        running.value = true; results.value = emptyList(); synchronized(buf) { buf.setLength(0) }
+        running.value = true; if (only == null) results.value = emptyList() else results.value = results.value.filter { it.plugin !in only }; synchronized(buf) { buf.setLength(0) }
         // Own scope, off the main thread: plugins parse pages here, and the test keeps going if you leave the screen.
         job = testScope.launch {
             CsBridge.sink = { w("    · $it") }
-            try { run(ctx, vm, manual, playTest) } catch (e: Throwable) { w("STOPPED: ${e.javaClass.simpleName}: ${e.message}") }
+            try { run(ctx, vm, manual, playTest, only) } catch (e: Throwable) { w("STOPPED: ${e.javaClass.simpleName}: ${e.message}") }
             finally {
                 CsBridge.sink = null
                 logFile.value = writeLog(ctx)
@@ -106,7 +111,7 @@ object CsTester {
         }
     }
 
-    private suspend fun run(ctx: Context, vm: AppViewModel, manual: Meta?, playTest: Boolean) {
+    private suspend fun run(ctx: Context, vm: AppViewModel, manual: Meta?, playTest: Boolean, only: Set<String>?) {
         w("${Brand.NAME} ${BuildConfig.VERSION_NAME} · CloudStream plugin test · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}")
         step.value = "Reading repositories…"
         if (CsPlugins.catalog.value.isEmpty()) CsPlugins.refresh()?.let { w("Repositories: $it") }
@@ -123,16 +128,24 @@ object CsTester {
         }
         val providers = CsPlugins.providers()
         if (providers.isEmpty()) { w("No provider loaded — nothing to test."); return }
-        val titles = if (manual != null) listOf(TestTitle(manual.id.substringBefore(":"), manual.type, manual.name, manual.releaseInfo?.take(4), manual.id.substringBefore(":") + if (manual.type == "series") ":1:1" else "", "${manual.name} (picked)"))
+        val titles = if (only != null && lastTitles.isNotEmpty()) lastTitles else if (manual != null) listOf(TestTitle(manual.id.substringBefore(":"), manual.type, manual.name, manual.releaseInfo?.take(4), manual.id.substringBefore(":") + if (manual.type == "series") ":1:1" else "", "${manual.name} (picked)"))
         else buildList {
             for (tv in listOf(false, false, true, true)) { step.value = "Picking titles…"; SourceTester.pickOne(vm, tv, map { it.imdb }.toSet())?.let { add(it) } }
         }
+        lastTitles = titles
         w("Titles: " + titles.joinToString { it.label })
         if (titles.isEmpty()) { w("No titles to test: TMDB didn't answer and Home has no rows yet. Open Home once, then run the test again."); return }
-        for (t in titles) for ((e, api) in providers) {
-            step.value = "${api.name} · ${t.name}"
-            val r = testOne(ctx, vm, api, e, t, playTest)
-            results.value = results.value + r
+        val all = providers.filter { (e, a) -> !MultiAsk.twin(a) && !PluginSources.browseShelf(a.name) && !PluginSources.musicOnly(a) && (only == null || label(a, e) in only) }
+        for (t in titles) kotlinx.coroutines.coroutineScope {
+            val gate = kotlinx.coroutines.sync.Semaphore(3)
+            all.forEach { (e, api) -> launch {
+                gate.acquire()
+                try {
+                    step.value = "${api.name} · ${t.name}"
+                    val r = testOne(ctx, vm, api, e, t, playTest).copy(plugin = label(api, e))
+                    synchronized(results) { results.value = results.value + r }
+                } finally { gate.release() }
+            } }
         }
         w("")
         w("SUMMARY")
@@ -141,6 +154,10 @@ object CsTester {
             w("  $p: ${ok}/${rs.size} titles with links · avg ${rs.filter { it.ok }.map { it.totalMs }.average().takeIf { !it.isNaN() }?.toLong() ?: 0} ms to links")
         }
     }
+
+    /** The provider's name; two plugins with the same name are told apart by who makes them. */
+    private fun label(a: MainAPI, e: CsPluginEntry): String =
+        if (a.name.contains("moviebox", true)) a.name + " (" + e.repo.substringAfter(".com/").substringBefore('/') + (if (e.internalName.endsWith("IN")) ", IN" else "") + ")" else a.name
 
     /** A site's title without the year, quality, language and file details ("Movie (2019) WEB-DL [Hindi…] 1080p…" → "Movie"). */
     fun cleanTitle(raw: String): String {
@@ -177,6 +194,12 @@ object CsTester {
         fun fail(why: String) = CsTitleResult(t.name, api.name, false, why, emptyList(), ms()).also { w("  ✗ $why (${ms()} ms)") }
         // 1. Search
         val q = t.name.substringBefore(" (").trim()
+        if (MultiAsk.isMulti(api)) {
+            val year = t.year?.take(4)?.toIntOrNull()
+            MultiAsk.open(vm, t.imdb, q, year, series)
+            val d = MultiAsk.data(api, q, year, series, season, episode) ?: return fail("the title's TMDB number isn't known")
+            return fromData(ctx, vm, api, t, playTest, d, t0)
+        }
         val found = try { withDeadline(30_000) { try { api.search(q, 1)?.items ?: api.search(q) } catch (x: NotImplementedError) { api.search(q) } } }
             catch (x: Throwable) { return fail("search error ${x.javaClass.simpleName}: ${x.message?.take(160)}") }
         if (found == null) {
@@ -210,6 +233,7 @@ object CsTester {
             ?: return fail("load: nothing in 30 s (a request the plugin made hung — see the http lines above)")
         val imdb = lr.syncData["imdb"]
         w("  load: ${lr.javaClass.simpleName} \"${lr.name}\" ${lr.year ?: ""} in ${SystemClock.elapsedRealtime() - t1} ms" + (imdb?.let { " · IMDb $it ${if (it == t.imdb) "✓ same title" else "✗ different from ${t.imdb}"}" } ?: ""))
+        if (imdb != null && imdb.startsWith("tt") && imdb != t.imdb) return fail("another title: ${lr.name} ($imdb)")
         val data: String = when (lr) {
             is MovieLoadResponse -> lr.dataUrl
             // A movie that the site keeps as a one-episode "series": play that episode.
@@ -221,50 +245,65 @@ object CsTester {
             is AnimeLoadResponse -> lr.episodes.values.flatten().firstOrNull { it.episode == (episode ?: 1) }?.data ?: return fail("episode not found")
             else -> return fail("unknown page type ${lr.javaClass.simpleName}")
         }
+        return fromData(ctx, vm, api, t, playTest, data, t0)
+    }
+
+    /** The links of one title from one provider, read and played. */
+    private suspend fun fromData(ctx: Context, vm: AppViewModel, api: MainAPI, t: TestTitle, playTest: Boolean, data: String, t0: Long): CsTitleResult {
+        fun ms() = SystemClock.elapsedRealtime() - t0
+        fun fail(why: String) = CsTitleResult(t.name, api.name, false, why, emptyList(), ms()).also { w("  ✗ $why (${ms()} ms)") }
         // 3. Links
         val t2 = SystemClock.elapsedRealtime()
         val links = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, ExtractorLink>>()
         val subs = java.util.concurrent.CopyOnWriteArrayList<SubtitleFile>()
         var skipped = 0
         val ok = try {
-            withDeadline(60_000) { api.loadLinks(data, false, { subs += it }, { l ->
+            withDeadline(45_000) { MultiAsk.links(api, data, { subs += it }, { l ->
                 // "Instant Download" links are left out everywhere.
                 if (isInstantDownloadName(l.name, l.source)) skipped++ else links += (SystemClock.elapsedRealtime() - t2) to l
             }) }
         } catch (x: Throwable) { w("  loadLinks error ${x.javaClass.simpleName}: ${x.message?.take(200)}"); false }
         if (skipped > 0) w("  left out $skipped \"Instant Download\" link(s)")
-        w("  loadLinks: ${links.size} links, ${subs.size} subtitles in ${SystemClock.elapsedRealtime() - t2} ms" + (if (ok == null) " (stopped at 60 s)" else ""))
+        w("  loadLinks: ${links.size} links, ${subs.size} subtitles in ${SystemClock.elapsedRealtime() - t2} ms" + (if (ok == null) " (stopped at 45 s)" else ""))
         links.forEach { (at, l) ->
             w("    +${at}ms ${l.source} · ${l.name} · ${com.lagradost.cloudstream3.utils.Qualities.getStringByInt(l.quality).ifEmpty { "?" }} · ${l.type} · ${hostOf(l.url)}" +
                 (if (l.referer.isNotBlank()) " · referer ${hostOf(l.referer)}" else "") + (if (l.headers.isNotEmpty()) " · headers ${l.headers.keys.joinToString()}" else ""))
         }
         subs.take(8).forEach { w("    sub: ${it.lang} · ${hostOf(it.url)}") }
-        if (links.isEmpty()) return fail("no links")
+        // Sites inside the plugin that gave nothing, as the plugin itself reports them.
+        val quiet = if (!MultiAsk.isMulti(api)) emptyList() else Regex("Provider (\\S+) (stopped after|failed, retrying:|failed:) ?([^\\n]*)").findAll(synchronized(buf) { buf.toString() }.substringAfterLast("== ${api.name} (")).map { m ->
+            CsGroup(api.name, m.groupValues[1], "", emptyList(), emptyList(), 0, 0, 0, why = if (m.groupValues[2].startsWith("stopped")) (if (m.groupValues[3].startsWith("no links")) "It gave no links" else "No answer in time") else plainWhy(m.groupValues[3]).let { if (it.length > 60) "Didn't work" else it })
+        }.distinctBy { it.source.lowercase() }.filter { q -> links.none { it.second.source.equals(q.source, true) } }.toList()
+        if (links.isEmpty()) return fail("no links").copy(groups = quiet)
         // 4. Group per server; read HLS playlists.
-        val groups = links.groupBy { it.second.source }.map { (src, ls) ->
+        val groups = links.groupBy { if (it.second.source.equals(MultiAsk.BINGE, true)) SrcMemo.key(api.name, it.second.name).substringAfter('|').ifBlank { it.second.source } else it.second.source }.map { (src, ls) ->
             val first = ls.minOf { it.first }
             val hls = ls.firstOrNull { it.second.type == ExtractorLinkType.M3U8 }?.second
             val probe = hls?.let { probeHls(it) }
             val qs = (ls.map { com.lagradost.cloudstream3.utils.Qualities.getStringByInt(it.second.quality) }.filter { it.isNotBlank() } + probe?.first.orEmpty()).distinct()
             probe?.let { (v, a, s) -> w("    HLS ${src}: qualities ${v.joinToString().ifEmpty { "?" }} · audio ${a.joinToString().ifEmpty { "one" }} · subtitles ${s.joinToString().ifEmpty { "none" }}") }
-            CsGroup(api.name, src, ls.map { it.second.type.name }.distinct().joinToString("/"), qs, probe?.second.orEmpty(), subs.size + (probe?.third?.size ?: 0), ls.size, first)
+            CsGroup(api.name, src, ls.map { it.second.type.name }.distinct().joinToString("/"), qs, probe?.second.orEmpty().ifEmpty { said(ls.map { it.second.name }) }, subs.size + (probe?.third?.size ?: 0), ls.size, first, storage = storageOf(hostOf((hls ?: ls.first().second).url)))
         }.toMutableList()
         // 5. Play the best link of each server to its first picture.
         if (playTest) groups.indices.forEach { i ->
             val g = groups[i]
-            val best = links.map { it.second }.filter { it.source == g.source }.maxByOrNull { it.quality } ?: return@forEach
+            val best = links.map { it.second }.filter { it.source == g.source || (g.source.startsWith(MultiAsk.BINGE, true) && it.source.equals(MultiAsk.BINGE, true) && SrcMemo.key(api.name, it.name).substringAfter('|') == g.source) }.maxByOrNull { it.quality } ?: return@forEach
             step.value = "Playing ${g.source} · ${t.name}"
             val item = StreamItem(api.name, StreamInfo(url = best.url, name = "${api.name} · ${best.name}",
                 behaviorHints = BehaviorHints(proxyHeaders = ProxyHeaders(best.getAllHeaders().takeIf { it.isNotEmpty() }))))
             StreamHeaders.remember(item)
-            val (ff, err) = withTimeoutOrNull(45_000) { withContext(Dispatchers.Main) { SourceTester.firstPicture(ctx, vm, best.url, null) } } ?: (null to "no picture in 45 s")
+            val (ff, err) = playing.withLock { withTimeoutOrNull(45_000) { withContext(Dispatchers.Main) { SourceTester.firstPicture(ctx, vm, best.url, null) } } } ?: (null to "no picture in 45 s")
             w("    PLAY ${g.source}: " + (ff?.let { "first picture in $it ms" } ?: "failed: $err · ${linkCheck(best.url, best.getAllHeaders())}"))
             groups[i] = g.copy(playMs = ff, playErr = err)
+            SrcMemo.note(SrcMemo.key(api.name, g.source), ff, best.type == ExtractorLinkType.M3U8, best.quality.coerceAtLeast(0), emptyList())
         }
         val total = ms()
         w("  ✓ ${groups.size} server(s), first link after ${links.minOf { it.first }} ms of loadLinks · total ${total} ms")
-        return CsTitleResult(t.name, api.name, true, "${links.size} links · ${groups.size} servers", groups, total)
+        return CsTitleResult(t.name, api.name, true, "${links.size} links · ${groups.size} servers", groups + quiet, total)
     }
+
+    /** Languages a link's own name gives ("Vidly • Multi-Dub (Hindi/English)"). */
+    private fun said(names: List<String>) = names.flatMap { n -> QsLanguages.keys.filter { Regex("(?i)\\b$it\\b").containsMatchIn(n) } }.distinct().map { langLabel(it) }
 
     private fun hostOf(u: String) = runCatching { java.net.URI(u).host?.removePrefix("www.") }.getOrNull() ?: u.take(30)
 
@@ -359,8 +398,9 @@ fun CsTestTab(vm: AppViewModel) {
     var warm by remember { mutableStateOf(vm.store("csWarm") == "yes") }
     var manual by remember { mutableStateOf<Meta?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
+    val filter = remember { CsTestFilter() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
-        item { Text("CloudStream plugins run on ${Brand.NAME}'s own CloudStream library. They're tested here only — Quick Play doesn't use them yet.", Modifier.padding(16.dp), fontSize = 12.5.sp, color = Muted) }
+        item { Text("CloudStream plugins run on ${Brand.NAME}'s own CloudStream library. Play uses the ones switched on here.", Modifier.padding(16.dp), fontSize = 12.5.sp, color = Muted) }
         item { CsPluginList(vm) }
         item {
             Column(Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(glassy(Color(0xFF15161C))).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -383,31 +423,18 @@ fun CsTestTab(vm: AppViewModel) {
                         msg = "Warming…"; scope.launch { val sb = StringBuilder(); CsPlugins.warmAll { sb.appendLine(it) }; msg = sb.toString().trim().ifEmpty { "Nothing switched on" } }
                     }.padding(horizontal = 16.dp, vertical = 11.dp), fontWeight = FontWeight.SemiBold)
                 }
+                if (!running) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val failed = res.filter { r -> !r.ok || r.groups.none { it.playMs != null } }.map { it.plugin }.toSet()
+                    if (failed.isNotEmpty()) Text("Retest failed", Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x1FFFFFFF)).clickable { CsTester.start(scope, ctx, vm, null, play, failed) }.padding(horizontal = 14.dp, vertical = 11.dp), fontWeight = FontWeight.SemiBold)
+                    Text("Test MovieBox APIs", Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x1FFFFFFF)).clickable {
+                        msg = "Testing 10 addresses…"; scope.launch { val sb = StringBuilder(); MbApis.test { sb.appendLine(it); ActLog.add("PLUGIN", it) }; msg = sb.toString().trim().ifEmpty { "No MovieBox plugin is switched on" } }
+                    }.padding(horizontal = 14.dp, vertical = 11.dp), fontWeight = FontWeight.SemiBold)
+                }
                 if (running) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Accent); Text("  $stepText", fontSize = 12.sp) }
                 msg?.let { Text(it, fontSize = 11.5.sp, color = Muted, fontFamily = FontFamily.Monospace) }
             }
         }
-        if (res.isNotEmpty()) item { Text("Results", Modifier.padding(horizontal = 16.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold) }
-        res.forEach { r ->
-            item {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(glassy(Color(0xFF15161C))).padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (r.ok) "✓" else "✗", color = if (r.ok) Color(0xFF3DD68C) else Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
-                        Text("  ${r.provider} · ${r.title}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text("${"%.1f".format(r.totalMs / 1000f)} s", fontSize = 11.sp, color = Muted)
-                    }
-                    Text(r.summary, fontSize = 11.5.sp, color = Muted)
-                    r.groups.forEach { g ->
-                        Column(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C1E26)).padding(10.dp)) {
-                            Text("${g.source} · ${g.type} · ${g.links} link${if (g.links == 1) "" else "s"}", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                            Text(listOfNotNull(g.qualities.joinToString(" · ").ifEmpty { null }, g.audios.takeIf { it.isNotEmpty() }?.let { "audio: " + it.joinToString() },
-                                if (g.subs > 0) "${g.subs} subtitles" else null, "first link +${g.firstMs} ms",
-                                g.playMs?.let { "▶ ${it} ms" } ?: g.playErr?.let { "▶ ✗ $it" }).joinToString("  ·  "), fontSize = 11.sp, color = Color(0xFFC9CED8))
-                        }
-                    }
-                }
-            }
-        }
+        csTestResults(res, filter, running) { only -> CsTester.start(scope, ctx, vm, null, play, only) }
         lf?.let { f ->
             item {
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -63,7 +63,7 @@ class NiceResponse(val okhttpResponse: Response, val parser: ResponseParser?) {
     override fun toString(): String = text
 }
 
-class Requests(
+open class Requests(
     var baseClient: OkHttpClient = OkHttpClient(),
     var defaultHeaders: Map<String, String> = mapOf("user-agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
     var defaultReferer: String? = null,
@@ -176,3 +176,10 @@ fun getHeaders(headers: Map<String, String>, referer: String?, cookie: Map<Strin
     if (cookie.isNotEmpty()) m["cookie"] = cookie.entries.joinToString("; ") { "${it.key}=${it.value}" }
     return Headers.Builder().apply { m.forEach { (k, v) -> add(k, v) } }.build()
 }
+
+/** Requests that keep the cookies a site gives (one plugin call's own little session). */
+class Session(client: OkHttpClient) : Requests(client.newBuilder().cookieJar(object : okhttp3.CookieJar {
+    private val kept = java.util.concurrent.CopyOnWriteArrayList<Cookie>()
+    override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<Cookie>) { cookies.forEach { c -> kept.removeAll { it.name == c.name && it.domain == c.domain && it.path == c.path }; kept.add(c) } }
+    override fun loadForRequest(url: okhttp3.HttpUrl): List<Cookie> = kept.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
+}).build())

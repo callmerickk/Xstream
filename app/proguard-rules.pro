@@ -64,3 +64,4 @@
 -keep class com.example.streamnest.FaceModelGms { *; }
 -keep class io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary { *; }
 -dontwarn com.example.streamnest.FaceModelGms
+-keep class com.fleeksoft.** { *; }

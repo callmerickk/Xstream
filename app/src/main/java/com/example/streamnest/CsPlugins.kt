@@ -115,6 +115,17 @@ object CsPlugins {
             enabled.value = enabled.value + catalog.value.filter { it.internalName.startsWith("MovieBoxProvider") }.map { it.key }
             p.edit().putBoolean("seededMovieBox", true).putStringSet("enabled", enabled.value).apply()
         }
+        seedMulti()
+    }
+    /** 0.9.83 (phone, owner): CineStream and StreamPlay switched on, once; you can switch them off again. */
+    private fun seedMulti() {
+        val p = prefs ?: return
+        if (BuildConfig.IS_TV || p.getBoolean("multi0983", false)) return
+        val on = catalog.value.filter { (it.internalName == MultiAsk.CINE_PLUGIN && it.repo.contains("SaurabhKaperwan", true)) || (it.internalName == MultiAsk.PLAY_PLUGIN && isPhisher(it)) }.map { it.key }.toSet()
+        if (on.size < 2) return
+        logChange(enabled.value, enabled.value + on, "new in 0.9.83")
+        enabled.value = enabled.value + on
+        p.edit().putBoolean("multi0983", true).putStringSet("enabled", enabled.value).putStringSet("enabledBackup", enabled.value).apply()
     }
     private fun save() {
         prefs?.edit()?.putString("repos", Api.json.encodeToString(repos.value))?.putString("catalog", Api.json.encodeToString(catalog.value))
@@ -192,6 +203,7 @@ object CsPlugins {
                 off.forEach { loaded.remove(it) }
                 prefs?.edit()?.putBoolean("phisherVega0948", true)?.putStringSet("enabledBackup", enabled.value)?.apply()
             }
+            seedMulti()
             save()
         }
         errors.takeIf { it.isNotEmpty() }?.joinToString(" · ")
@@ -225,6 +237,13 @@ object CsPlugins {
     suspend fun upkeep() {
         val p = prefs ?: return
         val backup = p.getStringSet("enabledBackup", null)?.toSet()
+        // 0.9.83: every source off or gone (1 Jan: each look ahead found 0 links in 10 ms): say why, and bring them back.
+        if (!BuildConfig.IS_TV && enabledEntries().isEmpty()) {
+            ActLog.add("PLUGIN", "no plugin can be asked: ${repos.value.size} repositories, ${catalog.value.size} in the list, ${enabled.value.size} switched on, ${backup?.size ?: 0} last time")
+            if (repos.value.isEmpty()) repos.value = defaultRepos.map { CsRepo(it) }
+            if (enabled.value.isEmpty() && !backup.isNullOrEmpty()) withContext(Dispatchers.Main) { logChange(enabled.value, backup, "put back"); enabled.value = backup; save() }
+            if (enabledEntries().isEmpty()) runCatching { refresh() }
+        }
         if (backup == null) p.edit().putStringSet("enabledBackup", enabled.value).apply()
         else if (backup.size >= 3 && enabled.value.size < backup.size && (backup - enabled.value).size >= 2) {
             withContext(Dispatchers.Main) {
@@ -252,25 +271,44 @@ object CsPlugins {
     }
 
     /** Downloads (when missing or outdated) and loads one plugin. Returns its providers, or throws with the reason. */
+    /** A version that couldn't be fetched: the older copy serves until the app opens again. */
+    private val heldBack = java.util.concurrent.ConcurrentHashMap<String, Int>()
     suspend fun ensureLoaded(e: CsPluginEntry): CsBridge.Registered = loadLocks.getOrPut(e.key) { Mutex() }.withLock {
-        loaded[e.key]?.let { if ((installed.value[e.key] ?: -1) == e.version) return it }
+        loaded[e.key]?.let { if ((installed.value[e.key] ?: -1) == e.version || heldBack[e.key] == e.version) return it }
         val f = fileFor(e)
         if (!f.exists() || (installed.value[e.key] ?: -1) != e.version) {
             setStatus(e.key, "Downloading…")
-            withContext(Dispatchers.IO) {
+            // 0.9.83 (phone): the copy that works stays beside the new one, so a broken or vanished update never takes a source away.
+            val good = java.io.File(f.path + ".good")
+            val fresh = runCatching { withContext(Dispatchers.IO) {
                 val bytes = Api.http.newCall(okhttp3.Request.Builder().url(e.url).build()).execute().use { r ->
                     if (!r.isSuccessful) error("download HTTP ${r.code}"); r.body?.bytes() ?: error("empty download")
                 }
+                if (!BuildConfig.IS_TV && f.exists() && f.length() > 0) { if (good.exists()) { good.setWritable(true); good.delete() }; f.copyTo(good, true) }
                 if (f.exists()) { f.setWritable(true); f.delete() }
                 f.writeBytes(bytes)
                 // Android 14+ only loads code from files nobody can change.
-                f.setReadOnly()
+                f.setReadOnly(); Unit
+            } }
+            fresh.exceptionOrNull()?.let { x ->
+                if (x is kotlinx.coroutines.CancellationException || BuildConfig.IS_TV || !f.exists() || f.length() == 0L) throw x
+                ActLog.add("PLUGIN", "${e.name}: the new version couldn't be fetched (${x.message?.take(60)}), the one on the phone is used")
+                heldBack[e.key] = e.version
             }
-            installed.value = installed.value + (e.key to e.version); save()
+            if (fresh.isSuccess) { installed.value = installed.value + (e.key to e.version); save() }
         }
         setStatus(e.key, "Loading…")
-        val reg = loadOffMain(e, f)
+        MultiAsk.prepare(appCtx, e)
+        val reg = try { loadOffMain(e, f) } catch (x: Throwable) {
+            val good = java.io.File(f.path + ".good")
+            if (x is kotlinx.coroutines.CancellationException || BuildConfig.IS_TV || !good.exists()) throw x
+            ActLog.add("PLUGIN", "${e.name} v${e.version} doesn't start (${x.javaClass.simpleName}), back to the version before it")
+            withContext(Dispatchers.IO) { f.setWritable(true); f.delete(); good.copyTo(f, true); f.setReadOnly() }
+            loadOffMain(e, f)
+        }
         loaded[e.key] = reg
+        MultiAsk.loaded(appCtx, e, reg)
+        MbApis.init(appCtx); MbApis.apply(e, reg)
         setStatus(e.key, readyText(reg))
         // Which site address each provider ended up with (a dead address is the usual reason a plugin finds nothing).
         kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {

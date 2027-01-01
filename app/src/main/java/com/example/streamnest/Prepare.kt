@@ -272,7 +272,13 @@ object Prepare {
                     put(Prepared(id, "Ready · streaming playlist · $label", 1f, ready = true, item = s, list = list, subs = subs))
                     readyPlayer(vm, ctx, id, s, url, quickMime, subs, list, resumeMs)
                     if (Feature.detailTiming) tProbe = android.os.SystemClock.elapsedRealtime()
-                    val p0 = StreamCache.probe(url)
+                    var p0 = StreamCache.probe(url)
+                    // 0.9.83 (owner: "if I tapped it, it played"): one failed check threw a good playlist away for the whole title. A second one after a moment.
+                    if (!p0.ok && SrcOrder.fastHls(s) && state.value?.let { it.key == id && it.playerReady } != true) {
+                        delay(if (MultiAsk.isFav(s)) 900 else 500)
+                        ActLog.add("PLAY", "prepare · ${s.stream.name?.substringBefore('\n')}: ${p0.error ?: "HTTP ${p0.status}"} · checked once more")
+                        p0 = StreamCache.probe(url)
+                    }
                     if (p0.ok || state.value?.let { it.key == id && it.playerReady } == true) { Ranker.noteHostOk(url); return true }
                     lastWhy = p0.error ?: "HTTP ${p0.status}"
                     if (Preloader.has(id)) Preloader.release(id)

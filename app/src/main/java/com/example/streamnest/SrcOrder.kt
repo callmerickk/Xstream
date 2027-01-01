@@ -75,11 +75,15 @@ object SrcOrder {
     private const val HD_ALONE_MS = 6_000L
 
     fun is4kHub(n: String) = n.lowercase().replace(" ", "").contains("4khdhub")
-    fun isTop(name: String) = name.contains("moviebox", true) || isVegaName(name) || is4kHub(name)
+    fun isTop(name: String) = name.contains("moviebox", true) || isVegaName(name) || is4kHub(name) || MultiAsk.isMultiName(name)   // 0.9.83
+
+    fun fastHls(s: StreamItem) = !BuildConfig.IS_TV && MultiAsk.isMultiName(s.addonName) && s.isPlaylist()
 
     fun tier(s: StreamItem): Int = when {
         s.addonName.startsWith("Nuvio · ") || s.addonName.contains("purstream", true) -> 7
         s.isMovieBox() -> 0
+        // 0.9.83: a streaming playlist from StreamPlay / CineStream shows its picture in about half a second.
+        fastHls(s) -> if (Ranker.score(s) < 0) 5 else if (MultiAsk.isFav(s)) 0 else 1
         s.isVega() || AddonFirst.isCnc(s) && AddonFirst.isRocky(s) -> 1
         is4kHub(s.addonName) -> 2
         s.isOtt() -> 3
@@ -104,7 +108,7 @@ object SrcOrder {
         }
     }
     /** No quality named (or below 720p): never the first choice. Playlists of MovieBox / Netflix-type sources adapt. */
-    fun weak(s: StreamItem): Boolean = s.effectiveRes() < 720 && !((s.isMovieBox() || s.isOtt()) && s.effectiveRes() == 0)
+    fun weak(s: StreamItem): Boolean = s.effectiveRes() < 720 && !((s.isMovieBox() || s.isOtt() || fastHls(s)) && s.effectiveRes() == 0)
 
     /** The links that may start [waited] ms after the title was asked: only those of the best source there. */
     fun now(vm: AppViewModel, list: List<StreamItem>, waited: Long, done: Boolean, hd: Boolean = false): List<StreamItem> {
@@ -125,7 +129,7 @@ object SrcOrder {
         }
         fun cost(s: StreamItem) = listOf(lang(vm, s) / 2, if (weak(s)) 1 else 0, tier(s, hd))
         val best = ok.map { cost(it) }.minWithOrNull(compareBy<List<Int>>({ it[0] }, { it[1] }, { it[2] })) ?: return emptyList()
-        return ok.filter { cost(it) == best }.sortedBy { lang(vm, it) }
+        return ok.filter { cost(it) == best }.sortedWith(compareBy({ lang(vm, it) }, { MultiAsk.favRank(it) }, { -Ranker.score(it) }))   // 0.9.83: then the one measured fastest
     }
     /** [c] is worth replacing [cur] on the title page (before Play): a better source, in a language as good. */
     fun better(vm: AppViewModel, c: StreamItem, cur: StreamItem, hd: Boolean): Boolean =

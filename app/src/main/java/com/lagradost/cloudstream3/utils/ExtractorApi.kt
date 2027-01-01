@@ -130,8 +130,13 @@ fun findExtractor(url: String): ExtractorApi? {
         val eh = hostOf(e.mainUrl)
         return eh.isNotEmpty() && (h == eh || h.endsWith(".$eh") || url.startsWith(e.mainUrl.trimEnd('/')))
     }
-    return CsBridge.allExtractors.lastOrNull { match(it) } ?: BuiltInExtractors.list.firstOrNull { match(it) }
+    CsBridge.allExtractors.lastOrNull { match(it) }?.let { return it }
+    BuiltInExtractors.list.firstOrNull { match(it) }?.let { return it }
+    // 0.9.83: these two move to a new ending every few weeks (gdflix.dev, hubcloud.ist): the plugin's own reader, older address.
+    val fam = families.firstOrNull { f -> h.split('.').any { it == f || it.startsWith("new") && it.endsWith(f) } } ?: return null
+    return CsBridge.allExtractors.lastOrNull { e -> hostOf(e.mainUrl).split('.').any { it == fam } || e.name.replace(Regex("[^A-Za-z]"), "").equals(fam, true) }
 }
+private val families = listOf("gdflix", "hubcloud")
 
 suspend fun loadExtractor(url: String, referer: String? = null, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
     val fixed = httpsify(url.trim())
