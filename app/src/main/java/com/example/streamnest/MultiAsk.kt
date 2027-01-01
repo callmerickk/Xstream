@@ -160,19 +160,23 @@ object MultiAsk {
         }
     }
 
-    // ── Vidly and BingeAPI (the owner's favourites): playlists with several qualities and languages ──
+    // ── Play4u, Vidly and BingeAPI (the owner's favourites): playlists with several qualities and languages ──
     /**
      * Inside StreamPlay they wait behind dozens of other sites, and its time limit cut BingeAPI off in the middle of its
-     * servers (it opens them one after the other). So both are asked by themselves, at once, each with its own time.
+     * servers (it opens them one after the other). So they are asked by themselves, at once, each with its own time.
+     * Play4u: one page, one playlist with Hindi and English inside, and two mirrors of it.
      */
+    const val PLAY4U = "Play4u"
     const val VIDLY = "Vidly"
     const val BINGE = "BingeAPI"
-    private val favIds = setOf("vidly", "bingeapi")
-    fun isFav(s: StreamItem): Boolean = isMultiName(s.addonName) && s.stream.name.orEmpty().let { it.startsWith(VIDLY, true) || it.startsWith(BINGE, true) }
+    private val favIds = setOf("play4u", "vidly", "bingeapi")
+    fun isFav(s: StreamItem): Boolean = isMultiName(s.addonName) && s.stream.name.orEmpty().let { it.startsWith(PLAY4U, true) || it.startsWith(VIDLY, true) || it.startsWith(BINGE, true) }
+    /** Among the favourites: several languages in one playlist first. */
+    fun favRank(s: StreamItem): Int = if (!isFav(s)) 3 else s.stream.name.orEmpty().let { if (it.startsWith(PLAY4U, true)) 0 else if (it.startsWith(VIDLY, true)) 1 else 2 }
     private fun favCalls(loader: ClassLoader?): Pair<Any, List<java.lang.reflect.Method>>? = runCatching {
         val c = loader!!.loadClass("com.phisher98.StreamPlayExtractor")
         val inst = c.getField("INSTANCE").get(null)
-        val ms = listOf("invokeVidly" to 6, "invokeBingeApi" to 7).map { (n, k) -> c.methods.first { it.name == n && it.parameterTypes.size == k } }
+        val ms = listOf("invokePlay4u" to 6, "invokeVidly" to 6, "invokeBingeApi" to 7).map { (n, k) -> c.methods.first { it.name == n && it.parameterTypes.size == k } }
         inst to ms
     }.getOrNull()
 
@@ -186,7 +190,7 @@ object MultiAsk {
             val both: (Any?) -> Unit = { x -> when (x) { is com.lagradost.cloudstream3.SubtitleFile -> sub(x); is com.lagradost.cloudstream3.utils.ExtractorLink -> link(x) } }
             fav.second.forEach { m ->
                 launch(Dispatchers.IO) {
-                    val name = if (m.name == "invokeVidly") VIDLY else BINGE
+                    val name = when (m.name) { "invokePlay4u" -> PLAY4U; "invokeVidly" -> VIDLY; else -> BINGE }
                     val got = java.util.concurrent.atomic.AtomicInteger()
                     val cb: (Any?) -> Unit = { if (it is com.lagradost.cloudstream3.utils.ExtractorLink) got.incrementAndGet(); both(it) }
                     val t0 = System.currentTimeMillis()
@@ -195,7 +199,8 @@ object MultiAsk {
                         try {
                             withTimeoutOrNull(20_000) {
                                 kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { c ->
-                                    try { if (name == VIDLY) m.invoke(fav.first, n("id"), n("season"), n("episode"), cb, cb, c)
+                                    try { if (name == PLAY4U) m.invoke(fav.first, (d["imdbId"] as? JsonPrimitive)?.contentOrNull, n("season"), n("episode"), cb, cb, c)
+                                        else if (name == VIDLY) m.invoke(fav.first, n("id"), n("season"), n("episode"), cb, cb, c)
                                         else m.invoke(fav.first, n("id"), (d["imdbId"] as? JsonPrimitive)?.contentOrNull, n("season"), n("episode"), cb, cb, c)
                                     } catch (e: java.lang.reflect.InvocationTargetException) { throw e.targetException }
                                 }
@@ -220,7 +225,7 @@ object MultiAsk {
         if (direct && !off.containsAll(favIds)) sp.edit().putStringSet("disabled_providers", off + favIds).commit()
         if (!direct && mine.getBoolean("fav", false)) sp.edit().putStringSet("disabled_providers", off - favIds).commit()
         mine.edit().putBoolean("fav", direct).apply()
-        ActLog.add("PLUGIN", "StreamPlay: Vidly and BingeAPI ${if (direct) "are asked directly" else "aren't where they were: asked with the others"}")
+        ActLog.add("PLUGIN", "StreamPlay: Play4u, Vidly and BingeAPI ${if (direct) "are asked directly" else "aren't where they were: asked with the others"}")
     }
 
     private val INDIAN = setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "or", "as", "ur", "bh", "sa")
