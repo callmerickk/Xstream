@@ -30,8 +30,8 @@ await say(g, 'hello from the guest page'); await say(h, 'hello from his app page
 await new Promise((r) => setTimeout(r, 2500));
 await shot(g, '01-guest-two-messages'); await shot(h, '02-owner-two-messages');
 // he holds her message (right click on a computer), two kinds of reaction, then pin
-const held = async (p, text) => { const m = await p.evaluateHandle((t) => [...document.querySelectorAll('#ls .m')].find((e) => e.textContent.includes(t)) || null, text); const e = m.asElement(); if (!e) { log('  no message', text); return null; } await e.click({ button: 'right' }); await new Promise((r) => setTimeout(r, 700)); return e; };
-if (await held(h, 'hello from the guest page')) { await shot(h, '03-owner-held'); await click(h, '#qr button, .qr button, button', '❤️'); }
+const held = async (p, text) => { const m = await p.evaluateHandle((t) => [...document.querySelectorAll('#ls .m')].find((e) => e.textContent.includes(t)) || null, text); const e = m.asElement(); if (!e) { log('  no message', text); return null; } const b = await e.boundingBox(); await p.mouse.move(b.x + Math.min(60, b.width / 2), b.y + b.height / 2); await p.mouse.down(); await new Promise((r) => setTimeout(r, 800)); await p.mouse.up(); await new Promise((r) => setTimeout(r, 700)); return e; };
+if (await held(h, 'hello from the guest page')) { await shot(h, '03-owner-held'); log('held menu:', await h.evaluate(() => [...document.querySelectorAll('#hs button')].map((b) => b.getAttribute('aria-label')).join(', ')), '| quick:', await h.evaluate(() => [...document.querySelectorAll('#qr button')].map((b) => b.textContent).join(' '))); await click(h, '#qr button, .qr button, button', '❤️'); }
 await new Promise((r) => setTimeout(r, 1200));
 if (await held(h, 'hello from the guest page')) { await click(h, '#qr button, .qr button, button', '👍'); }
 await new Promise((r) => setTimeout(r, 1200));
@@ -44,11 +44,11 @@ if (await held(g, 'hello from the guest page')) { await click(g, '#hs button', '
 await new Promise((r) => setTimeout(r, 2500));
 await shot(h, '06-owner-sees-edited-with-time'); log('owner sees:', await h.evaluate(() => [...document.querySelectorAll('#ls .m time')].map((e) => e.textContent).join(' | ')));
 // bubble colour on his page, then online switch on hers
-await h.click('#hd').catch(() => {}); await new Promise((r) => setTimeout(r, 800)); await shot(h, '07-owner-chat-sheet');
-await click(h, '#sh button', 'Bubble colour') || await click(h, '#sh .rw span', 'Bubble colour');
+await h.click('#mo').catch(() => {}); await new Promise((r) => setTimeout(r, 800)); await shot(h, '07-owner-chat-sheet');
+await h.evaluate(() => [...document.querySelectorAll('#sh .rw')].find((e) => e.textContent.includes('Bubble colour'))?.click());
 await new Promise((r) => setTimeout(r, 800)); await shot(h, '08-owner-bubble-colours');
 const sw = await h.$$('#sh .bub button'); if (sw[3]) { await sw[3].click(); } await new Promise((r) => setTimeout(r, 900)); await shot(h, '09-owner-colour-picked');
-await g.click('#hd').catch(() => {}); await new Promise((r) => setTimeout(r, 800));
+await g.click('#mo').catch(() => {}); await new Promise((r) => setTimeout(r, 800));
 const onl = await g.evaluateHandle(() => [...document.querySelectorAll('#sh .rw')].find((e) => /online/i.test(e.textContent)) || null); if (onl.asElement()) { await onl.asElement().click(); await new Promise((r) => setTimeout(r, 700)); await shot(g, '10-guest-online-sheet'); const hide = await g.evaluateHandle(() => [...document.querySelectorAll('#sh .rw')].find((e) => /hide/i.test(e.textContent)) || null); if (hide.asElement()) await hide.asElement().click(); } else log('  no online row');
 await new Promise((r) => setTimeout(r, 1500)); await shot(h, '11-owner-after-she-hid-online'); log('owner status line:', await h.evaluate(() => document.getElementById('ps').textContent));
 // a file from her page
