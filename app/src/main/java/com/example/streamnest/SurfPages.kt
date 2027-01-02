@@ -116,13 +116,13 @@ internal fun SurfMyList(vm: AppViewModel, onBack: () -> Unit, onOpen: (Meta) -> 
             if (pick != null) item(key = "pick") { SurfHero(pick, pick.background ?: hiResArt(pick.poster), "${if (Friend.june(texts)) "June" else "Aiden"} says tonight", pick.name, listOfNotNull(pick.genres?.firstOrNull(), pick.imdbRating?.takeIf { it.isNotBlank() }?.let { "IMDb $it" }).joinToString(", "), Icons.Default.PlayArrow) { pendingDetailPlay.value = pick.id; onOpen(pick) } }
             item(key = "chips") { LazyRow(Modifier.padding(top = 14.dp, bottom = 14.dp), contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { itemsIndexed(listOf("All", "Films", "Series", "Under 100 min")) { i, n -> SurfChip(n, kind == i) { kind = i } } } }
             if (list.isEmpty()) item { SurfNothing(if (kind == 3 && short == null) "Looking at how long they are\u2026" else "Nothing of this kind in your list.") }
-            itemsIndexed(list.distinctBy { it.type + it.id }.chunked(3), key = { i, l -> "$i${l.first().id}" }, contentType = { _, _ -> "g" }) { _, l ->
+            itemsIndexed(list.distinctBy { it.type + it.id }.chunked(SurfWide.gridCols.intValue), key = { i, l -> "$i${l.first().id}" }, contentType = { _, _ -> "g" }) { _, l ->
                 Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), Arrangement.spacedBy(11.dp)) {
                     l.forEach { m -> Box(Modifier.weight(1f)) {
                         SurfPoster(m, Modifier.fillMaxWidth(), onOpen = onOpen)
                         if (m.id in fresh) Text("New", Modifier.padding(8.dp).clip(RoundedCornerShape(11.dp)).background(Color.White).padding(horizontal = 9.dp, vertical = 2.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = SurfInk)
                     } }
-                    repeat(3 - l.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(SurfWide.gridCols.intValue - l.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -289,8 +289,8 @@ internal fun SurfTitlePick(vm: AppViewModel, title: String, onClose: () -> Unit,
             Box(Modifier.padding(horizontal = 18.dp)) { SurfTitle(title, { close(onClose) }) }
             Box(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp)) { SurfField(q, "Search any film or series", Icons.Default.Search, go = androidx.compose.ui.text.input.ImeAction.Search) { q = it } }
             if (shown.isEmpty()) SurfNothing(if (busy) "Searching\u2026" else if (q.isBlank()) "Your list is empty. Search a film above." else "Nothing found.")
-            LazyColumn(contentPadding = PaddingValues(bottom = 60.dp)) { itemsIndexed(shown.distinctBy { it.type + it.id }.chunked(3), key = { i, l -> "$i${l.first().id}" }) { _, l ->
-                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), Arrangement.spacedBy(11.dp)) { l.forEach { m -> SurfPoster(m, Modifier.weight(1f)) { close { onPick(m) } } }; repeat(3 - l.size) { Spacer(Modifier.weight(1f)) } }
+            LazyColumn(contentPadding = PaddingValues(bottom = 60.dp)) { itemsIndexed(shown.distinctBy { it.type + it.id }.chunked(SurfWide.gridCols.intValue), key = { i, l -> "$i${l.first().id}" }) { _, l ->
+                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), Arrangement.spacedBy(11.dp)) { l.forEach { m -> SurfPoster(m, Modifier.weight(1f)) { close { onPick(m) } } }; repeat(SurfWide.gridCols.intValue - l.size) { Spacer(Modifier.weight(1f)) } }
             } }
         }
     }
