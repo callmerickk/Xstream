@@ -1,0 +1,137 @@
+package com.example.streamnest
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+
+/**
+ * Tablet look (Surf UI on tablets and unfolded phones). One place decides the sizes; pages ask it and never copy
+ * themselves. Decided by the window, not the device: also in split screen and when the tablet turns.
+ *  - under 600 dp: the phone, unchanged;
+ *  - 600 to 839 dp (tablet upright, unfolded phone): the phone's order, wider, 2 columns where useful, bottom bar;
+ *  - 840 dp and more (tablet lying): the side bar on the left and two panes.
+ * A real TV, StreamX and phones never see any of it.
+ */
+object SurfWide {
+    /** 0 = phone, 1 = upright tablet (600 to 839 dp), 2 = lying tablet (840 dp and more). */
+    @Composable fun size(): Int { val w = LocalConfiguration.current.screenWidthDp; return if (!Surf.EVERYONE) 0 else if (w >= 840) 2 else if (w >= 600) 1 else 0 }
+    @Composable fun rail(): Boolean = size() == 2
+    /** Outer margin of pages. */
+    @Composable fun margin(): Dp = when (size()) { 2 -> 32.dp; 1 -> 24.dp; else -> 0.dp }
+    const val GAP = 16
+    /** Text never runs wider than this. */
+    val TEXT = 640.dp
+    /** Pages that are not made for width sit in the middle at most this wide. */
+    val PAGE = 720.dp
+    /** Sheets and dialogs. */
+    val SHEET = 560.dp
+    /** The side bar: 72 dp wide, floating 16 dp from the edge; pages keep this much free on the left. */
+    val RAIL = 72.dp
+    val RAIL_SPACE = 72.dp + 16.dp + 8.dp
+    /** Weak tablets (4 GB and less): fewer cards in the fan, no lean in rows. */
+    fun weak(ctx: android.content.Context) = runCatching {
+        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem <= 4L * 1024 * 1024 * 1024
+    }.getOrDefault(false)
+}
+
+/**
+ * The side bar (840 dp and more): the phone's capsule standing upright at the left, 72 dp wide, white line icons. The
+ * selector follows the finger up and down with the phone's spring. Scrolling down it glides out to the left, scrolling
+ * up it comes back. Me, with its moving picture, at the bottom.
+ */
+@Composable
+fun SurfRail(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val main = remember {
+        buildList {
+            add(MainTab(0, SurfTab("Home", SurfIcons.home))); add(MainTab(1, SurfTab("Search", SurfIcons.search)))
+            if (Feature.music) add(MainTab(Surf.MUSIC, SurfTab("Music", SurfIcons.music), "music"))
+            if (Feature.xpress) add(MainTab(Surf.XPRESS, SurfTab("Xpress", SurfIcons.xpress), "xpress"))
+            if (Feature.connect32) add(MainTab(4, SurfTab("Xconnect", SurfIcons.xconnect), "xconnect"))
+        }
+    }
+    val me = tab == 3
+    val at = main.indexOfFirst { it.tab == tab }
+    val f = remember { Animatable(at.coerceAtLeast(0).toFloat()) }
+    LaunchedEffect(at) { if (at >= 0) f.animateTo(at.toFloat(), surfSpring(0.40f, 0.86f)) }
+    // Glides out to the left while scrolling down; its own spring, always seen through to the end.
+    val out = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { snapshotFlow { hide.value > 0.5f }.collect { h -> launch { out.animateTo(if (h) 1f else 0f, if (h) surfSpring(0.62f) else surfSpring(0.52f, 0.86f)) } } }
+    val profile by vm.current.collectAsStateWithLifecycle()
+    val step = 64.dp
+    fun choose(i: Int) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); scope.launch { f.animateTo(i.toFloat(), surfSpring(0.40f, 0.86f)) }; onTab(main[i].tab) }
+    Column(modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp).fillMaxHeight().width(SurfWide.RAIL)
+        .graphicsLayer { translationX = -(size.width + 24.dp.toPx()) * out.value; alpha = 1f - 0.4f * out.value },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Box(Modifier.width(SurfWide.RAIL).height(step * main.size + 16.dp).clip(RoundedCornerShape(36.dp)).background(Color(0xE61A1418))
+            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(36.dp))
+            // The finger slides up and down the bar: the selector follows and the page under it opens when it rests.
+            .pointerInput(main.size) {
+                detectVerticalSlide(stepPx = step.toPx(), top = 8.dp.toPx(), count = main.size,
+                    move = { y -> scope.launch { f.snapTo(y) } }, done = { i -> choose(i) })
+            }) {
+            // the selector
+            if (!me) Box(Modifier.padding(start = 8.dp, top = 8.dp).size(56.dp).graphicsLayer { translationY = f.value * step.toPx() }.clip(RoundedCornerShape(28.dp)).background(Color.White))
+            Column(Modifier.padding(top = 8.dp)) {
+                main.forEachIndexed { i, t ->
+                    val on = !me && i == at
+                    Box(Modifier.size(SurfWide.RAIL, step).clickable(remember { MutableInteractionSource() }, null) { choose(i) }, Alignment.Center) {
+                        Canvas(Modifier.size(26.dp)) { t.look.icon?.draw(this, Offset(size.width / 2, size.height / 2), size.width, if (on) SurfInk else Color.White, on, if (on) Color.White else Color(0xFF1A1418)) }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Box(Modifier.size(56.dp).clip(CircleShape).background(if (me) Color.White else Color(0xE61A1418)).border(1.dp, Color(0x2EFFFFFF), CircleShape)
+            .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onTab(3) }, Alignment.Center) {
+            ProfileAvatar(vm, profile, 40.dp, animate = true)
+        }
+    }
+}
+
+/** A finger dragged along the bar: [move] gets the selector's place (0..count-1, with give at the ends), [done] the chosen one. */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectVerticalSlide(stepPx: Float, top: Float, count: Int, move: (Float) -> Unit, done: (Int) -> Unit) {
+    var y = 0f
+    fun place() = (y - top) / stepPx - 0.5f
+    androidx.compose.foundation.gestures.detectVerticalDragGestures(
+        onDragStart = { o -> y = o.y; move(place().coerceIn(0f, count - 1f)) },
+        onDragEnd = { done(Math.round(place()).coerceIn(0, count - 1)) },
+        onDragCancel = { done(Math.round(place()).coerceIn(0, count - 1)) },
+    ) { ch, dy -> ch.consume(); y += dy; move(place().coerceIn(-0.3f, count - 0.7f)) }
+}
+
+/** In Music and Xpress on the side-bar layout: the section's own tabs as pills at the top of the page. */
+@Composable
+fun SurfWideSectionTabs(tab: Int, modifier: Modifier = Modifier) {
+    val key = when (tab) { Surf.MUSIC -> "music"; Surf.XPRESS -> "xpress"; else -> null } ?: return
+    val info = SurfChrome.sections[key] ?: return
+    if (info.hidden) return
+    val tabs = SurfSections.getValue(key)
+    Box(modifier.padding(top = 12.dp).widthIn(max = 480.dp).fillMaxWidth()) { SurfTabs(tabs.map { it.name }, info.on) { info.pick(it) } }
+}

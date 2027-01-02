@@ -249,6 +249,12 @@ private fun LayoutPage(vm: AppViewModel, onBack: () -> Unit, open: (String) -> U
         // 0.9.74: Home style first on Layout, with pictures (it was hidden under Home Layout).
         // 0.9.75 (from Xstream): Look — Home style, Bottom bar and Theme, each from preview cards, plus Quick looks.
         if (!BuildConfig.IS_TV) { SectionLabel("Look"); LookSection(vm) { t -> if (t == null) editorNew = true else editor = t } }
+        // Tablet look: Surf UI in its own wide layout (default), or the TV look as before. Shown on tablets only.
+        if (!BuildConfig.IS_TV && Surf.EVERYONE && BigScreen.on) {
+            val tctx = androidx.compose.ui.platform.LocalContext.current
+            SectionLabel("Display")
+            SettingsCard { ToggleRow("Tablet look", if (BigScreen.tabletTv.value) "TV look (as before)" else "Surf UI, made for the wide screen", !BigScreen.tabletTv.value) { BigScreen.setTabletTv(tctx, !it) } }
+        }
         if (BuildConfig.IS_TV) {
         SectionLabel("Theme")
         SettingsCard {

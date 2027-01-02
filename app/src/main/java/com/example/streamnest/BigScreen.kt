@@ -26,7 +26,12 @@ object BigScreen {
     /** 0.9.5: the phone app is in big-screen mode now (read in composition: the screen follows it). */
     val on: Boolean get() = state.value
     /** 0.9.5: the TV interface is shown: the TV app always, the phone app in big-screen mode. */
-    val tvUi: Boolean get() = BuildConfig.IS_TV || state.value
+    val tvUi: Boolean get() = BuildConfig.IS_TV || (state.value && (!touch.value || tabletTv.value || !Surf.EVERYONE))
+    /** Tablet look: a tablet or unfolded phone (touch screen) gets Surf UI in its wide layout, unless Settings › Display ›
+     *  Tablet look says "TV look". A screen without touch (a TV box, a laptop with keys only) keeps the TV look. */
+    val tabletTv = mutableStateOf(false)
+    fun setTabletTv(ctx: Context, tv: Boolean) { ctx.getSharedPreferences("tablet_look", Context.MODE_PRIVATE).edit().putBoolean("tv", tv).apply(); tabletTv.value = tv; ActLog.add("APP", "tablet look: ${if (tv) "TV" else "Surf UI"}") }
+    private val touch = mutableStateOf(true)
     @Volatile private var pending: Boolean? = null
     @Volatile private var lastWhy = ""
     private var logged = false
@@ -58,7 +63,9 @@ object BigScreen {
     /** 0.9.5: called at start and on every display change. */
     fun update(act: Activity, c: Configuration) {
         if (BuildConfig.IS_TV || !Feature.bigScreen) return
+        tabletTv.value = act.getSharedPreferences("tablet_look", Context.MODE_PRIVATE).getBoolean("tv", false)
         val (want, why) = runCatching { detect(act, c) }.getOrDefault(false to "?")
+        touch.value = !why.startsWith("keyboard / mouse")
         lastWhy = why
         val pip = android.os.Build.VERSION.SDK_INT >= 24 && act.isInPictureInPictureMode
         if (PipState.playerOpen || pip) { pending = want; return }

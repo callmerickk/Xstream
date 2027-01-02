@@ -160,7 +160,7 @@ internal class SurfIcon(private val line: String, private val full: String = "",
     private companion object { const val BOLD = 2.5f }
 }
 
-private object SurfIcons {
+internal object SurfIcons {
     private fun circle(x: Float, y: Float, r: Float) = "M${x - r} ${y}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0z"
     private const val BUBBLE = "M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-6l-5 4v-4H6a3 3 0 0 1 -3 -3V7a3 3 0 0 1 3 -3z"
     private const val HOUSE = "M4 11l8 -7l8 7v8.5a0.5 0.5 0 0 1 -0.5 0.5H15v-6H9v6H4.5a0.5 0.5 0 0 1 -0.5 -0.5z"
@@ -189,9 +189,9 @@ private object SurfIcons {
 
 /** [icon] null = your own profile picture (a GIF or video keeps playing). */
 internal class SurfTab(val name: String, val icon: SurfIcon?)
-private class MainTab(val tab: Int, val look: SurfTab, val section: String? = null)
+internal class MainTab(val tab: Int, val look: SurfTab, val section: String? = null)
 
-private val SurfSections: Map<String, List<SurfTab>> = mapOf(
+internal val SurfSections: Map<String, List<SurfTab>> = mapOf(
     "music" to listOf(SurfTab("Home", SurfIcons.home), SurfTab("Explore", SurfIcons.explore), SurfTab("Library", SurfIcons.library), SurfTab("You", SurfIcons.you)),
     "xpress" to listOf(SurfTab("Home", SurfIcons.home), SurfTab("Shorts", SurfIcons.shorts), SurfTab("Subs", SurfIcons.subs), SurfTab("You", SurfIcons.you)),
     "xconnect" to listOf(SurfTab("Chats", SurfIcons.chats), SurfTab("Calls", SurfIcons.calls), SurfTab("Rooms", SurfIcons.rooms), SurfTab("You", SurfIcons.you)),

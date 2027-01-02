@@ -418,7 +418,8 @@ fun App(vm: AppViewModel = viewModel()) {
             }
             CompositionLocalProvider(LocalLiquidBackdrop provides if (liquid) liquidBd else null, LocalSurfPanels provides surfPanels) {
             Box(Modifier.fillMaxSize().background(Bg).nestedScroll(scrollWatcher)) {
-                Box(Modifier.fillMaxSize().then(if (liquid) Modifier.backdropSource(liquidBd) else Modifier).then(if (voiceOpen && !surf) Modifier.blur(10.dp) else Modifier)) {
+                Box(Modifier.fillMaxSize().then(if (liquid) Modifier.backdropSource(liquidBd) else Modifier).then(if (voiceOpen && !surf) Modifier.blur(10.dp) else Modifier)
+                    .then(if (surf && SurfWide.rail()) Modifier.padding(start = SurfWide.RAIL_SPACE) else Modifier)) {
                 val tabPage: @Composable (Int) -> Unit = { shownTab ->
                 when (shownTab) {
                     4 -> if (liquid) Box(Modifier.fillMaxSize()) { LiquidPageTint(); if (Feature.connect32) CompositionLocalProvider(LocalSurf provides surf) { ConnectTab(onExit = { tab = 0 }, onTogether = { stack.add(Screen.Together()) }) } else LiquidChatsTab(onTogether = { stack.add(Screen.Together()) }) }
@@ -473,7 +474,11 @@ fun App(vm: AppViewModel = viewModel()) {
                 // 0.9.75: Settings › Layout › Bottom bar — Orbit (Live), Horizon (StreamX) or Capsule.
                 if (surf) {
                     LaunchedEffect(tab) { surfPanels?.close() }
-                    SurfBar(vm, tab, capsuleAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
+                    // Tablet look: the bar stands upright at the left from 840 dp on (SurfWide).
+                    if (SurfWide.rail()) {
+                        SurfRail(vm, tab, capsuleAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.CenterStart).tourTarget("nav"))
+                        SurfWideSectionTabs(tab, Modifier.align(Alignment.BottomCenter).padding(start = SurfWide.RAIL_SPACE, bottom = 20.dp))
+                    } else SurfBar(vm, tab, capsuleAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
                 }
                 else if (liquid) {
                     LiquidTabBar(tab, capsuleAnim, profile?.name.orEmpty(), onTab = onNavTab, onMusic = openMusic, modifier = Modifier.align(Alignment.BottomCenter).tourTarget("nav"))
