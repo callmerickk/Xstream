@@ -38,6 +38,8 @@ import androidx.core.content.ContextCompat
 @Composable
 fun PermissionIntro() {
     if (BuildConfig.IS_TV) return
+    // 0.9.86: Surf UI asks with its own page (CallsReadyPage) and never for microphone or camera at start.
+    if (Surf.EVERYONE) return
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("perm_intro", Context.MODE_PRIVATE) }
     val wanted = remember {

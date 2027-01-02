@@ -190,9 +190,12 @@ object XcCalls {
                 // 0.9.81: the call showed twice (the full-screen page and the banner over it, also in Music or Xpress).
                 // Inside Xconnect: only the full-screen page, its notification stays quiet. Anywhere else: only the banner
                 // (Android still opens the full page by itself when the phone is locked).
-                val inside = Front.inXconnect()
+                // 0.9.86: a locked or dark phone always gets the full-screen call (Android shows it over the lock screen),
+                // also when Xconnect was open before the phone was locked.
+                val locked = runCatching { (ctx.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked || !(ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive }.getOrDefault(false)
+                val inside = Front.inXconnect() && !locked
                 XcCallNotify.quiet = inside
-                ActLog.add("XCALL", "incoming · ${if (inside) "full screen (inside Xconnect)" else "banner only (${Front.name()})"}")
+                ActLog.add("XCALL", "incoming · ${if (inside) "full screen (inside Xconnect)" else if (locked) "over the lock screen" else "banner only (${Front.name()})"}")
                 if (!XcRingService.start(ctx)) XcCallNotify.incoming(ctx, e.call)
                 if (inside) runCatching { ctx.startActivity(Intent(ctx, XcCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
@@ -609,8 +612,11 @@ object XcRinger {
             val v = if (Build.VERSION.SDK_INT >= 31) (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
                 else (ctx.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator)
             val pattern = longArrayOf(0, 900, 700)
-            if (Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0))
-            else v.vibrate(pattern, 0)
+            // 0.9.86: as a ringtone. Without this Android 13+ ignores a vibration that starts while the phone is locked
+            // or the app is behind ("ignored for background"); dumpsys vibrator_manager now shows usage RINGTONE.
+            if (Build.VERSION.SDK_INT >= 33) v.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0), android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_RINGTONE))
+            else if (Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            else @Suppress("DEPRECATION") v.vibrate(pattern, 0)
             vib = v
         }
         note("started (${when { own != null -> "own tone"; tone != null -> "phone's tone"; mode == AudioManager.RINGER_MODE_VIBRATE -> "vibrate only"; else -> "silent mode" }})")

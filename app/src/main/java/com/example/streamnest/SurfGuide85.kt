@@ -31,6 +31,13 @@ internal val film147 = listOf(
         if (b > 0.5f) { text("Decline", 110f, 690f, 13f, Color(0xC7FFFFFF), bold = false, mid = true); text("Answer", 280f, 690f, 13f, Color(0xC7FFFFFF), bold = false, mid = true) }
         finger(Offset(280f, 640f), go(t, 4f, 0.12f, 0f) - go(t, 4.3f, 0.2f, 0f), go(t, 3.5f, 0.2f, 0f))
     },
+    GuideScene("Let calls reach you", "When the app starts, one page shows only what is still off. Allow opens the right Android page.", 6f) { t ->
+        room(Color(0xFF8566C9)); text("Let calls and messages", 24f, 110f, 22f); text("reach you", 24f, 140f, 22f)
+        listOf("Notifications", "Full screen calls", "Lock screen", "Auto launch").forEachIndexed { i, s -> val a = go(t, 0.3f + i * 0.15f, 0.4f); if (a > 0.03f) { val y = 210f + i * 110f + 20f * (1f - a)
+            box(Rect(16f, y, 374f, y + 96f), Color(0x24FFFFFF), 24f); box(Rect(28f, y + 12f, 64f, y + 84f), Color(0x33FFFFFF), 10f); text(s, 80f, y + 18f, 16f)
+            val ok = i == 0 && t > 2.6f; if (ok) text("✓ Allowed", 80f, y + 52f, 14f, Color(0xFF6BD49A)) else box(Rect(80f, y + 48f, 170f, y + 82f), Color.White, 17f).also { text("Allow", 125f, y + 65f, 14f, SurfInk, mid = true) } } }
+        finger(Offset(125f, 275f), go(t, 1.6f, 0.12f, 0f) - go(t, 1.9f, 0.2f, 0f), go(t, 1.2f, 0.2f, 0f) - go(t, 2.4f, 0.3f, 0f))
+    },
     GuideScene("Choose several", "Hold a message or a chat and tap Select. Then copy, forward or delete them together.", 6.4f) { t ->
         room(Color(0xFF4F86A8)); val sel = go(t, 2.2f, 0.3f, 0f); val two = go(t, 3.4f, 0.3f, 0f)
         say("Baarish mein chai?", 200f, false, 1f, sel > 0.5f); say("Haan, ginger wali", 262f, true, 1f, two > 0.5f); say("7 baje?", 324f, false)
