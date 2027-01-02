@@ -258,12 +258,9 @@ private fun ConnectYou() {
         YouRow(Icons.Outlined.BatteryFull, "If it doesn't ring", "Open Xstream's settings: turn on Auto launch, and set battery to Unrestricted",
             { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }) {}
         // 0.9.86: one row for everything calls need; it opens the calls page with all its lines.
-        var callsPage by remember { mutableStateOf(false) }
-        var callsTick by remember { mutableStateOf(0) }
-        val callsOff = remember(callsTick, callsPage) { CallsReady.lines(ctx).filter { it.state != CallsReady.State.OK } }
+        val callsOff = CallsReady.lines(ctx).filter { it.state != CallsReady.State.OK }
         YouRow(Icons.Outlined.PhoneAndroid, "Calls on the lock screen", when { callsOff.any { it.state == CallsReady.State.OFF } -> "Still off: " + callsOff.filter { it.state == CallsReady.State.OFF }.joinToString { it.name.lowercase() }; callsOff.isNotEmpty() -> "Please check: " + callsOff.joinToString { it.name.lowercase() }; else -> "All set" },
-            { callsPage = true }) {}
-        if (callsPage) CallsReadyPage(fromStart = false) { callsPage = false; callsTick++ }
+            { CallsReadyActivity.open(ctx, fromStart = false) }) {}
         YouHeader("Linked devices")
         YouRow(Icons.Outlined.PhoneAndroid, "This phone", "Signed in now") {}
         YouRow(Icons.Outlined.Devices, "Other devices", "Sign in with the same account on a TV or tablet to see your chats there") {}

@@ -44,8 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -191,7 +189,7 @@ fun CallsReadyGate(ready: Boolean) {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(false) }
     LaunchedEffect(ready) { if (ready && !on && CallsReady.due(ctx)) { kotlinx.coroutines.delay(1200); if (XcCalls.state.value == null && !GuideFilms.show) on = true } }
-    if (on) CallsReadyPage(fromStart = true) { on = false }
+    LaunchedEffect(on) { if (on) { CallsReadyActivity.open(ctx, fromStart = true); on = false } }
 }
 
 @Composable
@@ -207,13 +205,11 @@ fun CallsReadyPage(fromStart: Boolean, onClose: () -> Unit) {
     // The lines asked for when the page opened stay on it (a tick replaces Allow); from Xconnect, You: all of them.
     val shown = remember { (if (fromStart) CallsReady.missing(ctx) else CallsReady.lines(ctx)).map { it.kind } }
     val lines = remember(tick) { CallsReady.lines(ctx).filter { it.kind in shown } }
-    val askNotes = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) CallsReady.open(ctx, CallsReady.Kind.NOTES); tick++ }
-    val askedNotes = remember { ctx.getSharedPreferences("calls_ready", Context.MODE_PRIVATE) }
     fun close(later: Boolean) { if (later && fromStart) CallsReady.later(ctx); onClose() }
     BackHandler { close(true) }
     val list = rememberLazyListState()
     val inView by remember { derivedStateOf { val f = list.layoutInfo.visibleItemsInfo; f.firstOrNull { it.offset >= -it.size / 3 }?.index ?: list.firstVisibleItemIndex } }
-    Dialog(onDismissRequest = { close(true) }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    run {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2A1830), Color(0xFF160C12), SurfNight)))) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
                 Text("Let calls and messages reach you", Modifier.padding(top = 22.dp), fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, lineHeight = 30.sp, color = Color.White)
@@ -235,9 +231,7 @@ fun CallsReadyPage(fromStart: Boolean, onClose: () -> Unit) {
                                         Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp), tint = Color(0xFF6BD49A)); Text("Allowed", Modifier.padding(start = 6.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6BD49A)) }
                                     else -> Row(verticalAlignment = Alignment.CenterVertically) {
                                         SurfPill("Allow", null, Modifier.width(110.dp), height = 42.dp) {
-                                            if (l.kind == CallsReady.Kind.NOTES && Build.VERSION.SDK_INT >= 33 && !askedNotes.getBoolean("asked_notes", false)) {
-                                                askedNotes.edit().putBoolean("asked_notes", true).apply(); askNotes.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                            } else if (!CallsReady.open(ctx, l.kind)) Snack.show("Look for ${l.name} on ${Brand.NAME}'s page")
+                                            if (!CallsReady.open(ctx, l.kind)) Snack.show("Look for ${l.name} on ${Brand.NAME}'s page")
                                         }
                                         if (l.state == CallsReady.State.CHECK) Text("Please check", Modifier.padding(start = 12.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFFFFC46B))
                                     }
@@ -253,5 +247,19 @@ fun CallsReadyPage(fromStart: Boolean, onClose: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** 0.9.86: the page as its own screen (a dialog window didn't take taps on some phones), also from Xconnect, You. */
+class CallsReadyActivity : androidx.activity.ComponentActivity() {
+    companion object {
+        private const val START = "fromStart"
+        fun open(ctx: Context, fromStart: Boolean) = runCatching { ctx.startActivity(Intent(ctx, CallsReadyActivity::class.java).putExtra(START, fromStart).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        androidx.activity.enableEdgeToEdge(this, androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))
+        val fromStart = intent.getBooleanExtra(START, false)
+        androidx.activity.compose.setContent(this) { StreamNestTheme { CallsReadyPage(fromStart) { finish() } } }
     }
 }
