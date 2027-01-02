@@ -1,3 +1,15 @@
+Xstream 0.9.87
+
+• Tablets get their own look. Phones, TVs and StreamX stay as they are.
+• A side bar on the left: slide your finger along it and the page under it opens. It glides away while you scroll.
+• Home gets a stage: the film's words on the left and 7 cards fanned out on the right, with more posters in every row.
+• A film opens with its picture on the left and the story, episodes and more like this on the right.
+• Music: the cover and buttons on the left half, the words of the song always on the right. The small player sits at the bottom right.
+• Xconnect shows your chats and the open chat side by side. Xpress shows videos in a grid, and a video plays on the left two thirds.
+• Settings: the groups on the left, the page on the right. Downloads, Calendar and Watch together sit in the middle.
+• Turn the tablet any way and you stay where you were. Upright it looks like your phone, only bigger.
+• Settings, Look, Display, Tablet look: choose Surf UI or the TV look.
+
 Xstream 0.9.86
 
 • Xconnect: a call keeps ringing until you answer, decline, or it's missed. Also with your own ringtone, and also with the screen off.

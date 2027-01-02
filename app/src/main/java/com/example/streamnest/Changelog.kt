@@ -13,6 +13,17 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
+    Release("0.9.87", "2 Jan 2027", "Xstream for tablets", listOf(
+        "Tablets get their own look. Phones, TVs and StreamX stay as they are.",
+        "A side bar on the left: slide your finger along it and the page under it opens. It glides away while you scroll.",
+        "Home gets a stage: the film's words on the left and 7 cards fanned out on the right, with more posters in every row.",
+        "A film opens with its picture on the left and the story, episodes and more like this on the right.",
+        "Music: the cover and buttons on the left half, the words of the song always on the right. The small player sits at the bottom right.",
+        "Xconnect shows your chats and the open chat side by side. Xpress shows videos in a grid, and a video plays on the left two thirds.",
+        "Settings: the groups on the left, the page on the right. Downloads, Calendar and Watch together sit in the middle.",
+        "Turn the tablet any way and you stay where you were. Upright it looks like your phone, only bigger.",
+        "Settings, Look, Display, Tablet look: choose Surf UI or the TV look.",
+    )),
     Release("0.9.86", "2 Jan 2027", "Xconnect: rings until you answer, choose several", listOf(
         "A locked phone shows the call on the lock screen and vibrates, also when Xconnect was open before it was locked.",
         "When the app starts, one page shows what calls and messages still need on this phone, each with a small film. Allow opens the right Android page.",
@@ -1109,6 +1120,13 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
+    Release("0.9.87", "2 Jan 2027", "Xstream for tablets", listOf(
+        "SurfWide.kt: size() by window width (<600 phone, 600-839 upright, 840+ side bar and two panes), SurfRail (surfSpring selector, vertical slide, glides out on scroll), SurfWideSectionTabs, SurfWideMini (420 dp), SurfMiddle (720 dp), sheet() 560 dp, upright() frees the orientation on sw600+, weakNow (<= 4 GB: fan 5, no lean).",
+        "BigScreen.tvUi: a touch tablet in Surf UI opens App() unless Settings, Display, Tablet look = TV look (prefs tablet_look). Real TVs and StreamX unchanged.",
+        "Home stage (SurfStage, 7-card fan at 46 % height), rows 7.5/5.5 posters, gridCols 6/4/3; film page two panes (PANE 0.42, episodes 2 a row, more like this 4); Music halves with LyricsPro; Xconnect list 360 dp + chat, bubbles 520 dp; Xpress grid 3/2, deck 760 dp, watch page 2/3 + side list; Settings two panes; MusicSheet/XcSheet 560 dp; guide film and calls page centred.",
+        "Orientation: XpressActivity, XcCallActivity, Xpress, trailers and music video use SurfWide.upright() instead of portrait.",
+        "Guide film 149 (SurfGuide87.kt) is tabletOnly: GuideFilms.mine() leaves it out on phones.",
+    )),
     Release("0.9.86", "2 Jan 2027", "Xconnect: rings until you answer, choose several", listOf(
         "Vibration with VibrationAttributes USAGE_RINGTONE (33+) / AudioAttributes (26+): no longer ignored in the background. Locked or dark screen = full-screen intent even inside Xconnect. Ring channel xc_ring_lock (public on the lock screen).",
         "CallsReady page (SurfCallsReady.kt): notifications, full screen (34+), lock screen channel (ColorOS: please check), battery + auto launch; GuideLoop films; Later once more after 3 days; Xconnect, You row. PermissionIntro off in Surf UI.",

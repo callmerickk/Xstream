@@ -62,13 +62,16 @@ import kotlin.math.sin
 
 /** One part of a film: [draw] gets the time in seconds since the part began. The phone's screen is 390 × 780 units. */
 class GuideScene(val title: String, val words: String, val secs: Float, val draw: GuidePen.(Float) -> Unit)
-class GuideFilm(val version: Int, val scenes: List<GuideScene>)
+class GuideFilm(val version: Int, val scenes: List<GuideScene>, val tabletOnly: Boolean = false)
 
 object GuideFilms {
-    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141), GuideFilm(142, film142), GuideFilm(143, film143), GuideFilm(144, film144), GuideFilm(148, film148))
+    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141), GuideFilm(142, film142), GuideFilm(143, film143), GuideFilm(144, film144), GuideFilm(148, film148), GuideFilm(149, film149, tabletOnly = true))
     var show by mutableStateOf(false); private set
     private fun sp(ctx: Context) = ctx.getSharedPreferences("guideFilm", Context.MODE_PRIVATE)
-    fun due(ctx: Context) = all.maxOf { it.version }.let { it <= BuildConfig.VERSION_CODE && sp(ctx).getInt("seen", 0) < it }
+    /** 0.9.87: a tablet (Surf UI, smallest side 600 dp and more) also gets the tablet films; a phone never sees them. */
+    fun tablet(ctx: Context) = Surf.EVERYONE && ctx.resources.configuration.smallestScreenWidthDp >= 600
+    fun mine(ctx: Context) = all.filter { !it.tabletOnly || tablet(ctx) }
+    fun due(ctx: Context) = mine(ctx).maxOf { it.version }.let { it <= BuildConfig.VERSION_CODE && sp(ctx).getInt("seen", 0) < it }
     fun again() { show = true }
     fun done(ctx: Context) { show = false; sp(ctx).edit().putInt("seen", all.maxOf { it.version }).apply() }
 }
@@ -80,7 +83,7 @@ fun GuideGate(ready: Boolean) {
     var due by remember { mutableStateOf(GuideFilms.due(ctx)) }
     var on by remember { mutableStateOf(false) }
     LaunchedEffect(ready, due) { if (ready && due) { kotlinx.coroutines.delay(900); on = true } }
-    if (on || GuideFilms.show) GuidePlayer(GuideFilms.all.maxBy { it.version }) { GuideFilms.done(ctx); due = false; on = false }
+    if (on || GuideFilms.show) GuidePlayer(GuideFilms.mine(ctx).maxBy { it.version }) { GuideFilms.done(ctx); due = false; on = false }
 }
 
 /** The pictures the films draw with (the apps' logos, then the friends). */
