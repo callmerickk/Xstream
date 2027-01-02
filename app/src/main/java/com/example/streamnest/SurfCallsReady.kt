@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -258,8 +260,8 @@ class CallsReadyActivity : androidx.activity.ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        androidx.activity.enableEdgeToEdge(this, androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))
+        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0), androidx.activity.SystemBarStyle.dark(0))
         val fromStart = intent.getBooleanExtra(START, false)
-        androidx.activity.compose.setContent(this) { StreamNestTheme { CallsReadyPage(fromStart) { finish() } } }
+        setContent { StreamNestTheme { CallsReadyPage(fromStart) { finish() } } }
     }
 }
