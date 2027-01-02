@@ -256,7 +256,12 @@ fun CallsReadyPage(fromStart: Boolean, onClose: () -> Unit) {
 class CallsReadyActivity : androidx.activity.ComponentActivity() {
     companion object {
         private const val START = "fromStart"
-        fun open(ctx: Context, fromStart: Boolean) = runCatching { ctx.startActivity(Intent(ctx, CallsReadyActivity::class.java).putExtra(START, fromStart).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        /** From a screen of the app it stays in the app's own task, so Later and Done go back to that screen. */
+        fun open(ctx: Context, fromStart: Boolean) = runCatching {
+            val i = Intent(ctx, CallsReadyActivity::class.java).putExtra(START, fromStart)
+            var c: Context? = ctx; while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+            if (c is android.app.Activity) c.startActivity(i) else ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
