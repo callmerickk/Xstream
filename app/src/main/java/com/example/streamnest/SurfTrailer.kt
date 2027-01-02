@@ -118,7 +118,7 @@ internal fun rememberSurfTrailer(clip: SurfClip): SurfTrailer {
     if (act != null && st.full) DisposableEffect(Unit) {
         val before = act.requestedOrientation
         val bars = WindowCompat.getInsetsController(act.window, act.window.decorView)
-        act.requestedOrientation = if (st.play.shape > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        act.requestedOrientation = if (st.play.shape > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else SurfWide.upright(act)
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
         onDispose { act.requestedOrientation = before; bars.show(WindowInsetsCompat.Type.systemBars()); act.window.let { w -> w.attributes = w.attributes.apply { screenBrightness = -1f } } }

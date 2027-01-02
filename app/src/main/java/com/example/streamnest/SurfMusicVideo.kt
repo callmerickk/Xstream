@@ -150,7 +150,7 @@ internal fun SurfVideoLayer(poster: Rect?, page: Rect?, isVideo: Boolean, art: S
         if (view == SurfTune.PAGE || view == SurfTune.TALL) back = view
         bars(view != SurfTune.WIDE && view != SurfTune.TALL)
         if (view == SurfTune.WIDE) { wasWide = true; zoom.step = 1; zoom.free = false; act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
-        else if (wasWide) { wasWide = false; light(null); act?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; delay(1_400); act?.requestedOrientation = before }
+        else if (wasWide) { wasWide = false; light(null); act?.requestedOrientation = act?.let { SurfWide.upright(it) } ?: ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; delay(1_400); act?.requestedOrientation = before }
     }
     DisposableEffect(Unit) { onDispose { if (v.held != null) v.hold(null); bars(true); light(null); act?.requestedOrientation = before } }
     BackHandler(view != SurfTune.SONG) {

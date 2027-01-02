@@ -358,7 +358,7 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
     val act = ctx as? Activity
     LaunchedEffect(st.full) {
         act ?: return@LaunchedEffect
-        act.requestedOrientation = if (st.full && st.play.shape > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        act.requestedOrientation = if (st.full && st.play.shape > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else SurfWide.upright(act)   // tablets turn freely
         WindowCompat.getInsetsController(act.window, act.window.decorView).run {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (st.full) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
