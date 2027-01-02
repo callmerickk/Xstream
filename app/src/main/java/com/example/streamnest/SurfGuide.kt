@@ -98,7 +98,8 @@ fun GuideLoop(scene: GuideScene, playing: Boolean, modifier: Modifier = Modifier
     LaunchedEffect(scene, playing, still) {
         if (!playing || still) return@LaunchedEffect
         var last = withFrameNanos { it }
-        while (true) { val now = withFrameNanos { it }; t += ((now - last) / 1e9f).coerceAtMost(0.05f); if (t >= scene.secs) t = 0f; last = now }
+        // real time, also on a slow phone that draws few frames (at most a quarter second per frame)
+        while (true) { val now = withFrameNanos { it }; t += ((now - last) / 1e9f).coerceAtMost(0.25f); if (t >= scene.secs) t = 0f; last = now }
     }
     Canvas(modifier.aspectRatio(0.5f).semantics { contentDescription = "${scene.title}. ${scene.words}" }) { phone(words, logos) { scene.draw(this, t) } }
 }
