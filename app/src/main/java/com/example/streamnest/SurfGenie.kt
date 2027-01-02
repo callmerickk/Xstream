@@ -94,7 +94,7 @@ internal object Genie {
         val m = mode(); if (m == "never") { reset(); return }
         val now = android.os.SystemClock.elapsedRealtime(); val gap = now - last
         if (last == 0L || gap > 90_000L) acc = 0L else if (gap <= 3_500L) acc += gap
-        last = now
+        last = now; android.util.Log.i("SURFT", "genie acc=$acc")
         if (acc >= 26_000L) knocking.value = true
         if (acc >= 40_000L && m == "out") come()
     }
@@ -216,7 +216,7 @@ private fun GenieLayer(vm: AppViewModel, free: Boolean, onPlay: (Meta) -> Unit) 
     val speedNow by androidx.compose.runtime.rememberUpdatedState(ringSpeed)
     val ringA = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) { val t0 = android.os.SystemClock.uptimeMillis(); var n = 0; var last = t0
-        while (true) withFrameNanos { n++; val now = android.os.SystemClock.uptimeMillis(); ringA.floatValue += (now - last) / 1000f * speedNow; last = now
+        while (true) if (SurfTest.gfreeze) kotlinx.coroutines.delay(200) else withFrameNanos { n++; val now = android.os.SystemClock.uptimeMillis(); ringA.floatValue += (now - last) / 1000f * speedNow; last = now
             if (!(small && n % 2 == 1)) clock.floatValue = (now - t0) / 1000f } }
     // Once he is out and talking, his light calms down: about a quarter, and it stops above his words.
     val calm by androidx.compose.animation.core.animateFloatAsState(if (showOptions || said.isNotEmpty()) 1f else 0f, androidx.compose.animation.core.tween(600), label = "calm")   // calm before his words and buttons are there

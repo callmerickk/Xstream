@@ -95,6 +95,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.material.icons.outlined.Search
@@ -1369,7 +1370,7 @@ private fun Composer(
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
         messages(with(density) { barH.toDp() })
-        Row(Modifier.align(Alignment.BottomCenter).onSizeChanged { barH = it.height }.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.align(Alignment.BottomCenter).onGloballyPositioned { android.util.Log.i("SURFT", "bar ${it.boundsInRoot().top.toInt()} ${it.boundsInRoot().bottom.toInt()} ime=${ime.getBottom(density)} shrink=${shrink.intValue}") }.onSizeChanged { barH = it.height }.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).then(if (look) Modifier.xcGlass(RoundedCornerShape(27.dp)).animateContentSize(surfSpring(0.38f, 0.8f)) else Modifier.clip(RoundedCornerShape(26.dp)).background(XcBar).border(1.dp, XcBarLine, RoundedCornerShape(26.dp)))) {
                 if (reply != null && !recording) {
                     Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x22FFFFFF)).height(IntrinsicSize.Min),
@@ -1430,7 +1431,7 @@ private fun Composer(
                 Modifier.padding(start = if (look) 8.dp else 6.dp).size(if (look) 54.dp else 50.dp)
                     .graphicsLayer { scaleX = grow; scaleY = grow; translationX = if (recording) slide.coerceAtMost(0f) * (if (look) 0.8f else 0.35f) else 0f }
                     .clip(CircleShape).then(if (look && !recording && ink != null) Modifier.background(ink) else Modifier.background(if (recording) XcColors.Red else XcColors.Accent))
-                    .pointerInput(canSend, voice, heard != null) {
+                    .onGloballyPositioned { android.util.Log.i("SURFT", "mic ${it.boundsInRoot().center.x.toInt()} ${it.boundsInRoot().center.y.toInt()}") }.pointerInput(canSend, voice, heard != null) {
                         if (sendButton) detectTapGestures(onTap = { if (heard != null) sendHeard() else if (canSend) onSend() })
                         else awaitEachGesture {
                             val down = awaitFirstDown()

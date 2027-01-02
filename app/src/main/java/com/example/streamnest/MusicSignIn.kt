@@ -73,7 +73,7 @@ private const val SIGN_IN_URL =
  */
 @Composable
 fun MusicSignInGate(profileId: String, profileName: String, content: @Composable () -> Unit) {
-    if (!Feature.musicOrbit) {
+    if (BuildConfig.SMOKE || !Feature.musicOrbit) {
         content()
         return
     }

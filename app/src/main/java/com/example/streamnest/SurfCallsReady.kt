@@ -190,7 +190,7 @@ object CallsReady {
 fun CallsReadyGate(ready: Boolean) {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(false) }
-    LaunchedEffect(ready) { if (ready && !on && CallsReady.due(ctx)) { kotlinx.coroutines.delay(1200); if (XcCalls.state.value == null && !GuideFilms.show) on = true } }
+    LaunchedEffect(ready, SurfTest.cr.intValue) { if ((ready || SurfTest.cr.intValue > 0) && !on && CallsReady.due(ctx)) { kotlinx.coroutines.delay(1200); if (XcCalls.state.value == null && !GuideFilms.show) on = true } }
     LaunchedEffect(on) { if (on) { CallsReadyActivity.open(ctx, fromStart = true); on = false } }
 }
 

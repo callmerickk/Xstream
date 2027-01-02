@@ -517,7 +517,7 @@ fun UpdatePrompt() {
                 dismissButton = { androidx.compose.material3.TextButton({ Updater.ready.value = null }) { androidx.compose.material3.Text("Later") } })
         }
     }
-    val i = info ?: return
+    val i = info ?: SurfTest.upd.collectAsState().value ?: return
     fun bg() { Updater.inBackground.value = true; if (Updater.progress.value == null) Updater.start(ctx, i); info = null }
     UpdateDialog(i, onLater = { Updater.laterThisRun = true; Updater.laterAt = System.currentTimeMillis(); info = null }, onSkip = { Updater.skip(ctx, i); info = null },
         onBackground = { bg()

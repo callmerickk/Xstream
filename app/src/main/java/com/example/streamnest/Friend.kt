@@ -151,7 +151,7 @@ object Friend {
             rec.startRecording(); val b = ShortArray(800); var spoke = 0; var quiet = 0; var floor = 400f; var n = 0; var none = 0
             while (n < 20 * 15) {   // 15 seconds at most, 50 ms at a time
                 currentCoroutineContext().ensureActive()
-                val k = rec.read(b, 0, b.size); if (k <= 0) { ActLog.add("AI", "ear: the mic gave nothing ($k)"); return@withContext null }; n++; if (done()) break
+                val k = rec.read(b, 0, b.size); if (k <= 0) { ActLog.add("AI", "ear: the mic gave nothing ($k)"); return@withContext null }; n++; if (SurfTest.voiceIn && n in 8..40) for (z in 0 until k) b[z] = (9000 * kotlin.math.sin(z * 0.3)).toInt().toShort(); if (SurfTest.voiceIn && n !in 8..40) for (z in 0 until k) b[z] = (z % 9).toShort(); if (done()) break
                 var s = 0.0; for (i in 0 until k) { s += b[i] * b[i].toDouble(); pcm.write(b[i].toInt() and 0xFF); pcm.write((b[i].toInt() shr 8) and 0xFF) }
                 val loud = kotlin.math.sqrt(s / k).toFloat(); level((loud / 4000f).coerceIn(0f, 1f))
                 if (loud > floor * 2.6f + 220f) { spoke++; quiet = 0 } else { quiet++; floor = floor * 0.95f + loud * 0.05f }
@@ -172,7 +172,7 @@ object Friend {
             }
         } catch (e: Exception) { currentCoroutineContext().ensureActive(); ActLog.add("AI", "ear $who: ${e.javaClass.simpleName}"); null }
         val gk = groqKey(vm)
-        if (gk.isNotEmpty() && awake(EAR)) ask("groq", Request.Builder().url("https://api.groq.com/openai/v1/audio/transcriptions").header("Authorization", "Bearer $gk").post(
+        if (gk.isNotEmpty() && awake(EAR)) ask("groq", Request.Builder().url("http://10.0.2.2:8077/transcriptions").header("Authorization", "Bearer $gk").post(
             okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM).addFormDataPart("model", EAR).addFormDataPart("temperature", "0").addFormDataPart("file", "a.wav", wav.toRequestBody("audio/wav".toMediaType())).build()).build()) { rest[EAR] = System.currentTimeMillis() + if (it == 429) 60_000L else 10 * 60_000L }?.let { return@withContext it }
         val token = (if (hub()) Cloud.token() else null) ?: return@withContext null
         for (k in 0..1) { val n = (way + k) % 2; var code = 0

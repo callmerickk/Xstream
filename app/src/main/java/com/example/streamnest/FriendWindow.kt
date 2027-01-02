@@ -91,10 +91,10 @@ private fun loadWin(ctx: android.content.Context, june: Boolean): WinArt? = runC
         (if (june) listOf(R.drawable.fw_j_arm0, R.drawable.fw_j_arm1, R.drawable.fw_j_arm2) else listOf(R.drawable.fw_a_arm0, R.drawable.fw_a_arm1, R.drawable.fw_a_arm2)).map { pic(it) })
 }.getOrNull()
 
-private class WinBit(val kind: Int, val x: Float, val y: Float, val a: Float, val size: Float, val wait: Float, val life: Float) { var t = 0f }
+internal class WinBit(val kind: Int, val x: Float, val y: Float, val a: Float, val size: Float, val wait: Float, val life: Float) { var t = 0f }
 
 /** Everything that moves. Plain springs and hard stops, six small steps for each picture. */
-private class WinBody(val buzz: (Int) -> Unit) {
+internal class WinBody(val buzz: (Int) -> Unit) {
     var x = 0f; var y = 3f; var z = -1.5f; var a = 0f
     private var vx = 0f; private var vy = 0f; private var vz = 0f; private var va = 0f
     private var tx = 0f; private var ty = 3f; private var tz = -1f; private var ta = 0f; private var k = 90f; private var kz = 60f
@@ -225,7 +225,7 @@ internal fun FriendWindow(modifier: Modifier = Modifier, hide: androidx.compose.
     val vib = remember { runCatching { ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator }.getOrNull() }
     val touched = remember { mutableStateOf(false) }
     // It only buzzes when your own finger pushes the head against the edge.
-    val body = remember(june) { WinBody { ms -> if (touched.value) runCatching { if (android.os.Build.VERSION.SDK_INT >= 26) vib?.vibrate(android.os.VibrationEffect.createOneShot(ms.toLong(), 90)) } } }
+    val body = remember(june) { WinBody { ms -> if (touched.value) runCatching { if (android.os.Build.VERSION.SDK_INT >= 26) vib?.vibrate(android.os.VibrationEffect.createOneShot(ms.toLong(), 90)) } } }; SurfTest.win = body
     val tick = remember { mutableIntStateOf(0) }
     val go by rememberUpdatedState(onClick)
     val life = LocalLifecycleOwner.current
@@ -240,7 +240,7 @@ internal fun FriendWindow(modifier: Modifier = Modifier, hide: androidx.compose.
                 if (FriendRest.on.value) { FriendRest.on.first { !it }; last = 0L }
                 // Nothing moves: no drawing until the next blink.
                 if (body.calm && body.show != "blink") { val ms = (body.tillNext() * 1000).toLong().coerceIn(0L, 400L); if (ms > 40) { kotlinx.coroutines.withTimeoutOrNull(ms) { androidx.compose.runtime.snapshotFlow { touched.value || (hide != null && (hide.value > 0.5f) != body.quiet) || body.knock }.first { it } }; body.rest(ms / 1000f); last = 0L } }
-                withFrameNanos { t -> n++; if (small && n % 2 == 1) return@withFrameNanos; val d = if (last == 0L) 0.016f else ((t - last) / 1e9f).coerceIn(0f, 0.034f); last = t; body.frame(d); tick.intValue++ }
+                withFrameNanos { t -> n++; if (small && n % 2 == 1) return@withFrameNanos; val d = if (last == 0L) 0.016f else ((t - last) / 1e9f).coerceIn(0f, 0.034f); last = t; if (!SurfTest.freeze) body.frame(d); tick.intValue++ }
             }
         }
     }

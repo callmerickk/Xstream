@@ -195,6 +195,7 @@ fun DetailScreen(
         )
     }
     var actions by remember { mutableStateOf(false) }
+    LaunchedEffect(actions) { android.util.Log.i("SURFT", "detail actions=$actions") }
     // 0.9.82 (A2): when the page goes away (a player, another app, the screen turning) the lifted Play closes with it,
     // so it can't be left standing on the poster when you come back.
     val lifeA = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -557,7 +558,7 @@ fun DetailScreen(
                     if (r == null) onOpen(m) else { val at = PosterOrigin.rect
                         scope.launch { val id = vm.tmdbToImdb(r); if (id.isNullOrBlank()) Snack.show("This title isn't available to open yet") else { PosterOrigin.rect = at; PosterOrigin.at = System.currentTimeMillis(); onOpen(Meta(id = id, type = m.type, name = r.title, poster = r.poster)) } } }
                 },
-                playAt = { playRect.value = it },
+                playAt = { playRect.value = it; android.util.Log.i("SURFT", "playRect ${it.center.x.toInt()} ${it.center.y.toInt()}") },
                 light = { val st = prep; val playerUp by TrailerHold.on.collectAsStateWithLifecycle(); if (instantOn && !playerUp && st != null && st.key == playTarget.target.videoId) PrepDot(st, Modifier) { showPrepInfo = !showPrepInfo } },
                 note = prep?.takeIf { showPrepInfo && it.key == playTarget.target.videoId }?.let { Public.say(it.status) },
                 ratings = { if (isOn(texts["detailRatings"] ?: "yes") && ratings.size > 1) RatingsRow(ratings, meta.imdbRating) },

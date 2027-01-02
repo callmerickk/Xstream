@@ -250,11 +250,12 @@ object MusicPlayer {
 
     private fun item(t: LiveServer.Track): MediaItem = MediaItem.Builder().setMediaId(t.id)
         .setUri(when {
+            t.id.startsWith("yt:demo") -> "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4"
             t.id.startsWith("yt:") && t.format == "ytv" -> "ytmpd://track/${t.id.removePrefix("yt:")}"
             t.id.startsWith("yt:") -> "ytm://track/${t.id.removePrefix("yt:")}"
             else -> "xlive://track/${t.id}"
         })
-        .apply { if (t.format == "ytv") setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD) }
+        .apply { if (t.format == "ytv" && !t.id.startsWith("yt:demo")) setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD) }
         .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
             .setArtworkUri(itemArt(t)?.let(Uri::parse)).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()).build()
 
@@ -500,7 +501,7 @@ object MusicPlayer {
             id = cand; break
         }
         val wid = id ?: return
-        val vid = wid.removePrefix("yt:")
+        val vid = wid.removePrefix("yt:"); if (vid.startsWith("demo")) return
         warming = true
         scope.launch {
             try {

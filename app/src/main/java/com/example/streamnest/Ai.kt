@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
 data class AiProvider(val id: String, val label: String, val url: String, val model: String, val keyPage: String, val note: String, val jsonMode: Boolean)
 
 val AiProviders = listOf(
-    AiProvider("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b",
+    AiProvider("groq", "Groq", "http://10.0.2.2:8077/chat", "openai/gpt-oss-120b",
         "https://console.groq.com/keys", "Free, very fast. Recommended.", true),
     AiProvider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-2.5-flash",
         "https://aistudio.google.com/apikey", "Free tier from Google.", false),

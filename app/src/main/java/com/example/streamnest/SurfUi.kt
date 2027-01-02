@@ -311,6 +311,7 @@ fun SurfBar(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Unit
             transformOrigin = TransformOrigin(circle, 0.5f)
         },
     ) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { android.util.Log.i("SURFT", "barY ${it.positionInRoot().y + it.size.height / 2}") })
         val full = constraints.maxWidth.toFloat()
         val edge = maxOf(14f * d, (full - 480f * d) / 2f)   // wide phones and tablets: the bar stays in the middle
         val barW = full - 2 * edge

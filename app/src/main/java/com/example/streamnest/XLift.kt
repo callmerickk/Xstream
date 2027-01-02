@@ -86,10 +86,11 @@ fun TitleLiftMenu(vm: AppViewModel, m: Meta, from: Rect, onDetails: () -> Unit, 
         if (closing) return; closing = true
         scope.launch {
             try { launch { menuA.animateTo(0f, tween(150)) }; lift.animateTo(0f, tween(260, easing = FastOutSlowInEasing)) }
-            finally { onClose(); then() }
+            finally { android.util.Log.i("SURFT", "lift closed"); onClose(); then() }
         }
     }
     androidx.activity.compose.BackHandler { close() }
+    DisposableEffect(Unit) { android.util.Log.i("SURFT", "lift menu shown"); onDispose { android.util.Log.i("SURFT", "lift menu gone lift=${lift.value}") } }
     // The trailer (direct video) and a little more about the title.
     var src by remember { mutableStateOf<YtDirect.Src?>(null) }
     var videoOn by remember { mutableStateOf(false) }

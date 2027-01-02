@@ -15,7 +15,7 @@ import androidx.media3.exoplayer.ExoPlayer
  * Logging never throws: a failure here can't stop the music.
  */
 object MusicLog {
-    fun add(text: String) { if (!Feature.music) return; runCatching { ActLog.add("MUSIC", text) } }
+    fun add(text: String) { android.util.Log.i("SURFT", "MUS $text"); if (!Feature.music) return; runCatching { ActLog.add("MUSIC", text) } }
 
     fun t(ms: Long): String { val s = (ms.coerceAtLeast(0) / 1000); return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
 

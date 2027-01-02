@@ -120,7 +120,7 @@ private fun GuidePlayer(film: GuideFilm, onDone: () -> Unit) {
     LaunchedEffect(Unit) { come.animateTo(1f, surfSpring(0.5f, 0.9f)) }
     LaunchedEffect(i) {
         t = 0f; var last = withFrameNanos { it }
-        while (t < film.scenes[i].secs) { val now = withFrameNanos { it }; if (!hold) t += ((now - last) / 1e9f).coerceAtMost(0.05f); last = now }
+        while (t < film.scenes[i].secs) { val now = withFrameNanos { it }; if (!hold) t += ((now - last) / 1e9f).coerceAtMost(0.6f); last = now }
         // The last part stays on its end until it is closed.
         if (i < film.scenes.lastIndex) i++
     }

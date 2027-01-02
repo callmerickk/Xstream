@@ -83,7 +83,7 @@ fun ConnectScreens(onExit: (() -> Unit)?, onTogether: () -> Unit, onJoin: () -> 
     LaunchedEffect(Unit) { Cloud.user.first { it != null }; XcNames.load(ctx) }
     LaunchedEffect(life) { life.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { SocialXcStore.live() } }
     androidx.compose.runtime.CompositionLocalProvider(LocalJoin provides onJoin) { XconnectHome(
-        SocialXcStore,
+        DemoStore,
         onExit = onExit,
         onCall = { c -> callAgain(c, onTogether, onJoin) },
         rooms = { ConnectRooms(onTogether, onJoin) },

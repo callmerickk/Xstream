@@ -54,7 +54,7 @@ object Liquid {
     val tint = MutableStateFlow(Color(0xFF2A1450))
     /** "full" = real refraction allowed on this phone; else light glass only. */
     @Volatile private var full: Boolean? = null
-    fun real(ctx: android.content.Context): Boolean = full ?: (Build.VERSION.SDK_INT >= 33 && !MusicPerf.lightGlass(ctx)).also { full = it }
+    fun real(ctx: android.content.Context): Boolean = full ?: (false && Build.VERSION.SDK_INT >= 33 && !MusicPerf.lightGlass(ctx)).also { full = it }
 }
 
 /** What glass bends: a layer that records the content under the glass, and where that content sits on screen. */
