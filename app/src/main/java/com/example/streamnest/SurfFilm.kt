@@ -87,12 +87,12 @@ internal fun SurfFilmPage(d: SurfFilmData) {
     LaunchedEffect(wide, conf.orientation) {
         if (!wide && stood[2] == 1 && conf.screenHeightDp > conf.screenWidthDp) { kotlinx.coroutines.delay(90); page.list.scrollToItem(stood[0], stood[1]); stood[2] = 0 }
     }
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = page.list, contentPadding = PaddingValues(bottom = 60.dp)) {
-            // ── on the picture ──
-            item(key = "head") {
+    // Tablet look (lying): two panes. Left, fixed: the picture, the title, Play and its buttons. Right: everything else.
+    val twoPane = SurfWide.rail()
+    val paneW = with(den) { (page.wide * SurfWide.PANE).toDp() }
+    @Composable fun headBlock(inPane: Boolean) {
                 Column(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().height(hero - 34.dp).padding(start = 24.dp, end = 24.dp, bottom = 24.dp), Arrangement.Bottom, Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxWidth().then(if (inPane) Modifier else Modifier.height(hero - 34.dp)).padding(start = 24.dp, end = 24.dp, bottom = 24.dp), Arrangement.Bottom, if (inPane) Alignment.Start else Alignment.CenterHorizontally) {
                         val n = d.meta.name; val big = if (n.length > 30) 29.sp else if (n.length > 18) 36.sp else 45.sp
                         Text(n, fontSize = big, lineHeight = big * 1.0f, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.9).sp, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x99000000), androidx.compose.ui.geometry.Offset(0f, 3f), 26f)))
@@ -122,7 +122,12 @@ internal fun SurfFilmPage(d: SurfFilmData) {
                         }
                     }
                 }
-            }
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (twoPane) Box(Modifier.width(paneW).fillMaxHeight().padding(bottom = 28.dp), Alignment.BottomStart) { headBlock(true) }
+        LazyColumn(Modifier.fillMaxSize().then(if (twoPane) Modifier.padding(start = paneW).statusBarsPadding() else Modifier), state = page.list, contentPadding = PaddingValues(bottom = 60.dp)) {
+            // ── on the picture ──
+            if (!twoPane) item(key = "head") { headBlock(false) }
             item(key = "clip") {
                 AnimatedVisibility(d.clip != null, enter = expandVertically(surfSpring(0.46f, 0.78f)) + fadeIn(), exit = shrinkVertically(surfSpring(0.36f)) + fadeOut()) {
                     if (trailer != null && surface != null) SurfTrailerCard(trailer, surface)
@@ -183,6 +188,10 @@ internal fun SurfFilmPage(d: SurfFilmData) {
                         }
                     }
                     if (lines) items(d.episodes, key = { "e" + it.id }, contentType = { "ep" }) { ep -> Box(Modifier.animateItem(fadeOutSpec = null)) { d.episode(ep) } }
+                    else if (twoPane) {
+                        val pairs = d.episodes.chunked(2)
+                        items(pairs.size, key = { "ep2$it" }) { r -> Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).animateItem(fadeOutSpec = null), Arrangement.spacedBy(16.dp)) { pairs[r].forEach { d.card(it) } } }
+                    }
                     else item(key = "cards") {
                         // Starts at the one you go on with.
                         val at = d.episodes.indexOfFirst { it.id == d.nextId }.coerceAtLeast(0)
@@ -201,7 +210,7 @@ internal fun SurfFilmPage(d: SurfFilmData) {
                 }
                 else -> {
                     if (d.moreWhy.isNotBlank()) item(key = "why") { Text(d.moreWhy, Modifier.padding(start = 22.dp, bottom = 12.dp).animateItem(fadeOutSpec = null), fontSize = 13.sp, color = SurfSoft) }
-                    surfGrid(d.more, "m", d.onMore)
+                    surfGrid(d.more, "m", d.onMore, if (twoPane) 4 else SurfWide.gridCols.intValue)
                 }
             }
         }

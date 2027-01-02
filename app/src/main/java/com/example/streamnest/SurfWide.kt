@@ -50,6 +50,10 @@ object SurfWide {
     val PAGE = 720.dp
     /** Sheets and dialogs. */
     val SHEET = 560.dp
+    /** The film page's fixed left pane (part of the page's width). */
+    const val PANE = 0.42f
+    /** Posters in a grid: 3 on the phone, 4 upright, 6 lying (set by the app's frame, read by the lists). */
+    val gridCols = androidx.compose.runtime.mutableIntStateOf(3)
     /** The side bar: 72 dp wide, floating 16 dp from the edge; pages keep this much free on the left. */
     val RAIL = 72.dp
     val RAIL_SPACE = 72.dp + 16.dp + 8.dp

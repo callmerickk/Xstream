@@ -394,12 +394,12 @@ private fun Modifier.surfShine(): Modifier = composed {
 }
 
 /** Three pictures in a line, as lines of a list. */
-internal fun androidx.compose.foundation.lazy.LazyListScope.surfGrid(list: List<Meta>, k: String, onOpen: (Meta) -> Unit) {
-    val lines = list.distinctBy { it.type + it.id }.chunked(3)
+internal fun androidx.compose.foundation.lazy.LazyListScope.surfGrid(list: List<Meta>, k: String, onOpen: (Meta) -> Unit, cols: Int = SurfWide.gridCols.intValue) {
+    val lines = list.distinctBy { it.type + it.id }.chunked(cols)
     itemsIndexed(lines, key = { i, l -> "$k$i${l.first().id}" }, contentType = { _, _ -> "g" }) { _, l ->
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             l.forEachIndexed { k, m -> SurfPoster(m, Modifier.weight(1f).rises(k * 60), onOpen = onOpen) }
-            repeat(3 - l.size) { Spacer(Modifier.weight(1f)) }
+            repeat(cols - l.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }

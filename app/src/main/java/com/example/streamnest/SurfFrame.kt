@@ -272,22 +272,27 @@ internal fun AnimatedVisibilityScope.SurfFilmFrame(m: Meta, born: Boolean, gone:
             if (!still) shape = SurfWindow(window(), lerp(24f * den, if (pull.value > 0f) 34f * den else 0f, p))
         }) {
             SurfRoom(light)
-            // The picture: the same one that was tapped, growing to the top of the page.
+            // The picture: the same one that was tapped, growing to the top of the page. Tablet look (lying): it flies into
+            // the left pane and stays there while the right pane scrolls.
+            val twoPane = SurfWide.rail()
             Box(Modifier.layout { me, _ ->
-                val r = window(); val hh = lerp(from.height, hero * (r.width / w), v.coerceAtMost(1.03f))
-                val pl = me.measure(Constraints.fixed(r.width.roundToInt().coerceAtLeast(1), hh.roundToInt().coerceAtLeast(1)))
-                layout(w.roundToInt(), h.roundToInt()) { pl.place(r.left.roundToInt(), r.top.roundToInt()) }
+                val r = window(); val p = v.coerceAtMost(1.03f)
+                val ww = if (twoPane) lerp(from.width, r.width * SurfWide.PANE, p) else r.width
+                val hh = lerp(from.height, if (twoPane) r.height else hero * (r.width / w), p)
+                val pl = me.measure(Constraints.fixed(ww.roundToInt().coerceAtLeast(1), hh.roundToInt().coerceAtLeast(1)))
+                layout(w.roundToInt(), h.roundToInt()) { pl.place((if (twoPane) lerp(from.left, r.left, p) else r.left).roundToInt(), r.top.roundToInt()) }
             }.graphicsLayer {
-                val y = if (list.firstVisibleItemIndex > 0) 900f * den else list.firstVisibleItemScrollOffset.toFloat()
+                val y = if (twoPane) 0f else if (list.firstVisibleItemIndex > 0) 900f * den else list.firstVisibleItemScrollOffset.toFloat()
                 translationY = -y; alpha = if (y > size.height) 0f else 1f
-                shape = SurfCurve(v.coerceIn(0f, 1f)); clip = true
+                shape = if (twoPane) androidx.compose.foundation.shape.RoundedCornerShape(lerp(24f * den, 0f, v.coerceIn(0f, 1f))) else SurfCurve(v.coerceIn(0f, 1f)); clip = true
             }) {
-                Box(Modifier.fillMaxSize().graphicsLayer { translationY = (if (list.firstVisibleItemIndex > 0) 0 else list.firstVisibleItemScrollOffset) * 0.34f }) {
+                Box(Modifier.fillMaxSize().graphicsLayer { translationY = if (twoPane) 0f else (if (list.firstVisibleItemIndex > 0) 0 else list.firstVisibleItemScrollOffset) * 0.34f }) {
                     SurfArt(m, Modifier.fillMaxSize())
                     SurfArt(m, Modifier.fillMaxSize(), big = true)
                 }
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((v - 0.35f) / 0.5f).coerceIn(0f, 1f) }.drawBehind {
                     drawRect(Brush.verticalGradient(0f to Color(0x59000000), 0.16f to Color.Transparent, 0.46f to Color.Transparent, 0.78f to Color(0xC206070A), 1f to Color(0xF206070A)))
+                    if (twoPane) return@drawBehind
                     // A fine light along the curve.
                     val deep = 62f * den; val e = androidx.compose.ui.graphics.Path(); e.moveTo(0f, size.height - deep); e.quadraticBezierTo(size.width / 2, size.height + deep, size.width, size.height - deep)
                     drawPath(e, Brush.horizontalGradient(listOf(Color(0x59FFFFFF), Color(0x1FFFFFFF), Color(0x59FFFFFF))), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))

@@ -475,6 +475,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 if (surf) {
                     LaunchedEffect(tab) { surfPanels?.close() }
                     // Tablet look: the bar stands upright at the left from 840 dp on (SurfWide).
+                    val wideSize = SurfWide.size(); SideEffect { SurfWide.gridCols.intValue = when (wideSize) { 2 -> 6; 1 -> 4; else -> 3 } }
                     if (SurfWide.rail()) {
                         SurfRail(vm, tab, capsuleAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.CenterStart).tourTarget("nav"))
                         SurfWideSectionTabs(tab, Modifier.align(Alignment.BottomCenter).padding(start = SurfWide.RAIL_SPACE, bottom = 20.dp))
