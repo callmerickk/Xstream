@@ -110,7 +110,8 @@ fun SurfRail(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Uni
                     move = { y -> scope.launch { f.snapTo(y) } }, done = { i -> choose(i) })
             }) {
             // the selector
-            if (!me) Box(Modifier.padding(start = 8.dp, top = 8.dp).size(56.dp).graphicsLayer { translationY = f.value * step.toPx() }.clip(RoundedCornerShape(28.dp)).background(Color.White))
+            // no selector on a page that is not on the bar (Library): a white pill with no icon would show
+            if (!me && at >= 0) Box(Modifier.padding(start = 8.dp, top = 8.dp).size(56.dp).graphicsLayer { translationY = f.value * step.toPx() }.clip(RoundedCornerShape(28.dp)).background(Color.White))
             Column(Modifier.padding(top = 8.dp)) {
                 main.forEachIndexed { i, t ->
                     val on = !me && i == at
