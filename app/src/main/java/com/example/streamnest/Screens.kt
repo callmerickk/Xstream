@@ -393,13 +393,13 @@ fun App(vm: AppViewModel = viewModel()) {
             is Screen.Collection -> key(top) {
                 keep(top) { GlassSheet { Box(Modifier.fillMaxSize().background(Bg)) { CollectionScreen(vm, top.collectionId, top.folderId, onBack = pop, onOpen = open) } } }
             }
-            is Screen.Together -> if (surfAll) key(top) { keep(top) { SurfTogether(vm, onBack = pop, onOpen = open, onPlayRoom = playRoom, startItem = top.item) } } else key(top) {
+            is Screen.Together -> if (surfAll) key(top) { keep(top) { SurfMiddle(Bg) { SurfTogether(vm, onBack = pop, onOpen = open, onPlayRoom = playRoom, startItem = top.item) } } } else key(top) {
                 WatchTogetherPage(vm, onBack = pop, onOpen = open, startChat = top.chat, startItem = top.item, onPlayRoom = playRoom)
             }
             Screen.Library -> key(top) { keep(top) { GlassSheet { LibraryPage(vm, onBack = pop, onOpen = open, onPlay = { stack.add(it) }) } } }
-            Screen.Downloads -> key(top) { keep(top) { SurfDownloads(vm, onBack = pop, onPlay = { stack.add(it) }) } }
-            is Screen.Watchlist -> if (surfAll) key(top) { keep(top) { if (top.calendar) SurfCalendar(vm, pop, open) else SurfMyList(vm, pop, open) } } else key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
-            Screen.Notes -> key(top) { keep(top) { GlassSheet { NotificationsPage(onBack = pop, onTogether = { stack.add(Screen.Together()) }, onOpen = open) } } }
+            Screen.Downloads -> key(top) { keep(top) { SurfMiddle(Bg) { SurfDownloads(vm, onBack = pop, onPlay = { stack.add(it) }) } } }
+            is Screen.Watchlist -> if (surfAll) key(top) { keep(top) { if (top.calendar) SurfMiddle(Bg) { SurfCalendar(vm, pop, open) } else SurfMyList(vm, pop, open) } } else key(top) { GlassSheet { WatchlistPage(vm, onBack = pop, onOpen = open, startCalendar = top.calendar) } }
+            Screen.Notes -> key(top) { keep(top) { GlassSheet { if (SurfWide.size() > 0) Box(Modifier.fillMaxSize().background(Bg)); SurfMiddle { NotificationsPage(onBack = pop, onTogether = { stack.add(Screen.Together()) }, onOpen = open) } } } }
             null -> places.SaveableStateProvider("tabs") {
             // 0.9.25 Liquid glass: the tab pages are recorded once, and the bar and the Island bend them.
             val liquid = Liquid.on(texts)
@@ -475,7 +475,7 @@ fun App(vm: AppViewModel = viewModel()) {
                 if (surf) {
                     LaunchedEffect(tab) { surfPanels?.close() }
                     // Tablet look: the bar stands upright at the left from 840 dp on (SurfWide).
-                    val wideSize = SurfWide.size(); SideEffect { SurfWide.gridCols.intValue = when (wideSize) { 2 -> 6; 1 -> 4; else -> 3 } }
+                    val wideSize = SurfWide.size(); val weakCtx = androidx.compose.ui.platform.LocalContext.current; val weakOne = remember { SurfWide.weak(weakCtx) }; SideEffect { SurfWide.weakNow = weakOne && wideSize > 0; SurfWide.gridCols.intValue = when (wideSize) { 2 -> 6; 1 -> 4; else -> 3 } }
                     if (SurfWide.rail()) {
                         SurfRail(vm, tab, capsuleAnim, onTab = onNavTab, modifier = Modifier.align(Alignment.CenterStart).tourTarget("nav"))
                         SurfWideSectionTabs(tab, Modifier.align(Alignment.BottomStart).padding(start = SurfWide.RAIL_SPACE + 16.dp, bottom = 20.dp))

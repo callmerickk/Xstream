@@ -116,7 +116,7 @@ internal fun MusicSheet(
         .then(if (open) Modifier.clickable(remember { MutableInteractionSource() }, null) { close() } else Modifier))
     Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
         Column(
-            Modifier.fillMaxWidth()
+            Modifier.then(if (glass) SurfWide.sheet() else Modifier).fillMaxWidth()
                 .then(if (!glass) Modifier.fillMaxHeight() else if (fraction != null) Modifier.fillMaxHeight(fraction) else Modifier.heightIn(max = tall))
                 .onSizeChanged { m.h = it.height.toFloat().coerceAtLeast(1f) }
                 .graphicsLayer { translationY = m.y * size.height }

@@ -91,7 +91,7 @@ internal fun Modifier.surfTap(m: Meta, onOpen: () -> Unit): Modifier = composed 
 /** A row leans a little while it runs, as if the pictures had weight. */
 @Composable
 private fun SurfLane(state: LazyListState = rememberLazyListState(), gap: Dp = 12.dp, start: Dp = 18.dp, content: androidx.compose.foundation.lazy.LazyListScope.(State<Float>) -> Unit) {
-    val lean = rememberRowLean(state)
+    val lean = if (SurfWide.weakNow) remember { mutableFloatStateOf(0f) } else rememberRowLean(state)   // weak tablets: no lean
     LazyRow(state = state, contentPadding = PaddingValues(start = start, end = 18.dp), horizontalArrangement = Arrangement.spacedBy(gap)) { content(lean) }
 }
 
@@ -253,7 +253,7 @@ private fun SurfStage(vm: AppViewModel, m: Meta, inList: Boolean, modifier: Modi
 
 /** The fan: x, y, turn, size, seen. */
 private val FanFront = floatArrayOf(0f, 0f, 0f, 1f, 1f); private val FanRight = floatArrayOf(34f, 5f, 5f, 0.92f, 1f); private val FanLeft = floatArrayOf(-34f, 5f, -5f, 0.92f, 1f); private val FanGone = floatArrayOf(0f, 4f, 0f, 0.86f, 0f)
-private fun fanAt(i: Int, stage: Boolean = false) = if (stage) when (i) { 0 -> FanFront; 1 -> FanRight2; -1 -> FanLeft2; 2 -> FanRight3; -2 -> FanLeft3; 3 -> FanRight4; -3 -> FanLeft4; else -> FanGone }
+private fun fanAt(i: Int, stage: Boolean = false) = if (stage) when (if (SurfWide.weakNow && (i >= 3 || i <= -3)) 99 else i) { 0 -> FanFront; 1 -> FanRight2; -1 -> FanLeft2; 2 -> FanRight3; -2 -> FanLeft3; 3 -> FanRight4; -3 -> FanLeft4; else -> FanGone }
     else when (i) { 0 -> FanFront; 1 -> FanRight; -1 -> FanLeft; else -> FanGone }
 /** The fan on a tablet's stage: 7 cards, wider apart. */
 private val FanRight2 = floatArrayOf(70f, 8f, 6f, 0.92f, 1f); private val FanLeft2 = floatArrayOf(-70f, 8f, -6f, 0.92f, 1f)

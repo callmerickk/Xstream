@@ -60,6 +60,19 @@ fun SettingsHost(vm: AppViewModel, start: String = "root", onClose: () -> Unit) 
     // 0.9.81: coming back from a page finds Settings scrolled where it was.
     val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val depth = pages.size; val name = pages.last()
+    // Tablet look (lying): the groups stay on the left, the open page on the right.
+    if (SurfWide.rail() && pages.first() == "root") {
+        Row(Modifier.fillMaxSize().background(Bg)) {
+            Box(Modifier.width(400.dp).fillMaxHeight()) { SettingsRootPage(vm, onClose, { while (pages.size > 1) pages.removeAt(pages.lastIndex); pages.add(it) }, query, { query = it }) }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0x1FFFFFFF)))
+            Box(Modifier.weight(1f).fillMaxHeight(), Alignment.TopCenter) {
+                if (depth > 1) Box(Modifier.fillMaxHeight().widthIn(max = SurfWide.PAGE)) {
+                    key("$depth:$name") { PageKeep(places, "$depth:$name", { pages.size >= depth && pages[depth - 1] == name }) { SettingsPage(vm, pages, devUnlocked, { devUnlocked = it }, query, { query = it }, back, open, onClose) } }
+                } else Text("Pick a group on the left", Modifier.align(Alignment.Center), fontSize = 16.sp, color = Color(0x99FFFFFF))
+            }
+        }
+        return
+    }
     key("$depth:$name") { PageKeep(places, "$depth:$name", { pages.size >= depth && pages[depth - 1] == name }) { SettingsPage(vm, pages, devUnlocked, { devUnlocked = it }, query, { query = it }, back, open, onClose) } }
 }
 

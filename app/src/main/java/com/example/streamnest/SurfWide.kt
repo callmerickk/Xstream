@@ -57,6 +57,10 @@ object SurfWide {
     /** The side bar: 72 dp wide, floating 16 dp from the edge; pages keep this much free on the left. */
     val RAIL = 72.dp
     val RAIL_SPACE = 72.dp + 16.dp + 8.dp
+    /** Set once by the app's frame: a weak tablet (4 GB and less) gets 5 cards in the fan and no lean in the rows. */
+    @Volatile var weakNow = false
+    /** Sheets and dialogs on a tablet: in the middle, at most [SHEET] wide; on the phone nothing changes. */
+    @Composable fun sheet(): Modifier = if (size() > 0) Modifier.widthIn(max = SHEET) else Modifier
     /** Phones stay upright; a tablet (smallest side 600 dp and more, Surf UI) turns freely. */
     fun upright(ctx: android.content.Context): Int =
         if (Surf.EVERYONE && ctx.resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -162,4 +166,11 @@ fun SurfWideMini(tab: Int, modifier: Modifier = Modifier) {
             Box(Modifier.size(52.dp).clip(CircleShape).background(Color.White).clickable { MusicPlayer.toggle() }, Alignment.Center) { SurfPlayMark(now.playing, 26.dp, Color.Black) }
         }
     }
+}
+
+/** A page that is not made for width (Downloads, Calendar, Watch together, ...): on a tablet it sits in the middle, at most 720 dp wide. */
+@Composable
+fun SurfMiddle(bg: Color = Color.Transparent, content: @Composable () -> Unit) {
+    if (SurfWide.size() == 0) { content(); return }
+    Box(Modifier.fillMaxSize().background(bg), Alignment.TopCenter) { Box(Modifier.fillMaxHeight().widthIn(max = SurfWide.PAGE)) { content() } }
 }
