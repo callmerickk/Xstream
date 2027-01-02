@@ -247,7 +247,7 @@ internal fun FriendWindow(modifier: Modifier = Modifier, hide: androidx.compose.
     val mine = remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null, androidx.compose.runtime.neverEqualPolicy()) }
     // Asked when it is needed: the window moves and shrinks with the bar.
     androidx.compose.runtime.DisposableEffect(Unit) { val f: () -> Unit = { mine.value?.takeIf { it.isAttached }?.let { FriendSpot.at = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)) } }; FriendSpot.look = f; onDispose { if (FriendSpot.look === f) FriendSpot.look = {} } }
-    Box(modifier.size(118.dp).graphicsLayer { alpha = if (gone) 0f else 1f }.onGloballyPositioned { mine.value = it }
+    Box(modifier.size(if (SurfWide.size() > 0) 150.dp else 118.dp).graphicsLayer { alpha = if (gone) 0f else 1f }.onGloballyPositioned { mine.value = it }
         .semantics { contentDescription = "Talk to ${if (june) "June" else "Aiden"}"; onClick { FriendSpot.look(); go(); true } }
         .pointerInput(Unit) { detectTapGestures { FriendSpot.look(); go() } }
         .pointerInput(body) {

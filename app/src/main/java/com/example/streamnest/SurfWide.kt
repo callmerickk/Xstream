@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -119,7 +120,7 @@ fun SurfRail(vm: AppViewModel, tab: Int, hide: State<Float>, onTab: (Int) -> Uni
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectVerticalSlide(stepPx: Float, top: Float, count: Int, move: (Float) -> Unit, done: (Int) -> Unit) {
     var y = 0f
     fun place() = (y - top) / stepPx - 0.5f
-    androidx.compose.foundation.gestures.detectVerticalDragGestures(
+    detectVerticalDragGestures(
         onDragStart = { o -> y = o.y; move(place().coerceIn(0f, count - 1f)) },
         onDragEnd = { done(Math.round(place()).coerceIn(0, count - 1)) },
         onDragCancel = { done(Math.round(place()).coerceIn(0, count - 1)) },
