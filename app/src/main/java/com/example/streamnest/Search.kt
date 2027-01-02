@@ -851,12 +851,12 @@ fun PremiumSearch(vm: AppViewModel, initial: String, onOpen: (Meta) -> Unit) {
                     if (surfOn) {
                         if (mood >= 0) {
                             item(key = "moodHead") { SurfHead(SurfMoods[mood].name, "${moodList.size} for you", action = "Other mood") { mood = -1 } }
-                            surfGrid(moodList, "md", onOpen)
+                            surfGrid(moodList, "md", onOpen = onOpen)
                             return@LazyColumn
                         }
                         if (pool.isNotEmpty()) item(key = "spin") { SurfSpin(vm, pool, onLight = { spun = it }, onOpen = onOpen) }
                         item(key = "moods") { SurfHead("What's the mood?"); SurfMoodTiles { mood = it } }
-                        if (pool.isNotEmpty()) { item(key = "forYou") { SurfHead("Something for you", if (built != null) DiscoverPool.because?.let { "Because you watched $it" } else null) }; surfGrid(pool, "d", onOpen) }
+                        if (pool.isNotEmpty()) { item(key = "forYou") { SurfHead("Something for you", if (built != null) DiscoverPool.because?.let { "Because you watched $it" } else null) }; surfGrid(pool, "d", onOpen = onOpen) }
                         return@LazyColumn
                     }
                     if (pool.isNotEmpty()) item(key = "discoverHead") {

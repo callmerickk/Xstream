@@ -531,9 +531,9 @@ private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: Str
     if (cols > 1 && !small) {
         val grid = remember(rows, cols) {
             val out = mutableListOf<Any>(); var run = mutableListOf<Block.One>()
-            fun flush() { if (run.isNotEmpty()) { run.chunked(cols).forEach { out += it }; run = mutableListOf() } }
-            rows.forEach { b -> if (b is Block.One && b.v.kind == XpKind.VIDEO) run += b else { flush(); out += b } }
-            flush(); out
+            fun flush() { if (run.isNotEmpty()) { run.chunked(cols).forEach { out.add(it) }; run = mutableListOf() } }
+            rows.forEach { b -> if (b is Block.One && b.v.kind == XpKind.VIDEO) run += b else { flush(); out.add(b) } }
+            flush(); out.toList()
         }
         LazyColumn(Modifier.fillMaxSize(), state = f.list, contentPadding = PaddingValues(bottom = 190.dp)) {
             if (header != null) item(key = "header") { header() }

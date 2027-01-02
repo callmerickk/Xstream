@@ -345,7 +345,7 @@ internal fun SurfHome(
             }
             if (filter == "list") {
                 if (myList.isEmpty()) item(key = "none") { Text("Nothing here yet. Tap + on a film to keep it.", Modifier.padding(horizontal = 18.dp, vertical = 40.dp), fontSize = 15.sp, color = SurfSoft) }
-                else { item(key = "lt") { Box(Modifier.rises()) { SurfHead("My list", "${myList.size} titles") } }; surfGrid(myList, "l", onOpen) }
+                else { item(key = "lt") { Box(Modifier.rises()) { SurfHead("My list", "${myList.size} titles") } }; surfGrid(myList, "l", onOpen = onOpen) }
                 return@LazyColumn
             }
             if (rows.isEmpty() && deck.isEmpty()) item(key = "empty") {
