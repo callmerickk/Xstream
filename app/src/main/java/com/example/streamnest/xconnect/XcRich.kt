@@ -25,6 +25,27 @@ object XcRich {
     /** Width ÷ height of a photo that stays 24 hours; null for any other message. */
     fun photoOf(t: String): Float? = mark(t)?.takeIf { it.startsWith("p:") }?.drop(2)?.split('x')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 && it.all { n -> n > 0 } }?.let { it[0].toFloat() / it[1] }
     const val PHOTO_MS = 24 * 3_600_000L
+    /** 0.9.83 (C2): any file for 24 hours. The locked pieces are on the hub; the key to open them is only in this message.
+     *  <mark>f:<id>:<key>:<size>:<until><mark>📎 <name> · <size>   (an older app shows the name and size)
+     *  0.9.84 (review): <until> is the hub's own end time (ms), so a forwarded file still counts down from when it was sent. */
+    class FileRef(val id: String, val key: String, val size: Long, val name: String, val until: Long = 0L) {
+        /** When the hub deletes it: its own time, or (older marks) 24 hours after the message. */
+        fun endsAt(messageAt: Long) = if (until > 0) until else messageAt + PHOTO_MS
+    }
+    private val fileId = Regex("""[A-Za-z0-9_-]{32}"""); private val fileKey = Regex("""[A-Za-z0-9_-]{43,60}""")
+    fun file(id: String, key: String, size: Long, name: String, until: Long) = "${M}f:$id:$key:$size:$until$M📎 ${line(name, 120)} · ${sizeLabel(size)}"
+    fun fileOf(t: String): FileRef? = mark(t)?.takeIf { it.startsWith("f:") }?.split(':')?.takeIf { (it.size == 4 || it.size == 5) && fileId.matches(it[1]) && fileKey.matches(it[2]) }?.let { p ->
+        val size = p[3].toLongOrNull()?.takeIf { it > 0 } ?: return null
+        val until = p.getOrNull(4)?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+        FileRef(p[1], p[2], size, after(t).lines().first().removePrefix("📎 ").substringBeforeLast(" · ").ifBlank { "File" }, until)
+    }
+    fun sizeLabel(n: Long): String = when {
+        n >= 1_000_000_000 -> "%.1f GB".format(n / 1e9)
+        n >= 10_000_000 -> "${n / 1_000_000} MB"
+        n >= 1_000_000 -> "%.1f MB".format(n / 1e6)
+        n >= 1_000 -> "${n / 1_000} KB"
+        else -> "$n bytes"
+    }
 
     // 0.9.76: a song, a film and a poll. Read from the words themselves, so an older app shows all of it (and can vote: the
     // votes are the reactions 1️⃣ 2️⃣ 3️⃣ 4️⃣ on the message).
@@ -44,7 +65,7 @@ object XcRich {
     /** Not plain words: nothing to copy or edit. */
     fun special(t: String) = mark(t) != null
     /** One line for the chat list, a quote or a notification. */
-    fun short(t: String): String = songOf(t)?.let { "🎵 ${it.title}" } ?: filmOf(t)?.let { "🎬 ${it.title}" } ?: pollOf(t)?.let { "📊 ${it.ask}" } ?: plain(t)
+    fun short(t: String): String = songOf(t)?.let { "🎵 ${it.title}" } ?: filmOf(t)?.let { "🎬 ${it.title}" } ?: pollOf(t)?.let { "📊 ${it.ask}" } ?: fileOf(t)?.let { "📎 ${it.name}" } ?: plain(t)
 
     private fun mark(t: String): String? = if (t.length > 3 && t[0] == M) t.indexOf(M, 1).takeIf { it > 0 }?.let { t.substring(1, it) } else null
 

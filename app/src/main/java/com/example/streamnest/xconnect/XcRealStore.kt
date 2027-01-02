@@ -202,10 +202,12 @@ class XcRealStore(
         flowFor(chatId).update { l ->
             l.map { m ->
                 if (m.id != messageId) return@map m
+                // 0.9.83 (C8): several kinds per person, each once; "e" carries all of mine ("❤️ 👍").
                 val had = m.reactions[emoji]?.contains(XcStore.ME) == true
-                val cleared = m.reactions.mapValues { (_, who) -> who - XcStore.ME }.filterValues { it.isNotEmpty() }
-                now = if (had) "" else emoji
-                m.copy(reactions = if (had) cleared else cleared + (emoji to ((cleared[emoji] ?: emptyList()) + XcStore.ME)))
+                val who = m.reactions[emoji].orEmpty()
+                val next = (m.reactions + (emoji to (if (had) who - XcStore.ME else who + XcStore.ME))).filterValues { it.isNotEmpty() }
+                now = next.filterValues { XcStore.ME in it }.keys.joinToString(" ")
+                m.copy(reactions = next)
             }
         }
         save()
@@ -283,7 +285,9 @@ class XcRealStore(
                 val target = j.str("target") ?: return; val emoji = j.str("e").orEmpty(); val who = e.from
                 editMsg(chatId, target) { m ->
                     val cleared = m.reactions.mapValues { (_, w) -> w - who }.filterValues { it.isNotEmpty() }
-                    m.copy(reactions = if (emoji.isEmpty()) cleared else cleared + (emoji to ((cleared[emoji] ?: emptyList()) + who)))
+                    // 0.9.83 (C8): older apps send one emoji, newer ones all of theirs ("❤️ 👍").
+                    val kinds = emoji.split(' ').filter { it.isNotBlank() }.distinct()
+                    m.copy(reactions = kinds.fold(cleared) { r, k -> r + (k to ((r[k] ?: emptyList()) + who)) })
                 }
             }
             "msg" -> {

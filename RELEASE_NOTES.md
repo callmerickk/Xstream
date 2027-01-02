@@ -1,3 +1,17 @@
+Xstream 0.9.86
+
+• Xconnect: a call keeps ringing until you answer, decline, or it's missed. Also with your own ringtone, and also with the screen off.
+• A locked phone shows the call on the lock screen and vibrates, also when Xconnect was open before it was locked.
+• When the app starts, one page shows what calls and messages still need on this phone, each with a small film. Allow opens the right Android page.
+• Reply to a message and the keyboard opens at once.
+• Hold a message: Reply, Copy, Forward, Select and More. Choose several, then copy, forward, star or delete them together, in the order they were written.
+• Choose several chats too: hold one, tap Select, and pin, mute, mark as read, archive or delete them together.
+• Pin a message at the top of the chat, add more than one reaction, see when a message was edited, and pick a colour for your bubbles.
+• Big files go through Xconnect's own server and stay 24 hours. The card shows the time left, and sending resumes after a break.
+• Your profile picture: Xconnect's own, a GIF, a link or a photo from your phone.
+• Recent photos right in the attach sheet, and a new call screen.
+• Your friends see you online only while Xconnect is open, and it uses less battery.
+
 Xstream 0.9.85
 
 • Films start faster: the first good stream that answers plays at once, in its smallest size, and climbs in a moment.

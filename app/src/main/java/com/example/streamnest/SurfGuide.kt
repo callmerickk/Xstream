@@ -65,7 +65,7 @@ class GuideScene(val title: String, val words: String, val secs: Float, val draw
 class GuideFilm(val version: Int, val scenes: List<GuideScene>)
 
 object GuideFilms {
-    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141), GuideFilm(142, film142), GuideFilm(143, film143), GuideFilm(144, film144))
+    val all = listOf(GuideFilm(139, film139), GuideFilm(140, film140), GuideFilm(141, film141), GuideFilm(142, film142), GuideFilm(143, film143), GuideFilm(144, film144), GuideFilm(148, film148))
     var show by mutableStateOf(false); private set
     private fun sp(ctx: Context) = ctx.getSharedPreferences("guideFilm", Context.MODE_PRIVATE)
     fun due(ctx: Context) = all.maxOf { it.version }.let { it <= BuildConfig.VERSION_CODE && sp(ctx).getInt("seen", 0) < it }
@@ -83,11 +83,32 @@ fun GuideGate(ready: Boolean) {
     if (on || GuideFilms.show) GuidePlayer(GuideFilms.all.maxBy { it.version }) { GuideFilms.done(ctx); due = false; on = false }
 }
 
+/** The pictures the films draw with (the apps' logos, then the friends). */
+@Composable
+internal fun guideLogos(): List<ImageBitmap?> { val ctx = LocalContext.current; return remember { FamApp.entries.map { a -> runCatching { androidx.core.content.ContextCompat.getDrawable(ctx, AppIcons.pictures.first { it.id == a.own }.res)?.toBitmap(256, 256)?.asImageBitmap() }.getOrNull() } + listOf(R.drawable.friend_a_face, R.drawable.friend_j_face, R.drawable.fw_a_grin, R.drawable.fw_a_body, R.drawable.fw_a_arm1).map { r -> runCatching { android.graphics.BitmapFactory.decodeResource(ctx.resources, r, android.graphics.BitmapFactory.Options().apply { inScaled = false }).asImageBitmap() }.getOrNull() } } }
+
+/** 0.9.86: one part of a film, looping in a small phone (the permission page). [playing] false = it stands still.
+ *  With Android's animations off it shows one still picture, taken near the end. */
+@Composable
+fun GuideLoop(scene: GuideScene, playing: Boolean, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val words = rememberTextMeasurer(cacheSize = 32); val logos = guideLogos()
+    val still = remember { runCatching { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false) }
+    var t by remember(scene) { mutableFloatStateOf(if (still) scene.secs * 0.82f else 0f) }
+    LaunchedEffect(scene, playing, still) {
+        if (!playing || still) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        // real time, also on a slow phone that draws few frames (at most a quarter second per frame)
+        while (true) { val now = withFrameNanos { it }; t += ((now - last) / 1e9f).coerceAtMost(0.25f); if (t >= scene.secs) t = 0f; last = now }
+    }
+    Canvas(modifier.aspectRatio(0.5f).semantics { contentDescription = "${scene.title}. ${scene.words}" }) { phone(words, logos) { scene.draw(this, t) } }
+}
+
 @Composable
 private fun GuidePlayer(film: GuideFilm, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val words = rememberTextMeasurer(cacheSize = 64)
-    val logos = remember { FamApp.entries.map { a -> runCatching { androidx.core.content.ContextCompat.getDrawable(ctx, AppIcons.pictures.first { it.id == a.own }.res)?.toBitmap(256, 256)?.asImageBitmap() }.getOrNull() } + listOf(R.drawable.friend_a_face, R.drawable.friend_j_face, R.drawable.fw_a_grin, R.drawable.fw_a_body, R.drawable.fw_a_arm1).map { r -> runCatching { android.graphics.BitmapFactory.decodeResource(ctx.resources, r, android.graphics.BitmapFactory.Options().apply { inScaled = false }).asImageBitmap() }.getOrNull() } }
+    val logos = guideLogos()
     var i by remember { mutableIntStateOf(0) }
     var t by remember { mutableFloatStateOf(0f) }
     var hold by remember { mutableStateOf(false) }

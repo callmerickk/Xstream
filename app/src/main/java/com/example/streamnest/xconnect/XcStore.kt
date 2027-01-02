@@ -54,6 +54,10 @@ data class XcMessage(
     val viewOnce: Boolean = false,
     /** 0.9.49: changed after it was sent. */
     val edited: Boolean = false,
+    /** 0.9.83 (C7): when it was changed (0 = not known). */
+    val editedAt: Long = 0L,
+    /** 0.9.83 (C9): pinned on top of the chat, when; 0 = not. */
+    val pinnedAt: Long = 0L,
     /** 0.9.41: stays the same when a sent message gets its cloud id, so its bubble isn't drawn as a new one. */
     val key: String = id,
 ) {
@@ -130,7 +134,13 @@ interface XcStore {
     fun togglePin(chatId: String) {}
     fun toggleArchive(chatId: String) {}
     fun toggleMute(chatId: String) {}
+    /** 0.9.84 (C): choose several chats in the list. */
+    fun markRead(chatId: String) {}
+    /** Deletes chats on this phone only (friends keep theirs; a new message brings a chat back). */
+    fun deleteChats(ids: List<String>) {}
     fun toggleStar(chatId: String, messageId: String) {}
+    /** 0.9.83 (C9): pin a message on top of the chat (also kept on this phone, XcPins). */
+    fun pin(chatId: String, messageId: String, on: Boolean) {}
     /** Hides the message on this phone only. */
     fun deleteForMe(chatId: String, messageId: String) {}
     /** 0.9.49: your own messages can be changed or taken back for everyone in the chat. */
@@ -241,9 +251,10 @@ object FakeXcStore : XcStore {
         flowFor(chatId).update { l ->
             l.map { m ->
                 if (m.id != messageId) return@map m
+                // 0.9.83 (C8): several kinds per person, each once; a second tap takes only that kind back.
                 val had = m.reactions[emoji]?.contains(XcStore.ME) == true
-                val cleared = m.reactions.mapValues { (_, who) -> who - XcStore.ME }.filterValues { it.isNotEmpty() }
-                m.copy(reactions = if (had) cleared else cleared + (emoji to ((cleared[emoji] ?: emptyList()) + XcStore.ME)))
+                val who = m.reactions[emoji].orEmpty()
+                m.copy(reactions = (m.reactions + (emoji to (if (had) who - XcStore.ME else who + XcStore.ME))).filterValues { it.isNotEmpty() })
             }
         }
     }

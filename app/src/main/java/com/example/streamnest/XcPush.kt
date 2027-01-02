@@ -107,6 +107,8 @@ class XcRingService : Service() {
             .onFailure { ActLog.add("XCALL", "ringing without a service: ${it.javaClass.simpleName}") }.isSuccess
     }
     private var scope: CoroutineScope? = null
+    /** 0.9.84 (A): the phone's processor stays awake while it rings (screen off, woken by Firebase), never longer than 70 s. */
+    private var wake: android.os.PowerManager.WakeLock? = null
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val c = XcCalls.state.value
@@ -114,9 +116,11 @@ class XcRingService : Service() {
         val ok = runCatching { ServiceCompat.startForeground(this, XcCallNotify.ID_RING, note, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0) }
             .onFailure { ActLog.add("XCALL", "ringing service refused: ${it.javaClass.simpleName}"); if (c != null) XcCallNotify.incoming(this, c) }.isSuccess
         if (!ok || c?.phase != XcCallPhase.Ringing) { end(); return START_NOT_STICKY }
+        ActLog.add("XCALL", "ring: held by the call service (${if (AppFront.on.value) "app open" else "app closed or behind"})")
+        if (wake == null) runCatching { wake = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "xstream:ring").apply { setReferenceCounted(false); acquire(70_000L) } }
         if (scope == null) scope = CoroutineScope(SupervisorJob() + Dispatchers.Main).also { s -> s.launch { XcCalls.state.collect { if (it?.phase != XcCallPhase.Ringing) end() } } }
         return START_NOT_STICKY
     }
-    private fun end() { runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }; stopSelf() }
+    private fun end() { runCatching { wake?.takeIf { it.isHeld }?.release() }; wake = null; runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }; stopSelf() }
     override fun onDestroy() { scope?.cancel(); scope = null; super.onDestroy() }
 }

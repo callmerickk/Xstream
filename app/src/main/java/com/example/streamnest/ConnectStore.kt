@@ -71,6 +71,9 @@ object ConnectLocal {
     fun setWallpaper(id: String, i: Int) { sp?.edit()?.putInt("wp_$id", i)?.apply(); changed.value++ }
     fun readAt(id: String) = reads?.getLong("read_$id", 0L) ?: 0L
     fun markRead(id: String) { reads?.edit()?.putLong("read_$id", System.currentTimeMillis())?.apply() }
+    /** 0.9.84 (C): a chat deleted on this phone, when; its older messages stay away, a new one brings the chat back. */
+    fun goneAt(id: String) = sp?.getLong("gone_$id", 0L) ?: 0L
+    fun markGone(id: String) { sp?.edit()?.putLong("gone_$id", System.currentTimeMillis())?.apply(); changed.value++ }
     var myName: String
         get() = sp?.getString("myName", "").orEmpty()
         set(v) { sp?.edit()?.putString("myName", v)?.apply() }
@@ -81,6 +84,10 @@ object ConnectLocal {
     var readReceipts: Boolean
         get() = sp?.getBoolean("receipts", true) ?: true
         set(v) { sp?.edit()?.putBoolean("receipts", v)?.apply(); changed.value++ }
+    /** 0.9.83 (C4): friends see when you are in Xconnect, and you see theirs. Off works both ways. */
+    var showOnline: Boolean
+        get() = sp?.getBoolean("online", true) ?: true
+        set(v) { sp?.edit()?.putBoolean("online", v)?.apply(); changed.value++ }
 }
 
 /** Connect › Calls: Watch together rings you got (missed until you join that room) and rang. Kept on this phone. */
@@ -120,6 +127,21 @@ object SocialXcStore : XcStore {
     private val lines = HashMap<String, List<SocialLine>>()
     /** chat -> uid -> (got, read) times. */
     private val receipts = HashMap<String, Map<String, Pair<Long, Long>>>()
+    /** 0.9.83 (C4): chats/<chat>/rc/<uid>/o: when they were last in Xconnect (negative = they left then, 0 = they hide it). */
+    private val here = HashMap<String, Map<String, Long>>()
+    private var shownHere = false
+    /** While Xconnect shows: tells your one-to-one chats you are here, and reads whether they are. */
+    private suspend fun beHere(on: Boolean) {
+        val cs = synchronized(infos) { infos.values.toList() }.filter { !it.group }
+            .sortedByDescending { c -> synchronized(lines) { lines[c.id] }?.lastOrNull()?.at ?: 0L }.take(8)
+        val show = ConnectLocal.showOnline
+        if (show || shownHere) {
+            val v = if (!show) 0L else if (on) System.currentTimeMillis() else -System.currentTimeMillis()
+            cs.forEach { c -> Social.send("PATCH", "chats/${c.id}/rc/${Social.me}", buildJsonObject { put("o", v) }, quiet = true) }
+            shownHere = show && on
+        }
+        if (on && show) { cs.forEach { if (it.id != openChat) runCatching { readRc(it.id) } }; rebuild() }
+    }
     private val local = HashMap<String, List<XcMessage>>()
     /** 0.9.41: a sent message's local id -> the text it was sent with, and a cloud id -> the local id it had (so the bubble stays the same one). */
     private val sentAs = HashMap<String, String>()
@@ -209,6 +231,14 @@ object SocialXcStore : XcStore {
         // 0.9.54: this phone's key is put next to every chat, so chats become encrypted as soon as both have the new app.
         launch { delay(1_500); while (isActive) { Social.chats.value.take(40).forEach { if (it.id != openChat) runCatching { XcE2e.key(it) } }; delay(10 * 60_000) } }
         launch { ConnectLocal.changed.collect { rebuild() } }
+        // 0.9.83 (C4): "online" while you are in Xconnect; leaving says when you were last here.
+        // 0.9.84 (review): only while Xconnect is on the screen, every 90 s, for the 8 newest chats; one round when you leave.
+        launch { var here = false
+            try { AppFront.on.collectLatest { front ->
+                if (front) while (isActive) { runCatching { beHere(true) }; here = true; delay(90_000) }
+                else if (here) { here = false; runCatching { beHere(false) } }
+            } } finally { if (here) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { runCatching { beHere(false) } } } }
+        launch { var was = ConnectLocal.showOnline; ConnectLocal.changed.collect { if (ConnectLocal.showOnline != was) { was = ConnectLocal.showOnline; runCatching { beHere(true) } } } }
         launch { Social.chats.collect { cs -> know(cs); rebuild() } }
         Unit
     } } finally { ChatState.openId = null }
@@ -245,6 +275,8 @@ object SocialXcStore : XcStore {
             uid to (((o["d"] as? JsonPrimitive)?.longOrNull ?: 0L) to ((o["r"] as? JsonPrimitive)?.longOrNull ?: 0L))
         }?.toMap().orEmpty()
         synchronized(receipts) { receipts[id] = m }
+        val h = (e as? kotlinx.serialization.json.JsonObject)?.mapNotNull { (uid, v) -> ((v as? kotlinx.serialization.json.JsonObject)?.get("o") as? JsonPrimitive)?.longOrNull?.let { uid to it } }?.toMap().orEmpty()
+        synchronized(here) { here[id] = h }
     }
 
     private suspend fun loadChat(id: String) {
@@ -306,7 +338,8 @@ object SocialXcStore : XcStore {
             reply = XcQuote("", first.removePrefix("↪ ").substringBefore(": "), first.substringAfter(": ", ""))
             body = body.substringAfter('\n', "")
         }
-        val reacts = l.reacts.entries.groupBy({ it.value }, { if (it.key == Social.me) XcStore.ME else it.key })
+        // 0.9.83 (C8): one person can leave several kinds (kept as "❤️ 👍" under their uid), each kind once.
+        val reacts = l.reacts.entries.flatMap { (u, v) -> Social.kinds(v).map { it to u } }.groupBy({ it.first }, { if (it.second == Social.me) XcStore.ME else it.second })
         val others = c.members.keys.filter { it != Social.me }
         val rc = synchronized(receipts) { receipts[c.id] }.orEmpty()
         val got = others.map { rc[it]?.first ?: 0L }
@@ -326,7 +359,7 @@ object SocialXcStore : XcStore {
             photo = if (kept != null) { val f = keptFile(l.id)?.takeIf { it.exists() }; XcPhoto(f?.absolutePath, if (f == null) "Loading…" else leftOf(l.at), kept) } else if (l.img) XcPhoto(null, when { mine && l.seen -> "Opened"; mine -> "View once · sent"; l.seen -> "Opened"; else -> "View once · tap to open" }) else null,
             reply = reply, reactions = reacts, tick = tick, forwarded = fwd, starred = ConnectLocal.has("star", "${c.id}/${l.id}"),
             deliveredAt = if (mine && allGot) got.maxOrNull() ?: 0L else 0L, readAt = if (mine && allRead) read.maxOrNull() ?: 0L else 0L,
-            viewOnce = l.img, edited = l.edited,
+            viewOnce = l.img, edited = l.edited, editedAt = l.editedAt, pinnedAt = l.pinnedAt,
         )
     }
 
@@ -338,19 +371,23 @@ object SocialXcStore : XcStore {
     private fun rebuild() {
         val cs = synchronized(infos) { infos.values.toList() }
         val out = cs.map { c ->
-            val msgs = (synchronized(lines) { lines[c.id] }.orEmpty().filter { !ConnectLocal.has("hidden", "${c.id}/${it.id}") && !(it.at < System.currentTimeMillis() - XcRich.PHOTO_MS && XcRich.photoOf(it.text) != null) }.map { toMsg(c, it) } +
-                synchronized(local) { local[c.id] }.orEmpty()).sortedBy { it.at }
+            val gone = ConnectLocal.goneAt(c.id)
+            val msgs = (synchronized(lines) { lines[c.id] }.orEmpty().filter { it.at > gone && !ConnectLocal.has("hidden", "${c.id}/${it.id}") && !(it.at < System.currentTimeMillis() - XcRich.PHOTO_MS && XcRich.photoOf(it.text) != null) }.map { toMsg(c, it) } +
+                synchronized(local) { local[c.id] }.orEmpty().filter { it.at > gone }).sortedBy { it.at }
             flowFor(c.id).value = msgs
             val readAt = ConnectLocal.readAt(c.id)
             val last = msgs.lastOrNull { it.from != XcStore.SYSTEM }
+            // 0.9.83 (C4): only when you show yours (a stale "here" older than ~1.5 min counts as left then).
+            val seen = if (c.group || !ConnectLocal.showOnline) 0L else synchronized(here) { here[c.id]?.get(peer(c)) } ?: 0L
             XcChat(
                 c.id, title(c), peer(c), connectColor(peer(c)), group = c.group,
                 favourite = ConnectLocal.has("fav", c.id), pinned = ConnectLocal.has("pin", c.id), archived = ConnectLocal.has("archive", c.id),
                 muted = ConnectLocal.has("muted", c.id), wallpaper = ConnectLocal.wallpaper(c.id), keepHours = if (c.group) 24 else c.ttlH,
                 unread = if (c.id == openChat) 0 else msgs.count { !it.mine && it.from != XcStore.SYSTEM && it.at > readAt },
                 last = last, typing = synchronized(typers) { typers[c.id]?.takeIf { it.second > System.currentTimeMillis() }?.first }.orEmpty(),
+                online = seen > System.currentTimeMillis() - 100_000, lastSeen = if (seen > System.currentTimeMillis() - 100_000) 0L else kotlin.math.abs(seen),
             )
-        }.sortedByDescending { it.last?.at ?: 0L }
+        }.filter { it.last != null || ConnectLocal.goneAt(it.id) == 0L }.sortedByDescending { it.last?.at ?: 0L }
         // 0.9.45: chats moved into the private space show only there.
         chatState.value = out.filter { !ConnectLocal.has("priv", it.id) }
         hiddenState.value = out.filter { ConnectLocal.has("priv", it.id) }
@@ -458,7 +495,7 @@ object SocialXcStore : XcStore {
         val shown = toMsg(c, l).text; val t = text.trim(); if (t.isEmpty() || t == shown || !l.text.endsWith(shown)) return
         val full = (l.text.removeSuffix(shown) + t).take(1000)
         fun show(x: SocialLine) { synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) x else it } }; rebuild() }
-        show(l.copy(text = full, edited = true))
+        show(l.copy(text = full, edited = true, editedAt = System.currentTimeMillis()))
         io.launch { if (!Social.editLine(c, messageId, full)) { show(l); toast("Not changed. Check the connection") } }
     }
 
@@ -471,14 +508,30 @@ object SocialXcStore : XcStore {
         }
     }
 
+    /** 0.9.83 (C9): one pinned message a chat, for everyone; the one pinned before is let go. */
+    override fun pin(chatId: String, messageId: String, on: Boolean) {
+        val c = info(chatId) ?: return
+        val before = synchronized(lines) { lines[chatId] }.orEmpty().filter { it.pinnedAt > 0L && it.id != messageId }
+        val now = System.currentTimeMillis()
+        synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { when { it.id == messageId -> it.copy(pinnedAt = if (on) now else 0L); on && it.pinnedAt > 0L -> it.copy(pinnedAt = 0L); else -> it } } }
+        rebuild()
+        io.launch {
+            if (on) before.forEach { Social.pinLine(c, it.id, false) }
+            // 0.9.84 (review): said out loud, never only in the log: the other side doesn't see it.
+            if (!Social.pinLine(c, messageId, on)) { ActLog.add("XC", "a pin wasn't shared (kept on this phone)"); toast(if (on) "Pinned only on this phone: the chat didn't take it" else "Unpinned only on this phone: the chat didn't take it") }
+        }
+    }
+
     override fun react(chatId: String, messageId: String, emoji: String) {
         val l = synchronized(lines) { lines[chatId] }?.firstOrNull { it.id == messageId } ?: return
-        val had = l.reacts[Social.me] == emoji
-        val next = if (had) l.reacts - Social.me else l.reacts + (Social.me to emoji)
+        // 0.9.83 (C8): a tap adds this kind next to the others, or takes just this one back.
+        val mine = Social.kinds(l.reacts[Social.me].orEmpty())
+        val now = (if (emoji in mine) mine - emoji else mine + emoji).joinToString(" ")
+        val next = if (now.isEmpty()) l.reacts - Social.me else l.reacts + (Social.me to now)
         synchronized(lines) { lines[chatId] = lines[chatId].orEmpty().map { if (it.id == messageId) it.copy(reacts = next) else it } }
         rebuild()
         io.launch {
-            info(chatId)?.let { c -> if (!Social.react(c, messageId, if (had) "" else emoji)) toast("The reaction wasn't sent") }
+            info(chatId)?.let { c -> if (!Social.react(c, messageId, now)) toast("The reaction wasn't sent") }
         }
     }
 
@@ -534,6 +587,9 @@ object SocialXcStore : XcStore {
     override fun togglePin(chatId: String) = ConnectLocal.toggle("pin", chatId)
     override fun toggleArchive(chatId: String) { if (ConnectLocal.has("pin", chatId)) ConnectLocal.toggle("pin", chatId); ConnectLocal.toggle("archive", chatId) }
     override fun toggleMute(chatId: String) = ConnectLocal.toggle("muted", chatId)
+    // 0.9.84 (C): for several chats at once from the list.
+    override fun markRead(chatId: String) { ConnectLocal.markRead(chatId); app?.let { XcChatNotes.cancel(it, chatId) }; rebuild() }
+    override fun deleteChats(ids: List<String>) { ids.forEach { ConnectLocal.markGone(it); if (ConnectLocal.has("pin", it)) ConnectLocal.toggle("pin", it) }; rebuild() }
     override fun toggleStar(chatId: String, messageId: String) = ConnectLocal.toggle("star", "$chatId/$messageId")
     override fun deleteForMe(chatId: String, messageId: String) = ConnectLocal.add("hidden", "$chatId/$messageId")
     override fun setWallpaper(chatId: String, index: Int) = ConnectLocal.setWallpaper(chatId, index)

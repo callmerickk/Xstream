@@ -134,7 +134,7 @@ object XcPriv {
         val l = o?.get("chats")?.jsonArray ?: return
         chats.value = l.mapNotNull { e -> runCatching {
             val c = e.jsonObject; fun s(k: String) = c[k]?.jsonPrimitive?.contentOrNull.orEmpty()
-            PrivChat(s("id"), s("peer"), s("me"), s("guest"), s("state"), c["unread"]?.jsonPrimitive?.intOrNull ?: 0, (c["msg"] as? JsonObject)?.let(::line).orEmpty(), c["last"]?.jsonPrimitive?.longOrNull ?: 0L, s("online") == "true")
+            PrivChat(s("id"), s("peer"), s("me"), s("guest"), s("state"), c["unread"]?.jsonPrimitive?.intOrNull ?: 0, (c["msg"] as? JsonObject)?.let(::line).orEmpty(), c["last"]?.jsonPrimitive?.longOrNull ?: 0L, s("online") == "true" && ConnectLocal.showOnline)   // 0.9.83 (C4): both ways
         }.getOrNull() }
     }
     private fun line(m: JsonObject): String { fun s(k: String) = m[k]?.jsonPrimitive?.contentOrNull.orEmpty()

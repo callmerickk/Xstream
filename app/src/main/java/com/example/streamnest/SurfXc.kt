@@ -96,6 +96,22 @@ object XcSurf {
 }
 
 /** The light of a person or a group. */
+/** 0.9.83 (C10): your bubbles' colour in one chat. Nothing chosen = they follow the chat picture, as before. */
+object XcBubble {
+    val colours = listOf(0xFF8A3D4CL, 0xFF7A4FB0L, 0xFF2F6FB5L, 0xFF1F7F78L, 0xFFB0612AL, 0xFF4A4450L)
+    val changed = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private fun p(ctx: Context) = ctx.getSharedPreferences("xc-bubble", Context.MODE_PRIVATE)
+    fun of(ctx: Context, chat: String): Long? = p(ctx).getLong(chat, 0L).takeIf { it != 0L }
+    fun set(ctx: Context, chat: String, c: Long?) { p(ctx).edit().apply { if (c == null) remove(chat) else putLong(chat, c) }.apply(); changed.value++ }
+    /** The colour your bubbles take in this chat. */
+    @Composable fun light(chat: XcChat, picture: Color): Color {
+        val ctx = LocalContext.current; val n by changed.collectAsState()
+        val own = remember(chat.id, n) { of(ctx, chat.id) }
+        val c by animateColorAsState(own?.let { Color(it) } ?: picture, androidx.compose.animation.core.spring(stiffness = 300f), label = "bubble")
+        return c
+    }
+}
+
 object XcLights {
     private val found = mutableStateMapOf<String, Color>()
     private val seen = java.util.concurrent.ConcurrentHashMap<String, Long>()

@@ -58,6 +58,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Share
@@ -251,9 +255,23 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
         var settings by remember { mutableStateOf(false) }
         var accept by remember { mutableStateOf<PrivChat?>(null) }
         var opts by remember { mutableStateOf<String?>(null) }
+        // 0.9.84 (C): choose several, as in the main list: "g:<id>" is a chat through your private username, "f:<id>" a friend's.
+        var chosen by remember { mutableStateOf<List<String>>(emptyList()) }
+        var askDel by remember { mutableStateOf(false) }
+        fun flip(k: String) { chosen = if (k in chosen) chosen - k else chosen + k }
         if (real) LaunchedEffect(Unit) { launch { SocialXcStore.live() }; while (true) { XcPriv.refresh(applicationContext); delay(20_000) } }
-        BackHandler { lock() }
+        BackHandler { if (chosen.isNotEmpty()) chosen = emptyList() else lock() }
         Column(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF321425), 0.4f to Color.Transparent)).statusBarsPadding()) {
+            if (chosen.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                val fr = chosen.filter { it.startsWith("f:") }.map { it.drop(2) }; val gs = chosen.filter { it.startsWith("g:") }.map { it.drop(2) }
+                RoundIcon(Icons.Filled.Close, "Stop choosing") { chosen = emptyList() }
+                Text("${chosen.size}", Modifier.weight(1f).padding(start = 12.dp), fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White)
+                if (fr.isNotEmpty() && gs.isEmpty()) { val allMuted = friends.filter { it.id in fr }.all { it.muted }
+                    RoundIcon(Icons.AutoMirrored.Outlined.VolumeOff, if (allMuted) "Unmute" else "Mute") { friends.filter { it.id in fr && it.muted == allMuted }.forEach { SocialXcStore.toggleMute(it.id) }; XcToast.show(if (allMuted) "Notifications on" else "Muted"); chosen = emptyList() }; Spacer(Modifier.width(8.dp)) }
+                RoundIcon(Icons.Outlined.DoneAll, "Mark as read") { fr.forEach { SocialXcStore.markRead(it) }; val l = gs; scope.launch { l.forEach { XcPriv.act(applicationContext, it, "read") } }; XcToast.show("Marked as read"); chosen = emptyList() }
+                Spacer(Modifier.width(8.dp))
+                RoundIcon(Icons.Outlined.Delete, "Delete") { askDel = true }
+            } else
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundIcon(Icons.AutoMirrored.Filled.ArrowBack, "Lock and leave") { lock() }
                 Text("Private", Modifier.weight(1f).padding(start = 12.dp), fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color.White)
@@ -276,8 +294,8 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
                         Row(Modifier.padding(top = 11.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) { Pill("Accept", true, Modifier.weight(1f)) { accept = c }; Pill("Refuse", false, Modifier.weight(1f)) { scope.launch { if (!XcPriv.act(applicationContext, c.id, "refuse")) XcToast.show("No internet. Try again") } } }
                     }
                 }
-                items(guests.filter { it.state == "ok" }, key = { it.id }) { c -> Box(Modifier.animateItem().clickable { chat = c.id }.padding(horizontal = 16.dp, vertical = 10.dp)) { Line(c.peer, c.id, c.last.ifBlank { "Say hello" }, c.at, c.unread, c.online) } }
-                items(friends, key = { it.id }) { c -> Box(Modifier.animateItem().combined({ friend = c.id }) { opts = c.id }.padding(horizontal = 16.dp, vertical = 10.dp)) { Line(c.name, if (c.group) c.id else c.peer, c.last?.summary()?.replace('\n', ' ') ?: "Say hello", c.last?.at ?: 0L, c.unread, false, if (c.group) "" else c.peer) } }
+                items(guests.filter { it.state == "ok" }, key = { it.id }) { c -> Box(Modifier.animateItem().background(if ("g:${c.id}" in chosen) Color(0x24E8323F) else Color.Transparent).combined({ if (chosen.isNotEmpty()) flip("g:${c.id}") else chat = c.id }) { if (chosen.isNotEmpty()) flip("g:${c.id}") else chosen = listOf("g:${c.id}") }.padding(horizontal = 16.dp, vertical = 10.dp)) { Line(c.peer, c.id, c.last.ifBlank { "Say hello" }, c.at, c.unread, c.online) } }
+                items(friends, key = { it.id }) { c -> Box(Modifier.animateItem().background(if ("f:${c.id}" in chosen) Color(0x24E8323F) else Color.Transparent).combined({ if (chosen.isNotEmpty()) flip("f:${c.id}") else friend = c.id }) { if (chosen.isNotEmpty()) flip("f:${c.id}") else opts = c.id }.padding(horizontal = 16.dp, vertical = 10.dp)) { Line(c.name, if (c.group) c.id else c.peer, c.last?.summary()?.replace('\n', ' ') ?: "Say hello", c.last?.at ?: 0L, c.unread, false, if (c.group) "" else c.peer) } }
             }
         }
         accept?.let { c -> Names(c) { accept = null } }
@@ -286,6 +304,18 @@ class XcPrivateActivity : FragmentActivity(), SensorEventListener {
             Text("Move back to Xconnect?", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text("This chat shows in your main list again.", Modifier.padding(top = 2.dp, bottom = 14.dp), fontSize = 14.sp, color = XcColors.Sub)
             Pill("Move it back", true, Modifier.fillMaxWidth()) { if (id != null) XcPriv.hide(applicationContext, id, false); opts = null }
+            Spacer(Modifier.height(10.dp))
+            Pill("Select", false, Modifier.fillMaxWidth()) { if (id != null) chosen = listOf("f:$id"); opts = null }
+        }
+        if (askDel) {
+            val fr = chosen.filter { it.startsWith("f:") }.map { it.drop(2) }; val gs = chosen.filter { it.startsWith("g:") }.map { it.drop(2) }; val n = chosen.size
+            androidx.compose.material3.AlertDialog(onDismissRequest = { askDel = false }, containerColor = XcColors.Card,
+                title = { Text(if (n == 1) "Delete this chat?" else "Delete $n chats?", color = Color.White) },
+                text = { Text(listOfNotNull(
+                    if (gs.isNotEmpty()) "${if (gs.size == 1) "The chat" else "${gs.size} chats"} through your private username ${if (gs.size == 1) "goes" else "go"} for both of you." else null,
+                    if (fr.isNotEmpty()) "${if (fr.size == 1) "Your friend's chat goes" else "${fr.size} friends' chats go"} from this phone only; a new message brings ${if (fr.size == 1) "it" else "one"} back." else null).joinToString(" "), color = XcColors.Sub) },
+                confirmButton = { androidx.compose.material3.TextButton({ SocialXcStore.deleteChats(fr); val l = gs; scope.launch { var bad = 0; l.forEach { if (!XcPriv.act(applicationContext, it, "delete")) bad++ }; if (bad > 0) XcToast.show("$bad couldn't be deleted. No internet?") }; XcToast.show(if (n == 1) "Chat deleted" else "$n chats deleted"); askDel = false; chosen = emptyList() }) { Text("Delete", color = XcColors.Red) } },
+                dismissButton = { androidx.compose.material3.TextButton({ askDel = false }) { Text("Cancel", color = Color.White) } })
         }
         XcSheet(settings, { settings = false }) { Settings(real) { settings = false } }
     }

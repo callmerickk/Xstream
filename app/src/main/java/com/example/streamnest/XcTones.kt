@@ -192,6 +192,11 @@ class XcTonePlayer private constructor(private val mp: MediaPlayer, start: Long,
         }
     }
     fun stop() { if (!playing) return; playing = false; job?.cancel(); runCatching { mp.stop() }; runCatching { mp.release() } }
+    private val from0 = start.toInt()
+    /** 0.9.84 (A): true while sound comes out (some phones end a looping player without calling back). */
+    fun sounding(): Boolean = !playing || runCatching { mp.isPlaying }.getOrDefault(true)
+    /** Starts it again from its start point. */
+    fun again() { if (playing) runCatching { mp.seekTo(from0); mp.start() } }
 
     companion object {
         fun play(f: File, start: Long, len: Long, usage: Int, loop: Boolean): XcTonePlayer? {

@@ -224,5 +224,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+            <!-- 0.9.86: "Let calls and messages reach you" (phones, Surf UI) -->
+        <activity
+            android:name="com.example.streamnest.CallsReadyActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:label="Calls and messages"
+            android:theme="@style/Theme.StreamX" />
     </application>
 </manifest>

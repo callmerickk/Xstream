@@ -10,13 +10,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- 0.9.86: the calls page asks to ring when the app is closed (battery: Unrestricted) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 0.9.53: sharing the screen in a call; ringing while the app is closed. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 0.9.84: keeps the processor awake while an Xconnect call rings with the screen off (at most 70 s). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 0.9.81 Xconnect: "Send photo?" right after a screenshot, asked for only then. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- 0.9.84 (C6): Android 14's "some photos only" answer for Xconnect's Recent photos (phone app only). -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="com.example.xstream.control.LINK" />

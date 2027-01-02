@@ -602,6 +602,8 @@ fun App(vm: AppViewModel = viewModel()) {
             }
         }
         if (Surf.EVERYONE && profile != null && !showSplash) GuideGate(stack.isEmpty() && (!Feature.tasteRows || !texts["tasteDone"].isNullOrEmpty()) && !tasteTitlesDue(texts, profile))
+        // 0.9.86: after Who's watching and after the guide film, never over a film, a call or another page.
+        if (Surf.EVERYONE && profile != null && !showSplash) CallsReadyGate(stack.isEmpty() && !GuideFilms.show && !GuideFilms.due(androidx.compose.ui.platform.LocalContext.current) && (!Feature.tasteRows || !texts["tasteDone"].isNullOrEmpty()) && !tasteTitlesDue(texts, profile))
         if (!Surf.EVERYONE && profile != null && texts["guideDone"].isNullOrEmpty()) QuickGuide { vm.setText("guideDone", "1") }
         // First start on a profile: Turbo or Classic (each profile chooses once; Settings › Sources & Extensions later).
         // 0.9.9 (addonFirst): no Turbo / Classic question — one merged pipeline.

@@ -12,4 +12,6 @@
     <files-path name="combo" path="combo-tests/" />
     <!-- 0.9.41: Xconnect, a photo taken in a chat -->
     <cache-path name="xcphotos" path="xc-photos/" />
+    <!-- 0.9.83 (C2): Xconnect, a file someone sent (opened once it is here and unlocked) -->
+    <cache-path name="xcfiles" path="xc-files/" />
 </paths>
