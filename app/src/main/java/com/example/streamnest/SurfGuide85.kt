@@ -18,8 +18,8 @@ private fun GuidePen.say(s: String, y: Float, me: Boolean, a: Float = 1f, picked
         d.drawPath(androidx.compose.ui.graphics.Path().apply { val c = Offset(if (me) 24f else 366f, y + 21f); moveTo(c.x - 5f, c.y); lineTo(c.x - 1.5f, c.y + 4f); lineTo(c.x + 5f, c.y - 4f) }, Color.White, style = Stroke(2.4f, cap = StrokeCap.Round)) }
 }
 
-/** The film of 0.9.85 (Xconnect). */
-internal val film147 = listOf(
+/** The film of 0.9.86 (Xconnect). */
+internal val film148 = listOf(
     GuideScene("It rings until you answer", "A call keeps ringing until you answer, decline, or it's missed.", 5.2f) { t ->
         room(Color(0xFF3E7C8C)); val c = Offset(195f, 300f)
         for (k in 0..2) ring(c, ((t * 0.7f + k / 3f) % 1f))
