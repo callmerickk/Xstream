@@ -408,8 +408,10 @@ fun XpressApp(profileId: String, profileName: String, vm: AppViewModel?, start: 
             // The frame takes the shape of the video, so nothing black stays around it.
             val ratio by androidx.compose.animation.core.animateFloatAsState(st.play.shape.coerceIn(0.78f, 2.45f), xpSpring(0.42f, 1f), label = "shape")
             val ime = WindowInsets.ime.getBottom(den).toFloat()   // the box moves up for the keyboard
-            val geo = remember(fw, fh, statusTop, navLow, ratio, ime) { with(den) {
-                val w = fw - 20.dp.toPx()
+            // Tablet look (lying): the video takes the left two thirds; its words and "up next" run on the right.
+            val sideWatch = SurfWide.rail()
+            val geo = remember(fw, fh, statusTop, navLow, ratio, ime, sideWatch) { with(den) {
+                val w = if (sideWatch) fw * 2f / 3f - 20.dp.toPx() else fw - 20.dp.toPx()
                 StageGeo(10.dp.toPx(), statusTop + 6.dp.toPx(), w, w / ratio, 12.dp.toPx(), statusTop + 8.dp.toPx(), fw - 12.dp.toPx(), minOf(fh - navLow - (14 + 60 + 12).dp.toPx(), fh - ime - 10.dp.toPx()),
                     150.dp.toPx(), fw * 0.56f, minOf(fw - 24.dp.toPx(), 360.dp.toPx()), 900.dp.toPx())
             } }
@@ -1206,7 +1208,8 @@ private fun WatchPage(st: XpState, v: XpItem, g: StageGeo) {
         .then(if (st.big) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)) {
         Ambient(v.thumb, 0.72f)
         val list = remember(v.id) { LazyListState() }
-        LazyColumn(Modifier.fillMaxSize().padding(top = with(den) { (g.pageY + g.pageH).toDp() } + 4.dp), state = list, contentPadding = PaddingValues(bottom = 60.dp)) {
+        val side = SurfWide.rail()
+        LazyColumn(Modifier.fillMaxSize().then(if (side) Modifier.padding(start = with(den) { (g.pageX + g.pageW).toDp() } + 8.dp).statusBarsPadding() else Modifier.padding(top = with(den) { (g.pageY + g.pageH).toDp() } + 4.dp)), state = list, contentPadding = PaddingValues(bottom = 60.dp)) {
             item { About(st, v, info) }
             if (st.queue != null) item(key = "queue") {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().xpGlass(RoundedCornerShape(24.dp), Color(0x801A1214)).padding(vertical = 10.dp)) {
