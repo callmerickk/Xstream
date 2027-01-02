@@ -19,6 +19,9 @@ object ManifestPeek {
     /** [langs]: two-letter codes of its sound tracks (empty = it doesn't say); [ms]: its length, 0 = not said. */
     class Info(val langs: Set<String>, val ms: Long, val at: Long = System.currentTimeMillis())
     private val known = java.util.concurrent.ConcurrentHashMap<String, Info>()
+    private val good: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Read, and really a playlist. */
+    fun good(url: String) = url in good
     fun of(url: String?): Info? = url?.let { known[it] }
     fun asked(url: String?): Boolean = url == null || known.containsKey(url)
 
@@ -28,7 +31,7 @@ object ManifestPeek {
         val todo = l.filter { it.isPlaylist() && !asked(it.stream.url) }.mapNotNull { it.stream.url }.distinct().take(6)
         if (todo.isEmpty()) return
         if (known.size > 400) known.clear()
-        withTimeoutOrNull(waitMs) { coroutineScope { todo.map { u -> async { read(u)?.let { known[u] = it } } }.forEach { it.await() } } }
+        withTimeoutOrNull(waitMs) { coroutineScope { todo.map { u -> async { read(u)?.let { known[u] = it; good += u } } }.forEach { it.await() } } }
         // One that didn't answer in time is judged by its name, as before.
         todo.forEach { known.putIfAbsent(it, Info(emptySet(), 0)) }
     }
@@ -41,7 +44,7 @@ object ManifestPeek {
             val h = StreamHeaders.forUrl(url)
             h.forEach { (k, v) -> b.header(k, v) }
             if (h.keys.none { it.equals("User-Agent", true) }) b.header("User-Agent", PlayerUserAgent)
-            client.newCall(b.build()).execute().use { r -> if (!r.isSuccessful) null else parse(r.peekBody(400_000).string()) }
+            client.newCall(b.build()).execute().use { r -> if (!r.isSuccessful) null else r.peekBody(400_000).string().let { t -> if ("#EXTM3U" in t || "<MPD" in t) parse(t) else null } }
         }.getOrNull()
     }
 

@@ -69,7 +69,7 @@ fun LogBrowser(onClose: () -> Unit) {
                 if (dev != null && text != null) {
                     Text("Copy", Modifier.clip(RoundedCornerShape(50)).background(glassy(Color(0xFF23242B))).clickable {
                         val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("log", text)); Snack.show("Log copied")
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("log", text.orEmpty().takeLast(200_000))); Snack.show(if (text.orEmpty().length > 200_000) "Newest part copied. Share sends the whole log" else "Log copied")
                     }.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text("Share", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE50914)).clickable {
                         scope.launch {

@@ -272,6 +272,8 @@ object Prepare {
                     put(Prepared(id, "Ready · streaming playlist · $label", 1f, ready = true, item = s, list = list, subs = subs))
                     readyPlayer(vm, ctx, id, s, url, quickMime, subs, list, resumeMs)
                     if (Feature.detailTiming) tProbe = android.os.SystemClock.elapsedRealtime()
+                    // 0.9.85: its playlist was read a moment ago: no second and third request for the same page. The player reports the rest.
+                    if (SrcOrder.fastHls(s) && ManifestPeek.good(url)) { Ranker.noteHostOk(url); return true }
                     var p0 = StreamCache.probe(url)
                     // 0.9.83 (owner: "if I tapped it, it played"): one failed check threw a good playlist away for the whole title. A second one after a moment.
                     if (!p0.ok && SrcOrder.fastHls(s) && state.value?.let { it.key == id && it.playerReady } != true) {
@@ -413,7 +415,7 @@ object Prepare {
                     val unread = ranked.filter { it.isPlaylist() && !ManifestPeek.asked(it.stream.url) }.take(6)
                     if (unread.isNotEmpty()) {
                         val fav = unread.filter { MultiAsk.isFav(it) }
-                        ManifestPeek.ask(fav.ifEmpty { unread }, if (fav.isNotEmpty()) 700 else if (MultiAsk.favPending(id.substringBefore(':'))) 350 else 900)
+                        ManifestPeek.ask(fav.ifEmpty { unread }, if (fav.isNotEmpty()) 700 else 350)
                         // What came while the playlists were read counts too: Play4u was there, and a source read before it was taken.
                         if (fav.isEmpty() && live.value.first.any { s -> MultiAsk.isFav(s) && s.stream.url !in tried && s.stream.url !in bad && list.none { it.stream.url == s.stream.url } }) continue
                         if (OrigLang.code() == null) withTimeoutOrNull(300) { langJob.join() } }
@@ -617,7 +619,7 @@ object Prepare {
         val tPlayer0 = android.os.SystemClock.elapsedRealtime()   // 0.9.1 (detailTiming): paused player made now
         runCatching {
             StreamHeaders.use(url)
-            val p = buildPlayer(ctx, vm, true, hidden = true)
+            val p = buildPlayer(ctx, vm, true, hidden = true, lowStart = SrcOrder.fastHls(s))
             p.setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(url).apply { if (mime != null) setMimeType(mime) }
                 .setSubtitleConfigurations(subtitleConfigs(subs)).build(), resumeMs)
             p.playWhenReady = false

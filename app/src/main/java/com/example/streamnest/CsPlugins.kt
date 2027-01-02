@@ -329,7 +329,16 @@ object CsPlugins {
      * ("not responding"). Gives up after 12 s so one slow site can't hold up the rest; if it finishes later it is
      * still kept. A plugin that really needs the main thread (it touches the screen while loading) gets one try there.
      */
+    /** 0.9.85: one plugin is opened at a time. Several at once broke each other ("length=225; index=225") and made the phone stutter. */
+    private val loadOne = Mutex()
     private suspend fun loadOffMain(e: CsPluginEntry, f: File): CsBridge.Registered {
+        if (BuildConfig.IS_TV) return loadAlone(e, f)
+        // Never longer than 15 s: one that hangs must not keep the others out.
+        val t0 = System.currentTimeMillis(); var mine = loadOne.tryLock()
+        while (!mine && System.currentTimeMillis() - t0 < 15_000) { kotlinx.coroutines.delay(25); mine = loadOne.tryLock() }
+        try { return loadAlone(e, f) } finally { if (mine) loadOne.unlock() }
+    }
+    private suspend fun loadAlone(e: CsPluginEntry, f: File): CsBridge.Registered {
         val done = kotlinx.coroutines.CompletableDeferred<CsBridge.Registered>()
         val t0 = System.currentTimeMillis()
         val ht = android.os.HandlerThread("cs-load-" + e.internalName.take(20)).apply { start() }
@@ -452,8 +461,10 @@ object CsPlugins {
         val n = kotlinx.coroutines.withTimeoutOrNull(12_000) { runCatching { api.search("love", 1)?.items?.size ?: api.search("love")?.size }.getOrNull() }
         ActLog.add("PLUGIN", "kept warm · ${api.name} · ${n ?: "no"} results in ${System.currentTimeMillis() - t0} ms")
     }
+    /** MovieBox and StreamPlay first, then the HD sources, then the rest. */
+    fun loadRank(e: CsPluginEntry): Int = when { MbSpeed.isMb(e) -> 0; e.internalName == MultiAsk.PLAY_PLUGIN -> 1; isVegaName(e.internalName) || e.internalName.contains("FourK", true) -> 2; else -> 3 }
     /** The others are only loaded, one by one, nothing asked. */
-    suspend fun loadRest() = withContext(Dispatchers.IO) { enabledEntries().sortedBy { if (MbSpeed.isMb(it)) 0 else 1 }.forEach { e -> runCatching { ensureLoaded(e) }; kotlinx.coroutines.delay(400) } }
+    suspend fun loadRest() = withContext(Dispatchers.IO) { enabledEntries().sortedBy { loadRank(it) }.forEach { e -> runCatching { ensureLoaded(e) }; kotlinx.coroutines.delay(400) } }
 
     fun providers(): List<Pair<CsPluginEntry, MainAPI>> = enabledEntries().flatMap { e -> loaded[e.key]?.apis?.map { e to it }.orEmpty() }
 }

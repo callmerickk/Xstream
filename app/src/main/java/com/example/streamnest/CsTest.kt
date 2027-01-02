@@ -439,7 +439,7 @@ fun CsTestTab(vm: AppViewModel) {
             item {
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Save" to { msg = SourceTester.saveToDownloads(ctx, f) ?: "Saved to Downloads: ${f.name}" },
-                        "Copy" to { runCatching { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("log", f.readText().take(900_000))) }; msg = "Log copied" },
+                        "Copy" to { runCatching { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("log", f.readText().takeLast(200_000))) }; msg = "Log copied" },
                         "Share" to { SourceTester.shareLog(ctx, f) }).forEach { (n, a) ->
                         Text(n, Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x1FFFFFFF)).clickable { a() }.padding(horizontal = 14.dp, vertical = 9.dp), fontWeight = FontWeight.SemiBold)
                     }

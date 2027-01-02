@@ -13,16 +13,13 @@ val Changelog: List<Release> = AllReleases.filter { it.version.startsWith("TV") 
 val UserLog: List<Release> get() = UserReleases.filter { it.version.startsWith("TV") == BuildConfig.IS_TV }.ifEmpty { UserReleases }
 
 private val UserReleases get() = listOf(
-    Release("0.9.85", "1 Jan 2027", "Xconnect: rings until you answer, choose several", listOf(
-        "A call keeps ringing until you answer, decline, or it's missed. Also with your own ringtone, and also with the screen off.",
-        "Reply to a message and the keyboard opens at once.",
-        "Hold a message: Reply, Copy, Forward, Select and More. Choose several, then copy, forward, star or delete them together, in the order they were written.",
-        "Choose several chats too: hold one, tap Select, and pin, mute, mark as read, archive or delete them together.",
-        "Pin a message at the top of the chat, add more than one reaction, see when a message was edited, and pick a colour for your bubbles.",
-        "Big files go through Xconnect's own server and stay 24 hours. The card shows the time left, and sending resumes after a break.",
-        "Your profile picture: Xconnect's own, a GIF, a link or a photo from your phone.",
-        "Recent photos right in the attach sheet, and a new call screen.",
-        "Your friends see you online only while Xconnect is open, and it uses less battery.",
+    Release("0.9.85", "1 Jan 2027", "Starts in a blink", listOf(
+        "Films start faster: the first good stream that answers plays at once, in its smallest size, and climbs in a moment.",
+        "When the better copy with several languages arrives, it fades in once and stays.",
+        "Continue Watching is looked up early, so it starts almost at once.",
+        "MovieBox films: when an HD copy is found, a small card slides in from the right. One tap prepares it and fades it in.",
+        "Sources shows everything found so far. Only Refresh searches again.",
+        "Fixed: copying a big log closed the app, and some sources didn't load at the start.",
     )),
     Release("0.9.84", "1 Jan 2027", "The right stream, the right language", listOf(
         "The best streams are really chosen now: one copy with Hindi and English inside starts first when a title has it.",
@@ -1099,12 +1096,11 @@ private val UserReleases get() = listOf(
 )
 
 private val AllReleases get() = listOf(
-    Release("0.9.85", "1 Jan 2027", "Xconnect: rings until you answer, choose several", listOf(
-        "XcRinger: watchdog every 700 ms on every Android version (phone's tone and XcTonePlayer.again), 60 s cap, partial wake lock in XcRingService (70 s), ring log lines.",
-        "Composer: a reply focuses the box and shows the keyboard twice (120 / 300 ms); the sticker panel closes.",
-        "Held bar Reply, Copy, Forward, Select, More; choosing mode with Copy / Forward / Star / Delete for all, in written order. Chat lists (SurfXcHome, XcChatPart, private space): Select, Pin, Mute, Mark as read, Archive, Delete (local, gone_id).",
-        "XcFiles: 6 rounds without progress stop, 401/404/413/429/507 stop in words, shorter file stops; the hub's end time in the file mark (f:id:key:size:until).",
-        "Photo permissions only in the phone brand's manifest; own picture read capped at 15 MB; online heartbeat only in front, 8 newest chats, every 90 s.",
+    Release("0.9.85", "1 Jan 2027", "Starts in a blink", listOf(
+        "MultiAsk.early: Play4u by IMDb number at page open (10 min memory), not behind TMDB; no hold, 6 quick sites at 0 s; wide search and Refresh ask all.",
+        "buildPlayer(lowStart): own bandwidth meter at 300 kbit/s for quick playlists, climbs after 0.7 s. No second probe when ManifestPeek read the playlist.",
+        "CsPlugins: one plugin opened at a time; look-ahead opens only MovieBox. Answers kept 30 min. Log copy cut to the newest 200,000 characters.",
+        "Ladder: quick playlists and MovieBox MP4 stay; HD offer card. Play4u fade after 2.5 s, once.",
     )),
     Release("0.9.84", "1 Jan 2027", "The right stream, the right language", listOf(
         "SrcOrder.hold: Play4u / Vidly up to 2.6 s before others; Prepare re-reads the list after the playlists and replaces a non-favourite until Play.",
