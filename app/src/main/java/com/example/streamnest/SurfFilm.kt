@@ -124,8 +124,8 @@ internal fun SurfFilmPage(d: SurfFilmData) {
                 }
     }
     Box(Modifier.fillMaxSize()) {
-        if (twoPane) Box(Modifier.width(paneW).fillMaxHeight().padding(bottom = 28.dp), Alignment.BottomStart) { headBlock(true) }
-        LazyColumn(Modifier.fillMaxSize().then(if (twoPane) Modifier.padding(start = paneW).statusBarsPadding() else Modifier), state = page.list, contentPadding = PaddingValues(bottom = 60.dp)) {
+        if (twoPane) Box(Modifier.width(paneW).fillMaxHeight().navigationBarsPadding().padding(bottom = 12.dp), Alignment.BottomStart) { headBlock(true) }
+        LazyColumn(Modifier.fillMaxSize().then(if (twoPane) Modifier.padding(start = paneW).statusBarsPadding() else Modifier), state = page.list, contentPadding = PaddingValues(top = if (twoPane) 52.dp else 0.dp, bottom = 60.dp)) {
             // ── on the picture ──
             if (!twoPane) item(key = "head") { headBlock(false) }
             item(key = "clip") {

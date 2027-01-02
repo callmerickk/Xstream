@@ -213,7 +213,7 @@ fun CallsReadyPage(fromStart: Boolean, onClose: () -> Unit) {
     val inView by remember { derivedStateOf { val f = list.layoutInfo.visibleItemsInfo; f.firstOrNull { it.offset >= -it.size / 3 }?.index ?: list.firstVisibleItemIndex } }
     run {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2A1830), Color(0xFF160C12), SurfNight)))) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
+            Column(Modifier.align(Alignment.TopCenter).fillMaxHeight().widthIn(max = SurfWide.PAGE).fillMaxWidth().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {   // tablets: in the middle
                 Text("Let calls and messages reach you", Modifier.padding(top = 22.dp), fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, lineHeight = 30.sp, color = Color.White)
                 Text(if (lines.all { it.state == CallsReady.State.OK }) "All set on this phone." else "Only what is still off on this phone.", Modifier.padding(top = 6.dp, bottom = 10.dp), fontSize = 15.sp, color = Color(0xB3FFFFFF))
                 LazyColumn(Modifier.weight(1f), state = list, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {

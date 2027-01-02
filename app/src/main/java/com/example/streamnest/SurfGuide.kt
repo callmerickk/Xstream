@@ -126,7 +126,7 @@ private fun GuidePlayer(film: GuideFilm, onDone: () -> Unit) {
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = come.value.coerceIn(0f, 1f) }.background(Brush.verticalGradient(listOf(Color(0xFF3A1420), Color(0xFF160C12), SurfNight))).pointerInput(Unit) {
         detectTapGestures(onPress = { hold = true; tryAwaitRelease(); hold = false }) { o -> if (o.x < size.width * 0.3f) { if (i > 0) i-- else t = 0f } else if (i < film.scenes.lastIndex) i++ }
     }) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.align(Alignment.TopCenter).fillMaxHeight().widthIn(max = SurfWide.SHEET).fillMaxWidth().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(5.dp)) {
                 film.scenes.indices.forEach { k ->
                     Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(Color(0x40FFFFFF))) { Box(Modifier.fillMaxHeight().fillMaxWidth().graphicsLayer { scaleX = if (k < i) 1f else if (k > i) 0f else (t / s.secs).coerceIn(0f, 1f); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }.background(Color.White)) }

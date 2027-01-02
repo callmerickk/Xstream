@@ -172,5 +172,8 @@ fun SurfWideMini(tab: Int, modifier: Modifier = Modifier) {
 @Composable
 fun SurfMiddle(bg: Color = Color.Transparent, content: @Composable () -> Unit) {
     if (SurfWide.size() == 0) { content(); return }
-    Box(Modifier.fillMaxSize().background(bg), Alignment.TopCenter) { Box(Modifier.fillMaxHeight().widthIn(max = SurfWide.PAGE)) { content() } }
+    // The sides take a soft light from the top, so the page reads as one sheet in the middle, not as two empty halves.
+    Box(Modifier.fillMaxSize().background(bg).background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x40FF9EB0), Color(0x10FF9EB0), Color.Transparent))), Alignment.TopCenter) {
+        Box(Modifier.fillMaxHeight().widthIn(max = SurfWide.PAGE).clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)).border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))) { content() }
+    }
 }
