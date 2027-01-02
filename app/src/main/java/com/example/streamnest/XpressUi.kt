@@ -731,8 +731,10 @@ private fun HomeTab(st: XpState) {
                         Spacer(Modifier.height(6.dp))   // never empty: the list must start at the deck, also when it arrives later
                         if (front.isEmpty() && f.loading) Box(Modifier.padding(start = 16.dp, end = 66.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)).background(XpHole).xpShine(xpLight()))
                         val near by remember(f) { derivedStateOf { f.list.firstVisibleItemIndex == 0 && f.list.firstVisibleItemScrollOffset < 380 } }
-                        if (front.isNotEmpty()) XpDeck(front, st.deckAt, { st.deckAt = it }, active = near && !st.big && !st.pip && st.hold.item == null && st.panel.key == null, onOpen = { st.open(it) },
-                            onHold = { v, s -> st.hold.show(v, s, 24.dp) }, hold = st.hold, poster = { Thumb(st, it, Modifier.fillMaxSize()) }) { FrontWords(st, it, going) }
+                        // Tablet look: the deck keeps a poster's size in the middle instead of filling the width.
+                        if (front.isNotEmpty()) Box(Modifier.fillMaxWidth(), Alignment.TopCenter) { Box(Modifier.then(if (SurfWide.size() > 0) Modifier.widthIn(max = 760.dp) else Modifier)) {
+                        XpDeck(front, st.deckAt, { st.deckAt = it }, active = near && !st.big && !st.pip && st.hold.item == null && st.panel.key == null, onOpen = { st.open(it) },
+                            onHold = { v, s -> st.hold.show(v, s, 24.dp) }, hold = st.hold, poster = { Thumb(st, it, Modifier.fillMaxSize()) }) { FrontWords(st, it, going) } } }
                         if (topic == "All") {
                             if (going.isNotEmpty()) { GoingTitle { st.go(XpRoute.Going) }; VideoRow(st, going, 196.dp, from = XpFrom.GOING) }
                             if (mixes.isNotEmpty()) { XpSectionTitle("Your mixes"); LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(mixes, key = { it.id }) { MixCard(it, st) { st.open(it) } } } }
