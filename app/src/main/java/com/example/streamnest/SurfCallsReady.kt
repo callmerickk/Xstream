@@ -207,7 +207,7 @@ fun CallsReadyPage(fromStart: Boolean, onClose: () -> Unit) {
     // The lines asked for when the page opened stay on it (a tick replaces Allow); from Xconnect, You: all of them.
     val shown = remember { (if (fromStart) CallsReady.missing(ctx) else CallsReady.lines(ctx)).map { it.kind } }
     val lines = remember(tick) { CallsReady.lines(ctx).filter { it.kind in shown } }
-    fun close(later: Boolean) { if (later && fromStart) CallsReady.later(ctx); onClose() }
+    fun close(later: Boolean) { if (later && fromStart) CallsReady.later(ctx) else ActLog.add("XC", "calls page: closed"); onClose() }
     BackHandler { close(true) }
     val list = rememberLazyListState()
     val inView by remember { derivedStateOf { val f = list.layoutInfo.visibleItemsInfo; f.firstOrNull { it.offset >= -it.size / 3 }?.index ?: list.firstVisibleItemIndex } }
@@ -243,7 +243,7 @@ fun CallsReadyPage(fromStart: Boolean, onClose: () -> Unit) {
                     }
                 }
                 val done = lines.none { it.state == CallsReady.State.OFF }
-                Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (!done) SurfPill("Later", null, Modifier.weight(1f).graphicsLayer { alpha = 0.92f }, height = 52.dp) { close(true) }
                     SurfPill("Done", null, Modifier.weight(1f), height = 52.dp) { close(!done) }
                 }
