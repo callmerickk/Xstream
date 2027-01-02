@@ -452,7 +452,10 @@ internal fun SurfNowPlaying(nav: MusicNav, onClose: () -> Unit, onArtist: (Strin
     }) {
         val high = constraints.maxHeight.toFloat()
         SurfMelt(t?.artworkURL)
-        Column(Modifier.fillMaxSize()
+        // Tablet look (lying): the cover, its posters and the controls take the left half; the lyrics stay on the right.
+        val halves = SurfWide.rail()
+        if (halves && t != null) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.5f).statusBarsPadding().navigationBarsPadding().padding(end = 24.dp, top = 16.dp, bottom = 16.dp)) { LyricsPro(vid, t, null) }
+        Column((if (halves) Modifier.fillMaxHeight().fillMaxWidth(0.5f).padding(start = 16.dp) else Modifier.fillMaxSize())
             .pointerInput(high) {
                 val vt = VelocityTracker(); var total = 0f
                 detectVerticalDragGestures(onDragStart = { vt.resetTracking(); total = 0f }, onDragCancel = { scope.launch { pull.animateTo(0f, surfSpring(0.4f, 0.8f)) }; scope.launch { up.animateTo(if (sheet != null) 1f else 0f, surfSpring(0.4f)) } }, onDragEnd = {
@@ -500,7 +503,7 @@ internal fun SurfNowPlaying(nav: MusicNav, onClose: () -> Unit, onArtist: (Strin
                 // Where the video sits when the capsule says Video.
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).onGloballyPositioned { page = it.boundsInRoot() })
             }
-            if (Feature.lyrics24 && t != null) MiniLyrics(t, vid, Modifier.padding(top = 10.dp)) { sheet = 1 }
+            if (Feature.lyrics24 && t != null && !halves) MiniLyrics(t, vid, Modifier.padding(top = 10.dp)) { sheet = 1 }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     // 0.9.82: the real name first; "(From …)" small below (the moving text hid the start).

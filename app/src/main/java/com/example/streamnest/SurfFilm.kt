@@ -210,7 +210,7 @@ internal fun SurfFilmPage(d: SurfFilmData) {
                 }
                 else -> {
                     if (d.moreWhy.isNotBlank()) item(key = "why") { Text(d.moreWhy, Modifier.padding(start = 22.dp, bottom = 12.dp).animateItem(fadeOutSpec = null), fontSize = 13.sp, color = SurfSoft) }
-                    surfGrid(d.more, "m", d.onMore, if (twoPane) 4 else SurfWide.gridCols.intValue)
+                    surfGrid(d.more, "m", if (twoPane) 4 else SurfWide.gridCols.intValue, d.onMore)
                 }
             }
         }

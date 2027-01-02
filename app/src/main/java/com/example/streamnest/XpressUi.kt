@@ -526,6 +526,31 @@ private fun FeedList(st: XpState, f: Feed, small: Boolean = false, listName: Str
     val rows = remember(f.items, hide, off) { blocks(if (hide.isEmpty() && off.isEmpty()) f.items else f.items.filter { it.id !in hide && it.id !in off && (it.channelId.isEmpty() || it.channelId !in off || st.pages.lastOrNull() is XpRoute.Channel) }) }
     val nearEnd by remember(f) { derivedStateOf { val i = f.list.layoutInfo; (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 5 } }
     LaunchedEffect(f, nearEnd, f.items.size) { if (nearEnd && f.loaded) f.more() }
+    // Tablet look: videos in a grid (3 lying, 2 upright); the phone keeps one under the other.
+    val cols = when (SurfWide.size()) { 2 -> 3; 1 -> 2; else -> 1 }
+    if (cols > 1 && !small) {
+        val grid = remember(rows, cols) {
+            val out = mutableListOf<Any>(); var run = mutableListOf<Block.One>()
+            fun flush() { if (run.isNotEmpty()) { run.chunked(cols).forEach { out += it }; run = mutableListOf() } }
+            rows.forEach { b -> if (b is Block.One && b.v.kind == XpKind.VIDEO) run += b else { flush(); out += b } }
+            flush(); out
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = f.list, contentPadding = PaddingValues(bottom = 190.dp)) {
+            if (header != null) item(key = "header") { header() }
+            itemsIndexed(grid, key = { i, g -> when (g) { is Block.One -> g.v.kind.name + g.v.id; is Block.Shorts -> "shorts$i" + g.list[0].id; is List<*> -> "g" + ((g.first() as Block.One).v.id); else -> "x$i" } }) { _, g ->
+                when (g) {
+                    is List<*> -> Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(4.dp)) {
+                        g.forEach { b -> Box(Modifier.weight(1f)) { BigCard(st, (b as Block.One).v) } }
+                        repeat(cols - g.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    is Block.One -> when { g.v.kind == XpKind.POST -> PostCard(st, g.v); g.v.kind == XpKind.CHANNEL -> ChannelRow(g.v, st) { st.open(g.v) }; else -> BigCard(st, g.v) }
+                    is Block.Shorts -> ShortsShelf(st, g.list)
+                }
+            }
+            if (f.loading || (f.hasMore && rows.isNotEmpty())) item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { XpWait(28.dp) } }
+        }
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), state = f.list, contentPadding = PaddingValues(bottom = 190.dp)) {
         if (header != null) item(key = "header") { header() }
         itemsIndexed(rows, key = { i, b -> when (b) { is Block.One -> b.v.kind.name + b.v.id; is Block.Shorts -> "shorts$i" + b.list[0].id } }) { _, b ->

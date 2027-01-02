@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,7 +28,7 @@ class XpressActivity : androidx.fragment.app.FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!Feature.xpress) { finish(); return }
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        requestedOrientation = SurfWide.upright(this)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         XcImages.init(this)
         ProfileLock.init(this)
@@ -115,8 +116,15 @@ internal fun WithBar(vm: AppViewModel, tab: Int, key: String, content: @androidx
     val pip by XpressPip.on.collectAsStateWithLifecycle()
     androidx.compose.runtime.CompositionLocalProvider(LocalSurf provides true, LocalLiquidBackdrop provides glass, LocalSurfPanels provides panels, LocalBarSpace provides (if (key == "music") 96.dp else 0.dp)) {
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().backdropSource(glass).nestedScroll(watch)) { content() }
-            if (!pip) SurfBar(vm, tab, hide, onTab = { t -> if (t != tab) OpenTab.go(ctx, t, Surf.on(texts), vm.current.value?.id) }, modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
+            val rail = SurfWide.rail() && !pip
+            Box(Modifier.fillMaxSize().backdropSource(glass).nestedScroll(watch).then(if (rail) Modifier.padding(start = SurfWide.RAIL_SPACE) else Modifier)) { content() }
+            // Tablet look (lying): the bar stands at the left here too, and the section's tabs sit at the bottom.
+            if (rail) {
+                SurfRail(vm, tab, hide, onTab = { t -> if (t != tab) OpenTab.go(ctx, t, Surf.on(texts), vm.current.value?.id) }, modifier = Modifier.align(androidx.compose.ui.Alignment.CenterStart))
+                SurfWideSectionTabs(tab, Modifier.align(androidx.compose.ui.Alignment.BottomStart).padding(start = SurfWide.RAIL_SPACE + 16.dp, bottom = 20.dp))
+                SurfWideMini(tab, Modifier.align(androidx.compose.ui.Alignment.BottomEnd))
+            }
+            else if (!pip) SurfBar(vm, tab, hide, onTab = { t -> if (t != tab) OpenTab.go(ctx, t, Surf.on(texts), vm.current.value?.id) }, modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
             SurfPanelHost(panels)
         }
     }

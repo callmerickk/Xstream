@@ -323,7 +323,9 @@ fun XconnectHome(
         }
         Box(Modifier.weight(1f).fillMaxWidth().then(if (inCall) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
             // The chat slides over the list and goes back the same way, under the finger (XcSlide.kt).
-            XcPages(openChat, ::shut, Modifier.fillMaxSize(), grow = look, x = page, base = {
+            // Tablet look (lying): the list (360 dp) and the chat side by side, always both.
+            val twoPanes = SurfWide.rail()
+            val listPart: @Composable () -> Unit = {
                 Box(Modifier.fillMaxSize().background(XcColors.Bg)) {
                     AnimatedContent(tab, Modifier.fillMaxSize().then(if (look && tab == XcTab.Chats) Modifier else Modifier.statusBarsPadding()), transitionSpec = {
                         val d = if (targetState.ordinal > initialState.ordinal) 1 else -1
@@ -369,7 +371,16 @@ fun XconnectHome(
                     if (surf) SurfPublish("xconnect", tab.ordinal, hidden = openChat != null || picking) { tab = XcTab.values()[it] }
                     else TabBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
                 }
-            }) { id -> XcChatScreen(store, id) { shut() } }
+            }
+            if (twoPanes) Row(Modifier.fillMaxSize()) {
+                Box(Modifier.width(360.dp).fillMaxHeight()) { listPart() }
+                Box(Modifier.weight(1f).fillMaxHeight().background(XcColors.Bg)) {
+                    val id = openChat
+                    if (id != null) key(id) { XcChatScreen(store, id) { shut() } }
+                    else Text("Pick a chat", Modifier.align(Alignment.Center), fontSize = 16.sp, color = Color(0x99FFFFFF))
+                }
+            }
+            else XcPages(openChat, ::shut, Modifier.fillMaxSize(), grow = look, x = page, base = listPart) { id -> XcChatScreen(store, id) { shut() } }
             if (look) XcFlying()
             if (picking) pickNew { id -> picking = false; if (id != null) openChat = id }
             XcToastHost()

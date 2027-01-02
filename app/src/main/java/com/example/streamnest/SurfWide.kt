@@ -57,6 +57,10 @@ object SurfWide {
     /** The side bar: 72 dp wide, floating 16 dp from the edge; pages keep this much free on the left. */
     val RAIL = 72.dp
     val RAIL_SPACE = 72.dp + 16.dp + 8.dp
+    /** Phones stay upright; a tablet (smallest side 600 dp and more, Surf UI) turns freely. */
+    fun upright(ctx: android.content.Context): Int =
+        if (Surf.EVERYONE && ctx.resources.configuration.smallestScreenWidthDp >= 600) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     /** Weak tablets (4 GB and less): fewer cards in the fan, no lean in rows. */
     fun weak(ctx: android.content.Context) = runCatching {
         val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
@@ -139,4 +143,23 @@ fun SurfWideSectionTabs(tab: Int, modifier: Modifier = Modifier) {
     if (info.hidden) return
     val tabs = SurfSections.getValue(key)
     Box(modifier.padding(top = 12.dp).widthIn(max = 480.dp).fillMaxWidth()) { SurfTabs(tabs.map { it.name }, info.on) { info.pick(it) } }
+}
+
+/** Tablet look (lying), in Music: the song that plays as a small player at the bottom right, 420 dp wide (the phone keeps it in its bar). */
+@Composable
+fun SurfWideMini(tab: Int, modifier: Modifier = Modifier) {
+    if (tab != Surf.MUSIC) return
+    val now by MusicPlayer.now.collectAsStateWithLifecycle()
+    val t = now.track ?: return
+    androidx.compose.animation.AnimatedVisibility(true, modifier, enter = androidx.compose.animation.slideInVertically(surfSpring(0.46f, 0.86f)) { it } + androidx.compose.animation.fadeIn()) {
+        Row(Modifier.padding(end = 24.dp, bottom = 20.dp).width(420.dp).height(72.dp).clip(RoundedCornerShape(36.dp)).background(Color(0xF21A1418)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(36.dp))
+            .clickable { MusicPlayer.openNowTick.value++ }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SurfCover(t.artworkURL, t.title, t.artist, shadeOf(t.title), Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)), px = 160)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(splitFrom(t.title).first, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(t.artist, fontSize = 13.sp, color = Color(0xB3FFFFFF), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            Box(Modifier.size(52.dp).clip(CircleShape).background(Color.White).clickable { MusicPlayer.toggle() }, Alignment.Center) { SurfPlayMark(now.playing, 26.dp, Color.Black) }
+        }
+    }
 }
