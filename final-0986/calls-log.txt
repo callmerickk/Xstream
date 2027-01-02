@@ -1,0 +1,15 @@
+01-02 04:54:13.553  6289  6289 I SURFT   : cmd inring
+01-02 04:54:13.554  6289  6366 I SURFT   : LOG XCALL ring: started (vibrate only)
+01-02 04:54:13.555  6289  6366 I SURFT   : LOG XCALL incoming · over the lock screen
+01-02 04:54:13.558  6289  6366 I SURFT   : LOG XCALL sent ringing
+01-02 04:54:13.561  6289  6289 I SURFT   : LOG XCALL ring: held by the call service (app closed or behind)
+01-02 04:54:29.106  6289  6289 I SURFT   : cmd inring
+01-02 04:54:29.128  6289  6367 I SURFT   : LOG XCALL ring: started (phone's tone)
+01-02 04:54:29.128  6289  6367 I SURFT   : LOG XCALL incoming · over the lock screen
+01-02 04:54:29.130  6289  6367 I SURFT   : LOG XCALL sent ringing
+01-02 04:54:29.134  6289  6289 I SURFT   : LOG XCALL ring: held by the call service (app closed or behind)
+01-02 04:54:46.089  6289  6289 I SURFT   : cmd inring
+01-02 04:54:46.090  6289  6369 I SURFT   : LOG XCALL ring: started (silent mode)
+01-02 04:54:46.090  6289  6369 I SURFT   : LOG XCALL incoming · over the lock screen
+01-02 04:54:46.091  6289  6369 I SURFT   : LOG XCALL sent ringing
+01-02 04:54:46.095  6289  6289 I SURFT   : LOG XCALL ring: held by the call service (app closed or behind)

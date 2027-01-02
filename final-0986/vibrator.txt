@@ -1,0 +1,12 @@
+== VIBRATE
+    createTime: 01-02 04:54:13.554, startTime: 01-02 04:54:13.554, endTime: null, durationMs: -1, status: running, effect: Mono{mEffect=Composed{segments=[Step{amplitude=0.0, frequencyHz=0.0, duration=0}, Step{amplitude=
+  mCurrentFocus=Window{e161ccb u0 com.example.xstream/com.example.streamnest.XcCallActivity}
+    isKeyguardShowing=true
+== NORMAL
+    createTime: 01-02 04:54:29.128, startTime: 01-02 04:54:29.128, endTime: null, durationMs: -1, status: running, effect: Mono{mEffect=Composed{segments=[Step{amplitude=0.0, frequencyHz=0.0, duration=0}, Step{amplitude=
+  mCurrentFocus=Window{571582a u0 com.example.xstream/com.example.streamnest.XcCallActivity}
+    isKeyguardShowing=true
+== SILENT
+    createTime: 01-02 04:54:10.512, startTime: 01-02 04:54:10.513, endTime: 01-02 04:54:10.673, durationMs: 161, status: finished, effect: Mono{mEffect=Composed{segments=[Prebaked{effect=DOUBLE_CLICK, strength=MEDIUM, fa
+  mCurrentFocus=Window{93e3afb u0 NotificationShade}
+    isKeyguardShowing=true

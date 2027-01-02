@@ -1,0 +1,9 @@
+01-02 04:52:24.073  6289  6289 I XCALL   : test: calls page lines NOTES=OFF, FULL=OFF, AUTO=OFF · due=true
+01-02 04:52:42.863  6289  6289 I SURFT   : LOG XC calls page: notes opened its page
+01-02 04:52:49.082  6289  6289 I XCALL   : test: calls page lines NOTES=OFF, FULL=OFF, AUTO=OFF · due=true
+01-02 04:52:50.647  6289  6289 I SURFT   : LOG XC calls page: full opened its page
+01-02 04:52:57.125  6289  6289 I SURFT   : LOG XC calls page: auto opened its page
+01-02 04:53:06.552  6289  6289 I XCALL   : test: calls page lines NOTES=OFF, FULL=OFF, AUTO=OK · due=true
+01-02 04:53:26.922  6289  6289 I XCALL   : test: calls page lines NOTES=OFF, FULL=OFF, AUTO=OK · due=true
+01-02 04:53:39.154  6289  6289 I XCALL   : test: calls page lines NOTES=OK, FULL=OK, AUTO=OFF · due=true
+01-02 04:53:46.679  6289  6289 I XCALL   : test: calls page lines NOTES=OK, FULL=OK, AUTO=OK · due=false
